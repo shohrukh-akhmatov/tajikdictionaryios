@@ -50,7 +50,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_SOURCE = os.path.join(ROOT, "data", "source", "dictionary.csv")
 DEFAULT_SUPPLEMENT = os.path.join(ROOT, "data", "source", "dictionary_supplement.csv")
