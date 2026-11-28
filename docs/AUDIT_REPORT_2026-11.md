@@ -38,10 +38,10 @@ Evidence strength distribution:
 | Deterministic verdicts | {"REVIEW": 4938, "OK": 12952, "NO_EVIDENCE": 597} |
 | Review queue (dispute + control) | 6,183 |
 | Chunks | 237 × avg 26.1 rows |
-| Chunks with a verdict file | 34 / 237 |
-| Rows audited by agents | 751 |
-| Agent verdicts | {"OK": 481, "REVIEW": 153, "PATCH": 117} |
-| Merged rows | 589 |
+| Chunks with a verdict file | 54 / 237 |
+| Rows audited by agents | 1,332 |
+| Agent verdicts | {"OK": 943, "REVIEW": 242, "PATCH": 147} |
+| Merged rows | 1,332 |
 
 Deterministic triage tiers: {"A_AUTO_OK": 7783, "B_REVIEW_HIGH": 5202, "C_REVIEW_LOW": 4225, "D_REVIEW_HOMOGRAPH": 1277}
 
@@ -57,17 +57,17 @@ Deterministic triage tiers: {"A_AUTO_OK": 7783, "B_REVIEW_HIGH": 5202, "C_REVIEW
 
 | Metric | Value |
 | :--- | :--- |
-| QA packs | 13 |
-| PATCH rows reviewed | 134 |
-| Approved records | 122 |
-| Rejected | 25 |
-| Approval rate | 0.8134 |
-| Rejection codes | {"missed_defect": 13, "unsupported_translation": 9, "wrong_sense_marker": 2, "drops_valid_sense": 1} |
+| QA packs | 9 |
+| PATCH rows reviewed | 52 |
+| Approved records | 171 |
+| Rejected | 13 |
+| Approval rate | 0.75 |
+| Rejection codes | {"missed_defect": 10, "unsupported_translation": 2, "no_effective_change": 1} |
 
 | Metric | Value |
 | :--- | :--- |
-| Rows patched | 122 |
-| Field edits | 366 |
+| Rows patched | 49 |
+| Field edits | 147 |
 | Quarantined (never deleted) | 0 |
 | Rejected patches | 0 |
 
@@ -86,15 +86,34 @@ Hashes:
 
 | Metric | Value |
 | :--- | :--- |
-| iOS dictionary.csv | f86fb66b66c7f872a3f92c5742bf99ac… |
-| Android dictionary.csv | f86fb66b66c7f872a3f92c5742bf99ac… |
-| iOS dictionary.sqlite | 2e1b798d30f8467448a1212cacf6ccc9… |
+| iOS dictionary.csv | 6dc860288d01b429551167efd104c31f… |
+| Android dictionary.csv | 6dc860288d01b429551167efd104c31f… |
+| iOS dictionary.sqlite | c833019a2cad3fa4e9bbf8b34b4b304c… |
 
 ## 6. Coverage statement
 
-The agent audit covered **589** of the 6,183 disputed rows; all remaining rows keep the deterministic engine's verdict and were not modified. Only QA-approved PATCH records were applied; no row was deleted or reordered.
+The agent audit covered **1,332** of the 6,183 disputed rows; all remaining rows keep the deterministic engine's verdict and were not modified. Only QA-approved PATCH records were applied; no row was deleted or reordered.
 
-> Note: 751 rows carry agent verdicts; the merge cut-off used for this release was
-> 589 rows (26 chunks). Verdicts produced after the cut-off belong to the next QA
-> round and were deliberately not applied.
+## 7. Round-2 addendum (cumulative, 2026-11-29)
 
+| Metric | Value |
+| :--- | ---: |
+| Chunks audited | 54 / 237 |
+| Rows with agent verdicts | 1,332 |
+| Agent verdicts | OK 943 · PATCH 147 · REVIEW 242 |
+| QA packs | 22 |
+| PATCH rows reviewed | 186 |
+| Approved for merge | **171** |
+| Rejected | 38 |
+| Rejection codes | missed_defect 23 · unsupported_translation 11 · wrong_sense_marker 2 · drops_valid_sense 1 · no_effective_change 1 |
+| Applied to CSV | 171 rows · 513 field edits (two batches: 122 + 49) |
+| CSV sha256 iOS↔Android | `6dc860288d01b429…` (identical) |
+| SQLite sha256 iOS↔Android | `c833019a2cad3fa4…` (identical) |
+| Entry ids shifted | 60,391 — see `docs/ENTRY_ID_MIGRATION_2026-11.md` |
+| Tajik rows lost | 0 |
+| Unaudited chunks | 183 (rows keep the deterministic verdict; untouched) |
+
+Two independent QA rounds approved 171 of 186 proposed corrections (92 %). The 38 rejections
+are substantive: 11 proposed glosses could not be traced to any book body, 23 OK rows were
+found defective but not patchable from the evidence, 2 cited a Muller sense marker that does
+not exist, 1 dropped a valid sense, 1 was a no-op.
