@@ -2,116 +2,81 @@
 
 **Applies to:** `tajikdictionaryios` and `tajikdictionaryandroid`, shipped asset
 `dictionary.sqlite` built from `data/source/dictionary.csv`.
-**Status:** the data update is committed but **must not ship to users without the one-time
-migration below**, because user rows reference entry ids.
+**Status:** implemented in both apps (this document describes the shipped mechanism and what to
+verify before release).
 
-## What changed
+## What changed in the data
 
-| Metric | Before | After |
+| Metric | Before (`bbb772f`) | After |
 | :--- | ---: | ---: |
-| CSV rows | 18,487 | 18,487 (unchanged) |
-| Tajik entries | 18,487 | 18,487 (unchanged, no row lost) |
+| CSV rows | 18,487 | 18,487 |
+| Tajik entries | 18,487 | 18,487 (no row lost) |
 | RU entries | 24,232 | 24,061 |
 | EN entries | 21,265 | 21,115 |
 | Translations | 209,230 | 207,968 |
-| Entries total | 63,984 | 63,663 (957 patched rows) |
+| Entries total | 63,984 | 63,663 |
 | `PRAGMA user_version` | 1 | **2** |
+| `metadata.data_version` | timestamp | **`sha256:<csv-hash>`** (content-addressed) |
 
-The audit corrections changed which Russian/English headwords exist (77 removed,
-70 added). `tools/build_dictionary.py` assigns entry ids **in reading order**, so removing an
-early headword renumbers everything after it: **61,624 ids moved** (distinct lang+search_key keys; 18,072 tg · 23,676 ru · 19,876 en).
+The audit changed which Russian/English headwords exist, and `tools/build_dictionary.py` assigns
+entry ids in reading order, so **61,624 distinct `(lang, search_key)` ids were renumbered**
+(18,072 tg · 23,676 ru · 19,876 en). Stored user rows reference `entryId`, so they must be
+re-linked. Both apps already store `lang` + `headword` (+ `preview`) beside the id, which makes
+the re-link lossless for every row whose headword still exists.
 
-## Why user data is at risk
+## Shipped implementation (not a manual step)
 
-Favourites, history and flashcards store the raw id:
+Both apps run the re-link automatically on launch, once per data version, per learner profile:
 
-- iOS `FavoriteItem` / `HistoryItem` / `Flashcard` (`TajikDictionary/Data/User/UserModels.swift`)
-- Android `FavoriteEntity` / `HistoryEntity` / `FlashcardEntity`
+| Platform | Code | Trigger |
+| :--- | :--- | :--- |
+| iOS | `TajikDictionaryApp.relinkUserDataIfNeeded()` + `DictionaryRepository.resolveEntryId(lang:headword:preview:)` | `metadata.data_version` differs from `UserDefaults["relinked_data_version_<profileId>"]` |
+| Android | `UserDataRepository.relinkIfNeeded()` / `relinkAllLocked()` + `DictionaryRepository.resolveEntryId(lang, headword, preview)` | `metadata.data_version` differs from `SharedPreferences("user_data_relink_<profileId>")` |
 
-They also store `lang` and `headword`, which is what makes a lossless migration possible:
-the *word* is the stable identity, the id is not.
+Both were already present for earlier id churn; this release **hardened** them.
 
-Without migration, a saved Russian word would open a different entry after the update,
-silently.
+### The four pitfalls, and how they are handled
 
-## One-time migration (apply on first launch after the data update)
+1. **Two separate databases.** The re-link never runs raw SQL across stores. It reads the
+   read-only dictionary through the respective `DictionaryRepository` (`entry(id)`,
+   `resolveEntryId(...)`) and writes user rows through SwiftData / Room. No `ATTACH DATABASE`
+   is needed.
+2. **Primary-key collisions.** A row is re-pointed only after checking whether the target id is
+   already taken:
+   - Android: `delete(old)` then `upsert(merged)` inside `db.withTransaction { … }`
+     (`androidx.room.withTransaction`), merging addedAt/viewedAt/study state.
+   - iOS: the existing object for the target id absorbs the data (`addedAt` earliest,
+     `repetitions`/`masteryStage`/`stabilityDays`/`lapses` max, `isKnownSkipped` OR), the
+     duplicate is deleted, and the context is saved once at the end.
+3. **Family profiles.** Android opens one Room database per profile (`user.db`, `learning_<profileId>.db`)
+   and keeps a **per-profile** re-link marker; the re-link runs on profile switch. iOS keeps one
+   model container per profile and a per-profile `relinked_data_version_<profileId>` key, and
+   `RootView` re-runs the check with `.task(id: settings.activeProfileId)`.
+4. **189 Tajik homographs.** `(lang, headword)` alone is ambiguous (`боз`, `дар`, `яд`, …).
+   Resolution now scores every candidate whose `LOWER(headword)` matches by **token overlap
+   between the stored `preview` and the candidate's translation headwords**; ties fall back to
+   the previous order (higher frequency, lower id). Android's scoring is a unit-tested pure
+   component (`PreviewMatcher`, 4 tests); iOS uses the same algorithm in
+   `DictionaryRepository.chooseByPreview`.
 
-Trigger on the database's `user_version` (2) or on `metadata.schema_version == "2"`, run once,
-then record that the migration has been applied (e.g. `UserDefaults` / `SharedPreferences`).
+`data_version` is now content-addressed (`sha256:<csv hash>`), so a rebuild that produces
+identical data does **not** re-trigger the migration; any real data change does.
 
-### SQL (platform-independent — both apps can run this)
+## Release checklist
 
-```sql
--- favourite words whose headword still exists get their id re-resolved
-UPDATE favorites
-   SET entryId = (SELECT e.id FROM entries e
-                  WHERE e.lang = favorites.lang AND e.headword = favorites.headword)
- WHERE EXISTS (SELECT 1 FROM entries e
-                WHERE e.lang = favorites.lang AND e.headword = favorites.headword);
+- [ ] Fresh install: `user_version == 2`, data_version `sha256:…`, no re-link runs.
+- [ ] Upgrade from `bbb772f` build: favourites/history/flashcards resolve to the **same
+      headwords** (spot-check a Tajik homograph such as `боз`, `дар`, `яд`, plus one RU/EN word).
+- [ ] Words removed by the audit (551 headword keys) disappear from saved lists instead of
+      pointing at a different word.
+- [ ] Study progress survives: repetitions/intervals/mastery are preserved or take the max.
+- [ ] Family profiles: each profile's favourites/study data re-link independently.
+- [ ] `--self-test` passes and `--check` reports 0 warnings in both repos.
+- [ ] CSV and SQLite sha256 identical across iOS and Android.
 
--- words that no longer exist as an entry are removed (they cannot be opened anyway)
-DELETE FROM favorites WHERE entryId NOT IN (SELECT id FROM entries);
+## Known limitation
 
--- same two statements for: history, flashcards
-```
-
-### iOS (SwiftData)
-
-```swift
-func migrateEntryIdsIfNeeded(context: ModelContext) throws {
-    let version = try currentDictionaryUserVersion()      // PRAGMA user_version from the bundled DB
-    guard version == 2, UserDefaults.standard.integer(forKey: "entryIdSchema") < 2 else { return }
-
-    func resolve(lang: String, headword: String) throws -> Int64? {
-        // SELECT id FROM entries WHERE lang = ? AND headword = ?
-        try dictionaryStore.entryId(lang: lang, headword: headword)
-    }
-
-    for favorite in try context.fetch(FetchDescriptor<FavoriteItem>()) {
-        if let id = try resolve(lang: favorite.lang, headword: favorite.headword) {
-            favorite.entryId = id
-        } else {
-            context.delete(favorite)          // headword no longer exists
-        }
-    }
-    // same loop for HistoryItem / Flashcard, then:
-    try context.save()
-    UserDefaults.standard.set(2, forKey: "entryIdSchema")
-}
-```
-
-### Android (Room)
-
-```kotlin
-@Transaction
-suspend fun migrateEntryIdsIfNeeded(db: SupportSQLiteDatabase) {
-    val version = db.query("PRAGMA user_version").use { it.moveToFirst(); it.getInt(0) }
-    if (version < 2 || prefs.getInt("entryIdSchema", 1) >= 2) return
-
-    db.execSQL("""
-        UPDATE favorites SET entryId = (SELECT e.id FROM entries e
-              WHERE e.lang = favorites.lang AND e.headword = favorites.headword)
-        WHERE EXISTS (SELECT 1 FROM entries e
-              WHERE e.lang = favorites.lang AND e.headword = favorites.headword)
-    """)
-    db.execSQL("DELETE FROM favorites WHERE entryId NOT IN (SELECT id FROM entries)")
-    // repeat for history and flashcards
-    prefs.edit().putInt("entryIdSchema", 2).apply()
-}
-```
-
-## Which favourites are lost
-
-Entries removed by the data correction (77) cannot be resolved. Affected favourites are
-deleted rather than mis-resolved. The removed headwords are recorded in
-`booksofdictionary/extracted/patch_application_report.json` → `edits` (fields `ru`/`en`), and
-`booksofdictionary/extracted/migration/entry_id_map.json` contains the full old→new map
-(3.2 MB, gitignored) if a server-side or offline migration is ever preferred over re-resolving.
-
-## Verification checklist
-
-- [ ] fresh install: `user_version == 2`, no migration runs
-- [ ] upgrade: favourites/history/flashcards re-resolve to the same headwords
-- [ ] words that disappeared are removed, not remapped
-- [ ] search, study counts and favourite counts look unchanged
-- [ ] `--self-test` passes, `--check` warnings 0 in both repos
+A favourite whose headword no longer exists in the new dictionary cannot be re-linked. The
+re-link skips such rows (they keep their stale id) rather than deleting them; the UI already
+treats an unresolvable id as a missing entry. If product wants them removed, do it in the
+same transaction with a count logged for support.

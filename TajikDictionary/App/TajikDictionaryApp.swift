@@ -156,7 +156,7 @@ struct RootView: View {
                    current.headword.caseInsensitiveCompare(item.headword) == .orderedSame {
                     continue
                 }
-                guard let newId = try? await repository.resolveEntryId(lang: item.lang, headword: item.headword) else { continue }
+                guard let newId = try? await repository.resolveEntryId(lang: item.lang, headword: item.headword, preview: item.preview) else { continue }
                 let newHeadword = (try? await repository.entry(id: newId))?.headword ?? item.headword
                 if newId != item.entryId {
                     let oldId = item.entryId
@@ -187,7 +187,7 @@ struct RootView: View {
                    current.headword.caseInsensitiveCompare(item.headword) == .orderedSame {
                     continue
                 }
-                guard let newId = try? await repository.resolveEntryId(lang: item.lang, headword: item.headword) else { continue }
+                guard let newId = try? await repository.resolveEntryId(lang: item.lang, headword: item.headword, preview: item.preview) else { continue }
                 let newHeadword = (try? await repository.entry(id: newId))?.headword ?? item.headword
                 if newId != item.entryId {
                     let oldId = item.entryId
@@ -218,7 +218,7 @@ struct RootView: View {
                    current.headword.caseInsensitiveCompare(card.headword) == .orderedSame {
                     continue
                 }
-                guard let newId = try? await repository.resolveEntryId(lang: card.lang, headword: card.headword) else { continue }
+                guard let newId = try? await repository.resolveEntryId(lang: card.lang, headword: card.headword, preview: card.preview) else { continue }
                 let newHeadword = (try? await repository.entry(id: newId))?.headword ?? card.headword
                 if newId != card.entryId {
                     let oldId = card.entryId

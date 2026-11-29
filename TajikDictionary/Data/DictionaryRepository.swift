@@ -518,8 +518,23 @@ actor DictionaryRepository {
 
     /// Resolves the current entry ID for `(lang, headword)` after a `dictionary.sqlite` update.
     func resolveEntryId(lang: String, headword: String) throws -> Int64? {
+        try resolveEntryId(lang: lang, headword: headword, preview: nil)
+    }
+
+    /// Preview-aware resolution used when re-linking saved user data.
+    ///
+    /// A headword can be a homograph (same `(lang, headword)`, different senses). The stored
+    /// preview disambiguates: the candidate whose translations overlap it most wins, so a saved
+    /// word never jumps to a different homograph after a dictionary update.
+    func resolveEntryId(lang: String, headword: String, preview: String?) throws -> Int64? {
         let trimmed = headword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+
+        if let preview,
+           !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let byPreview = try chooseByPreview(lang: lang, headword: trimmed, preview: preview) {
+            return byPreview
+        }
 
         if let direct = try queryIdByHeadwordOrKey(lang: lang, headword: trimmed) {
             return direct
@@ -528,12 +543,60 @@ actor DictionaryRepository {
         if lang == Language.tajik.rawValue, Self.containsSovietTajikChars(trimmed) {
             let modernized = Self.modernizeSovietTajik(trimmed)
             if !modernized.isEmpty, modernized.caseInsensitiveCompare(trimmed) != .orderedSame {
+                if let preview,
+                   !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   let byPreview = try chooseByPreview(lang: lang, headword: modernized, preview: preview) {
+                    return byPreview
+                }
                 if let fallback = try queryIdByHeadwordOrKey(lang: lang, headword: modernized) {
                     return fallback
                 }
             }
         }
         return nil
+    }
+
+    /// Picks the homograph whose translation headwords best overlap `preview`.
+    private func chooseByPreview(lang: String, headword: String, preview: String) throws -> Int64? {
+        let ids = try db.query(
+            "SELECT id FROM entries WHERE lang = ? AND LOWER(headword) = LOWER(?) ORDER BY frequency DESC, id ASC",
+            bindings: [.text(lang), .text(headword)]
+        ) { $0.int64(0) }
+        guard let first = ids.first else { return nil }
+        if ids.count == 1 { return first }
+        let wanted = Self.previewTokens(preview)
+        guard !wanted.isEmpty else { return first }
+
+        var bestId = first
+        var bestScore = -1
+        for id in ids {
+            let score = Self.previewTokens(try translationHeadwords(entryId: id)).intersection(wanted).count
+            if score > bestScore {
+                bestScore = score
+                bestId = id
+            }
+        }
+        return bestId
+    }
+
+    private func translationHeadwords(entryId: Int64) throws -> String {
+        let words = try db.query(
+            "SELECT t2.headword FROM translations t JOIN entries t2 ON t2.id = t.to_id WHERE t.from_id = ? ORDER BY t.position",
+            bindings: [.int64(entryId)]
+        ) { $0.string(0) }
+        return words.joined(separator: "; ")
+    }
+
+    private static func previewTokens(_ text: String) -> Set<String> {
+        let pattern = try? NSRegularExpression(pattern: "[\\p{L}\\p{N}]+")
+        let ns = text.lowercased() as NSString
+        let matches = pattern?.matches(in: ns as String, range: NSRange(location: 0, length: ns.length)) ?? []
+        var tokens = Set<String>()
+        for m in matches {
+            let tok = ns.substring(with: m.range)
+            if tok.count > 1 { tokens.insert(tok) }
+        }
+        return tokens
     }
 
     private func queryIdByHeadwordOrKey(lang: String, headword: String) throws -> Int64? {

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import re
@@ -404,7 +405,10 @@ class Builder:
         stats["examples"] = len(self.examples)
         meta = {
             "schema_version": str(SCHEMA_VERSION),
-            "data_version": datetime.now(timezone.utc).strftime("%Y.%m.%d.%H%M"),
+            # Content-addressed: a rebuild that produces identical data does not re-trigger
+            # the client-side user-data re-link migration; any real data change does.
+            "data_version": "sha256:" + hashlib.sha256(
+                open(source_path, "rb").read()).hexdigest()[:16],
             "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "source": os.path.relpath(source_path, ROOT),
             "stats": json.dumps(stats, ensure_ascii=False),
