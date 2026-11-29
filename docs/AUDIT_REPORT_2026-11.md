@@ -57,17 +57,17 @@ Deterministic triage tiers: {"A_AUTO_OK": 7783, "B_REVIEW_HIGH": 5202, "C_REVIEW
 
 | Metric | Value |
 | :--- | :--- |
-| QA packs | 15 |
+| QA packs | 4 |
 | PATCH rows reviewed | 150 |
-| Approved records | 921 |
-| Rejected | 111 |
-| Approval rate | 0.119 |
-| Rejection codes | {"missed_defect": 78, "unsupported_translation": 19, "drops_valid_sense": 7, "duplicate_pos": 5, "no_effective_change": 2} |
+| Approved records | 983 |
+| Rejected | 114 |
+| Approval rate | -0.7538 |
+| Rejection codes | {"missed_defect": 78, "unsupported_translation": 22, "drops_valid_sense": 7, "duplicate_pos": 5, "no_effective_change": 2} |
 
 | Metric | Value |
 | :--- | :--- |
-| Rows patched | 120 |
-| Field edits | 360 |
+| Rows patched | 62 |
+| Field edits | 186 |
 | Quarantined (never deleted) | 0 |
 | Rejected patches | 0 |
 
@@ -86,9 +86,9 @@ Hashes:
 
 | Metric | Value |
 | :--- | :--- |
-| iOS dictionary.csv | 8d375de6c8e3860c93562a1a4111dc3f… |
-| Android dictionary.csv | 8d375de6c8e3860c93562a1a4111dc3f… |
-| iOS dictionary.sqlite | 0c3cd85be2ed37f55d4a2baf6d75cfe8… |
+| iOS dictionary.csv | bc4b72d661303e601aac0aa9c56b397f… |
+| Android dictionary.csv | bc4b72d661303e601aac0aa9c56b397f… |
+| iOS dictionary.sqlite | d45c53f1c7379b3b8d9483d7069067c0… |
 
 ## 6. Coverage statement
 
@@ -100,31 +100,28 @@ The agent audit covered **6,183** of the 6,183 disputed rows; all remaining rows
 | :--- | ---: |
 | Disputed rows audited | **6,183 / 6,183** (237 / 237 chunks) |
 | Agent verdicts | OK 4,106 · PATCH 972 · REVIEW 1,105 |
-| QA-approved corrections applied | **921** |
-| CSV rows changed | 922 |
+| PATCHes QA-reviewed | **972 / 972** (0 left unreviewed) |
+| QA-approved corrections | **983** |
+| CSV rows changed | 984 |
 | Rows deleted / reordered | **0** |
 | Tajik entries lost | **0** |
-| Entry ids after rebuild | 63,714 (tg 18,487 · ru 24,088 · en 21,139) |
-| Translations after rebuild | 207,788 (was 209,230) |
+| Entry ids shifted | 61,555 — client migration required (docs/ENTRY_ID_MIGRATION_2026-11.md) |
+| Entries after rebuild | 63,703 (tg 18,487 · ru 24,081 · en 21,135) |
+| Translations after rebuild | 207,716 (was 209,230) |
 | `--self-test` / `--check` | pass / **0 warnings** |
-| CSV sha256 iOS↔Android | `8d375de6c8e3860c…` identical |
-| SQLite sha256 iOS↔Android | `0c3cd85be2ed37f5…` identical |
-| Entry ids shifted | 61,589 — client migration required (docs/ENTRY_ID_MIGRATION_2026-11.md) |
+| CSV sha256 iOS↔Android | `bc4b72d661303e60…` identical |
+| SQLite sha256 iOS↔Android | `d45c53f1c7379b3b…` identical |
 
-**QA rejections (51 of 972 patches):** 19 glosses unsupported by any book body, 7 that dropped a
-valid sense, 5 that would have created a duplicate `(tg,pos)` (caught by the deterministic
-guard), 2 no-ops; a further 78 OK-sample rows were flagged as defective-but-not-patchable from
-the embedded evidence.
+**QA rejections:** 22 glosses unsupported by any book body, 7 that dropped a valid sense,
+5 that would have created a duplicate `(tg,pos)` (deterministic guard), 2 no-ops; 78 OK-sample
+rows were flagged as defective but not patchable from the embedded evidence.
 
-**Homograph pass:** all 11 Wave-2 units completed over the 394 ambiguous pivots (+39 single-sense
-spot checks). The Russian-bridge traps (`мир`, `лук`, `ключ`, `брак`, `замок`, `коса`, `до`,
-`пар`, `часовой`) were resolved against Muller sense markers, and 19 over-generated glosses that
-cited non-existent markers were rejected by QA.
+**Wave 2 homographs:** all 11 units over the 394 ambiguous pivots (+39 spot checks); the
+`мир`/`лук`/`ключ`/`брак`/`замок`/`коса`/`до`/`пар`/`часовой` traps were resolved against Muller
+sense markers, and over-generated glosses citing non-existent markers were rejected by QA.
 
-**Examples (Wave 4):** 2,101 verbatim tg+ru example candidates mined from Farhangi 2006 phrases
-were produced as a reviewable artefact; they were deliberately **not** merged because the English
-leg could not be attested in Muller and the audit itself is complete.
+**Wave 4 examples:** 2,101 verbatim tg+ru candidates mined from Farhangi phrases (reviewable
+artefact); deliberately not merged because the English leg has no Muller attestation.
 
-Every batch was merged under the guards: no row deletion, no reordering, unique `(tg,pos)`
-preserved, `--check` warnings 0, CSV/SQLite parity enforced, entry-id shift classified and
-documented.
+Guards enforced on every batch: no deletion, no reordering, unique `(tg,pos)`, `--check` 0
+warnings, CSV/SQLite parity, entry-id shift classified and documented.
