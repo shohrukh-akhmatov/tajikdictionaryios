@@ -11,15 +11,15 @@ migration below**, because user rows reference entry ids.
 | :--- | ---: | ---: |
 | CSV rows | 18,487 | 18,487 (unchanged) |
 | Tajik entries | 18,487 | 18,487 (unchanged, no row lost) |
-| RU entries | 24,232 | 24,081 |
-| EN entries | 21,265 | 21,135 |
-| Translations | 209,230 | 207,716 |
-| Entries total | 63,984 | 63,703 (984 patched rows) |
+| RU entries | 24,232 | 24,061 |
+| EN entries | 21,265 | 21,115 |
+| Translations | 209,230 | 207,968 |
+| Entries total | 63,984 | 63,663 (957 patched rows) |
 | `PRAGMA user_version` | 1 | **2** |
 
-The 983 QA-approved corrections changed which Russian/English headwords exist (77 removed,
+The audit corrections changed which Russian/English headwords exist (77 removed,
 70 added). `tools/build_dictionary.py` assigns entry ids **in reading order**, so removing an
-early headword renumbers everything after it: **61,555 ids moved** across `tg`, `ru` and `en`.
+early headword renumbers everything after it: **61,624 ids moved** (distinct lang+search_key keys; 18,072 tg · 23,676 ru · 19,876 en).
 
 ## Why user data is at risk
 

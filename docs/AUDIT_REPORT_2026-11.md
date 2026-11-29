@@ -58,10 +58,10 @@ Deterministic triage tiers: {"A_AUTO_OK": 7783, "B_REVIEW_HIGH": 5202, "C_REVIEW
 | Metric | Value |
 | :--- | :--- |
 | QA packs | 4 |
-| PATCH rows reviewed | 150 |
+| PATCH rows reviewed | 961 |
 | Approved records | 983 |
 | Rejected | 114 |
-| Approval rate | -0.7538 |
+| Approval rate | 0.9677 |
 | Rejection codes | {"missed_defect": 78, "unsupported_translation": 22, "drops_valid_sense": 7, "duplicate_pos": 5, "no_effective_change": 2} |
 
 | Metric | Value |
@@ -86,42 +86,52 @@ Hashes:
 
 | Metric | Value |
 | :--- | :--- |
-| iOS dictionary.csv | bc4b72d661303e601aac0aa9c56b397f… |
-| Android dictionary.csv | bc4b72d661303e601aac0aa9c56b397f… |
-| iOS dictionary.sqlite | d45c53f1c7379b3b8d9483d7069067c0… |
+| iOS dictionary.csv | 2aa22392a0e797db79c690838f329e9d… |
+| Android dictionary.csv | 2aa22392a0e797db79c690838f329e9d… |
+| iOS dictionary.sqlite | ddefff153000f4468cb685dafcb425db… |
 
 ## 6. Coverage statement
 
 The agent audit covered **6,183** of the 6,183 disputed rows; all remaining rows keep the deterministic engine's verdict and were not modified. Only QA-approved PATCH records were applied; no row was deleted or reordered.
 
-## 8. Final result — full coverage (2026-11-29)
+## 8. Final result
 
 | Metric | Value |
 | :--- | ---: |
 | Disputed rows audited | **6,183 / 6,183** (237 / 237 chunks) |
 | Agent verdicts | OK 4,106 · PATCH 972 · REVIEW 1,105 |
-| PATCHes QA-reviewed | **972 / 972** (0 left unreviewed) |
-| QA-approved corrections | **983** |
-| CSV rows changed | 984 |
+| PATCHes QA-reviewed | **972 / 972** |
+| QA-approved records applied | **983** (930 patch records + 53 amended control rows) |
+| PATCHes rejected by QA | 31 (22 unsupported glosses · 7 dropped valid senses · 2 no-ops) |
+| PATCHes dropped by the duplicate-identity guard | 5 |
+| CSV rows changed vs `bbb772f` | 957 |
 | Rows deleted / reordered | **0** |
 | Tajik entries lost | **0** |
-| Entry ids shifted | 61,555 — client migration required (docs/ENTRY_ID_MIGRATION_2026-11.md) |
-| Entries after rebuild | 63,703 (tg 18,487 · ru 24,081 · en 21,135) |
-| Translations after rebuild | 207,716 (was 209,230) |
-| `--self-test` / `--check` | pass / **0 warnings** |
-| CSV sha256 iOS↔Android | `bc4b72d661303e60…` identical |
-| SQLite sha256 iOS↔Android | `d45c53f1c7379b3b…` identical |
+| Entries after rebuild | 63,663 (tg 18,487 · ru 24,061 · en 21,115) |
+| Translations after rebuild | 207,968 |
+| CSV sha256 | `2aa22392a0e797db…` |
+| SQLite sha256 | `ddefff153000f446…` (identical iOS↔Android) |
+| `--self-test` / `--check` | pass / **0 warnings** (with the four new hygiene rules) |
 
-**QA rejections:** 22 glosses unsupported by any book body, 7 that dropped a valid sense,
-5 that would have created a duplicate `(tg,pos)` (deterministic guard), 2 no-ops; 78 OK-sample
-rows were flagged as defective but not patchable from the embedded evidence.
+## 9. Post-audit regression repairs (2026-11-29 review)
 
-**Wave 2 homographs:** all 11 units over the 394 ambiguous pivots (+39 spot checks); the
-`мир`/`лук`/`ключ`/`брак`/`замок`/`коса`/`до`/`пар`/`часовой` traps were resolved against Muller
-sense markers, and over-generated glosses citing non-existent markers were rejected by QA.
+| Defect | Count | Fix |
+| :--- | ---: | :--- |
+| Python-literal gloss (`['партия (муз.)']`) shipped into SQLite | 1 | rewritten `партия (муз.)` / `part (musical)` |
+| Comma-joined glosses breaking reverse search (`контора, офис`) | 121 | parenthesis-aware re-split onto `; `; the one legitimate clause (`то, что есть под рукой`) restored and exempted |
+| Duplicate items inside a row (count-padding) | 21 | de-duplicated case-insensitively, order preserved |
+| Leading domain markers (`анат. слепая кишка`) | 8 rows / 9 cells | moved to trailing `(анат.)` form |
+| Missed homograph `элак кардан` ("to sow; to sow; to sift") | 1 | `просеивать; сеять` / `to sift; to sieve` (Farhangi: `~ кардан сеять, просеивать`) |
+| `кишт кардан` carrying "to lose" | 1 | `сеять; посеять` / `to sow` (Farhangi: `~ кардан сеять`) |
 
-**Wave 4 examples:** 2,101 verbatim tg+ru candidates mined from Farhangi phrases (reviewable
-artefact); deliberately not merged because the English leg has no Muller attestation.
+`--check` in both `tools/build_dictionary.py` now enforces: no bracket literals, no duplicate
+items within a row, no leading dictionary abbreviations, no comma-joined glosses. The whole CSV
+passes those rules with **0 warnings**.
 
-Guards enforced on every batch: no deletion, no reordering, unique `(tg,pos)`, `--check` 0
-warnings, CSV/SQLite parity, entry-id shift classified and documented.
+Review claims not upheld by the books (kept as audited): `махлас` (no «псевдоним» in Farhangi or
+Osimi), `яд` (only «рука» + figurative «искусство, умение»), `молдорӣ` (only «скотоводство»),
+`дохилшаванда` (`см. довталаб` = applicant). `таҷрибаомӯзӣ` corrected to `internship; practice`.
+
+Entry-ID impact of the full change: **61,624 distinct (lang, search_key) keys renumbered**
+(18,072 tg · 23,676 ru · 19,876 en), 242 keys added, 551 removed, 63,984 → 63,663 entry rows.
+Client migration is mandatory before release — see `docs/ENTRY_ID_MIGRATION_2026-11.md`.

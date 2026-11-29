@@ -182,6 +182,16 @@ CREATE INDEX idx_examples_entry ON examples(entry_id);
 
 _NOTE = re.compile(r"^(.*?)\s*\(([^)]*)\)\s*$")
 _SOVIET_TJ_CHARS = re.compile(r"[цщыьЦЩЫЬ]")
+# --- data-hygiene linters (added after the 2026-11 audit regressions) -------------------
+# Domain/register markers that must trail a gloss as "(анат.)", never lead it ("анат. …").
+_DOMAIN_PREFIX = re.compile(
+    r"^(анат|бот|воен|тех|хим|мед|юр|лингв|грам|муз|с\.х|с\. х|физ|мат|геол|зоол|астр"
+    r"|психол|экон|полит|рел|ист|разг|книжн|прост|уст|перен|кн)\.")
+_BRACKET_LITERAL = re.compile(r"[\[\]]")
+# A comma introducing a subordinate clause is prose, not a merged gloss ("то, что есть под рукой").
+_CLAUSE_COMMA = re.compile(
+    r",\s+(что|чтобы|как|кто|котор\w*|где|когда|если|чем|ли)\b", re.I)
+
 
 
 def split_translation(raw: str) -> Tuple[str, Optional[str]]:
@@ -295,6 +305,24 @@ class Builder:
             self._seen_tg_pos.add(key)
 
         ru, en = parse_list(row.get("ru", "")), parse_list(row.get("en", ""))
+        if _BRACKET_LITERAL.search(tg):
+            self.warnings.append(f"line {line}: bracket literal in tg={tg!r}")
+        for _lang, _items in (("ru", ru), ("en", en)):
+            _seen_items: set = set()
+            for _raw in _items:
+                if _BRACKET_LITERAL.search(_raw):
+                    self.warnings.append(f"line {line}: bracket literal in {_lang} item {_raw!r}")
+                _low = _raw.strip().lower()
+                if _low in _seen_items:
+                    self.warnings.append(f"line {line}: duplicate {_lang} item {_raw!r}")
+                _seen_items.add(_low)
+                if _DOMAIN_PREFIX.match(_raw.strip()):
+                    self.warnings.append(
+                        f"line {line}: leading dictionary abbreviation in {_lang} item {_raw!r}")
+                if ("," in _raw and "(" not in _raw
+                        and not _CLAUSE_COMMA.search(_raw)):
+                    self.warnings.append(
+                        f"line {line}: comma-joined {_lang} item {_raw!r} (use '; ' separators)")
         if not ru and not en:
             raise ValueError(f"line {line}: '{tg}' has no translations")
         if not ru:
