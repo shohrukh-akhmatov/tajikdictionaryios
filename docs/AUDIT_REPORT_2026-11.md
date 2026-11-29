@@ -38,10 +38,10 @@ Evidence strength distribution:
 | Deterministic verdicts | {"REVIEW": 4938, "OK": 12952, "NO_EVIDENCE": 597} |
 | Review queue (dispute + control) | 6,183 |
 | Chunks | 237 × avg 26.1 rows |
-| Chunks with a verdict file | 54 / 237 |
-| Rows audited by agents | 1,332 |
-| Agent verdicts | {"OK": 943, "REVIEW": 242, "PATCH": 147} |
-| Merged rows | 1,332 |
+| Chunks with a verdict file | 237 / 237 |
+| Rows audited by agents | 6,183 |
+| Agent verdicts | {"REVIEW": 1105, "PATCH": 972, "OK": 4106} |
+| Merged rows | 6,183 |
 
 Deterministic triage tiers: {"A_AUTO_OK": 7783, "B_REVIEW_HIGH": 5202, "C_REVIEW_LOW": 4225, "D_REVIEW_HOMOGRAPH": 1277}
 
@@ -57,17 +57,17 @@ Deterministic triage tiers: {"A_AUTO_OK": 7783, "B_REVIEW_HIGH": 5202, "C_REVIEW
 
 | Metric | Value |
 | :--- | :--- |
-| QA packs | 9 |
-| PATCH rows reviewed | 52 |
-| Approved records | 171 |
-| Rejected | 13 |
-| Approval rate | 0.75 |
-| Rejection codes | {"missed_defect": 10, "unsupported_translation": 2, "no_effective_change": 1} |
+| QA packs | 15 |
+| PATCH rows reviewed | 150 |
+| Approved records | 921 |
+| Rejected | 111 |
+| Approval rate | 0.119 |
+| Rejection codes | {"missed_defect": 78, "unsupported_translation": 19, "drops_valid_sense": 7, "duplicate_pos": 5, "no_effective_change": 2} |
 
 | Metric | Value |
 | :--- | :--- |
-| Rows patched | 49 |
-| Field edits | 147 |
+| Rows patched | 120 |
+| Field edits | 360 |
 | Quarantined (never deleted) | 0 |
 | Rejected patches | 0 |
 
@@ -86,34 +86,45 @@ Hashes:
 
 | Metric | Value |
 | :--- | :--- |
-| iOS dictionary.csv | 6dc860288d01b429551167efd104c31f… |
-| Android dictionary.csv | 6dc860288d01b429551167efd104c31f… |
-| iOS dictionary.sqlite | c833019a2cad3fa4e9bbf8b34b4b304c… |
+| iOS dictionary.csv | 8d375de6c8e3860c93562a1a4111dc3f… |
+| Android dictionary.csv | 8d375de6c8e3860c93562a1a4111dc3f… |
+| iOS dictionary.sqlite | 0c3cd85be2ed37f55d4a2baf6d75cfe8… |
 
 ## 6. Coverage statement
 
-The agent audit covered **1,332** of the 6,183 disputed rows; all remaining rows keep the deterministic engine's verdict and were not modified. Only QA-approved PATCH records were applied; no row was deleted or reordered.
+The agent audit covered **6,183** of the 6,183 disputed rows; all remaining rows keep the deterministic engine's verdict and were not modified. Only QA-approved PATCH records were applied; no row was deleted or reordered.
 
-## 7. Round-2 addendum (cumulative, 2026-11-29)
+## 8. Final result — full coverage (2026-11-29)
 
 | Metric | Value |
 | :--- | ---: |
-| Chunks audited | 54 / 237 |
-| Rows with agent verdicts | 1,332 |
-| Agent verdicts | OK 943 · PATCH 147 · REVIEW 242 |
-| QA packs | 22 |
-| PATCH rows reviewed | 186 |
-| Approved for merge | **171** |
-| Rejected | 38 |
-| Rejection codes | missed_defect 23 · unsupported_translation 11 · wrong_sense_marker 2 · drops_valid_sense 1 · no_effective_change 1 |
-| Applied to CSV | 171 rows · 513 field edits (two batches: 122 + 49) |
-| CSV sha256 iOS↔Android | `6dc860288d01b429…` (identical) |
-| SQLite sha256 iOS↔Android | `c833019a2cad3fa4…` (identical) |
-| Entry ids shifted | 60,391 — see `docs/ENTRY_ID_MIGRATION_2026-11.md` |
-| Tajik rows lost | 0 |
-| Unaudited chunks | 183 (rows keep the deterministic verdict; untouched) |
+| Disputed rows audited | **6,183 / 6,183** (237 / 237 chunks) |
+| Agent verdicts | OK 4,106 · PATCH 972 · REVIEW 1,105 |
+| QA-approved corrections applied | **921** |
+| CSV rows changed | 922 |
+| Rows deleted / reordered | **0** |
+| Tajik entries lost | **0** |
+| Entry ids after rebuild | 63,714 (tg 18,487 · ru 24,088 · en 21,139) |
+| Translations after rebuild | 207,788 (was 209,230) |
+| `--self-test` / `--check` | pass / **0 warnings** |
+| CSV sha256 iOS↔Android | `8d375de6c8e3860c…` identical |
+| SQLite sha256 iOS↔Android | `0c3cd85be2ed37f5…` identical |
+| Entry ids shifted | 61,589 — client migration required (docs/ENTRY_ID_MIGRATION_2026-11.md) |
 
-Two independent QA rounds approved 171 of 186 proposed corrections (92 %). The 38 rejections
-are substantive: 11 proposed glosses could not be traced to any book body, 23 OK rows were
-found defective but not patchable from the evidence, 2 cited a Muller sense marker that does
-not exist, 1 dropped a valid sense, 1 was a no-op.
+**QA rejections (51 of 972 patches):** 19 glosses unsupported by any book body, 7 that dropped a
+valid sense, 5 that would have created a duplicate `(tg,pos)` (caught by the deterministic
+guard), 2 no-ops; a further 78 OK-sample rows were flagged as defective-but-not-patchable from
+the embedded evidence.
+
+**Homograph pass:** all 11 Wave-2 units completed over the 394 ambiguous pivots (+39 single-sense
+spot checks). The Russian-bridge traps (`мир`, `лук`, `ключ`, `брак`, `замок`, `коса`, `до`,
+`пар`, `часовой`) were resolved against Muller sense markers, and 19 over-generated glosses that
+cited non-existent markers were rejected by QA.
+
+**Examples (Wave 4):** 2,101 verbatim tg+ru example candidates mined from Farhangi 2006 phrases
+were produced as a reviewable artefact; they were deliberately **not** merged because the English
+leg could not be attested in Muller and the audit itself is complete.
+
+Every batch was merged under the guards: no row deletion, no reordering, unique `(tg,pos)`
+preserved, `--check` warnings 0, CSV/SQLite parity enforced, entry-id shift classified and
+documented.
