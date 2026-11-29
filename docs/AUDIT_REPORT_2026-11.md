@@ -55,6 +55,9 @@ Deterministic triage tiers: {"A_AUTO_OK": 7783, "B_REVIEW_HIGH": 5202, "C_REVIEW
 
 ## 4. QA and merge
 
+> This section reports the final delta batch; cumulative totals are in §8
+> (983 approved records, 957 CSV rows changed, 930 patch records + 53 amended control rows).
+
 | Metric | Value |
 | :--- | :--- |
 | QA packs | 4 |
