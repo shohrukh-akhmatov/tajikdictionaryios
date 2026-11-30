@@ -45,6 +45,10 @@ struct WordGameView: View {
     @State private var nearMissTarget: String?
     @State private var showingTeachingSheet = false
     @State private var feedbackBanner: (text: String, isPositive: Bool)?
+    /// Lingvist-style inline answer field focus.
+    @FocusState private var answerFocused: Bool
+    /// The user's last wrong attempt, shown as a character diff on the teaching card.
+    @State private var lastAttempt: String = ""
 
     // Round metrics
     @State private var comboCount: Int = 0
@@ -176,14 +180,8 @@ struct WordGameView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     let partnerTitle = settings.studyMode.partner.title
-                    let directionLabel: String = {
-                        if item.challengeKind == .multipleChoice {
-                            return "\(Language.tajik.title) → \(partnerTitle)"
-                        } else {
-                            let pattern = item.buildTarget.map { $0 == " " ? "  " : "_" }.joined(separator: " ")
-                            return "\(Language.tajik.title) → \(partnerTitle)  ·  \(pattern) (\(item.buildTarget.count))"
-                        }
-                    }()
+                    // Lingvist-style: a plain task label, never an underscore/letter-count hint.
+                    let directionLabel = "\(Language.tajik.title) → \(partnerTitle)"
                     Text(directionLabel)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
@@ -274,110 +272,8 @@ struct WordGameView: View {
                 }
             }
 
-        case .wordBuilder:
-            VStack(spacing: 14) {
-                let built = selectedTileIndices.map { item.tiles[$0] }.joined()
-                HStack {
-                    Text(built.isEmpty ? String(localized: "Tap letters below to build the word") : built)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(built.isEmpty ? .secondary : .primary)
-                    Spacer()
-                    if !selectedTileIndices.isEmpty {
-                        Button {
-                            selectedTileIndices.removeLast()
-                        } label: {
-                            Image(systemName: "delete.left")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                }
-                .padding()
-                .frame(minHeight: 58)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 8)], spacing: 8) {
-                    ForEach(Array(item.tiles.enumerated()), id: \.offset) { index, tile in
-                        let isUsed = selectedTileIndices.contains(index)
-                        Button {
-                            if !isUsed {
-                                selectedTileIndices.append(index)
-                            }
-                        } label: {
-                            Text(tile)
-                                .font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(isUsed)
-                        .opacity(isUsed ? 0.35 : 1.0)
-                    }
-                }
-
-                Button {
-                    submitTextAnswer(built, item: item)
-                } label: {
-                    Text(String(localized: "Check"))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(selectedTileIndices.isEmpty)
-            }
-
-        case .typing:
-            VStack(spacing: 12) {
-                TextField("\(settings.studyMode.partner.title) (\(item.buildTarget.count))…", text: $typedAnswer)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.title3)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .onSubmit {
-                        submitTextAnswer(typedAnswer, item: item)
-                    }
-
-                if let target = nearMissTarget {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Almost! Watch the Tajik letter: \(target)")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.orange)
-                        Button {
-                            speakTarget(item.buildTarget)
-                            completeAnswer(isCorrect: true, usedHintOrNearMiss: true)
-                        } label: {
-                            Text("Use “\(target)” & Continue")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    .padding(12)
-                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
-                HStack(spacing: 10) {
-                    Button {
-                        usedHint = true
-                        let prefix = String(item.buildTarget.prefix(2))
-                        if !typedAnswer.lowercased().hasPrefix(prefix.lowercased()) {
-                            typedAnswer = prefix
-                        }
-                    } label: {
-                        Label(String(localized: "Hint"), systemImage: "lightbulb")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        submitTextAnswer(typedAnswer, item: item)
-                    } label: {
-                        Text(String(localized: "Check"))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-                .controlSize(.large)
-            }
+        case .wordBuilder, .typing:
+            typingAnswerArea(item: item)
         }
 
         // Bottom utility buttons
@@ -405,7 +301,81 @@ struct WordGameView: View {
         .padding(.top, 6)
     }
 
+    /// Lingvist-style recall prompt: one large answer field with a focus underline, a single
+    /// primary action, and a hint only when the answer is a near-miss. No letter tiles.
     @ViewBuilder
+    private func typingAnswerArea(item: GameRoundItem) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                TextField(
+                    "",
+                    text: $typedAnswer,
+                    prompt: Text(String(localized: "Type the translation")).foregroundStyle(.tertiary)
+                )
+                .focused($answerFocused)
+                .textFieldStyle(.plain)
+                .font(.system(size: 26 * settings.fontScale.multiplier, weight: .semibold))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .onSubmit { submitTextAnswer(typedAnswer, item: item) }
+                .padding(.vertical, 8)
+
+                Rectangle()
+                    .fill(answerFocused ? Color.accentColor : Color.secondary.opacity(0.35))
+                    .frame(height: 2)
+                    .animation(.easeInOut(duration: 0.15), value: answerFocused)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { answerFocused = true }
+            .task(id: item.id) {
+                try? await Task.sleep(for: .milliseconds(120))
+                answerFocused = true
+            }
+
+            if let target = nearMissTarget {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Almost! Watch the Tajik letter: \(target)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.orange)
+                    Button {
+                        speakTarget(item.buildTarget)
+                        completeAnswer(isCorrect: true, usedHintOrNearMiss: true)
+                    } label: {
+                        Text("Use “\(target)” & Continue")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(12)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            Button {
+                submitTextAnswer(typedAnswer, item: item)
+            } label: {
+                Text(String(localized: "Check"))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    /// Character-level diff so a wrong answer reads like Lingvist: green = right letter,
+    /// red = wrong or extra letter.
+    private func answerDiff(_ typed: String, correct: String) -> Text {
+        let typedChars = Array(typed)
+        let correctChars = Array(correct)
+        var out = Text("")
+        for (index, char) in typedChars.enumerated() {
+            let matches = index < correctChars.count && correctChars[index].lowercased() == char.lowercased()
+            out = out + Text(String(char)).foregroundColor(matches ? .green : .red)
+        }
+        return out
+    }
+
     private func teachingCardView(item: GameRoundItem) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -428,6 +398,14 @@ struct WordGameView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+            }
+
+            if !lastAttempt.isEmpty {
+                Text(String(localized: "Your answer"))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                answerDiff(lastAttempt, correct: item.targetAnswer)
+                    .font(.title3.weight(.semibold))
             }
 
             Text(item.targetAnswer)
@@ -621,6 +599,7 @@ struct WordGameView: View {
         totalAttempts = 0
         newlyLearnedInRound = 0
         resetCardInputs()
+        lastAttempt = ""
 
         lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
         let mode = settings.studyMode
@@ -765,6 +744,7 @@ struct WordGameView: View {
     }
 
     private func triggerDontKnow() {
+        lastAttempt = typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
         KeyboardDismisser.dismiss()
         guard !queue.isEmpty else { return }
         totalAttempts += 1
@@ -797,6 +777,7 @@ struct WordGameView: View {
         queue.insert(item, at: insertAt)
 
         resetCardInputs()
+        lastAttempt = ""
         cardPresentedAt = .now
     }
 
@@ -832,6 +813,7 @@ struct WordGameView: View {
         }
 
         resetCardInputs()
+        lastAttempt = ""
         if queue.isEmpty {
             markRoundCompleted()
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
@@ -874,6 +856,7 @@ struct WordGameView: View {
             graduatedCount += 1
         }
         resetCardInputs()
+        lastAttempt = ""
         if queue.isEmpty {
             markRoundCompleted()
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)

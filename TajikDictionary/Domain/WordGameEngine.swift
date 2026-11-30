@@ -520,18 +520,11 @@ enum WordGameEngine {
         return out
     }
 
+    /// Lingvist-style progression: first exposure and any retry are recognition (multiple
+    /// choice); once a word has been seen it is typed. The old letter-tile "word builder" is
+    /// gone - assembling 1-2 letter tiles is both tedious and unhelpful for recall.
     static func challengeKind(for masteryStage: Int, headword: String) -> ChallengeKind {
-        let letterCount = headword.trimmingCharacters(in: .whitespacesAndNewlines).count
-        switch masteryStage {
-        case ...0:
-            return .multipleChoice
-        case 1:
-            return (letterCount >= 2 && letterCount <= 14 && !headword.contains(" "))
-                ? .wordBuilder
-                : .multipleChoice
-        default:
-            return .typing
-        }
+        masteryStage <= 1 ? .multipleChoice : .typing
     }
 
     static func makeRoundItems(
