@@ -37,7 +37,6 @@ final class AdsManager {
     /// Bumped on every waterfall leg, so a late callback or timeout from an old leg is ignored.
     @ObservationIgnored private var interstitialLeg = 0
     @ObservationIgnored private var yandexLoader: InterstitialAdLoader?
-    @ObservationIgnored private var yandexLoadHandler: YandexInterstitialLoadHandler?
     @ObservationIgnored private var interstitialDelegate: InterstitialDelegate?
     @ObservationIgnored private var roundsSinceInterstitial = 0
     @ObservationIgnored private var lastInterstitialAt: TimeInterval?
@@ -187,15 +186,18 @@ final class AdsManager {
     private func loadYandexInterstitial() {
         interstitialLeg += 1
         let leg = interstitialLeg
-        let handler = YandexInterstitialLoadHandler(
-            onLoaded: { [weak self] ad in self?.yandexInterstitialLoaded(ad, leg: leg) },
-            onFailed: { [weak self] message in self?.yandexInterstitialFailed(message, leg: leg) }
-        )
+        // Yandex Mobile Ads 8.x: the loader has no delegate; it reports through the completion.
         let loader = InterstitialAdLoader()
-        loader.delegate = handler
         yandexLoader = loader
-        yandexLoadHandler = handler
-        loader.loadAd(with: AdRequest(adUnitID: AdConfig.interstitial.yandex))
+        loader.loadAd(with: AdRequest(adUnitID: AdConfig.interstitial.yandex)) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let ad):
+                self.yandexInterstitialLoaded(ad, leg: leg)
+            case .failure(let error):
+                self.yandexInterstitialFailed(error.localizedDescription, leg: leg)
+            }
+        }
         scheduleLegTimeout(leg: leg) { [weak self] in
             self?.yandexInterstitialFailed("timed out", leg: leg)
         }
@@ -244,13 +246,11 @@ final class AdsManager {
         availability.recordAdsFailure()
         interstitialLeg += 1
         isLoadingInterstitial = false
-        yandexLoadHandler = nil
     }
 
     private func finishInterstitialLoad(_ ad: ReadyInterstitial) {
         interstitialLeg += 1
         isLoadingInterstitial = false
-        yandexLoadHandler = nil
         interstitial = LoadedInterstitial(ad: ad, loadedAt: now)
     }
 
@@ -297,50 +297,34 @@ private final class ResumeOnce: @unchecked Sendable {
     }
 }
 
-/// Bridges Yandex's interstitial loader delegate to closures.
-private final class YandexInterstitialLoadHandler: NSObject, InterstitialAdLoaderDelegate {
-    private let onLoaded: @MainActor (YandexMobileAds.InterstitialAd) -> Void
-    private let onFailed: @MainActor (String) -> Void
-
-    init(
-        onLoaded: @escaping @MainActor (YandexMobileAds.InterstitialAd) -> Void,
-        onFailed: @escaping @MainActor (String) -> Void
-    ) {
-        self.onLoaded = onLoaded
-        self.onFailed = onFailed
-    }
-
-    func interstitialAdLoader(_ adLoader: InterstitialAdLoader, didLoad interstitialAd: YandexMobileAds.InterstitialAd) {
-        MainActor.assumeIsolated { onLoaded(interstitialAd) }
-    }
-
-    func interstitialAdLoader(_ adLoader: InterstitialAdLoader, didFailToLoadWithError error: AdRequestError) {
-        let message = error.error.localizedDescription
-        MainActor.assumeIsolated { onFailed(message) }
-    }
-}
-
 /// Bridges Yandex and AdMob interstitial callbacks to a single "closed" closure.
+@MainActor
 private final class InterstitialDelegate: NSObject, InterstitialAdDelegate, FullScreenContentDelegate {
-    private let onFinish: @MainActor () -> Void
+    private let onFinish: () -> Void
     private var finished = false
 
-    init(onFinish: @escaping @MainActor () -> Void) {
+    init(onFinish: @escaping () -> Void) {
         self.onFinish = onFinish
     }
 
     private func finish() {
         guard !finished else { return }
         finished = true
-        MainActor.assumeIsolated { onFinish() }
+        onFinish()
     }
 
-    // Yandex
+    // Yandex (8.x delegate surface)
+    func interstitialAdDidShow(_ interstitialAd: YandexMobileAds.InterstitialAd) {}
+
     func interstitialAdDidDismiss(_ interstitialAd: YandexMobileAds.InterstitialAd) {
         finish()
     }
 
-    func interstitialAd(_ interstitialAd: YandexMobileAds.InterstitialAd, didFailToShowWithError error: Error) {
+    func interstitialAdDidClick(_ interstitialAd: YandexMobileAds.InterstitialAd) {}
+
+    func interstitialAd(_ interstitialAd: YandexMobileAds.InterstitialAd, didTrackImpression impressionData: (any YandexMobileAds.ImpressionData)?) {}
+
+    func interstitialAd(_ interstitialAd: YandexMobileAds.InterstitialAd, didFailToShow error: Error) {
         finish()
     }
 
@@ -353,3 +337,8 @@ private final class InterstitialDelegate: NSObject, InterstitialAdDelegate, Full
         finish()
     }
 }
+
+// Google's ObjC ad objects are main-thread-only in practice and this app only touches them on
+// the main actor. Marking them unchecked Sendable lets the SDK's completion handlers hop to the
+// main actor under Swift 6 strict concurrency without a false-positive data-race diagnostic.
+extension GoogleMobileAds.InterstitialAd: @retroactive @unchecked Sendable {}

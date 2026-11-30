@@ -198,7 +198,7 @@ private struct BannerHost: UIViewRepresentable {
         // Yandex
         nonisolated func bannerAdViewDidLoad(_ adView: BannerAdView) {
             MainActor.assumeIsolated {
-                send(.yandexLoaded(attemptId: attemptId), height: adView.adSize.size.height)
+                send(.yandexLoaded(attemptId: attemptId), height: adView.adContentSize().height)
             }
         }
 
@@ -209,6 +209,13 @@ private struct BannerHost: UIViewRepresentable {
                 send(.yandexFailed(attemptId: attemptId))
             }
         }
+
+        nonisolated func bannerAdViewDidClick(_ adView: BannerAdView) {}
+
+        nonisolated func bannerAdView(
+            _ adView: BannerAdView,
+            didTrackImpression impressionData: (any YandexMobileAds.ImpressionData)?
+        ) {}
 
         // AdMob
         nonisolated func bannerViewDidReceiveAd(_ bannerView: BannerView) {

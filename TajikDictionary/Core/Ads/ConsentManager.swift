@@ -1,4 +1,4 @@
-@preconcurrency import GoogleUserMessagingPlatform
+@preconcurrency import UserMessagingPlatform
 import UIKit
 
 /// Google UMP wrapper: asks for GDPR/TCF consent where it is required (EEA, UK, Switzerland)

@@ -62,4 +62,52 @@ enum TajikTransliterator {
         }
         return out
     }
+
+    // MARK: - Latin -> Tajik (inverse of `toLatin`, for keyboard-less search)
+
+    private static let latinDigraphs: [String: String] = [
+        "sh": "ш", "ch": "ч", "kh": "х", "gh": "ғ", "zh": "ж",
+        "yo": "ё", "yu": "ю", "ya": "я", "ye": "е",
+    ]
+
+    private static let latinSingles: [Character: String] = [
+        "a": "а", "b": "б", "v": "в", "w": "в", "g": "г", "d": "д", "e": "е",
+        "z": "з", "i": "и", "ī": "ӣ", "y": "й", "k": "к", "q": "қ", "l": "л",
+        "m": "м", "n": "н", "o": "о", "p": "п", "r": "р", "s": "с", "t": "т",
+        "u": "у", "ū": "ӯ", "f": "ф", "x": "х", "h": "ҳ", "j": "ҷ", "c": "ч",
+        "ǧ": "ғ", "ğ": "ғ", "š": "ш", "č": "ч", "ž": "ж", "ç": "ч",
+        "'": "ъ", "’": "ъ", "ʼ": "ъ",
+    ]
+
+    /// Reads Latin-script Tajik ("salom", "khona", "dūst") as Cyrillic so learners without a Tajik
+    /// keyboard can still search. Inverse of `toLatin`, plus informal spellings (x = х, h = ҳ,
+    /// j = ҷ, q = қ). Word-initial "e" becomes "э".
+    static func fromLatin(_ text: String) -> String {
+        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let chars = Array(lower)
+        guard !chars.isEmpty else { return "" }
+        var out = String()
+        out.reserveCapacity(chars.count)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            let atWordStart = i == 0 || !chars[i - 1].isLetter
+            if i + 1 < chars.count,
+               let digraph = latinDigraphs[String(chars[i]) + String(chars[i + 1])] {
+                out += digraph
+                i += 2
+            } else {
+                out += (ch == "e" && atWordStart) ? "э" : (latinSingles[ch] ?? String(ch))
+                i += 1
+            }
+        }
+        return out
+    }
+
+    /// True when `text` contains ASCII Latin letters that `fromLatin` can read as Tajik.
+    static func looksLatin(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            (scalar.value >= 65 && scalar.value <= 90) || (scalar.value >= 97 && scalar.value <= 122)
+        }
+    }
 }
