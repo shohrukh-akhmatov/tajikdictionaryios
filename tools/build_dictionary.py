@@ -51,10 +51,12 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_SOURCE = os.path.join(ROOT, "data", "source", "dictionary.csv")
 DEFAULT_SUPPLEMENT = os.path.join(ROOT, "data", "source", "dictionary_supplement.csv")
+# EN/RU usage ranks (lang,headword,rank) produced by booksofdictionary/scripts/build_partner_ranks.py
+DEFAULT_RANKS = os.path.join(ROOT, "data", "source", "partner_ranks.csv")
 # (marker directory that identifies the repo, output path)
 ANDROID_ASSET = os.path.join("app", "src", "main", "assets", "dictionary.sqlite")
 IOS_ASSET = os.path.join("TajikDictionary", "Resources", "dictionary.sqlite")
@@ -160,7 +162,8 @@ CREATE TABLE entries (
     search_key TEXT    NOT NULL,              -- normalized form used for lookups
     pos        TEXT,                          -- n, v, adj, adv, pron, num, prep, conj, intj, part, phr
     frequency  INTEGER NOT NULL DEFAULT 0,    -- 0..100, higher = more common
-    topic      TEXT
+    topic      TEXT,
+    rank       INTEGER                        -- EN/RU only: usage rank, 1 = most used
 );
 CREATE INDEX idx_entries_lang_key ON entries(lang, search_key);
 CREATE TABLE translations (
@@ -211,6 +214,7 @@ class Builder:
         self.entries: List[dict] = []
         self.translations: List[Tuple[int, int, int, Optional[str]]] = []
         self.examples: List[Tuple[int, str, Optional[str], Optional[str]]] = []
+        self.rank_map: Dict[Tuple[str, str], int] = {}
         self._target_index: Dict[Tuple[str, str], int] = {}
         self._links = set()
         self._reverse_candidates: Dict[int, List[Tuple[int, int, int, int, int, Optional[str]]]] = {}
@@ -224,11 +228,29 @@ class Builder:
         self.pos_counts: Counter = Counter()
         self.topic_counts: Counter = Counter()
 
+    def load_ranks(self, path: str) -> None:
+        """Load EN/RU usage ranks; they only order training, they never change a translation."""
+        if not path or not os.path.exists(path):
+            return
+        with open(path, encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                lang = (row.get("lang") or "").strip()
+                headword = (row.get("headword") or "").strip()
+                try:
+                    rank = int(row.get("rank") or 0)
+                except ValueError:
+                    continue
+                if lang in ("ru", "en") and headword and rank > 0:
+                    self.rank_map[(lang, headword.lower())] = rank
+        if self.rank_map:
+            print(f"[ok] partner ranks: {len(self.rank_map):,}")
+
     def _add_entry(self, lang: str, headword: str, pos: Optional[str], freq: int, topic: Optional[str]) -> int:
         entry_id = len(self.entries) + 1
         self.entries.append({
             "id": entry_id, "lang": lang, "headword": headword,
             "search_key": search_key(headword), "pos": pos, "frequency": freq, "topic": topic,
+            "rank": self.rank_map.get((lang, headword.lower())) if lang in ("ru", "en") else None,
         })
         return entry_id
 
@@ -395,14 +417,16 @@ class Builder:
         con = sqlite3.connect(tmp)
         con.executescript(SCHEMA)
         con.executemany(
-            "INSERT INTO entries(id, lang, headword, search_key, pos, frequency, topic) "
-            "VALUES(:id, :lang, :headword, :search_key, :pos, :frequency, :topic)", self.entries)
+            "INSERT INTO entries(id, lang, headword, search_key, pos, frequency, topic, rank) "
+            "VALUES(:id, :lang, :headword, :search_key, :pos, :frequency, :topic, :rank)", self.entries)
         con.executemany(
             "INSERT INTO translations(from_id, to_id, position, note) VALUES(?, ?, ?, ?)", self.translations)
         con.executemany("INSERT INTO examples(entry_id, tg, ru, en) VALUES(?, ?, ?, ?)", self.examples)
+
         stats = {lang: sum(1 for e in self.entries if e["lang"] == lang) for lang in ("tg", "ru", "en")}
         stats["translations"] = len(self.translations)
         stats["examples"] = len(self.examples)
+        stats["ranked_words"] = sum(1 for e in self.entries if e.get("rank"))
         meta = {
             "schema_version": str(SCHEMA_VERSION),
             # Content-addressed: a rebuild that produces identical data does not re-trigger
@@ -427,6 +451,8 @@ def main() -> None:
     parser.add_argument("--source", default=DEFAULT_SOURCE)
     parser.add_argument("--supplement", default=DEFAULT_SUPPLEMENT,
                         help="merge-mode CSV read after --source ('' to skip)")
+    parser.add_argument("--ranks", default=DEFAULT_RANKS,
+                        help="EN/RU usage ranks CSV ('' to skip)")
     parser.add_argument("--out", help="output .sqlite path (default: the app's bundled asset path)")
     parser.add_argument("--check", action="store_true", help="validate CSV and print stats without writing .sqlite")
     parser.add_argument("--self-test", action="store_true", help="run normalization test vectors and exit")
@@ -438,6 +464,7 @@ def main() -> None:
             return
 
     builder = Builder()
+    builder.load_ranks(args.ranks)
     sources = [(args.source, False)]
     if args.supplement and os.path.exists(args.supplement):
         sources.append((args.supplement, True))

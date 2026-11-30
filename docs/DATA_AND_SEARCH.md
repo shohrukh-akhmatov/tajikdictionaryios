@@ -167,3 +167,27 @@ TTS (Russian/English system voices; Tajik audio is a roadmap item).
 
 Deterministic, offline: among `tg` entries with `frequency >= 50` ordered by `id`,
 pick index `daysSinceEpoch(localDate) % count`. Same word on Android and iOS on the same day.
+
+## Training order — most-used EN/RU words first
+
+`entries.rank` (EN/RU entries only) is the usage rank of that word, 1 = most used.
+It comes from the OpenSubtitles 2018 frequency lists in
+`booksofdictionary/datasets/frequency/`, mapped onto the dictionary's headwords by
+`booksofdictionary/scripts/build_partner_ranks.py` → `data/source/partner_ranks.csv`.
+`tools/build_dictionary.py` loads that file into the read-only database (`--ranks`).
+
+Training decks order candidates by:
+
+1. `partnerRank` ascending — the most-used English (or Russian) word the card teaches,
+2. then the dictionary's own `frequency` descending,
+3. then entry id (stable).
+
+Words outside the 50k usage lists have `rank = NULL` and sort after ranked words, so nothing
+is hidden. The ordering lives in `WordGameEngine.trainerOrder` (iOS/Android, unit-tested);
+`DictionaryRepository.learningCandidates` already returns rows in this order from SQL:
+
+```sql
+(SELECT MIN(e2.rank) FROM translations t JOIN entries e2 ON e2.id = t.to_id
+  WHERE t.from_id = e.id AND e2.lang = :partner_lang) AS partner_rank
+ORDER BY (partner_rank IS NULL), partner_rank, e.frequency DESC, e.id
+```

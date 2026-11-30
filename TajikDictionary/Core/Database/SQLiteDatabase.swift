@@ -92,6 +92,11 @@ struct SQLiteRow {
         stringOrNil(index) ?? ""
     }
 
+    func intOrNil(_ index: Int32) -> Int? {
+        guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+        return Int(sqlite3_column_int64(stmt, index))
+    }
+
     func stringOrNil(_ index: Int32) -> String? {
         guard sqlite3_column_type(stmt, index) != SQLITE_NULL,
               let cStr = sqlite3_column_text(stmt, index) else {

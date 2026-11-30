@@ -723,13 +723,17 @@ actor DictionaryRepository {
         SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
                \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
                (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
-               (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner
+               (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner,
+               (SELECT MIN(e2.rank)
+                  FROM translations t
+                  JOIN entries e2 ON e2.id = t.to_id
+                 WHERE t.from_id = e.id AND e2.lang = ?) AS partner_rank
         FROM entries e
         WHERE e.lang = 'tg' AND e.frequency >= 40 \(topicClause) \(freqClause)
-        ORDER BY e.frequency DESC, e.id ASC
+        ORDER BY (partner_rank IS NULL), partner_rank ASC, e.frequency DESC, e.id ASC
         LIMIT ?
         """
-        var bindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
+        var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text(mode.partner.rawValue)]
         if let topic {
             bindings.append(.text(topic))
         }
@@ -748,7 +752,8 @@ actor DictionaryRepository {
                 frequency: row.int(4),
                 topic: row.stringOrNil(5),
                 exampleTg: row.stringOrNil(7),
-                examplePartner: row.stringOrNil(8)
+                examplePartner: row.stringOrNil(8),
+                partnerRank: row.intOrNil(9)
             )
         }
     }
@@ -847,7 +852,8 @@ actor DictionaryRepository {
                 frequency: row.int(4),
                 topic: row.stringOrNil(5),
                 exampleTg: row.stringOrNil(7),
-                examplePartner: row.stringOrNil(8)
+                examplePartner: row.stringOrNil(8),
+                partnerRank: row.intOrNil(9)
             )
         }
         return rows.filter { !$0.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

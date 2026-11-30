@@ -127,6 +127,33 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
     let topic: String?
     let exampleTg: String?
     let examplePartner: String?
+    /// Usage rank of the English/Russian word this card teaches (1 = most used).
+    /// `nil` when the word is outside the 50k usage lists; such cards sort after ranked ones.
+    let partnerRank: Int?
+
+    init(
+        entryId: Int64,
+        language: Language,
+        headword: String,
+        preview: String,
+        pos: PartOfSpeech?,
+        frequency: Int,
+        topic: String?,
+        exampleTg: String?,
+        examplePartner: String?,
+        partnerRank: Int? = nil
+    ) {
+        self.entryId = entryId
+        self.language = language
+        self.headword = headword
+        self.preview = preview
+        self.pos = pos
+        self.frequency = frequency
+        self.topic = topic
+        self.exampleTg = exampleTg
+        self.examplePartner = examplePartner
+        self.partnerRank = partnerRank
+    }
 }
 
 /// Pure snapshot of a word's periodic memory state (decoupled from SwiftData for unit testing).
@@ -251,6 +278,23 @@ enum WordGameEngine {
     }
 
     /// Selects a balanced batch of overdue periodic reviews + level-appropriate high-frequency new words.
+    /// Trainer ordering: the most-used English/Russian words first (partner usage rank),
+    /// then the dictionary's own frequency, then a stable id order.
+    static func trainerOrder(_ lhs: WordCardCandidate, _ rhs: WordCardCandidate) -> Bool {
+        switch (lhs.partnerRank, rhs.partnerRank) {
+        case let (left?, right?) where left != right:
+            return left < right
+        case (.some, .none):
+            return true
+        case (.none, .some):
+            return false
+        default:
+            break
+        }
+        if lhs.frequency != rhs.frequency { return lhs.frequency > rhs.frequency }
+        return lhs.entryId < rhs.entryId
+    }
+
     static func buildRoundQueue(
         candidates: [WordCardCandidate],
         progressById: [Int64: WordProgressSnapshot],
@@ -278,7 +322,7 @@ enum WordGameEngine {
         }
         .sorted { lhs, rhs in
             if abs(lhs.1 - rhs.1) > 0.0001 { return lhs.1 < rhs.1 }
-            return lhs.0.frequency > rhs.0.frequency
+            return trainerOrder(lhs.0, rhs.0)
         }
         .map(\.0)
 
@@ -292,22 +336,13 @@ enum WordGameEngine {
         if let ceiling = targetMaxFrequency, ceiling < 100 {
             let atOrBelow = unstudied
                 .filter { $0.frequency <= ceiling }
-                .sorted { lhs, rhs in
-                    if lhs.frequency != rhs.frequency { return lhs.frequency > rhs.frequency }
-                    return lhs.entryId < rhs.entryId
-                }
+                .sorted(by: trainerOrder)
             let above = unstudied
                 .filter { $0.frequency > ceiling }
-                .sorted { lhs, rhs in
-                    if lhs.frequency != rhs.frequency { return lhs.frequency > rhs.frequency }
-                    return lhs.entryId < rhs.entryId
-                }
+                .sorted(by: trainerOrder)
             frontierOrdered = atOrBelow + above
         } else {
-            frontierOrdered = unstudied.sorted { lhs, rhs in
-                if lhs.frequency != rhs.frequency { return lhs.frequency > rhs.frequency }
-                return lhs.entryId < rhs.entryId
-            }
+            frontierOrdered = unstudied.sorted(by: trainerOrder)
         }
 
         var picked: [WordCardCandidate] = []
@@ -349,7 +384,7 @@ enum WordGameEngine {
                 let sl = progressById[lhs.entryId]?.stabilityDays ?? 0
                 let sr = progressById[rhs.entryId]?.stabilityDays ?? 0
                 if abs(sl - sr) > 0.01 { return sl < sr }
-                return lhs.frequency > rhs.frequency
+                return trainerOrder(lhs, rhs)
             }
             for item in fallback.prefix(roundSize) {
                 picked.append(item)
@@ -381,7 +416,7 @@ enum WordGameEngine {
         }
         .sorted { lhs, rhs in
             if abs(lhs.1 - rhs.1) > 0.0001 { return lhs.1 < rhs.1 }
-            return lhs.0.frequency > rhs.0.frequency
+            return trainerOrder(lhs.0, rhs.0)
         }
         .map(\.0)
 
@@ -397,7 +432,7 @@ enum WordGameEngine {
                 let dl = progressById[lhs.entryId]?.nextReviewAt ?? .distantFuture
                 let dr = progressById[rhs.entryId]?.nextReviewAt ?? .distantFuture
                 if dl != dr { return dl < dr }
-                return lhs.frequency > rhs.frequency
+                return trainerOrder(lhs, rhs)
             }
         for item in soonest where picked.count < roundSize {
             picked.append(item)
@@ -428,7 +463,7 @@ enum WordGameEngine {
             let sl = pl?.stabilityDays ?? 0
             let sr = pr?.stabilityDays ?? 0
             if abs(sl - sr) > 0.01 { return sl < sr }
-            return lhs.frequency > rhs.frequency
+            return trainerOrder(lhs, rhs)
         }
 
         return Array(weakPool.prefix(roundSize))
