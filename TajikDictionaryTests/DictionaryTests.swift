@@ -646,4 +646,37 @@ final class DictionaryTests: XCTestCase {
         let maktabkhona = try await repo.search(query: "мактабхона", mode: .tjEn)
         XCTAssertEqual(maktabkhona.results.first?.preview, "school building")
     }
+
+    func testCurriculumMatchesSharedGoldenOrderAndCollocationGating() async throws {
+        let repo = try DictionaryRepository()
+        for (mode, file) in [(DictionaryMode.tjEn, "shared/spec/learn_order_en.txt"), (DictionaryMode.tjRu, "shared/spec/learn_order_ru.txt")] {
+            let text = try String(contentsOf: Self.repoRootURL.appendingPathComponent(file), encoding: .utf8)
+            let expectedIds = text.split(separator: "\n").compactMap { Int64($0.split(separator: "\t").first ?? "") }
+            XCTAssertEqual(expectedIds.count, 500)
+            let actual = try await repo.learningCandidates(topic: nil, mode: mode, limit: 500)
+            XCTAssertEqual(actual.map(\.entryId), expectedIds)
+        }
+
+        let top1000En = try await repo.learningCandidates(topic: nil, mode: .tjEn, limit: 1000)
+        XCTAssertTrue(top1000En.allSatisfy { $0.frequency >= 40 })
+        let top150Targets = Set(top1000En.prefix(150).map { WordGameEngine.primaryTargetWord($0.preview).lowercased() })
+        for core in ["i", "you", "what", "no", "good", "house", "school", "water"] {
+            XCTAssertTrue(top150Targets.contains(core), "Expected '\(core)' in top 150 EN curriculum")
+        }
+
+        // Runtime collocation gating: secondary school deferred while school or secondary is unstudied
+        let school = WordCardCandidate(entryId: 1, language: .tajik, headword: "мактаб", preview: "school", pos: .noun, frequency: 98, topic: "education", exampleTg: nil, examplePartner: nil, curriculumRank: 130)
+        let secondary = WordCardCandidate(entryId: 2, language: .tajik, headword: "пайрав", preview: "secondary", pos: .adjective, frequency: 75, topic: nil, exampleTg: nil, examplePartner: nil, curriculumRank: 1478)
+        let secSchool = WordCardCandidate(entryId: 3, language: .tajik, headword: "мактаби миёна", preview: "secondary school", pos: .noun, frequency: 85, topic: "education", exampleTg: nil, examplePartner: nil, curriculumRank: 200)
+        let book = WordCardCandidate(entryId: 4, language: .tajik, headword: "китоб", preview: "book", pos: .noun, frequency: 95, topic: "education", exampleTg: nil, examplePartner: nil, curriculumRank: 250)
+
+        let gatedRound = WordGameEngine.buildRoundQueue(candidates: [school, secSchool, book, secondary], progressById: [:], roundSize: 2)
+        XCTAssertEqual(gatedRound.map(\.entryId), [1, 4])
+
+        let now = Date()
+        let studied = WordProgressSnapshot(entryId: 1, masteryStage: 2, stabilityDays: 5, repetitions: 2, lapses: 0, lastReviewedAt: now, nextReviewAt: now.addingTimeInterval(86400))
+        let studied2 = WordProgressSnapshot(entryId: 2, masteryStage: 2, stabilityDays: 5, repetitions: 2, lapses: 0, lastReviewedAt: now, nextReviewAt: now.addingTimeInterval(86400))
+        let ungatedRound = WordGameEngine.buildRoundQueue(candidates: [school, secSchool, book, secondary], progressById: [1: studied, 2: studied2], roundSize: 2)
+        XCTAssertEqual(ungatedRound.map(\.entryId), [3, 4])
+    }
 }

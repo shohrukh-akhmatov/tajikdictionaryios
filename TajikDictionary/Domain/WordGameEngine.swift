@@ -285,10 +285,19 @@ enum WordGameEngine {
         return min(99.0, max(0.0, pct))
     }
 
-    /// Trainer ordering: primary-concept everyday words ordered by the most-used English/Russian
-    /// frequency word list first (`partnerRank` ascending), then rare synonyms/archaisms, then
-    /// unranked entries by dictionary `frequency` descending, then entry id.
+    /// Trainer ordering: build-time `curriculumRank` (`entries.learn_rank_en` / `learn_rank_ru`)
+    /// first, falling back to legacy `partnerRank`, dictionary `frequency`, then entry id.
     static func trainerOrder(_ lhs: WordCardCandidate, _ rhs: WordCardCandidate) -> Bool {
+        switch (lhs.curriculumRank, rhs.curriculumRank) {
+        case let (left?, right?) where left != right:
+            return left < right
+        case (.some, .none):
+            return true
+        case (.none, .some):
+            return false
+        default:
+            break
+        }
         switch (lhs.partnerRank, rhs.partnerRank) {
         case let (left?, right?):
             if lhs.isPrimaryConcept != rhs.isPrimaryConcept { return lhs.isPrimaryConcept }
@@ -305,6 +314,21 @@ enum WordGameEngine {
         }
         if lhs.frequency != rhs.frequency { return lhs.frequency > rhs.frequency }
         return lhs.entryId < rhs.entryId
+    }
+
+    private static let collocationStopwords: Set<String> = ["a", "an", "the", "of", "to"]
+
+    private static func isGatedCollocation(
+        _ item: WordCardCandidate,
+        unstudiedSingleWords: Set<String>
+    ) -> Bool {
+        guard !unstudiedSingleWords.isEmpty else { return false }
+        if let rank = item.curriculumRank, rank <= 150 { return false }
+        let key = TextNormalizer.searchKey(primaryTargetWord(item.preview))
+        let tokens = key.split(separator: " ").map(String.init)
+            .filter { $0.count >= 2 && !collocationStopwords.contains($0) }
+        guard tokens.count >= 2 else { return false }
+        return tokens.contains { unstudiedSingleWords.contains($0) }
     }
 
     static func buildRoundQueue(
@@ -381,7 +405,24 @@ enum WordGameEngine {
             pickedIds.insert(item.entryId)
         }
 
+        // Runtime collocation gating: defer phrases while any component single word in the pool is still unstudied.
+        var unstudiedSingleWords = Set<String>()
+        for item in unstudied {
+            let k = TextNormalizer.searchKey(primaryTargetWord(item.preview))
+            if !k.isEmpty, !k.contains(" ") {
+                unstudiedSingleWords.insert(k)
+            }
+        }
+        var deferredPhrases: [WordCardCandidate] = []
         for item in frontierOrdered where picked.count < roundSize && !pickedIds.contains(item.entryId) {
+            if isGatedCollocation(item, unstudiedSingleWords: unstudiedSingleWords) {
+                deferredPhrases.append(item)
+                continue
+            }
+            picked.append(item)
+            pickedIds.insert(item.entryId)
+        }
+        for item in deferredPhrases where picked.count < roundSize && !pickedIds.contains(item.entryId) {
             picked.append(item)
             pickedIds.insert(item.entryId)
         }
@@ -867,10 +908,10 @@ enum WordGameEngine {
         let tierBuckets: [(Int, [WordCardCandidate])]
         if usesCurriculum {
             let ranges: [(Int, ClosedRange<Int>)] = [
-                (1, 1...300),
-                (2, 301...1000),
-                (3, 1001...2500),
-                (4, 2501...Int.max),
+                (1, 1...250),
+                (2, 251...1000),
+                (3, 1001...3000),
+                (4, 3001...Int.max),
             ]
             tierBuckets = ranges.map { tier, range in
                 let matches = usable.filter {

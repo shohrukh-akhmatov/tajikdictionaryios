@@ -156,6 +156,9 @@ struct SettingsView: View {
                     Link(destination: URL(string: "mailto:support@tajikdictionary.tj?subject=Tajik%20Dictionary%20Feedback")!) {
                         Label(String(localized: "Report a mistake / Suggest a word"), systemImage: "envelope")
                     }
+                    Text("Frequency data: Leipzig Corpora Collection (CC BY 4.0) & OpenSubtitles 2018")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     if AdsManager.shared.isPrivacyOptionsRequired {
                         Button {
                             Task { await AdsManager.shared.presentPrivacyOptions() }

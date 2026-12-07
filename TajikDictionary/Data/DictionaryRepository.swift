@@ -166,9 +166,8 @@ actor DictionaryRepository {
         let orderedLangs = languages.sorted { $0.rawValue < $1.rawValue }
         let langPlaceholders = orderedLangs.map { _ in "?" }.joined(separator: ",")
         var bindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
-        orderedLangs.forEach { bindings.append(.text($0.rawValue)) }
 
-        var existsClauses: [String] = []
+        var intersectSelects: [String] = []
         for tok in queryTokens {
             var variants: [String] = [tok]
             var seen: Set<String> = [tok]
@@ -180,17 +179,18 @@ actor DictionaryRepository {
                 if seen.insert(s).inserted { variants.append(s) }
             }
             let ph = variants.map { _ in "?" }.joined(separator: ",")
-            existsClauses.append("EXISTS (SELECT 1 FROM phrase_tokens pt WHERE pt.entry_id = e.id AND pt.token IN (\(ph)))")
+            intersectSelects.append("SELECT entry_id FROM phrase_tokens WHERE token IN (\(ph))")
             variants.forEach { bindings.append(.text($0)) }
         }
+        orderedLangs.forEach { bindings.append(.text($0.rawValue)) }
 
         let sql = """
         SELECT e.id, e.lang, e.headword, e.pos,
                \(Self.previewColumn(entry: "e", limit: 4)) AS preview
-        FROM entries e
+        FROM (\(intersectSelects.joined(separator: " INTERSECT "))) m
+        JOIN entries e ON e.id = m.entry_id
         WHERE e.lang IN (\(langPlaceholders))
           AND e.word_count >= 2
-          AND \(existsClauses.joined(separator: " AND "))
         ORDER BY e.frequency DESC, e.word_count ASC, length(e.headword) ASC, e.headword ASC
         LIMIT \(limit)
         """
@@ -845,18 +845,15 @@ actor DictionaryRepository {
 
     private struct CurriculumMeta {
         let id: Int64
-        let partnerRank: Int?
-        let isPrimaryConcept: Bool
-        let curriculumRank: Int
+        let learnRank: Int
     }
 
-    /// Returns frequency-ordered Tajik candidates (plus optional cloze example) for the word-teaching game.
-    ///
-    /// Ordering follows the partner-language frequency word list:
-    /// 1. Ranked primary everyday words (`syn_rn = 1`, `frequency >= 70`) by `partner_rank` ascending,
-    /// 2. Ranked primary rarer words (`frequency < 70`),
-    /// 3. Secondary Tajik synonyms sharing an already-covered `partner_rank`,
-    /// 4. Unranked entries by dictionary `frequency` descending.
+    private static func learnRankColumn(for mode: DictionaryMode) -> String {
+        mode.partner == .russian ? "learn_rank_ru" : "learn_rank_en"
+    }
+
+    /// Returns frequency-ordered Tajik candidates (plus optional cloze example) for the word-teaching game,
+    /// reading the build-time Zipf curriculum (`entries.learn_rank_en` / `entries.learn_rank_ru`).
     func learningCandidates(
         topic: String? = nil,
         mode: DictionaryMode,
@@ -866,36 +863,20 @@ actor DictionaryRepository {
         limit: Int = 450
     ) throws -> [WordCardCandidate] {
         guard limit > 0 else { return [] }
+        let rankCol = Self.learnRankColumn(for: mode)
         let topicClause = topic == nil ? "" : "AND e.topic = ?"
         let freqClause = maxFrequency < 100 ? "AND e.frequency <= ?" : ""
 
         let curriculumSQL = """
-        WITH primary_t AS (
-            SELECT t.from_id, e2.rank AS prank,
-                   ROW_NUMBER() OVER (PARTITION BY t.from_id ORDER BY t.position ASC, t.id ASC) AS rn
-            FROM translations t
-            JOIN entries e2 ON e2.id = t.to_id
-            WHERE e2.lang = ?
-        ),
-        ranked AS (
-            SELECT e.id, e.frequency, pt.prank,
-                   CASE WHEN e.frequency >= 70 THEN 0 ELSE 1 END AS freq_band,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY COALESCE(CAST(pt.prank AS TEXT), 'u_' || e.id)
-                       ORDER BY e.frequency DESC, e.id ASC
-                   ) AS syn_rn
-            FROM entries e
-            JOIN primary_t pt ON pt.from_id = e.id AND pt.rn = 1
-            WHERE e.lang = 'tg' AND e.frequency >= 40 \(topicClause) \(freqClause)
-        )
-        SELECT id, prank, syn_rn,
-               ROW_NUMBER() OVER (
-                   ORDER BY (prank IS NULL) ASC, (syn_rn > 1) ASC, freq_band ASC, prank ASC, frequency DESC, id ASC
-               ) AS curriculum_pos
-        FROM ranked
-        ORDER BY curriculum_pos ASC
+        SELECT e.id, e.\(rankCol)
+        FROM entries e
+        WHERE e.lang = 'tg'
+          AND e.\(rankCol) IS NOT NULL
+          \(topicClause)
+          \(freqClause)
+        ORDER BY e.\(rankCol) ASC
         """
-        var curriculumBindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
+        var curriculumBindings: [SQLiteValue] = []
         if let topic {
             curriculumBindings.append(.text(topic))
         }
@@ -906,9 +887,7 @@ actor DictionaryRepository {
         let ordered = try db.query(curriculumSQL, bindings: curriculumBindings) { row in
             CurriculumMeta(
                 id: row.int64(0),
-                partnerRank: row.intOrNil(1),
-                isPrimaryConcept: row.int(2) == 1,
-                curriculumRank: row.int(3)
+                learnRank: row.int(1)
             )
         }
 
@@ -917,8 +896,8 @@ actor DictionaryRepository {
             : ordered.filter { !excludingIds.contains($0.id) }
         let selectedMeta: [CurriculumMeta]
         if startOffset > 0 {
-            let fromOffset = unexcluded.filter { $0.curriculumRank > startOffset }
-            let beforeOffset = unexcluded.filter { $0.curriculumRank <= startOffset }
+            let fromOffset = unexcluded.filter { $0.learnRank > startOffset }
+            let beforeOffset = unexcluded.filter { $0.learnRank <= startOffset }
             selectedMeta = Array((fromOffset + beforeOffset).prefix(limit))
         } else {
             selectedMeta = Array(unexcluded.prefix(limit))
@@ -972,9 +951,9 @@ actor DictionaryRepository {
                 topic: row.0.topic,
                 exampleTg: row.2,
                 examplePartner: row.3,
-                partnerRank: meta.partnerRank,
-                isPrimaryConcept: meta.isPrimaryConcept,
-                curriculumRank: meta.curriculumRank
+                partnerRank: meta.learnRank,
+                isPrimaryConcept: true,
+                curriculumRank: meta.learnRank
             )
         }
     }
@@ -1004,40 +983,15 @@ actor DictionaryRepository {
 
     /// Samples stratified Tajik entries across all 4 curriculum frequency bands for the level placement test.
     func placementPool(mode: DictionaryMode) throws -> [WordCardCandidate] {
-        let bands: [(Int, Int)] = [(1, 300), (301, 1000), (1001, 2500), (2501, 6000)]
+        let rankCol = Self.learnRankColumn(for: mode)
+        let bands: [(Int, Int)] = [(1, 250), (251, 1000), (1001, 3000), (3001, 6000)]
         let sql = """
-        WITH primary_t AS (
-            SELECT t.from_id, e2.rank AS prank,
-                   ROW_NUMBER() OVER (PARTITION BY t.from_id ORDER BY t.position ASC, t.id ASC) AS rn
-            FROM translations t
-            JOIN entries e2 ON e2.id = t.to_id
-            WHERE e2.lang = ?
-        ),
-        ranked AS (
-            SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic, pt.prank,
-                   CASE WHEN e.frequency >= 70 THEN 0 ELSE 1 END AS freq_band,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY COALESCE(CAST(pt.prank AS TEXT), 'u_' || e.id)
-                       ORDER BY e.frequency DESC, e.id ASC
-                   ) AS syn_rn
-            FROM entries e
-            JOIN primary_t pt ON pt.from_id = e.id AND pt.rn = 1
-            WHERE e.lang = 'tg' AND e.frequency >= 40
-        ),
-        curriculum AS (
-            SELECT *,
-                   ROW_NUMBER() OVER (
-                       ORDER BY (prank IS NULL) ASC, (syn_rn > 1) ASC, freq_band ASC, prank ASC, frequency DESC, id ASC
-                   ) AS curriculum_pos
-            FROM ranked
-        )
-        SELECT c.id, c.lang, c.headword, c.pos, c.frequency, c.topic,
-               \(Self.previewColumn(entry: "c", limit: 2, fixedPartner: true)) AS preview,
-               c.prank,
-               c.syn_rn,
-               c.curriculum_pos
-        FROM curriculum c
-        WHERE c.curriculum_pos BETWEEN ? AND ?
+        SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
+               \(Self.previewColumn(entry: "e", limit: 2, fixedPartner: true)) AS preview,
+               e.\(rankCol)
+        FROM entries e
+        WHERE e.lang = 'tg'
+          AND e.\(rankCol) BETWEEN ? AND ?
         ORDER BY RANDOM()
         LIMIT 25
         """
@@ -1048,12 +1002,12 @@ actor DictionaryRepository {
                 sql,
                 bindings: [
                     .text(mode.partner.rawValue),
-                    .text(mode.partner.rawValue),
                     .int64(Int64(lo)),
                     .int64(Int64(hi)),
                 ]
             ) { row in
-                WordCardCandidate(
+                let rank = row.intOrNil(7)
+                return WordCardCandidate(
                     entryId: row.int64(0),
                     language: Language(rawValue: row.string(1)) ?? .tajik,
                     headword: row.string(2),
@@ -1063,9 +1017,9 @@ actor DictionaryRepository {
                     topic: row.stringOrNil(5),
                     exampleTg: nil,
                     examplePartner: nil,
-                    partnerRank: row.intOrNil(7),
-                    isPrimaryConcept: row.int(8) == 1,
-                    curriculumRank: row.intOrNil(9)
+                    partnerRank: rank,
+                    isPrimaryConcept: true,
+                    curriculumRank: rank
                 )
             }
             combined.append(contentsOf: rows)
@@ -1082,6 +1036,7 @@ actor DictionaryRepository {
     ) throws -> [WordCardCandidate] {
         guard !ids.isEmpty else { return [] }
         let partnerCol = mode.partner == .russian ? "ex.ru" : "ex.en"
+        let rankCol = Self.learnRankColumn(for: mode)
         var allRows: [WordCardCandidate] = []
         var seenIds = Set<Int64>()
 
@@ -1093,12 +1048,7 @@ actor DictionaryRepository {
                    \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
                    (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
                    (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner,
-                   (SELECT e2.rank
-                      FROM translations t
-                      JOIN entries e2 ON e2.id = t.to_id
-                     WHERE t.from_id = e.id AND e2.lang = ?
-                     ORDER BY t.position ASC, t.id ASC
-                     LIMIT 1) AS partner_rank,
+                   e.\(rankCol) AS learn_rank,
                    e.id AS canonical_tg_id
             FROM entries req
             JOIN entries e ON e.id = CASE
@@ -1111,13 +1061,14 @@ actor DictionaryRepository {
                 )
             END
             WHERE req.id IN (\(placeholders))
-            ORDER BY (partner_rank IS NULL) ASC, partner_rank ASC, e.frequency DESC, req.id ASC
+            ORDER BY (e.\(rankCol) IS NULL) ASC, e.\(rankCol) ASC, e.frequency DESC, req.id ASC
             """
-            var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text(mode.partner.rawValue)]
+            var bindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
             chunk.forEach { bindings.append(.int64($0)) }
 
             let rows = try db.query(sql, bindings: bindings) { row -> WordCardCandidate in
                 let resolvedId = canonicalizeToTajik ? row.int64(10) : row.int64(0)
+                let rank = row.intOrNil(9)
                 return WordCardCandidate(
                     entryId: resolvedId,
                     language: Language(rawValue: row.string(1)) ?? .tajik,
@@ -1128,7 +1079,9 @@ actor DictionaryRepository {
                     topic: row.stringOrNil(5),
                     exampleTg: row.stringOrNil(7),
                     examplePartner: row.stringOrNil(8),
-                    partnerRank: row.intOrNil(9)
+                    partnerRank: rank,
+                    isPrimaryConcept: true,
+                    curriculumRank: rank
                 )
             }
             for row in rows {
