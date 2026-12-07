@@ -137,6 +137,7 @@ private struct BannerHost: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIView {
         let container = UIView()
+        container.clipsToBounds = true
         let coordinator = context.coordinator
         switch provider {
         case .yandex:
@@ -145,7 +146,7 @@ private struct BannerHost: UIViewRepresentable {
             install(view, in: container)
             view.loadAd(with: AdRequest(adUnitID: slot.yandex))
         case .google:
-            let view = BannerView(adSize: largeAnchoredAdaptiveBanner(width: width))
+            let view = BannerView(adSize: currentOrientationAnchoredAdaptiveBanner(width: width))
             view.adUnitID = slot.admob
             view.rootViewController = UIApplication.topViewController()
             view.delegate = coordinator
@@ -251,10 +252,12 @@ private struct BannerHost: UIViewRepresentable {
 }
 
 extension View {
-    /// Pins the waterfall banner to the bottom of a screen (above the tab bar in a tab), covering
-    /// the screens pushed in it.
+    /// Pins the waterfall banner below the screen content in its own layout slot (above the tab bar
+    /// in a tab), reserving exact height so it never overlaps scrollable lower content.
     func stickyBannerAd(isActive: Bool = true) -> some View {
-        safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(spacing: 0) {
+            self
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             StickyBannerAd(isActive: isActive)
         }
     }

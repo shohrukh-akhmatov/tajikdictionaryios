@@ -19,8 +19,21 @@ enum GameDeckSource: Hashable {
     }
 }
 
+private enum CardPhase: Equatable {
+    case answering
+    case revealed
+    case confirmed(word: String, xp: Int, wasSpellingPractice: Bool)
+
+    var isFinished: Bool {
+        if case .confirmed = self { return true }
+        return false
+    }
+}
+
 struct WordGameView: View {
     let source: GameDeckSource
+    var roundSize: Int? = nil
+    var isStarterRound: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dictionaryRepository) private var repository
@@ -35,19 +48,21 @@ struct WordGameView: View {
     @State private var initialCount: Int = 0
     @State private var graduatedCount: Int = 0
     @State private var isLoading = true
+    @State private var hasStartedInitialRound = false
 
     // Active card state
     @State private var cardPresentedAt: Date = .now
     @State private var typedAnswer: String = ""
     @State private var selectedChoice: String?
     @State private var usedHint: Bool = false
-    @State private var nearMissTarget: String?
-    @State private var showingTeachingSheet = false
+    @State private var hintsUsedOnCard: Int = 0
+    @State private var cardPhase: CardPhase = .answering
+    @State private var lastAttempt: String = ""
+    @State private var lastAttemptWasNearMiss: Bool = false
+    @State private var wrongAttemptCountOnCard: Int = 0
     @State private var feedbackBanner: (text: String, isPositive: Bool)?
     /// Lingvist-style inline answer field focus.
     @FocusState private var answerFocused: Bool
-    /// The user's last wrong attempt, shown as a character diff on the teaching card.
-    @State private var lastAttempt: String = ""
 
     // Round metrics
     @State private var roundGeneration: Int = 0
@@ -60,6 +75,10 @@ struct WordGameView: View {
     @State private var lexiconStats: LexiconStats = .fallback
 
     private var currentItem: GameRoundItem? { queue.first }
+
+    private var completedRoundsCount: Int {
+        dailyLogs.reduce(0) { $0 + $1.roundsCompleted }
+    }
 
     var body: some View {
         NavigationStack {
@@ -115,7 +134,6 @@ struct WordGameView: View {
             await startNewRound()
         }
         .onChange(of: settings.studyMode) { _, _ in
-            // Answers are saved as they happen, so restarting loses nothing.
             SpeechSpeaker.shared.stop()
             Task { await startNewRound() }
         }
@@ -127,7 +145,7 @@ struct WordGameView: View {
     @ViewBuilder
     private func activeGameView(item: GameRoundItem) -> some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: 14) {
                 VStack(spacing: 6) {
                     ProgressView(
                         value: Double(graduatedCount),
@@ -146,62 +164,22 @@ struct WordGameView: View {
                     .foregroundStyle(.secondary)
                 }
 
-                // Prompt card
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        statusBadge(for: item)
-                        if let pos = item.card.pos {
-                            Text(pos.label)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if SpeechSpeaker.shared.canSpeak(.tajik) {
-                            Button {
-                                SpeechSpeaker.shared.speak(
-                                    item.card.headword,
-                                    language: .tajik,
-                                    rate: settings.avSpeechRate
-                                )
-                            } label: {
-                                Image(systemName: "speaker.wave.2.fill")
-                                    .font(.subheadline)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
+                if isStarterRound && graduatedCount == 0 && wrongAttemptCountOnCard == 0 && cardPhase == .answering && item.challengeKind == .typing {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                        Text(String(localized: "Type the missing word — tap Hint for a letter"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer(minLength: 0)
                     }
-
-                    Text(item.card.headword)
-                        .font(.system(size: 24 * settings.fontScale.multiplier, weight: .bold))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    let partnerTitle = settings.studyMode.partner.title
-                    // Lingvist-style: a plain task label, never an underscore/letter-count hint.
-                    let directionLabel = "\(Language.tajik.title) → \(partnerTitle)"
-                    Text(directionLabel)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-
-                    if let cloze = item.clozeSentence {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(cloze)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.primary)
-                            if let trans = item.clozeTranslation, !trans.isEmpty {
-                                Text(trans)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(AppTheme.accentSoft.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                .padding(18)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .dismissesKeyboardOnTap()
+
+                lingvistPromptCard(item: item)
 
                 if let feedbackBanner {
                     Text(feedbackBanner.text)
@@ -211,15 +189,172 @@ struct WordGameView: View {
                         .padding(.horizontal, 4)
                 }
 
-                if showingTeachingSheet {
-                    teachingCardView(item: item)
-                } else {
-                    challengeArea(item: item)
-                }
+                challengeArea(item: item)
             }
             .padding()
         }
-        .scrollDismissesKeyboard(.immediately)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder
+    private func lingvistPromptCard(item: GameRoundItem) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Tag chips row + post-answer audio button
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        statusBadge(for: item)
+
+                        if item.isCollocation {
+                            tagChip(
+                                text: String(localized: "Collocation"),
+                                foreground: .purple,
+                                background: Color.purple.opacity(0.12)
+                            )
+                        } else if let pos = item.card.pos {
+                            tagChip(
+                                text: pos.label,
+                                foreground: .secondary,
+                                background: Color.secondary.opacity(0.12)
+                            )
+                        }
+
+                        if let hintTag = item.clozePrompt?.hintTag, !hintTag.isEmpty {
+                            tagChip(
+                                text: hintTag,
+                                foreground: AppTheme.accent,
+                                background: AppTheme.accentSoft
+                            )
+                        }
+
+                        if let topic = item.card.topic, !topic.isEmpty {
+                            tagChip(
+                                text: TopicLocalization.displayName(for: topic),
+                                foreground: .secondary,
+                                background: Color.secondary.opacity(0.10)
+                            )
+                        }
+                    }
+                }
+
+                if (cardPhase == .revealed || cardPhase.isFinished),
+                   let locale = settings.studyMode.partner.speechLocaleIdentifier,
+                   let speechText = speechSentence(for: item), !speechText.isEmpty {
+                    Button {
+                        SpeechSpeaker.shared.speak(
+                            speechText,
+                            localeIdentifier: locale,
+                            rate: settings.avSpeechRate
+                        )
+                    } label: {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.subheadline)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            // Hero incomplete sentence or fallback headword
+            if let prompt = item.clozePrompt {
+                clozeSentenceText(prompt: prompt)
+                    .font(.system(size: 21 * settings.fontScale.multiplier, weight: .medium))
+                    .lineSpacing(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(item.card.headword)
+                    .font(.system(size: 26 * settings.fontScale.multiplier, weight: .bold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                let partnerTitle = settings.studyMode.partner.title
+                Text("\(Language.tajik.title) → \(partnerTitle)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+
+                if let cloze = item.clozeSentence {
+                    Text(cloze)
+                        .font(.title3.weight(.medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            Divider()
+
+            // Bilingual translations (Tajik + Russian in EN mode; Tajik only in RU mode)
+            VStack(alignment: .leading, spacing: 8) {
+                tajikTranslationRow(item: item)
+                if settings.studyMode == .tjEn {
+                    russianTranslationRow(item: item)
+                }
+            }
+        }
+        .padding(18)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .dismissesKeyboardOnTap()
+    }
+
+    private func clozeSentenceText(prompt: ClozePrompt) -> Text {
+        let blankText: Text
+        switch cardPhase {
+        case .answering:
+            let display = typedAnswer.isEmpty ? "_____" : typedAnswer
+            blankText = Text(display)
+                .fontWeight(.bold)
+                .foregroundColor(AppTheme.accent)
+                .underline(true, color: AppTheme.accent)
+        case .revealed:
+            blankText = Text(prompt.target)
+                .fontWeight(.bold)
+                .foregroundColor(.orange)
+                .underline(true, color: .orange)
+        case .confirmed(let word, _, _):
+            blankText = Text(word)
+                .fontWeight(.bold)
+                .foregroundColor(.green)
+        }
+        return Text(prompt.prefix) + blankText + Text(prompt.suffix)
+    }
+
+    @ViewBuilder
+    private func tajikTranslationRow(item: GameRoundItem) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            langBadge("TJ", color: Language.tajik.tagColor)
+            Text(item.card.headword)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+        }
+    }
+
+    @ViewBuilder
+    private func russianTranslationRow(item: GameRoundItem) -> some View {
+        let missingWordRu = item.clozePrompt?.translationRuHighlight?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ruWord = (missingWordRu?.isEmpty == false ? missingWordRu : nil) ?? item.previewRu
+        if let ruWord, !ruWord.isEmpty {
+            HStack(alignment: .center, spacing: 8) {
+                langBadge("RU", color: Language.russian.tagColor)
+                Text(ruWord)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func langBadge(_ code: String, color: Color) -> some View {
+        Text(code)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private func tagChip(text: String, foreground: Color, background: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(background, in: Capsule())
     }
 
     @ViewBuilder
@@ -229,7 +364,7 @@ struct WordGameView: View {
                 let remaining = max(1, item.requiredCorrectInRound - item.correctInRound)
                 return ("\(String(localized: "Practice")) ×\(remaining)", .orange)
             } else if item.isNewWord {
-                return (String(localized: "New word"), .blue)
+                return (String(localized: "New"), .blue)
             } else {
                 return (String(localized: "Review"), .green)
             }
@@ -265,187 +400,224 @@ struct WordGameView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(selectedChoice != nil)
+                    .disabled(selectedChoice != nil || cardPhase == .revealed)
                 }
+            }
+
+            if cardPhase == .revealed {
+                Button {
+                    requeueAfterReveal(item: item)
+                } label: {
+                    Text(String(localized: "Got it, practice again"))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            } else {
+                HStack {
+                    Button(role: .destructive) {
+                        revealAnswer(item: item)
+                    } label: {
+                        Label(String(localized: "Show answer"), systemImage: "eye")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    Spacer()
+                }
+                .padding(.top, 4)
             }
 
         case .wordBuilder, .typing:
             typingAnswerArea(item: item)
         }
-
-        // Bottom utility buttons
-        HStack {
-            Button(role: .destructive) {
-                triggerDontKnow()
-            } label: {
-                Label(String(localized: "I don't know"), systemImage: "questionmark.circle")
-                    .font(.subheadline.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-
-            Spacer()
-
-            if item.isNewWord && !settings.activeProfile.isChild {
-                Button {
-                    markAlreadyKnown(item: item)
-                } label: {
-                    Text(String(localized: "Already know"))
-                        .font(.subheadline)
-                }
-                .buttonStyle(.borderless)
-            }
-        }
-        .padding(.top, 6)
     }
 
-    /// Lingvist-style recall prompt: one large answer field with a focus underline, a single
-    /// primary action, and a hint only when the answer is a near-miss. No letter tiles.
+    /// Lingvist-style inline recall & spelling verification area.
     @ViewBuilder
     private func typingAnswerArea(item: GameRoundItem) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                TextField(
-                    "",
-                    text: $typedAnswer,
-                    prompt: Text(String(localized: "Type the translation")).foregroundStyle(.tertiary)
-                )
-                .focused($answerFocused)
-                .textFieldStyle(.plain)
-                .font(.system(size: 26 * settings.fontScale.multiplier, weight: .semibold))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.done)
-                .onSubmit { submitTextAnswer(typedAnswer, item: item) }
-                .padding(.vertical, 8)
-
-                Rectangle()
-                    .fill(answerFocused ? Color.accentColor : Color.secondary.opacity(0.35))
-                    .frame(height: 2)
-                    .animation(.easeInOut(duration: 0.15), value: answerFocused)
+        if case let .confirmed(word, xp, wasSpellingPractice) = cardPhase {
+            Button {
+                advanceAfterConfirmed(item: item, confirmedWord: word, wasSpellingPractice: wasSpellingPractice)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(
+                        wasSpellingPractice
+                            ? String(localized: "Spelling practiced — we'll ask again soon.")
+                            : (xp > 0 ? "\(String(localized: "Correct!")) +\(xp) XP" : String(localized: "Correct!"))
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.green)
+                    Spacer()
+                }
+                .padding(14)
+                .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .contentShape(Rectangle())
-            .onTapGesture { answerFocused = true }
-            .task(id: item.id) {
-                try? await Task.sleep(for: .milliseconds(120))
-                answerFocused = true
-            }
-
-            if let target = nearMissTarget {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(String(localized: "Almost! Check the spelling: \(target)"))
-                        .font(.subheadline.weight(.semibold))
+            .buttonStyle(.plain)
+        } else {
+            let hasInput = !typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            VStack(alignment: .leading, spacing: 12) {
+                if cardPhase == .revealed {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(String(localized: "Type “\(item.buildTarget)” to practice spelling"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        if !lastAttempt.isEmpty {
+                            answerDiff(lastAttempt, correct: item.buildTarget)
+                                .font(.body.weight(.semibold))
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else if !lastAttempt.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(
+                            lastAttemptWasNearMiss
+                                ? String(localized: "Almost! Check the spelling")
+                                : String(localized: "Not quite — fix the spelling or tap Hint")
+                        )
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.orange)
+                        answerDiff(lastAttempt, correct: item.buildTarget)
+                            .font(.title3.weight(.semibold))
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    let placeholder = item.isCollocation
+                        ? String(localized: "Type the missing phrase")
+                        : String(localized: "Type the missing word")
+                    TextField(
+                        "",
+                        text: $typedAnswer,
+                        prompt: Text(placeholder).foregroundStyle(.tertiary)
+                    )
+                    .focused($answerFocused)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 24 * settings.fontScale.multiplier, weight: .semibold))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit {
+                        guard hasInput else { return }
+                        if cardPhase == .revealed {
+                            submitRevealedSpelling(typedAnswer, item: item)
+                        } else {
+                            submitTextAnswer(typedAnswer, item: item)
+                        }
+                    }
+                    .padding(.vertical, 8)
+
+                    Rectangle()
+                        .fill(answerFocused ? Color.accentColor : Color.secondary.opacity(0.35))
+                        .frame(height: 2)
+                        .animation(.easeInOut(duration: 0.15), value: answerFocused)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { answerFocused = true }
+                .task(id: item.id) {
+                    try? await Task.sleep(for: .milliseconds(120))
+                    answerFocused = true
+                }
+
+                let canHint = cardPhase == .answering && WordGameEngine.canUseHint(
+                    currentInput: typedAnswer,
+                    target: item.buildTarget,
+                    hintsUsed: hintsUsedOnCard
+                )
+                HStack(spacing: 10) {
                     Button {
-                        speakTarget(item.buildTarget)
-                        completeAnswer(isCorrect: true, usedHintOrNearMiss: true)
+                        guard canHint else { return }
+                        usedHint = true
+                        typedAnswer = WordGameEngine.nextHintText(
+                            currentInput: typedAnswer,
+                            target: item.buildTarget,
+                            hintsUsed: hintsUsedOnCard
+                        )
+                        hintsUsedOnCard += 1
+                        answerFocused = true
                     } label: {
-                        Text("Use “\(target)” & Continue")
-                            .frame(maxWidth: .infinity)
+                        Label(String(localized: "Hint"), systemImage: "lightbulb")
                     }
                     .buttonStyle(.bordered)
-                }
-                .padding(12)
-                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
+                    .controlSize(.large)
+                    .disabled(!canHint)
 
-            Button {
-                submitTextAnswer(typedAnswer, item: item)
-            } label: {
-                Text(String(localized: "Check"))
-                    .frame(maxWidth: .infinity)
+                    if cardPhase == .answering && !hasInput {
+                        Button {
+                            revealAnswer(item: item)
+                        } label: {
+                            Label(String(localized: "Learn the word"), systemImage: "eye")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                    } else {
+                        Button {
+                            if cardPhase == .revealed {
+                                submitRevealedSpelling(typedAnswer, item: item)
+                            } else {
+                                submitTextAnswer(typedAnswer, item: item)
+                            }
+                        } label: {
+                            Text(String(localized: "Check"))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(!hasInput)
+                    }
+                }
+
+                HStack {
+                    if cardPhase == .revealed {
+                        Button {
+                            requeueAfterReveal(item: item)
+                        } label: {
+                            Text(String(localized: "Skip & practice later"))
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .buttonStyle(.borderless)
+                    } else if hasInput {
+                        Button(role: .destructive) {
+                            revealAnswer(item: item)
+                        } label: {
+                            Label(String(localized: "Show answer"), systemImage: "eye")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+
+                    Spacer()
+
+                    if item.isNewWord && !settings.activeProfile.isChild && cardPhase == .answering && !usedHint && wrongAttemptCountOnCard == 0 {
+                        Button {
+                            markAlreadyKnown(item: item)
+                        } label: {
+                            Text(String(localized: "Already know"))
+                                .font(.subheadline)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .padding(.top, 2)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 
-    /// Character-level diff so a wrong answer reads like Lingvist: green = right letter,
-    /// red = wrong or extra letter.
+    /// Character-level diff: green = right letter, red = wrong or extra letter.
     private func answerDiff(_ typed: String, correct: String) -> Text {
-        let typedChars = Array(typed)
-        let correctChars = Array(correct)
+        let cells = WordGameEngine.diffCharacters(typed: typed, correct: correct)
         var out = Text("")
-        for (index, char) in typedChars.enumerated() {
-            let matches = index < correctChars.count && correctChars[index].lowercased() == char.lowercased()
-            out = out + Text(String(char)).foregroundColor(matches ? .green : .red)
+        for cell in cells {
+            out = out + Text(String(cell.char)).foregroundColor(cell.isMatch ? .green : .red)
         }
         return out
-    }
-
-    private func teachingCardView(item: GameRoundItem) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(String(localized: "Learn this word"), systemImage: "book.pages.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.orange)
-                Spacer()
-                if let locale = settings.studyMode.partner.speechLocaleIdentifier,
-                   !item.buildTarget.isEmpty {
-                    Button {
-                        SpeechSpeaker.shared.speak(
-                            item.buildTarget,
-                            localeIdentifier: locale,
-                            rate: settings.avSpeechRate
-                        )
-                    } label: {
-                        Image(systemName: "speaker.wave.2.fill")
-                            .font(.subheadline)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-            }
-
-            if !lastAttempt.isEmpty {
-                Text(String(localized: "Your answer"))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                answerDiff(lastAttempt, correct: item.targetAnswer)
-                    .font(.title3.weight(.semibold))
-            }
-
-            Text(item.targetAnswer)
-                .font(.system(size: 32 * settings.fontScale.multiplier, weight: .bold))
-
-            if item.card.preview.caseInsensitiveCompare(item.targetAnswer) != .orderedSame,
-               !item.card.preview.isEmpty {
-                Text(item.card.preview)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-
-            Text(item.card.headword)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
-
-            if let exampleTg = item.card.exampleTg, !exampleTg.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let exP = item.card.examplePartner, !exP.isEmpty {
-                        Text(exP).font(.subheadline.weight(.semibold))
-                    }
-                    Text(exampleTg).font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-
-            Text(String(localized: "We'll bring this word back in a few cards so you remember it."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Button {
-                acknowledgeTeachingAndRequeue()
-            } label: {
-                Text(String(localized: "Got it, practice again"))
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-        }
-        .padding(18)
-        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var roundSummaryView: some View {
@@ -458,103 +630,113 @@ struct WordGameView: View {
             placementLevel: settings.placementLevel,
             placementBaselineWords: settings.placementBaselineWords
         )
+        let nextSize = WordGameEngine.recommendedRoundSize(
+            completedRounds: completedRoundsCount,
+            profileKind: settings.activeProfile.kind
+        )
+        let isStillWarmUp = WordGameEngine.isStarterWarmUp(completedRounds: completedRoundsCount)
 
-        return VStack(spacing: 20) {
-            Spacer()
+        return ScrollView {
+            VStack(spacing: 20) {
+                HStack(spacing: 12) {
+                    ProfileAvatarCircle(
+                        avatar: settings.activeProfile.avatar,
+                        colorHex: settings.activeProfile.colorHex,
+                        size: 46,
+                        fontSize: 22
+                    )
+                    Image(systemName: "trophy.fill")
+                        .font(.system(size: 52))
+                        .foregroundStyle(.yellow)
+                }
+                .padding(.top, 12)
 
-            HStack(spacing: 12) {
-                ProfileAvatarCircle(
-                    avatar: settings.activeProfile.avatar,
-                    colorHex: settings.activeProfile.colorHex,
-                    size: 46,
-                    fontSize: 22
+                Text(String(localized: "Round complete, \(settings.activeProfile.localizedDisplayName)!"))
+                    .font(.largeTitle.bold())
+                    .multilineTextAlignment(.center)
+
+                Text(
+                    isStillWarmUp
+                        ? String(localized: "Great start! Try \(nextSize) cards next to lock in your habit.")
+                        : String(localized: "Every word in this round was practiced until learned.")
                 )
-                Image(systemName: "trophy.fill")
-                    .font(.system(size: 52))
-                    .foregroundStyle(.yellow)
-            }
-
-            Text(String(localized: "Round complete, \(settings.activeProfile.localizedDisplayName)!"))
-                .font(.largeTitle.bold())
-                .multilineTextAlignment(.center)
-
-            Text(String(localized: "Every word in this round was practiced until learned."))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
 
-            HStack(spacing: 12) {
-                statPill(value: "+\(sessionXp)", label: "XP", color: .blue)
-                statPill(value: "\(accuracy)%", label: String(localized: "Accuracy"), color: .green)
-                statPill(value: "\(summary.currentStreakDays)d", label: String(localized: "Streak"), color: .orange)
-            }
+                HStack(spacing: 12) {
+                    statPill(value: "+\(sessionXp)", label: "XP", color: .blue)
+                    statPill(value: "\(accuracy)%", label: String(localized: "Accuracy"), color: .green)
+                    statPill(value: "\(summary.currentStreakDays)d", label: String(localized: "Streak"), color: .orange)
+                }
 
-            HStack(spacing: 10) {
-                Text("\(summary.cefrLevel.rawValue) · \(String(format: "%.1f%%", summary.textRecognitionPercent)) \(String(localized: "Text recognized"))")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.12), in: Capsule())
-
-                if summary.todayReviewed >= summary.dailyGoal {
-                    Label(String(localized: "Daily goal met"), systemImage: "checkmark.circle.fill")
+                HStack(spacing: 10) {
+                    Text("\(summary.cefrLevel.rawValue) · \(String(format: "%.1f%%", summary.textRecognitionPercent)) \(String(localized: "Text recognized"))")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 10)
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(Color.green.opacity(0.12), in: Capsule())
-                }
-            }
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
 
-            if newlyLearnedInRound > 0 {
-                Text("New words started: \(newlyLearnedInRound) · Periodic reviews scheduled automatically.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            Spacer()
-
-            VStack(spacing: 10) {
-                ShareCardButton(
-                    content: .round(
-                        xp: sessionXp,
-                        accuracy: accuracy,
-                        newWords: newlyLearnedInRound,
-                        streakDays: summary.currentStreakDays,
-                        cefr: summary.cefrLevel.rawValue
-                    ),
-                    prominent: true
-                )
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-
-                Button {
-                    Task { await startNewRound() }
-                } label: {
-                    Text(String(localized: "Play Another Round"))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-
-                Button {
-                    if settings.activeProfile.isChild {
-                        dismiss()
-                    } else {
-                        // At most one interstitial per 3 finished rounds and 3 minutes, only when leaving the game.
-                        AdsManager.shared.showInterstitialIfDue { dismiss() }
+                    if summary.todayReviewed >= summary.dailyGoal {
+                        Label(String(localized: "Daily goal met"), systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.green.opacity(0.12), in: Capsule())
                     }
-                } label: {
-                    Text(String(localized: "Done"))
-                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+
+                if newlyLearnedInRound > 0 {
+                    Text("New words started: \(newlyLearnedInRound) · Periodic reviews scheduled automatically.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                VStack(spacing: 10) {
+                    ShareCardButton(
+                        content: .round(
+                            xp: sessionXp,
+                            accuracy: accuracy,
+                            newWords: newlyLearnedInRound,
+                            streakDays: summary.currentStreakDays,
+                            cefr: summary.cefrLevel.rawValue
+                        ),
+                        prominent: true
+                    )
+
+                    Button {
+                        Task { await startNewRound() }
+                    } label: {
+                        Text(
+                            isStillWarmUp
+                                ? String(localized: "Start \(nextSize)-Card Round →")
+                                : String(localized: "Play Another Round")
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+
+                    Button {
+                        if settings.activeProfile.isChild {
+                            dismiss()
+                        } else {
+                            AdsManager.shared.showInterstitialIfDue { dismiss() }
+                        }
+                    } label: {
+                        Text(String(localized: "Done"))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                }
+                .padding(.top, 8)
             }
+            .padding(24)
         }
-        .padding(24)
     }
 
     private func statPill(value: String, label: String, color: Color) -> some View {
@@ -572,16 +754,26 @@ struct WordGameView: View {
     }
 
     private func choiceBackground(choice: String, correct: String) -> Color {
+        if cardPhase == .revealed && choice.caseInsensitiveCompare(correct) == .orderedSame {
+            return Color.green.opacity(0.22)
+        }
         guard let selectedChoice else { return Color.secondary.opacity(0.12) }
         if choice.caseInsensitiveCompare(correct) == .orderedSame { return Color.green.opacity(0.22) }
         if choice == selectedChoice { return Color.red.opacity(0.22) }
         return Color.secondary.opacity(0.08)
     }
 
-    private func speakTarget(_ word: String) {
+    private func speechSentence(for item: GameRoundItem) -> String? {
+        if let full = item.clozePrompt?.fullSentence, !full.isEmpty {
+            return full
+        }
+        return item.buildTarget
+    }
+
+    private func speakSentence(for item: GameRoundItem) {
         guard let locale = settings.studyMode.partner.speechLocaleIdentifier,
-              !word.isEmpty else { return }
-        SpeechSpeaker.shared.speak(word, localeIdentifier: locale, rate: settings.avSpeechRate)
+              let text = speechSentence(for: item), !text.isEmpty else { return }
+        SpeechSpeaker.shared.speak(text, localeIdentifier: locale, rate: settings.avSpeechRate)
     }
 
     // MARK: - Actions & Persistence
@@ -597,14 +789,24 @@ struct WordGameView: View {
         totalAttempts = 0
         newlyLearnedInRound = 0
         resetCardInputs()
-        lastAttempt = ""
 
         lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
         let mode = settings.studyMode
-        let roundSize = settings.activeProfile.kind.roundSize
+        let resolvedRoundSize: Int
+        if !hasStartedInitialRound, let explicitSize = roundSize {
+            resolvedRoundSize = explicitSize
+        } else {
+            resolvedRoundSize = WordGameEngine.recommendedRoundSize(
+                completedRounds: completedRoundsCount,
+                profileKind: settings.activeProfile.kind
+            )
+        }
+        hasStartedInitialRound = true
+
         let progressById = Dictionary(uniqueKeysWithValues: progress.map { ($0.entryId, $0.snapshot) })
         let pool: [WordCardCandidate]
         let selected: [WordCardCandidate]
+        let preferStarter = isStarterRound || completedRoundsCount == 0
         switch source {
         case .smartMix:
             let studiedOrSkippedIds = Set(progress.filter { $0.isKnownSkipped || $0.lastReviewedAt != nil }.map(\.entryId))
@@ -614,7 +816,8 @@ struct WordGameView: View {
                 mode: mode,
                 startOffset: startOffset,
                 excludingIds: studiedOrSkippedIds,
-                limit: 80
+                preferCloze: true,
+                limit: 100
             )) ?? []
             let activeIds = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
             let activeCandidates = (try? await repository.learningCandidates(forEntryIds: activeIds, mode: mode)) ?? []
@@ -630,8 +833,10 @@ struct WordGameView: View {
                 candidates: pool,
                 progressById: progressById,
                 now: .now,
-                roundSize: roundSize,
-                targetMaxFrequency: nil
+                roundSize: resolvedRoundSize,
+                targetMaxFrequency: nil,
+                preferStarterCloze: preferStarter,
+                preferClozeCards: true
             )
         case .dueReviews:
             let activeIds = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
@@ -640,7 +845,7 @@ struct WordGameView: View {
                 candidates: pool,
                 progressById: progressById,
                 now: .now,
-                roundSize: roundSize
+                roundSize: resolvedRoundSize
             )
         case .weakWords:
             let weakIds = progress.filter {
@@ -650,16 +855,18 @@ struct WordGameView: View {
             selected = WordGameEngine.buildWeakRoundQueue(
                 candidates: pool,
                 progressById: progressById,
-                roundSize: roundSize
+                roundSize: resolvedRoundSize
             )
         case .topic(let topic):
-            pool = (try? await repository.learningCandidates(topic: topic, mode: mode, limit: 250)) ?? []
+            pool = (try? await repository.learningCandidates(topic: topic, mode: mode, preferCloze: true, limit: 250)) ?? []
             selected = WordGameEngine.buildRoundQueue(
                 candidates: pool,
                 progressById: progressById,
                 now: .now,
-                roundSize: roundSize,
-                targetMaxFrequency: nil
+                roundSize: resolvedRoundSize,
+                targetMaxFrequency: nil,
+                preferStarterCloze: preferStarter,
+                preferClozeCards: true
             )
         case .saved:
             let ids = favorites.map(\.entryId)
@@ -668,8 +875,9 @@ struct WordGameView: View {
                 candidates: pool,
                 progressById: progressById,
                 now: .now,
-                roundSize: roundSize,
-                targetMaxFrequency: nil
+                roundSize: resolvedRoundSize,
+                targetMaxFrequency: nil,
+                preferStarterCloze: preferStarter
             )
         }
 
@@ -688,14 +896,13 @@ struct WordGameView: View {
             selected: selected,
             allPool: distractorPool,
             fallbackDistractors: fallbackDistractors,
-            progressById: progressById
+            progressById: progressById,
+            studyMode: mode
         )
         let items: [GameRoundItem] = settings.activeProfile.isChild
             ? rawItems.map { item in
                 var copy = item
-                if copy.challengeKind == .typing || copy.challengeKind == .wordBuilder {
-                    copy.challengeKind = .multipleChoice
-                }
+                copy.challengeKind = .multipleChoice
                 return copy
             }
             : rawItems
@@ -711,46 +918,100 @@ struct WordGameView: View {
         let isCorrect = choice.caseInsensitiveCompare(item.targetAnswer) == .orderedSame
         if isCorrect {
             feedbackBanner = (String(localized: "Correct!"), true)
-            speakTarget(item.buildTarget)
+            speakSentence(for: item)
             let gen = roundGeneration
             let expectedId = item.id
             Task {
                 try? await Task.sleep(for: .milliseconds(320))
                 guard roundGeneration == gen, currentItem?.id == expectedId else { return }
-                completeAnswer(isCorrect: true, usedHintOrNearMiss: false)
+                completeAnswerImmediate(isCorrect: true, usedHintOrNearMiss: false)
             }
         } else {
-            triggerDontKnow()
+            revealAnswer(item: item)
         }
     }
 
     private func submitTextAnswer(_ input: String, item: GameRoundItem) {
-        KeyboardDismisser.dismiss()
-        switch WordGameEngine.checkTypedAnswer(input: input, target: item.buildTarget, acceptedAnswers: item.acceptedAnswers) {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        switch WordGameEngine.checkTypedAnswer(input: trimmed, target: item.buildTarget, acceptedAnswers: item.acceptedAnswers) {
         case .exact:
-            nearMissTarget = nil
-            speakTarget(item.buildTarget)
-            completeAnswer(isCorrect: true, usedHintOrNearMiss: usedHint)
-        case .tajikLetterNearMiss(let target):
-            nearMissTarget = target
+            KeyboardDismisser.dismiss()
+            let xp = persistEvaluation(
+                card: item.card,
+                isCorrect: true,
+                usedHintOrNearMiss: usedHint || wrongAttemptCountOnCard > 0,
+                responseMs: elapsedMs(),
+                wasRetriedInRound: item.hadMistakeInRound
+            )
+            sessionXp += xp
+            totalAttempts += 1
+            if !item.hadMistakeInRound && wrongAttemptCountOnCard == 0 {
+                firstTryCorrectCount += 1
+            }
+            comboCount += 1
+            lastAttempt = ""
+            lastAttemptWasNearMiss = false
+            cardPhase = .confirmed(word: trimmed, xp: xp, wasSpellingPractice: false)
+            speakSentence(for: item)
+            scheduleAutoAdvance(for: item, confirmedWord: trimmed, wasSpellingPractice: false)
+        case .tajikLetterNearMiss:
+            lastAttempt = trimmed
+            lastAttemptWasNearMiss = true
+            wrongAttemptCountOnCard += 1
             usedHint = true
+            answerFocused = true
         case .wrong:
-            nearMissTarget = nil
-            triggerDontKnow()
+            lastAttempt = trimmed
+            lastAttemptWasNearMiss = false
+            wrongAttemptCountOnCard += 1
+            totalAttempts += 1
+            comboCount = 0
+            if wrongAttemptCountOnCard >= 2 {
+                revealAnswer(item: item, alreadyCountedAttempt: true)
+            } else {
+                answerFocused = true
+            }
         }
     }
 
-    private func triggerDontKnow() {
-        lastAttempt = typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
-        KeyboardDismisser.dismiss()
-        guard !queue.isEmpty else { return }
-        totalAttempts += 1
-        comboCount = 0
-        showingTeachingSheet = true
-        feedbackBanner = nil
+    private func submitRevealedSpelling(_ input: String, item: GameRoundItem) {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if WordGameEngine.checkTypedAnswer(input: trimmed, target: item.buildTarget, acceptedAnswers: item.acceptedAnswers) == .exact {
+            KeyboardDismisser.dismiss()
+            lastAttempt = ""
+            lastAttemptWasNearMiss = false
+            cardPhase = .confirmed(word: item.buildTarget, xp: 0, wasSpellingPractice: true)
+            speakSentence(for: item)
+            scheduleAutoAdvance(for: item, confirmedWord: item.buildTarget, wasSpellingPractice: true)
+        } else {
+            lastAttempt = trimmed
+            answerFocused = true
+        }
+    }
 
-        let item = queue[0]
-        speakTarget(item.buildTarget)
+    private func scheduleAutoAdvance(for item: GameRoundItem, confirmedWord: String, wasSpellingPractice: Bool) {
+        let gen = roundGeneration
+        let expectedId = item.id
+        Task {
+            try? await Task.sleep(for: .milliseconds(1000))
+            guard roundGeneration == gen,
+                  currentItem?.id == expectedId,
+                  cardPhase.isFinished else { return }
+            advanceAfterConfirmed(item: item, confirmedWord: confirmedWord, wasSpellingPractice: wasSpellingPractice)
+        }
+    }
+
+    private func revealAnswer(item: GameRoundItem, alreadyCountedAttempt: Bool = false) {
+        guard cardPhase != .revealed else { return }
+        if !alreadyCountedAttempt {
+            totalAttempts += 1
+            comboCount = 0
+        }
+        cardPhase = .revealed
+        feedbackBanner = nil
+        speakSentence(for: item)
         persistEvaluation(
             card: item.card,
             isCorrect: false,
@@ -758,27 +1019,56 @@ struct WordGameView: View {
             responseMs: elapsedMs(),
             wasRetriedInRound: item.hadMistakeInRound
         )
+        if item.challengeKind == .multipleChoice {
+            KeyboardDismisser.dismiss()
+        } else {
+            typedAnswer = ""
+            answerFocused = true
+        }
     }
 
-    private func acknowledgeTeachingAndRequeue() {
+    private func advanceAfterConfirmed(item: GameRoundItem, confirmedWord: String, wasSpellingPractice: Bool) {
         guard !queue.isEmpty else { return }
-        var item = queue.removeFirst()
-        item.hadMistakeInRound = true
-        item.requiredCorrectInRound = 2
-        item.correctInRound = 0
-        // Next pass uses recognition or builder so the user succeeds and builds confidence
-        if item.challengeKind == .typing {
-            item.challengeKind = WordGameEngine.challengeKind(for: 1, headword: item.buildTarget)
+        var head = queue.removeFirst()
+        if wasSpellingPractice {
+            head.hadMistakeInRound = true
+            head.requiredCorrectInRound = 2
+            head.correctInRound = 0
+            let insertAt = WordGameEngine.reinsertIndex(remainingCount: queue.count)
+            queue.insert(head, at: insertAt)
+        } else {
+            head.correctInRound += 1
+            if head.correctInRound < head.requiredCorrectInRound {
+                let insertAt = WordGameEngine.reinsertIndex(remainingCount: queue.count)
+                queue.insert(head, at: insertAt)
+            } else {
+                graduatedCount += 1
+            }
         }
-        let insertAt = WordGameEngine.reinsertIndex(remainingCount: queue.count)
-        queue.insert(item, at: insertAt)
 
         resetCardInputs()
-        lastAttempt = ""
+        if queue.isEmpty {
+            markRoundCompleted()
+            settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
+            roundFinished = true
+        } else {
+            cardPresentedAt = .now
+        }
+    }
+
+    private func requeueAfterReveal(item: GameRoundItem) {
+        guard !queue.isEmpty else { return }
+        var head = queue.removeFirst()
+        head.hadMistakeInRound = true
+        head.requiredCorrectInRound = 2
+        head.correctInRound = 0
+        let insertAt = WordGameEngine.reinsertIndex(remainingCount: queue.count)
+        queue.insert(head, at: insertAt)
+        resetCardInputs()
         cardPresentedAt = .now
     }
 
-    private func completeAnswer(isCorrect: Bool, usedHintOrNearMiss: Bool) {
+    private func completeAnswerImmediate(isCorrect: Bool, usedHintOrNearMiss: Bool) {
         guard !queue.isEmpty else { return }
         var item = queue.removeFirst()
         totalAttempts += 1
@@ -802,7 +1092,6 @@ struct WordGameView: View {
         sessionXp += xp
 
         if item.correctInRound < item.requiredCorrectInRound {
-            // Keep cycling in this round until the user confirms they learned it.
             let insertAt = WordGameEngine.reinsertIndex(remainingCount: queue.count)
             queue.insert(item, at: insertAt)
         } else {
@@ -810,7 +1099,6 @@ struct WordGameView: View {
         }
 
         resetCardInputs()
-        lastAttempt = ""
         if queue.isEmpty {
             markRoundCompleted()
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
@@ -853,7 +1141,6 @@ struct WordGameView: View {
             graduatedCount += 1
         }
         resetCardInputs()
-        lastAttempt = ""
         if queue.isEmpty {
             markRoundCompleted()
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
@@ -964,8 +1251,11 @@ struct WordGameView: View {
         typedAnswer = ""
         selectedChoice = nil
         usedHint = false
-        nearMissTarget = nil
-        showingTeachingSheet = false
+        hintsUsedOnCard = 0
+        cardPhase = .answering
+        lastAttempt = ""
+        lastAttemptWasNearMiss = false
+        wrongAttemptCountOnCard = 0
         feedbackBanner = nil
     }
 

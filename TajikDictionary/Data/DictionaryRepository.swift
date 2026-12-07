@@ -846,13 +846,21 @@ actor DictionaryRepository {
     private struct CurriculumMeta {
         let id: Int64
         let learnRank: Int
+        let hasCloze: Bool
     }
 
     private static func learnRankColumn(for mode: DictionaryMode) -> String {
         mode.partner == .russian ? "learn_rank_ru" : "learn_rank_en"
     }
 
-    /// Returns frequency-ordered Tajik candidates (plus optional cloze example) for the word-teaching game,
+    private static func splitAcceptedList(_ raw: String?) -> [String] {
+        guard let raw, !raw.isEmpty else { return [] }
+        return raw.split(separator: ";")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Returns frequency-ordered Tajik candidates (plus optional cloze card & example) for the word-teaching game,
     /// reading the build-time Zipf curriculum (`entries.learn_rank_en` / `entries.learn_rank_ru`).
     func learningCandidates(
         topic: String? = nil,
@@ -860,21 +868,24 @@ actor DictionaryRepository {
         maxFrequency: Int = 100,
         startOffset: Int = 0,
         excludingIds: Set<Int64> = [],
+        preferCloze: Bool = false,
         limit: Int = 450
     ) throws -> [WordCardCandidate] {
         guard limit > 0 else { return [] }
         let rankCol = Self.learnRankColumn(for: mode)
         let topicClause = topic == nil ? "" : "AND e.topic = ?"
         let freqClause = maxFrequency < 100 ? "AND e.frequency <= ?" : ""
+        let clozeSelect = "EXISTS (SELECT 1 FROM cloze_cards cc WHERE cc.entry_id = e.id) AS has_cloze"
+        let clozeOrder = preferCloze ? "has_cloze DESC, " : ""
 
         let curriculumSQL = """
-        SELECT e.id, e.\(rankCol)
+        SELECT e.id, e.\(rankCol), \(clozeSelect)
         FROM entries e
         WHERE e.lang = 'tg'
           AND e.\(rankCol) IS NOT NULL
           \(topicClause)
           \(freqClause)
-        ORDER BY e.\(rankCol) ASC
+        ORDER BY \(clozeOrder)e.\(rankCol) ASC
         """
         var curriculumBindings: [SQLiteValue] = []
         if let topic {
@@ -887,7 +898,8 @@ actor DictionaryRepository {
         let ordered = try db.query(curriculumSQL, bindings: curriculumBindings) { row in
             CurriculumMeta(
                 id: row.int64(0),
-                learnRank: row.int(1)
+                learnRank: row.int(1),
+                hasCloze: row.int(2) != 0
             )
         }
 
@@ -896,16 +908,40 @@ actor DictionaryRepository {
             : ordered.filter { !excludingIds.contains($0.id) }
         let selectedMeta: [CurriculumMeta]
         if startOffset > 0 {
-            let fromOffset = unexcluded.filter { $0.learnRank > startOffset }
-            let beforeOffset = unexcluded.filter { $0.learnRank <= startOffset }
-            selectedMeta = Array((fromOffset + beforeOffset).prefix(limit))
+            func rotateByOffset(_ rows: [CurriculumMeta]) -> [CurriculumMeta] {
+                let fromOffset = rows.filter { $0.learnRank > startOffset }
+                let beforeOffset = rows.filter { $0.learnRank <= startOffset }
+                return fromOffset + beforeOffset
+            }
+            if preferCloze {
+                let clozeRows = unexcluded.filter(\.hasCloze)
+                let nonClozeRows = unexcluded.filter { !$0.hasCloze }
+                selectedMeta = Array((rotateByOffset(clozeRows) + rotateByOffset(nonClozeRows)).prefix(limit))
+            } else {
+                selectedMeta = Array(rotateByOffset(unexcluded).prefix(limit))
+            }
         } else {
             selectedMeta = Array(unexcluded.prefix(limit))
         }
         guard !selectedMeta.isEmpty else { return [] }
 
         let partnerCol = mode.partner == .russian ? "ex.ru" : "ex.en"
-        var rowsById: [Int64: (Entry, String, String?, String?)] = [:]
+        struct FetchedCandidateDetail {
+            let entry: Entry
+            let preview: String
+            let exampleTg: String?
+            let examplePartner: String?
+            let previewRu: String?
+            let clozeEn: String?
+            let clozeRu: String?
+            let clozeTgSentence: String?
+            let clozeHintEn: String?
+            let clozeHintRu: String?
+            let clozeAcceptedEn: [String]
+            let clozeAcceptedRu: [String]
+            let clozeDifficulty: Int?
+        }
+        var rowsById: [Int64: FetchedCandidateDetail] = [:]
         let selectedIds = selectedMeta.map(\.id)
         for chunkStart in stride(from: 0, to: selectedIds.count, by: 400) {
             let chunk = Array(selectedIds[chunkStart..<min(chunkStart + 400, selectedIds.count)])
@@ -914,14 +950,23 @@ actor DictionaryRepository {
             SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
                    \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
                    (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
-                   (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner
+                   (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner,
+                   \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
+                   cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
+                   cc.accepted_en, cc.accepted_ru, cc.difficulty
             FROM entries e
+            LEFT JOIN cloze_cards cc ON cc.id = (
+                SELECT cc2.id FROM cloze_cards cc2
+                WHERE cc2.entry_id = e.id
+                ORDER BY cc2.difficulty ASC, cc2.id ASC
+                LIMIT 1
+            )
             WHERE e.id IN (\(placeholders))
             """
-            var detailBindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
+            var detailBindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text("ru")]
             chunk.forEach { detailBindings.append(.int64($0)) }
 
-            let fetched = try db.query(detailSQL, bindings: detailBindings) { row -> (Entry, String, String?, String?) in
+            let fetched = try db.query(detailSQL, bindings: detailBindings) { row -> FetchedCandidateDetail in
                 let entry = Entry(
                     id: row.int64(0),
                     language: Language(rawValue: row.string(1)) ?? .tajik,
@@ -930,30 +975,53 @@ actor DictionaryRepository {
                     frequency: row.int(4),
                     topic: row.stringOrNil(5)
                 )
-                return (entry, row.stringOrNil(6) ?? "", row.stringOrNil(7), row.stringOrNil(8))
+                return FetchedCandidateDetail(
+                    entry: entry,
+                    preview: row.stringOrNil(6) ?? "",
+                    exampleTg: row.stringOrNil(7),
+                    examplePartner: row.stringOrNil(8),
+                    previewRu: row.stringOrNil(9),
+                    clozeEn: row.stringOrNil(10),
+                    clozeRu: row.stringOrNil(11),
+                    clozeTgSentence: row.stringOrNil(12),
+                    clozeHintEn: row.stringOrNil(13),
+                    clozeHintRu: row.stringOrNil(14),
+                    clozeAcceptedEn: Self.splitAcceptedList(row.stringOrNil(15)),
+                    clozeAcceptedRu: Self.splitAcceptedList(row.stringOrNil(16)),
+                    clozeDifficulty: row.intOrNil(17)
+                )
             }
             for item in fetched {
-                rowsById[item.0.id] = item
+                rowsById[item.entry.id] = item
             }
         }
 
         return selectedMeta.compactMap { meta in
             guard let row = rowsById[meta.id] else { return nil }
-            let preview = row.1
+            let preview = row.preview
             guard !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return WordCardCandidate(
-                entryId: row.0.id,
-                language: row.0.language,
-                headword: row.0.headword,
+                entryId: row.entry.id,
+                language: row.entry.language,
+                headword: row.entry.headword,
                 preview: preview,
-                pos: row.0.pos,
-                frequency: row.0.frequency,
-                topic: row.0.topic,
-                exampleTg: row.2,
-                examplePartner: row.3,
+                pos: row.entry.pos,
+                frequency: row.entry.frequency,
+                topic: row.entry.topic,
+                exampleTg: row.exampleTg,
+                examplePartner: row.examplePartner,
                 partnerRank: meta.learnRank,
                 isPrimaryConcept: true,
-                curriculumRank: meta.learnRank
+                curriculumRank: meta.learnRank,
+                previewRu: row.previewRu,
+                clozeEn: row.clozeEn,
+                clozeRu: row.clozeRu,
+                clozeTgSentence: row.clozeTgSentence,
+                clozeHintEn: row.clozeHintEn,
+                clozeHintRu: row.clozeHintRu,
+                clozeAcceptedEn: row.clozeAcceptedEn,
+                clozeAcceptedRu: row.clozeAcceptedRu,
+                clozeDifficulty: row.clozeDifficulty
             )
         }
     }
@@ -981,15 +1049,24 @@ actor DictionaryRepository {
         return rows.first ?? .fallback
     }
 
-    /// Samples stratified Tajik entries across all 4 curriculum frequency bands for the level placement test.
+    /// Samples stratified cloze-backed Tajik entries across all 4 curriculum frequency bands for the sentence placement test.
     func placementPool(mode: DictionaryMode) throws -> [WordCardCandidate] {
         let rankCol = Self.learnRankColumn(for: mode)
-        let bands: [(Int, Int)] = [(1, 250), (251, 1000), (1001, 3000), (3001, 6000)]
+        let bands: [(Int, Int)] = [(1, 250), (251, 1000), (1001, 3000), (3001, 20000)]
         let sql = """
         SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
-               \(Self.previewColumn(entry: "e", limit: 2, fixedPartner: true)) AS preview,
-               e.\(rankCol)
+               \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
+               e.\(rankCol) AS learn_rank,
+               \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
+               cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
+               cc.accepted_en, cc.accepted_ru, cc.difficulty
         FROM entries e
+        JOIN cloze_cards cc ON cc.id = (
+            SELECT cc2.id FROM cloze_cards cc2
+            WHERE cc2.entry_id = e.id
+            ORDER BY cc2.difficulty ASC, cc2.id ASC
+            LIMIT 1
+        )
         WHERE e.lang = 'tg'
           AND e.\(rankCol) BETWEEN ? AND ?
         ORDER BY RANDOM()
@@ -1002,6 +1079,7 @@ actor DictionaryRepository {
                 sql,
                 bindings: [
                     .text(mode.partner.rawValue),
+                    .text("ru"),
                     .int64(Int64(lo)),
                     .int64(Int64(hi)),
                 ]
@@ -1019,7 +1097,16 @@ actor DictionaryRepository {
                     examplePartner: nil,
                     partnerRank: rank,
                     isPrimaryConcept: true,
-                    curriculumRank: rank
+                    curriculumRank: rank,
+                    previewRu: row.stringOrNil(8),
+                    clozeEn: row.stringOrNil(9),
+                    clozeRu: row.stringOrNil(10),
+                    clozeTgSentence: row.stringOrNil(11),
+                    clozeHintEn: row.stringOrNil(12),
+                    clozeHintRu: row.stringOrNil(13),
+                    clozeAcceptedEn: Self.splitAcceptedList(row.stringOrNil(14)),
+                    clozeAcceptedRu: Self.splitAcceptedList(row.stringOrNil(15)),
+                    clozeDifficulty: row.intOrNil(16)
                 )
             }
             combined.append(contentsOf: rows)
@@ -1049,7 +1136,10 @@ actor DictionaryRepository {
                    (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
                    (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner,
                    e.\(rankCol) AS learn_rank,
-                   e.id AS canonical_tg_id
+                   e.id AS canonical_tg_id,
+                   \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
+                   cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
+                   cc.accepted_en, cc.accepted_ru, cc.difficulty
             FROM entries req
             JOIN entries e ON e.id = CASE
                 WHEN req.lang = 'tg' THEN req.id
@@ -1060,10 +1150,16 @@ actor DictionaryRepository {
                     ORDER BY t.position ASC LIMIT 1
                 )
             END
+            LEFT JOIN cloze_cards cc ON cc.id = (
+                SELECT cc2.id FROM cloze_cards cc2
+                WHERE cc2.entry_id = e.id
+                ORDER BY cc2.difficulty ASC, cc2.id ASC
+                LIMIT 1
+            )
             WHERE req.id IN (\(placeholders))
             ORDER BY (e.\(rankCol) IS NULL) ASC, e.\(rankCol) ASC, e.frequency DESC, req.id ASC
             """
-            var bindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
+            var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text("ru")]
             chunk.forEach { bindings.append(.int64($0)) }
 
             let rows = try db.query(sql, bindings: bindings) { row -> WordCardCandidate in
@@ -1081,7 +1177,16 @@ actor DictionaryRepository {
                     examplePartner: row.stringOrNil(8),
                     partnerRank: rank,
                     isPrimaryConcept: true,
-                    curriculumRank: rank
+                    curriculumRank: rank,
+                    previewRu: row.stringOrNil(11),
+                    clozeEn: row.stringOrNil(12),
+                    clozeRu: row.stringOrNil(13),
+                    clozeTgSentence: row.stringOrNil(14),
+                    clozeHintEn: row.stringOrNil(15),
+                    clozeHintRu: row.stringOrNil(16),
+                    clozeAcceptedEn: Self.splitAcceptedList(row.stringOrNil(17)),
+                    clozeAcceptedRu: Self.splitAcceptedList(row.stringOrNil(18)),
+                    clozeDifficulty: row.intOrNil(19)
                 )
             }
             for row in rows {

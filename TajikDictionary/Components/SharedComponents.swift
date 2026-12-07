@@ -268,12 +268,35 @@ struct FlowLayout: Layout {
     }
 }
 
+private final class AudioSessionActivator: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "tj.tajikdictionary.audio-session", qos: .userInitiated)
+    private var configured = false
+
+    func activateAndThen(_ onMainReady: @escaping @MainActor () -> Void) {
+        queue.async { [self] in
+            if !configured {
+                try? AVAudioSession.sharedInstance().setCategory(
+                    .playback,
+                    mode: .spokenAudio,
+                    options: [.mixWithOthers, .duckOthers]
+                )
+                configured = true
+            }
+            try? AVAudioSession.sharedInstance().setActive(true)
+            Task { @MainActor in
+                onMainReady()
+            }
+        }
+    }
+}
+
 @MainActor
 final class SpeechSpeaker {
     static let shared = SpeechSpeaker()
 
     private let synthesizer = AVSpeechSynthesizer()
-    private var audioSessionConfigured = false
+    private let audioSessionActivator = AudioSessionActivator()
+    private var speakToken = 0
 
     private init() {}
 
@@ -303,25 +326,25 @@ final class SpeechSpeaker {
     func speak(_ text: String, localeIdentifier: String, rate: Float = AVSpeechUtteranceDefaultSpeechRate) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if !audioSessionConfigured {
-            try? AVAudioSession.sharedInstance().setCategory(
-                .playback,
-                mode: .spokenAudio,
-                options: [.mixWithOthers, .duckOthers]
-            )
-            audioSessionConfigured = true
-        }
-        try? AVAudioSession.sharedInstance().setActive(true)
+        speakToken += 1
+        let token = speakToken
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
-        let utterance = AVSpeechUtterance(string: trimmed)
-        utterance.voice = AVSpeechSynthesisVoice(language: localeIdentifier)
-        utterance.rate = rate
-        synthesizer.speak(utterance)
+        audioSessionActivator.activateAndThen { [weak self] in
+            guard let self, self.speakToken == token else { return }
+            if self.synthesizer.isSpeaking {
+                self.synthesizer.stopSpeaking(at: .immediate)
+            }
+            let utterance = AVSpeechUtterance(string: trimmed)
+            utterance.voice = AVSpeechSynthesisVoice(language: localeIdentifier)
+            utterance.rate = rate
+            self.synthesizer.speak(utterance)
+        }
     }
 
     func stop() {
+        speakToken += 1
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }

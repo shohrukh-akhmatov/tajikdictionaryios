@@ -245,21 +245,59 @@ enum ShareCardRenderer {
     }
 }
 
+enum ShareButtonStyle {
+    case prominent
+    case pill
+    case compact
+}
+
 /// Share button: renders the card only when tapped, then shows a preview sheet with the system share button.
 struct ShareCardButton: View {
     let content: ShareCardContent
     var title: String = String(localized: "Share result")
     var prominent: Bool = false
+    var style: ShareButtonStyle? = nil
 
     @State private var presented: ShareCardContent?
+
+    private var resolvedStyle: ShareButtonStyle {
+        if let style { return style }
+        return prominent ? .prominent : .pill
+    }
 
     var body: some View {
         Button {
             presented = content
         } label: {
-            Label(title, systemImage: "square.and.arrow.up")
-                .frame(maxWidth: prominent ? .infinity : nil)
+            switch resolvedStyle {
+            case .prominent:
+                Label(title, systemImage: "square.and.arrow.up")
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.accent)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 48)
+                    .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(AppTheme.accent, lineWidth: 1.5)
+                    )
+            case .pill:
+                Label(title, systemImage: "square.and.arrow.up")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(AppTheme.accent, in: Capsule())
+            case .compact:
+                Label(title, systemImage: "square.and.arrow.up")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(AppTheme.accent, in: Capsule())
+            }
         }
+        .buttonStyle(.plain)
         .sheet(item: $presented) { content in
             ShareCardSheet(content: content)
         }

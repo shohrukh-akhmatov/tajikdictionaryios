@@ -145,12 +145,17 @@ struct SettingsView: View {
                 Section(String(localized: "About")) {
                     LabeledContent(String(localized: "App"), value: "\(String(localized: "Tajik Dictionary")) 0.3.0")
                     LabeledContent(String(localized: "Dictionary version"), value: info?.dataVersion ?? "…")
-                    if let stats = info?.stats, !stats.isEmpty {
+                    if let formatted = DictionaryStatsFormatter.formatLines(from: info?.stats) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(String(localized: "Offline word counts"))
-                            Text(stats)
-                                .font(.caption.monospaced())
+                            Text(formatted.languagesLine)
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
+                            if let extrasLine = formatted.extrasLine {
+                                Text(extrasLine)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                     Link(destination: URL(string: "mailto:support@tajikdictionary.tj?subject=Tajik%20Dictionary%20Feedback")!) {
@@ -215,5 +220,57 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+struct FormattedDictionaryStats: Equatable {
+    let languagesLine: String
+    let extrasLine: String?
+}
+
+enum DictionaryStatsFormatter {
+    private static func formatCount(_ value: Int) -> String {
+        NumberFormatter.localizedString(from: NSNumber(value: value), number: .decimal)
+    }
+
+    static func formatLines(from rawStats: String?) -> FormattedDictionaryStats? {
+        guard let rawStats,
+              let data = rawStats.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+
+        func intValue(_ key: String) -> Int? {
+            if let num = dict[key] as? NSNumber { return num.intValue }
+            if let str = dict[key] as? String { return Int(str) }
+            return nil
+        }
+
+        var langParts: [String] = []
+        if let tg = intValue("tg"), tg > 0 {
+            langParts.append("\(Language.tajik.title): \(formatCount(tg))")
+        }
+        if let ru = intValue("ru"), ru > 0 {
+            langParts.append("\(Language.russian.title): \(formatCount(ru))")
+        }
+        if let en = intValue("en"), en > 0 {
+            langParts.append("\(Language.english.title): \(formatCount(en))")
+        }
+        guard !langParts.isEmpty else { return nil }
+
+        var extraParts: [String] = []
+        if let tr = intValue("translations"), tr > 0 {
+            extraParts.append("\(String(localized: "Translations")): \(formatCount(tr))")
+        }
+        if let cloze = intValue("cloze_cards"), cloze > 0 {
+            extraParts.append("\(String(localized: "Practice sentences")): \(formatCount(cloze))")
+        } else if let examples = intValue("examples"), examples > 0 {
+            extraParts.append("\(String(localized: "Practice sentences")): \(formatCount(examples))")
+        }
+
+        return FormattedDictionaryStats(
+            languagesLine: langParts.joined(separator: " · "),
+            extrasLine: extraParts.isEmpty ? nil : extraParts.joined(separator: " · ")
+        )
     }
 }

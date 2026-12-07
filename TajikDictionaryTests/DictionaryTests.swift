@@ -411,7 +411,7 @@ final class DictionaryTests: XCTestCase {
             ]
         )
         let houseItem = items[0]
-        XCTAssertEqual(houseItem.challengeKind, .multipleChoice)
+        XCTAssertEqual(houseItem.challengeKind, .typing)
         XCTAssertEqual(houseItem.targetAnswer, "house")
         XCTAssertEqual(houseItem.buildTarget, "house")
         XCTAssertTrue(houseItem.choices.contains("house"))
@@ -420,7 +420,7 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(houseItem.clozeTranslation, "Ин хона калон аст.")
 
         let goItem = items[1]
-        XCTAssertEqual(goItem.challengeKind, .multipleChoice)
+        XCTAssertEqual(goItem.challengeKind, .typing)
         XCTAssertEqual(goItem.targetAnswer, "to go")
         XCTAssertEqual(goItem.buildTarget, "go")
         XCTAssertEqual(goItem.clozeSentence, "I ____ to school.")
@@ -680,5 +680,198 @@ final class DictionaryTests: XCTestCase {
         let studied2 = WordProgressSnapshot(entryId: 2, masteryStage: 2, stabilityDays: 5, repetitions: 2, lapses: 0, lastReviewedAt: now, nextReviewAt: now.addingTimeInterval(86400))
         let ungatedRound = WordGameEngine.buildRoundQueue(candidates: [school, secSchool, book, secondary], progressById: [1: studied, 2: studied2], roundSize: 2)
         XCTAssertEqual(ungatedRound.map(\.entryId), [3, 4])
+    }
+
+    func testLingvistClozeParsingBilingualPromptsHintsAndStarterRamp() async throws {
+        // 1. Starter training ramp: 3 -> 5 -> 7 -> 10 for adults, 3 -> 4 -> 6 for children
+        XCTAssertEqual(WordGameEngine.recommendedRoundSize(completedRounds: 0, profileKind: .adult), 3)
+        XCTAssertEqual(WordGameEngine.recommendedRoundSize(completedRounds: 1, profileKind: .adult), 5)
+        XCTAssertEqual(WordGameEngine.recommendedRoundSize(completedRounds: 2, profileKind: .adult), 7)
+        XCTAssertEqual(WordGameEngine.recommendedRoundSize(completedRounds: 3, profileKind: .adult), 10)
+        XCTAssertEqual(WordGameEngine.recommendedRoundSize(completedRounds: 5, profileKind: .adult, preferredSize: 15), 15)
+        XCTAssertEqual(WordGameEngine.recommendedRoundSize(completedRounds: 0, profileKind: .child), 3)
+        XCTAssertEqual(WordGameEngine.recommendedRoundSize(completedRounds: 1, profileKind: .child), 4)
+        XCTAssertEqual(WordGameEngine.recommendedRoundSize(completedRounds: 2, profileKind: .child), 6)
+        XCTAssertTrue(WordGameEngine.isStarterWarmUp(completedRounds: 0))
+        XCTAssertTrue(WordGameEngine.isStarterWarmUp(completedRounds: 2))
+        XCTAssertFalse(WordGameEngine.isStarterWarmUp(completedRounds: 3))
+
+        // 2. Cloze parser & Russian highlight stripping
+        let parsed = WordGameEngine.parseClozeTemplate("My son studies at {{secondary school}}.")
+        XCTAssertEqual(parsed?.prefix, "My son studies at ")
+        XCTAssertEqual(parsed?.target, "secondary school")
+        XCTAssertEqual(parsed?.suffix, ".")
+        let stripped = WordGameEngine.stripClozeMarkers("Мой сын учится в {{средней школе}}.")
+        XCTAssertEqual(stripped.plain, "Мой сын учится в средней школе.")
+        XCTAssertEqual(stripped.target, "средней школе")
+
+        // 3. Bilingual TJ + RU in tjEn vs spoiler-free TJ-only in tjRu
+        let collocationCard = WordCardCandidate(
+            entryId: 9001,
+            language: .tajik,
+            headword: "мактаби миёна",
+            preview: "secondary school",
+            pos: .noun,
+            frequency: 85,
+            topic: "education",
+            exampleTg: nil,
+            examplePartner: nil,
+            previewRu: "средняя школа",
+            clozeEn: "My son studies at {{secondary school}}.",
+            clozeRu: "Мой сын учится в {{средней школе}}.",
+            clozeTgSentence: "Писарам дар мактаби миёна мехонад.",
+            clozeHintEn: nil,
+            clozeHintRu: "предл. п.",
+            clozeAcceptedEn: ["high school"],
+            clozeAcceptedRu: ["средняя школа"],
+            clozeDifficulty: 1
+        )
+        let enItems = WordGameEngine.makeRoundItems(
+            selected: [collocationCard],
+            allPool: [collocationCard],
+            fallbackDistractors: [],
+            progressById: [:],
+            studyMode: .tjEn
+        )
+        XCTAssertEqual(enItems[0].challengeKind, .typing)
+        XCTAssertTrue(enItems[0].isCollocation)
+        XCTAssertEqual(enItems[0].targetAnswer, "secondary school")
+        XCTAssertEqual(enItems[0].clozePrompt?.translationTg, "Писарам дар мактаби миёна мехонад.")
+        XCTAssertEqual(enItems[0].clozePrompt?.translationRu, "Мой сын учится в средней школе.")
+        XCTAssertEqual(enItems[0].clozePrompt?.translationRuHighlight, "средней школе")
+        XCTAssertEqual(enItems[0].previewRu, "средняя школа")
+
+        let ruItems = WordGameEngine.makeRoundItems(
+            selected: [collocationCard],
+            allPool: [collocationCard],
+            fallbackDistractors: [],
+            progressById: [:],
+            studyMode: .tjRu
+        )
+        XCTAssertEqual(ruItems[0].targetAnswer, "средней школе")
+        XCTAssertEqual(ruItems[0].clozePrompt?.hintTag, "предл. п.")
+        XCTAssertEqual(ruItems[0].clozePrompt?.translationTg, "Писарам дар мактаби миёна мехонад.")
+        XCTAssertNil(ruItems[0].clozePrompt?.translationRu)
+        XCTAssertNil(ruItems[0].previewRu)
+
+        // 4. Accepted answers, Russian ё/е equivalence, progressive hints, and character diff
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "high school", target: enItems[0].buildTarget, acceptedAnswers: enItems[0].acceptedAnswers),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "зеленый чай", target: "зелёный чай"),
+            .exact
+        )
+        XCTAssertEqual(WordGameEngine.maxHintCount(for: "go"), 0)
+        XCTAssertFalse(WordGameEngine.canUseHint(currentInput: "", target: "go", hintsUsed: 0))
+        XCTAssertEqual(WordGameEngine.nextHintText(currentInput: "", target: "go", hintsUsed: 0), "")
+
+        // Repeated hint taps on "water" cap at maxHintCount = 2 ("wa") and never spoil the full word
+        XCTAssertEqual(WordGameEngine.maxHintCount(for: "water"), 2)
+        var waterHint = ""
+        for used in 0..<4 {
+            waterHint = WordGameEngine.nextHintText(currentInput: waterHint, target: "water", hintsUsed: used)
+        }
+        XCTAssertEqual(waterHint, "wa")
+        XCTAssertFalse(WordGameEngine.canUseHint(currentInput: waterHint, target: "water", hintsUsed: 2))
+
+        // Repeated hint taps on "green tea" cap at maxHintCount = 3 ("gre"), and never reveal the last 2 chars
+        var teaHint = ""
+        for used in 0..<5 {
+            teaHint = WordGameEngine.nextHintText(currentInput: teaHint, target: "green tea", hintsUsed: used)
+        }
+        XCTAssertEqual(teaHint, "gre")
+        XCTAssertEqual(WordGameEngine.nextHintText(currentInput: "green", target: "green tea", hintsUsed: 0), "green t")
+        XCTAssertFalse(WordGameEngine.canUseHint(currentInput: "green t", target: "green tea", hintsUsed: 1))
+        let diff = WordGameEngine.diffCharacters(typed: "boka", correct: "book")
+        XCTAssertEqual(diff.map(\.isMatch), [true, true, false, false])
+
+        // 5. Repository returns populated cloze cards when preferCloze is enabled
+        let repo = try DictionaryRepository()
+        let clozePool = try await repo.learningCandidates(topic: nil, mode: .tjEn, preferCloze: true, limit: 60)
+        XCTAssertTrue(clozePool.count >= 40)
+        XCTAssertTrue(clozePool.prefix(20).allSatisfy(\.hasClozeCard))
+        let starterRound = WordGameEngine.buildRoundQueue(
+            candidates: clozePool,
+            progressById: [:],
+            roundSize: 3,
+            preferStarterCloze: true
+        )
+        XCTAssertEqual(starterRound.count, 3)
+        XCTAssertTrue(starterRound.allSatisfy { $0.hasClozeCard && $0.clozeDifficulty == 1 })
+
+        // 6. Placement offset rotation keeps cloze cards ahead of non-cloze cards
+        for offset in [500, 2500] {
+            let offsetPool = try await repo.learningCandidates(
+                topic: nil,
+                mode: .tjEn,
+                startOffset: offset,
+                preferCloze: true,
+                limit: 30
+            )
+            XCTAssertFalse(offsetPool.isEmpty)
+            XCTAssertTrue(offsetPool.prefix(15).allSatisfy(\.hasClozeCard))
+        }
+
+        // 7. Placement pool returns cloze-backed questions across all 4 tiers & <= 2 words per blank
+        for mode in [DictionaryMode.tjEn, DictionaryMode.tjRu] {
+            let placementPool = try await repo.placementPool(mode: mode)
+            XCTAssertTrue(placementPool.count >= 40)
+            XCTAssertTrue(placementPool.allSatisfy(\.hasClozeCard))
+            let questions = WordGameEngine.buildPlacementQuestions(pool: placementPool)
+            XCTAssertEqual(questions.count, 12)
+            XCTAssertEqual(Set(questions.map(\.tier)), Set([1, 2, 3, 4]))
+            for q in questions {
+                let promptData = WordGameEngine.clozePromptAndAnswers(for: q.candidate, studyMode: mode)
+                XCTAssertNotNil(promptData)
+                if let target = promptData?.prompt.target {
+                    let wordCount = target.split(whereSeparator: \.isWhitespace).count
+                    XCTAssertTrue((1...2).contains(wordCount), "Expected <= 2 words in placement blank: \(target)")
+                }
+            }
+        }
+
+        // 8. preferClozeCards ignores unpracticed non-cloze placement seeds when cloze cards exist
+        let now = Date(timeIntervalSince1970: 1_731_000_000)
+        let oldNonClozeSeed = WordCardCandidate(
+            entryId: 99001,
+            language: .tajik,
+            headword: "намуна",
+            preview: "sample",
+            pos: .noun,
+            frequency: 60,
+            topic: nil,
+            exampleTg: nil,
+            examplePartner: nil
+        )
+        let seedSnapshot = WordProgressSnapshot(
+            entryId: 99001,
+            masteryStage: 0,
+            stabilityDays: 0.25,
+            repetitions: 0,
+            lapses: 1,
+            lastReviewedAt: now,
+            nextReviewAt: now
+        )
+        let mixedQueue = WordGameEngine.buildRoundQueue(
+            candidates: [oldNonClozeSeed] + Array(clozePool.prefix(15)),
+            progressById: [99001: seedSnapshot],
+            now: now,
+            roundSize: 5,
+            preferClozeCards: true
+        )
+        XCTAssertEqual(mixedQueue.count, 5)
+        XCTAssertFalse(mixedQueue.contains { $0.entryId == 99001 })
+
+        // 9. Settings offline word count JSON formatter hides raw JSON
+        let formattedStats = DictionaryStatsFormatter.formatLines(
+            from: #"{"tg": 18731, "ru": 24301, "en": 21363, "translations": 209522, "cloze_cards": 638}"#
+        )
+        XCTAssertNotNil(formattedStats)
+        XCTAssertFalse(formattedStats?.languagesLine.contains("{") ?? true)
+        XCTAssertFalse(formattedStats?.languagesLine.contains("\"") ?? true)
+        XCTAssertTrue(formattedStats?.languagesLine.contains("18") ?? false)
+        XCTAssertTrue(formattedStats?.extrasLine?.contains("638") ?? false)
     }
 }

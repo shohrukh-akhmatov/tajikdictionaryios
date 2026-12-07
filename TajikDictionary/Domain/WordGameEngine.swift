@@ -134,6 +134,17 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
     let isPrimaryConcept: Bool
     /// Position in the frequency-ordered curriculum (1 = first word taught), when available.
     let curriculumRank: Int?
+    let previewRu: String?
+    let clozeEn: String?
+    let clozeRu: String?
+    let clozeTgSentence: String?
+    let clozeHintEn: String?
+    let clozeHintRu: String?
+    let clozeAcceptedEn: [String]
+    let clozeAcceptedRu: [String]
+    let clozeDifficulty: Int?
+
+    var hasClozeCard: Bool { clozeEn != nil && clozeRu != nil }
 
     init(
         entryId: Int64,
@@ -147,7 +158,16 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
         examplePartner: String?,
         partnerRank: Int? = nil,
         isPrimaryConcept: Bool = true,
-        curriculumRank: Int? = nil
+        curriculumRank: Int? = nil,
+        previewRu: String? = nil,
+        clozeEn: String? = nil,
+        clozeRu: String? = nil,
+        clozeTgSentence: String? = nil,
+        clozeHintEn: String? = nil,
+        clozeHintRu: String? = nil,
+        clozeAcceptedEn: [String] = [],
+        clozeAcceptedRu: [String] = [],
+        clozeDifficulty: Int? = nil
     ) {
         self.entryId = entryId
         self.language = language
@@ -161,6 +181,15 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
         self.partnerRank = partnerRank
         self.isPrimaryConcept = isPrimaryConcept
         self.curriculumRank = curriculumRank
+        self.previewRu = previewRu
+        self.clozeEn = clozeEn
+        self.clozeRu = clozeRu
+        self.clozeTgSentence = clozeTgSentence
+        self.clozeHintEn = clozeHintEn
+        self.clozeHintRu = clozeHintRu
+        self.clozeAcceptedEn = clozeAcceptedEn
+        self.clozeAcceptedRu = clozeAcceptedRu
+        self.clozeDifficulty = clozeDifficulty
     }
 }
 
@@ -206,6 +235,23 @@ struct DailyStudySnapshot: Hashable, Sendable {
     var correctReviews: Int = 0
 }
 
+struct ClozePrompt: Hashable, Sendable {
+    let prefix: String
+    let target: String
+    let suffix: String
+    let fullSentence: String
+    let hintTag: String?
+    let translationTg: String?
+    let translationRu: String?
+    let translationRuHighlight: String?
+    let isCollocation: Bool
+}
+
+struct CharDiffCell: Hashable, Sendable {
+    let char: Character
+    let isMatch: Bool
+}
+
 struct GameRoundItem: Identifiable, Hashable, Sendable {
     var id: Int64 { card.entryId }
     let card: WordCardCandidate
@@ -221,6 +267,9 @@ struct GameRoundItem: Identifiable, Hashable, Sendable {
     var buildTarget: String = ""
     var acceptedAnswers: [String] = []
     var clozeTranslation: String? = nil
+    var clozePrompt: ClozePrompt? = nil
+    var previewRu: String? = nil
+    var isCollocation: Bool = false
 }
 
 enum AnswerCheckResult: Equatable, Sendable {
@@ -336,7 +385,9 @@ enum WordGameEngine {
         progressById: [Int64: WordProgressSnapshot],
         now: Date = .now,
         roundSize: Int = defaultRoundSize,
-        targetMaxFrequency: Int? = nil
+        targetMaxFrequency: Int? = nil,
+        preferStarterCloze: Bool = false,
+        preferClozeCards: Bool = false
     ) -> [WordCardCandidate] {
         let usable = candidates.filter { !$0.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !usable.isEmpty, roundSize > 0 else { return [] }
@@ -349,14 +400,22 @@ enum WordGameEngine {
             return true
         }
 
+        let hasAnyCloze = active.contains(where: \.hasClozeCard)
         let dueSorted = active.compactMap { candidate -> (WordCardCandidate, Double)? in
             guard let p = progressById[candidate.entryId], p.lastReviewedAt != nil else { return nil }
             guard p.nextReviewAt <= now else { return nil }
+            // Ignore unpracticed non-cloze seeds left over from earlier word-only placement when cloze cards exist.
+            if preferClozeCards && hasAnyCloze && p.repetitions == 0 && !candidate.hasClozeCard {
+                return nil
+            }
             let elapsed = now.timeIntervalSince(p.lastReviewedAt ?? now) / daySeconds
             let prob = retrievalProbability(stabilityDays: p.stabilityDays, elapsedDays: elapsed)
             return (candidate, prob)
         }
         .sorted { lhs, rhs in
+            if preferClozeCards && lhs.0.hasClozeCard != rhs.0.hasClozeCard {
+                return lhs.0.hasClozeCard
+            }
             if abs(lhs.1 - rhs.1) > 0.0001 { return lhs.1 < rhs.1 }
             return trainerOrder(lhs.0, rhs.0)
         }
@@ -368,17 +427,28 @@ enum WordGameEngine {
         }
 
         // Prioritize words starting right at the user's placement ceiling (if any), then fall back.
+        func starterOrder(_ lhs: WordCardCandidate, _ rhs: WordCardCandidate) -> Bool {
+            if preferStarterCloze {
+                let lTier = (lhs.hasClozeCard && lhs.clozeDifficulty == 1) ? 0 : (lhs.hasClozeCard ? 1 : 2)
+                let rTier = (rhs.hasClozeCard && rhs.clozeDifficulty == 1) ? 0 : (rhs.hasClozeCard ? 1 : 2)
+                if lTier != rTier { return lTier < rTier }
+            } else if preferClozeCards && lhs.hasClozeCard != rhs.hasClozeCard {
+                return lhs.hasClozeCard
+            }
+            return trainerOrder(lhs, rhs)
+        }
+
         let frontierOrdered: [WordCardCandidate]
         if let ceiling = targetMaxFrequency, ceiling < 100 {
             let atOrBelow = unstudied
                 .filter { $0.frequency <= ceiling }
-                .sorted(by: trainerOrder)
+                .sorted(by: starterOrder)
             let above = unstudied
                 .filter { $0.frequency > ceiling }
-                .sorted(by: trainerOrder)
+                .sorted(by: starterOrder)
             frontierOrdered = atOrBelow + above
         } else {
-            frontierOrdered = unstudied.sorted(by: trainerOrder)
+            frontierOrdered = unstudied.sorted(by: starterOrder)
         }
 
         var picked: [WordCardCandidate] = []
@@ -573,34 +643,215 @@ enum WordGameEngine {
         return out
     }
 
-    /// Lingvist-style progression: first exposure and any retry are recognition (multiple
-    /// choice); once a word has been seen it is typed. The old letter-tile "word builder" is
-    /// gone - assembling 1-2 letter tiles is both tedious and unhelpful for recall.
+    /// Short starter training ramp to help beginners build the daily habit effortlessly.
+    static func recommendedRoundSize(
+        completedRounds: Int,
+        profileKind: ProfileKind,
+        preferredSize: Int? = nil
+    ) -> Int {
+        if let pref = preferredSize {
+            return max(3, min(20, pref))
+        }
+        switch profileKind {
+        case .adult:
+            switch completedRounds {
+            case ...0: return 3
+            case 1: return 5
+            case 2: return 7
+            default: return defaultRoundSize
+            }
+        case .child:
+            switch completedRounds {
+            case ...0: return 3
+            case 1: return 4
+            default: return profileKind.roundSize
+            }
+        }
+    }
+
+    static func isStarterWarmUp(completedRounds: Int) -> Bool {
+        completedRounds < 3
+    }
+
+    /// Parses a cloze template containing a single `{{target}}` marker into `(prefix, target, suffix)`.
+    static func parseClozeTemplate(_ template: String) -> (prefix: String, target: String, suffix: String)? {
+        guard let open = template.range(of: "{{"),
+              let close = template.range(of: "}}", range: open.upperBound..<template.endIndex) else {
+            return nil
+        }
+        let target = String(template[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return nil }
+        let prefix = String(template[..<open.lowerBound])
+        let suffix = String(template[close.upperBound...])
+        if prefix.contains("{{") || suffix.contains("{{") || prefix.contains("}}") || suffix.contains("}}") {
+            return nil
+        }
+        return (prefix, target, suffix)
+    }
+
+    /// Strips `{{` / `}}` from a template, returning the plain sentence and the extracted highlight target.
+    static func stripClozeMarkers(_ template: String) -> (plain: String, target: String?) {
+        if let parsed = parseClozeTemplate(template) {
+            return (parsed.prefix + parsed.target + parsed.suffix, parsed.target)
+        }
+        let cleaned = template.replacingOccurrences(of: "{{", with: "").replacingOccurrences(of: "}}", with: "")
+        return (cleaned, nil)
+    }
+
+    private static func normalizeLetterForDiff(_ ch: Character) -> String {
+        let lower = String(ch).lowercased()
+        return lower == "ё" ? "е" : lower
+    }
+
+    /// Lingvist-style per-character diff: green for matching letter at position, red for wrong/extra.
+    static func diffCharacters(typed: String, correct: String) -> [CharDiffCell] {
+        let typedChars = Array(typed)
+        let correctChars = Array(correct)
+        return typedChars.enumerated().map { idx, ch in
+            let match = idx < correctChars.count
+                && normalizeLetterForDiff(ch) == normalizeLetterForDiff(correctChars[idx])
+            return CharDiffCell(char: ch, isMatch: match)
+        }
+    }
+
+    static func maxHintCount(for target: String) -> Int {
+        let length = target.trimmingCharacters(in: .whitespacesAndNewlines).count
+        if length <= 2 { return 0 }
+        if length <= 4 { return 1 }
+        if length <= 7 { return 2 }
+        return 3
+    }
+
+    static func maxHintRevealLength(for target: String) -> Int {
+        let length = target.trimmingCharacters(in: .whitespacesAndNewlines).count
+        return length <= 2 ? 0 : length - 2
+    }
+
+    static func canUseHint(currentInput: String, target: String, hintsUsed: Int) -> Bool {
+        let tChars = Array(target)
+        let cap = maxHintRevealLength(for: target)
+        guard !tChars.isEmpty, cap > 0, hintsUsed < maxHintCount(for: target) else { return false }
+        let iChars = Array(currentInput.trimmingCharacters(in: .whitespaces))
+        var matchLen = 0
+        while matchLen < iChars.count && matchLen < tChars.count {
+            if normalizeLetterForDiff(iChars[matchLen]) != normalizeLetterForDiff(tChars[matchLen]) {
+                break
+            }
+            matchLen += 1
+        }
+        var nextLen = matchLen + 1
+        if nextLen < tChars.count && tChars[nextLen - 1] == " " {
+            nextLen += 1
+        }
+        return nextLen <= cap
+    }
+
+    /// Progressive 1-letter hint capped so Hint never spoils the full word or more than half of a short word.
+    static func nextHintText(currentInput: String, target: String, hintsUsed: Int = 0) -> String {
+        guard canUseHint(currentInput: currentInput, target: target, hintsUsed: hintsUsed) else {
+            return currentInput
+        }
+        let tChars = Array(target)
+        let iChars = Array(currentInput.trimmingCharacters(in: .whitespaces))
+        var matchLen = 0
+        while matchLen < iChars.count && matchLen < tChars.count {
+            if normalizeLetterForDiff(iChars[matchLen]) != normalizeLetterForDiff(tChars[matchLen]) {
+                break
+            }
+            matchLen += 1
+        }
+        var nextLen = min(maxHintRevealLength(for: target), matchLen + 1)
+        if nextLen < maxHintRevealLength(for: target) && tChars[nextLen - 1] == " " {
+            nextLen = min(maxHintRevealLength(for: target), nextLen + 1)
+        }
+        return String(tChars.prefix(nextLen))
+    }
+
+    /// Lingvist-style recall: adult cards always require typing the missing word/collocation
+    /// inside an incomplete sentence (child profiles override to multiple choice in `WordGameView`).
     static func challengeKind(for masteryStage: Int, headword: String) -> ChallengeKind {
-        masteryStage <= 1 ? .multipleChoice : .typing
+        .typing
+    }
+
+    /// Builds a parsed sentence cloze prompt and accepted answer list for either trainer or placement cards.
+    static func clozePromptAndAnswers(
+        for card: WordCardCandidate,
+        studyMode: DictionaryMode
+    ) -> (prompt: ClozePrompt, acceptedAnswers: [String])? {
+        let activeTemplate = studyMode == .tjEn ? card.clozeEn : card.clozeRu
+        guard let template = activeTemplate, let parsed = parseClozeTemplate(template) else {
+            return nil
+        }
+        let target = parsed.target
+        let ruStripped = card.clozeRu.map(stripClozeMarkers)
+        let extraAccepted = studyMode == .tjEn ? card.clozeAcceptedEn : card.clozeAcceptedRu
+        var accepted: [String] = []
+        var seenAcc = Set<String>()
+        for candidateAns in [target] + extraAccepted {
+            let trimmed = candidateAns.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty && seenAcc.insert(trimmed.lowercased()).inserted {
+                accepted.append(trimmed)
+            }
+        }
+        let isColloc = target.contains(" ") || card.headword.contains(" ")
+        let hintTagRaw = studyMode == .tjEn ? card.clozeHintEn : card.clozeHintRu
+        let hintTag = hintTagRaw?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tgSent = card.clozeTgSentence?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let prompt = ClozePrompt(
+            prefix: parsed.prefix,
+            target: target,
+            suffix: parsed.suffix,
+            fullSentence: parsed.prefix + target + parsed.suffix,
+            hintTag: hintTag?.isEmpty == true ? nil : hintTag,
+            translationTg: tgSent?.isEmpty == true ? nil : tgSent,
+            translationRu: studyMode == .tjEn ? ruStripped?.plain : nil,
+            translationRuHighlight: studyMode == .tjEn ? ruStripped?.target : nil,
+            isCollocation: isColloc
+        )
+        return (prompt, accepted)
     }
 
     static func makeRoundItems(
         selected: [WordCardCandidate],
         allPool: [WordCardCandidate],
         fallbackDistractors: [String],
-        progressById: [Int64: WordProgressSnapshot]
+        progressById: [Int64: WordProgressSnapshot],
+        studyMode: DictionaryMode = .tjEn
     ) -> [GameRoundItem] {
         selected.map { card in
             let existing = progressById[card.entryId]
             let stage = existing?.masteryStage ?? 0
             let primary = primaryTargetWord(card.preview)
-            let targetAnswer = primary.isEmpty ? card.headword : primary
+            let fallbackTarget = primary.isEmpty ? card.headword : primary
             let cleanBuild = buildTargetWord(card.preview)
-            let buildTarget = cleanBuild.isEmpty ? targetAnswer : cleanBuild
-            let accepted = acceptedTargetAnswers(card.preview)
-            let acceptedAnswers = accepted.isEmpty ? [targetAnswer] : accepted
+            let fallbackBuild = cleanBuild.isEmpty ? fallbackTarget : cleanBuild
+            let fallbackAccepted = acceptedTargetAnswers(card.preview)
 
-            let kind = challengeKind(for: stage, headword: buildTarget)
             let choices = makeChoices(for: card, pool: allPool, fallbackDistractors: fallbackDistractors)
-            let tiles = makeTiles(for: buildTarget)
-            let partnerCloze = makeClozeSentence(exampleTg: card.examplePartner, targetHeadword: buildTarget)
-                ?? makeClozeSentence(exampleTg: card.examplePartner, targetHeadword: targetAnswer)
+            let tiles = makeTiles(for: fallbackBuild)
+
+            if let clozeData = clozePromptAndAnswers(for: card, studyMode: studyMode) {
+                let prompt = clozeData.prompt
+                return GameRoundItem(
+                    card: card,
+                    challengeKind: challengeKind(for: stage, headword: prompt.target),
+                    choices: choices,
+                    tiles: tiles,
+                    clozeSentence: "\(prompt.prefix)____\(prompt.suffix)",
+                    isNewWord: existing?.lastReviewedAt == nil,
+                    targetAnswer: prompt.target,
+                    buildTarget: prompt.target,
+                    acceptedAnswers: clozeData.acceptedAnswers,
+                    clozeTranslation: prompt.translationTg,
+                    clozePrompt: prompt,
+                    previewRu: studyMode == .tjEn ? card.previewRu : nil,
+                    isCollocation: prompt.isCollocation
+                )
+            }
+
+            let partnerCloze = makeClozeSentence(exampleTg: card.examplePartner, targetHeadword: fallbackBuild)
+                ?? makeClozeSentence(exampleTg: card.examplePartner, targetHeadword: fallbackTarget)
             let tgCloze = makeClozeSentence(exampleTg: card.exampleTg, targetHeadword: card.headword)
             let cloze = partnerCloze ?? tgCloze
             let clozeTranslation: String?
@@ -609,18 +860,22 @@ enum WordGameEngine {
             } else {
                 clozeTranslation = nil
             }
+            let isColloc = fallbackBuild.contains(" ") || card.headword.contains(" ")
 
             return GameRoundItem(
                 card: card,
-                challengeKind: kind,
+                challengeKind: challengeKind(for: stage, headword: fallbackBuild),
                 choices: choices,
                 tiles: tiles,
                 clozeSentence: cloze,
                 isNewWord: existing?.lastReviewedAt == nil,
-                targetAnswer: targetAnswer,
-                buildTarget: buildTarget,
-                acceptedAnswers: acceptedAnswers,
-                clozeTranslation: clozeTranslation
+                targetAnswer: fallbackTarget,
+                buildTarget: fallbackBuild,
+                acceptedAnswers: fallbackAccepted.isEmpty ? [fallbackTarget] : fallbackAccepted,
+                clozeTranslation: clozeTranslation,
+                clozePrompt: nil,
+                previewRu: studyMode == .tjEn ? card.previewRu : nil,
+                isCollocation: isColloc
             )
         }
     }
@@ -734,6 +989,17 @@ enum WordGameEngine {
         return example.replacingCharacters(in: swiftRange, with: "____")
     }
 
+    private static func normalizeTypingExact(_ text: String) -> String {
+        text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "’", with: "'")
+            .replacingOccurrences(of: "‘", with: "'")
+            .replacingOccurrences(of: "ʼ", with: "'")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+    }
+
     static func checkTypedAnswer(
         input: String,
         target: String,
@@ -761,7 +1027,8 @@ enum WordGameEngine {
             addCandidate(syn)
         }
 
-        if candidates.contains(where: { $0.caseInsensitiveCompare(trimmedInput) == .orderedSame }) {
+        let normExactInput = normalizeTypingExact(trimmedInput)
+        if candidates.contains(where: { normalizeTypingExact($0) == normExactInput }) {
             return .exact
         }
 

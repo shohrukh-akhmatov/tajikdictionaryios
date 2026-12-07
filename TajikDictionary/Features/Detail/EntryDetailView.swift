@@ -161,11 +161,11 @@ struct EntryDetailView: View {
 
                             ShareLink(item: shareText(for: detail)) {
                                 Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .padding(.horizontal, 12)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 13)
                                     .padding(.vertical, 8)
-                                    .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .background(AppTheme.accent, in: Capsule())
                             }
                             .buttonStyle(.plain)
                         }

@@ -13,6 +13,7 @@ struct LearnView: View {
     @State private var lexiconStats: LexiconStats = .fallback
     @State private var selectedSource: GameDeckSource = .smartMix
     @State private var activeGameSource: GameDeckSource?
+    @State private var preferredRoundSize: Int? = nil
     @State private var showPlacementTest = false
     @State private var showProfileSwitcher = false
     @State private var showAddProfileSheet = false
@@ -107,7 +108,11 @@ struct LearnView: View {
                 ProfileEditorSheet(initialProfile: nil)
             }
             .fullScreenCover(item: $activeGameSource) { source in
-                WordGameView(source: source)
+                WordGameView(
+                    source: source,
+                    roundSize: activeRoundSize,
+                    isStarterRound: completedRounds == 0
+                )
             }
             .fullScreenCover(isPresented: $showPlacementTest) {
                 PlacementTestView()
@@ -137,6 +142,38 @@ struct LearnView: View {
         )
     }
 
+    private var completedRounds: Int {
+        dailyLogs.reduce(0) { $0 + $1.roundsCompleted }
+    }
+
+    private var activeRoundSize: Int {
+        WordGameEngine.recommendedRoundSize(
+            completedRounds: completedRounds,
+            profileKind: settings.activeProfile.kind,
+            preferredSize: (!settings.activeProfile.isChild && completedRounds >= 3) ? preferredRoundSize : nil
+        )
+    }
+
+    private var trainerStartTitle: String {
+        if WordGameEngine.isStarterWarmUp(completedRounds: completedRounds) {
+            switch completedRounds {
+            case ...0: return String(localized: "Start \(activeRoundSize)-Card Quick Warm-Up")
+            case 1: return String(localized: "Start \(activeRoundSize)-Card Warm-Up")
+            default: return String(localized: "Start \(activeRoundSize)-Card Practice")
+            }
+        }
+        return String(localized: "Start \(activeRoundSize)-Word Round")
+    }
+
+    private var trainerStartCaption: String? {
+        guard WordGameEngine.isStarterWarmUp(completedRounds: completedRounds) else { return nil }
+        switch completedRounds {
+        case ...0: return String(localized: "Takes ~1 min · Fill in the missing word")
+        case 1: return String(localized: "Quick 2-min practice to build the habit")
+        default: return String(localized: "Almost at full sessions · Keep going!")
+        }
+    }
+
     private var selectedTopicName: String? {
         if case .topic(let name) = selectedSource { return name }
         return nil
@@ -153,7 +190,7 @@ struct LearnView: View {
                         Text(
                             summary.dueNowCount > 0
                                 ? "\(summary.dueNowCount) \(String(localized: "words due for periodic review"))"
-                                : String(localized: "Frequency-ordered new words + smart reviews")
+                                : String(localized: "Complete sentences · Type the missing word")
                         )
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.textSecondary)
@@ -189,15 +226,50 @@ struct LearnView: View {
                     }
                 }
 
-                Button {
-                    activeGameSource = selectedSource
-                } label: {
-                    Label(String(localized: "Start \(settings.activeProfile.kind.roundSize)-Word Round"), systemImage: "play.fill")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
+                if !settings.activeProfile.isChild && completedRounds >= 3 {
+                    HStack(spacing: 8) {
+                        Text(String(localized: "Session"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        ForEach([5, 10, 15], id: \.self) { size in
+                            let selected = activeRoundSize == size
+                            Button {
+                                preferredRoundSize = size
+                            } label: {
+                                Text("\(size)")
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(selected ? AppTheme.onAccentSoft : AppTheme.textPrimary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        selected ? AppTheme.accentSoft : AppTheme.cardSubtle,
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        activeGameSource = selectedSource
+                    } label: {
+                        Label(trainerStartTitle, systemImage: "play.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+
+                    if let caption = trainerStartCaption {
+                        Text(caption)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                }
 
                 NavigationLink {
                     StudyView(initialTopic: selectedTopicName)
@@ -298,10 +370,7 @@ struct LearnView: View {
                     }
                 }
                 Spacer()
-                ShareCardButton(content: .progress(summary), title: String(localized: "Share"))
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .tint(AppTheme.accent)
+                ShareCardButton(content: .progress(summary), title: String(localized: "Share"), style: .pill)
                     .padding(.trailing, 4)
                 VStack(alignment: .trailing, spacing: 1) {
                     Text("Lv. \(summary.level) · \(summary.levelTitle)")

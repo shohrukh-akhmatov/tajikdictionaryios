@@ -37,8 +37,7 @@ struct LearnProgressView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                ShareCardButton(content: .progress(summary), title: String(localized: "Share"))
-                    .labelStyle(.iconOnly)
+                ShareCardButton(content: .progress(summary), title: String(localized: "Share"), style: .pill)
             }
         }
         .fullScreenCover(isPresented: $showPlacementTest) {
@@ -70,11 +69,7 @@ struct LearnProgressView: View {
                         }
                         Spacer(minLength: 0)
                         if badge.unlocked {
-                            ShareCardButton(content: .badge(badge, summary: summary), title: String(localized: "Share"))
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.borderless)
-                                .font(.caption)
-                                .tint(AppTheme.accent)
+                            ShareCardButton(content: .badge(badge, summary: summary), title: String(localized: "Share"), style: .compact)
                         }
                     }
                     .padding(12)
