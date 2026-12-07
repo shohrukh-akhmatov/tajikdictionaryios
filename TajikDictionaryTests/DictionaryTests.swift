@@ -4,25 +4,43 @@ import XCTest
 
 final class DictionaryTests: XCTestCase {
 
-    func testNormalizationVectors() {
-        let vectors: [(String, String)] = [
-            ("Ҳафта", "хафта"),
-            ("хӯрдан", "хурдан"),
-            ("ҶАВОБ", "чавоб"),
-            ("ғамгин", "гамгин"),
-            ("қалам", "калам"),
-            ("бинӣ", "бини"),
-            ("ёрӣ", "ери"),
-            ("Чёрный", "черный"),
-            ("мой", "мой"),
-            ("  кор   кардан ", "кор кардан"),
-            ("кор-бор", "кор бор"),
-            ("Don't", "dont"),
-            ("café", "cafe"),
-            ("To Go", "go"),
-        ]
-        for (input, expected) in vectors {
-            XCTAssertEqual(TextNormalizer.searchKey(input), expected, "Failed for \(input)")
+    private static var repoRootURL: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    func testNormalizationVectors() throws {
+        struct Vector: Decodable { let input: String; let expected: String }
+        let url = Self.repoRootURL.appendingPathComponent("shared/spec/normalization_vectors.json")
+        let data = try Data(contentsOf: url)
+        let vectors = try JSONDecoder().decode([Vector].self, from: data)
+        XCTAssertGreaterThanOrEqual(vectors.count, 14)
+        for v in vectors {
+            XCTAssertEqual(TextNormalizer.searchKey(v.input), v.expected, "Failed for \(v.input)")
+        }
+    }
+
+    func testSharedSearchGoldenCases() async throws {
+        struct GoldenCase: Decodable {
+            let mode: String
+            let query: String
+            let first: [String]
+            let previewContains: String?
+        }
+        let url = Self.repoRootURL.appendingPathComponent("shared/spec/search_golden.json")
+        let cases = try JSONDecoder().decode([GoldenCase].self, from: try Data(contentsOf: url))
+        XCTAssertGreaterThanOrEqual(cases.count, 8)
+        let repo = try DictionaryRepository()
+        for c in cases {
+            let mode: DictionaryMode = c.mode == "tjEn" ? .tjEn : .tjRu
+            let outcome = try await repo.search(query: c.query, mode: mode)
+            let hit = try XCTUnwrap(outcome.results.first, "No results for \(c.query) (\(c.mode))")
+            let actual = "\(hit.language.rawValue):\(hit.headword)"
+            XCTAssertTrue(c.first.contains(actual), "Golden mismatch for \(c.query): got \(actual), expected \(c.first)")
+            if let expectedPreview = c.previewContains {
+                XCTAssertTrue(hit.preview.contains(expectedPreview), "Preview mismatch for \(c.query): got \(hit.preview)")
+            }
         }
     }
 

@@ -13,6 +13,7 @@
 		82F80C292519FA42292433CC /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */; };
 		A5F0F45CB08DEE6C835726ED /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A915EEBB020937E52581F0D /* Foundation.framework */; };
 		B69CAAF597AA3D21770C58EE /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
+		7D0A00000000000000000113 /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
 		7D0A00000000000000000511 /* YandexMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000521 /* YandexMobileAds */; };
 		7D0A00000000000000000512 /* GoogleUserMessagingPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000522 /* GoogleUserMessagingPlatform */; };
 		7D0A00000000000000000513 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000523 /* GoogleMobileAds */; };
@@ -53,7 +54,7 @@
 		02BDECB6D5C3E2340E9EB311 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		45CA23676F3AE0E127342AEB /* TajikDictionaryWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TajikDictionaryWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A915EEBB020937E52581F0D /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
-		73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; name = dictionary.sqlite; path = TajikDictionary/Resources/dictionary.sqlite; sourceTree = "<group>"; };
+		73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; name = dictionary.sqlite; path = shared/dist/dictionary.sqlite; sourceTree = "<group>"; };
 		7D0A00000000000000000011 /* TajikDictionary.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TajikDictionary.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7D0A00000000000000000012 /* TajikDictionaryTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TajikDictionaryTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/SwiftUI.framework; sourceTree = DEVELOPER_DIR; };
@@ -274,6 +275,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7D0A00000000000000000113 /* dictionary.sqlite in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
