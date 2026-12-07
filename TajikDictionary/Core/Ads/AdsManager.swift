@@ -21,6 +21,16 @@ final class AdsManager {
     /// Word detail screens on screen. While > 0 the tab banner uses the entry ad unit, so the
     /// detail screen gets its own unit without a second banner stacked on top of the tab's.
     var entryScreensVisible = 0
+    /// True when the active learner profile is a child profile (no banners, no interstitials, no preloads).
+    var isChildProfileActive = false {
+        didSet {
+            guard isChildProfileActive else { return }
+            interstitial = nil
+            interstitialLeg += 1
+            isLoadingInterstitial = false
+            yandexLoader = nil
+        }
+    }
 
     private static let sdkInitTimeout: Duration = .seconds(15)
     /// Only hit if the privacy form's callback is genuinely lost (the user may be reading it).
@@ -94,7 +104,7 @@ final class AdsManager {
         }
         await initializeSDKsIfNeeded()
         canShowAds = !privacyFormShowing && ConsentManager.canRequestAds
-        if canShowAds { loadInterstitial() }
+        if canShowAds && !isChildProfileActive { loadInterstitial() }
     }
 
     /// Yandex takes one boolean, derived from UMP's TCF values (purpose 1 + Additional Consent 1033
@@ -133,6 +143,7 @@ final class AdsManager {
 
     /// Counts a finished game round and makes sure a fresh interstitial is ready for "Done".
     func recordFinishedRound() {
+        guard !isChildProfileActive else { return }
         roundsSinceInterstitial += 1
         loadInterstitial()
     }
@@ -142,6 +153,7 @@ final class AdsManager {
     func showInterstitialIfDue(then completion: @escaping @MainActor () -> Void) {
         let now = self.now
         guard canShowAds,
+              !isChildProfileActive,
               let loaded = interstitial,
               InterstitialPacing.isFresh(loadedAt: loaded.loadedAt, now: now),
               InterstitialPacing.isDue(roundsSinceLast: roundsSinceInterstitial, lastShownAt: lastInterstitialAt, now: now),
@@ -171,7 +183,7 @@ final class AdsManager {
 
     /// Preloads the next interstitial: Yandex first (unless its breaker is open), then AdMob.
     private func loadInterstitial() {
-        guard canShowAds, !isLoadingInterstitial else { return }
+        guard canShowAds, !isChildProfileActive, !isLoadingInterstitial else { return }
         if let interstitial, InterstitialPacing.isFresh(loadedAt: interstitial.loadedAt, now: now) { return }
         interstitial = nil
         guard availability.shouldTryAds else { return }
@@ -220,12 +232,13 @@ final class AdsManager {
         interstitialLeg += 1
         let leg = interstitialLeg
         GoogleMobileAds.InterstitialAd.load(with: AdConfig.interstitial.admob, request: Request()) { [weak self] ad, error in
-            MainActor.assumeIsolated {
+            let message = error?.localizedDescription ?? "no ad"
+            Task { @MainActor [weak self] in
                 guard let self else { return }
                 if let ad {
                     self.googleInterstitialLoaded(ad, leg: leg)
                 } else {
-                    self.googleInterstitialFailed(error?.localizedDescription ?? "no ad", leg: leg)
+                    self.googleInterstitialFailed(message, leg: leg)
                 }
             }
         }

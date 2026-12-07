@@ -709,51 +709,138 @@ actor DictionaryRepository {
         return w
     }
 
+    private struct CurriculumMeta {
+        let id: Int64
+        let partnerRank: Int?
+        let isPrimaryConcept: Bool
+        let curriculumRank: Int
+    }
+
     /// Returns frequency-ordered Tajik candidates (plus optional cloze example) for the word-teaching game.
+    ///
+    /// Ordering follows the partner-language frequency word list:
+    /// 1. Ranked primary everyday words (`syn_rn = 1`, `frequency >= 70`) by `partner_rank` ascending,
+    /// 2. Ranked primary rarer words (`frequency < 70`),
+    /// 3. Secondary Tajik synonyms sharing an already-covered `partner_rank`,
+    /// 4. Unranked entries by dictionary `frequency` descending.
     func learningCandidates(
         topic: String? = nil,
         mode: DictionaryMode,
         maxFrequency: Int = 100,
+        startOffset: Int = 0,
+        excludingIds: Set<Int64> = [],
         limit: Int = 450
     ) throws -> [WordCardCandidate] {
-        let partnerCol = mode.partner == .russian ? "ex.ru" : "ex.en"
+        guard limit > 0 else { return [] }
         let topicClause = topic == nil ? "" : "AND e.topic = ?"
         let freqClause = maxFrequency < 100 ? "AND e.frequency <= ?" : ""
-        let sql = """
-        SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
-               \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
-               (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
-               (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner,
-               (SELECT MIN(e2.rank)
-                  FROM translations t
-                  JOIN entries e2 ON e2.id = t.to_id
-                 WHERE t.from_id = e.id AND e2.lang = ?) AS partner_rank
-        FROM entries e
-        WHERE e.lang = 'tg' AND e.frequency >= 40 \(topicClause) \(freqClause)
-        ORDER BY (partner_rank IS NULL), partner_rank ASC, e.frequency DESC, e.id ASC
-        LIMIT ?
+
+        let curriculumSQL = """
+        WITH primary_t AS (
+            SELECT t.from_id, e2.rank AS prank,
+                   ROW_NUMBER() OVER (PARTITION BY t.from_id ORDER BY t.position ASC, t.id ASC) AS rn
+            FROM translations t
+            JOIN entries e2 ON e2.id = t.to_id
+            WHERE e2.lang = ?
+        ),
+        ranked AS (
+            SELECT e.id, e.frequency, pt.prank,
+                   CASE WHEN e.frequency >= 70 THEN 0 ELSE 1 END AS freq_band,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY COALESCE(CAST(pt.prank AS TEXT), 'u_' || e.id)
+                       ORDER BY e.frequency DESC, e.id ASC
+                   ) AS syn_rn
+            FROM entries e
+            JOIN primary_t pt ON pt.from_id = e.id AND pt.rn = 1
+            WHERE e.lang = 'tg' AND e.frequency >= 40 \(topicClause) \(freqClause)
+        )
+        SELECT id, prank, syn_rn,
+               ROW_NUMBER() OVER (
+                   ORDER BY (prank IS NULL) ASC, (syn_rn > 1) ASC, freq_band ASC, prank ASC, frequency DESC, id ASC
+               ) AS curriculum_pos
+        FROM ranked
+        ORDER BY curriculum_pos ASC
         """
-        var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text(mode.partner.rawValue)]
+        var curriculumBindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
         if let topic {
-            bindings.append(.text(topic))
+            curriculumBindings.append(.text(topic))
         }
         if maxFrequency < 100 {
-            bindings.append(.int64(Int64(maxFrequency)))
+            curriculumBindings.append(.int64(Int64(maxFrequency)))
         }
-        bindings.append(.int64(Int64(limit)))
 
-        return try db.query(sql, bindings: bindings) { row in
-            WordCardCandidate(
-                entryId: row.int64(0),
-                language: Language(rawValue: row.string(1)) ?? .tajik,
-                headword: row.string(2),
-                preview: row.stringOrNil(6) ?? "",
-                pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
-                frequency: row.int(4),
-                topic: row.stringOrNil(5),
-                exampleTg: row.stringOrNil(7),
-                examplePartner: row.stringOrNil(8),
-                partnerRank: row.intOrNil(9)
+        let ordered = try db.query(curriculumSQL, bindings: curriculumBindings) { row in
+            CurriculumMeta(
+                id: row.int64(0),
+                partnerRank: row.intOrNil(1),
+                isPrimaryConcept: row.int(2) == 1,
+                curriculumRank: row.int(3)
+            )
+        }
+
+        let unexcluded = excludingIds.isEmpty
+            ? ordered
+            : ordered.filter { !excludingIds.contains($0.id) }
+        let selectedMeta: [CurriculumMeta]
+        if startOffset > 0 {
+            let fromOffset = unexcluded.filter { $0.curriculumRank > startOffset }
+            let beforeOffset = unexcluded.filter { $0.curriculumRank <= startOffset }
+            selectedMeta = Array((fromOffset + beforeOffset).prefix(limit))
+        } else {
+            selectedMeta = Array(unexcluded.prefix(limit))
+        }
+        guard !selectedMeta.isEmpty else { return [] }
+
+        let partnerCol = mode.partner == .russian ? "ex.ru" : "ex.en"
+        var rowsById: [Int64: (Entry, String, String?, String?)] = [:]
+        let selectedIds = selectedMeta.map(\.id)
+        for chunkStart in stride(from: 0, to: selectedIds.count, by: 400) {
+            let chunk = Array(selectedIds[chunkStart..<min(chunkStart + 400, selectedIds.count)])
+            let placeholders = chunk.map { _ in "?" }.joined(separator: ",")
+            let detailSQL = """
+            SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
+                   \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
+                   (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
+                   (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner
+            FROM entries e
+            WHERE e.id IN (\(placeholders))
+            """
+            var detailBindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
+            chunk.forEach { detailBindings.append(.int64($0)) }
+
+            let fetched = try db.query(detailSQL, bindings: detailBindings) { row -> (Entry, String, String?, String?) in
+                let entry = Entry(
+                    id: row.int64(0),
+                    language: Language(rawValue: row.string(1)) ?? .tajik,
+                    headword: row.string(2),
+                    pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
+                    frequency: row.int(4),
+                    topic: row.stringOrNil(5)
+                )
+                return (entry, row.stringOrNil(6) ?? "", row.stringOrNil(7), row.stringOrNil(8))
+            }
+            for item in fetched {
+                rowsById[item.0.id] = item
+            }
+        }
+
+        return selectedMeta.compactMap { meta in
+            guard let row = rowsById[meta.id] else { return nil }
+            let preview = row.1
+            guard !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return WordCardCandidate(
+                entryId: row.0.id,
+                language: row.0.language,
+                headword: row.0.headword,
+                preview: preview,
+                pos: row.0.pos,
+                frequency: row.0.frequency,
+                topic: row.0.topic,
+                exampleTg: row.2,
+                examplePartner: row.3,
+                partnerRank: meta.partnerRank,
+                isPrimaryConcept: meta.isPrimaryConcept,
+                curriculumRank: meta.curriculumRank
             )
         }
     }
@@ -781,22 +868,56 @@ actor DictionaryRepository {
         return rows.first ?? .fallback
     }
 
-    /// Samples stratified Tajik entries across all 4 frequency tiers for the quick level placement test.
+    /// Samples stratified Tajik entries across all 4 curriculum frequency bands for the level placement test.
     func placementPool(mode: DictionaryMode) throws -> [WordCardCandidate] {
-        let ranges: [(Int, Int)] = [(90, 100), (80, 89), (70, 79), (40, 69)]
-        var combined: [WordCardCandidate] = []
-        for (lo, hi) in ranges {
-            let sql = """
-            SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
-                   \(Self.previewColumn(entry: "e", limit: 2, fixedPartner: true)) AS preview
+        let bands: [(Int, Int)] = [(1, 300), (301, 1000), (1001, 2500), (2501, 6000)]
+        let sql = """
+        WITH primary_t AS (
+            SELECT t.from_id, e2.rank AS prank,
+                   ROW_NUMBER() OVER (PARTITION BY t.from_id ORDER BY t.position ASC, t.id ASC) AS rn
+            FROM translations t
+            JOIN entries e2 ON e2.id = t.to_id
+            WHERE e2.lang = ?
+        ),
+        ranked AS (
+            SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic, pt.prank,
+                   CASE WHEN e.frequency >= 70 THEN 0 ELSE 1 END AS freq_band,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY COALESCE(CAST(pt.prank AS TEXT), 'u_' || e.id)
+                       ORDER BY e.frequency DESC, e.id ASC
+                   ) AS syn_rn
             FROM entries e
-            WHERE e.lang = 'tg' AND e.frequency BETWEEN ? AND ?
-            ORDER BY RANDOM()
-            LIMIT 25
-            """
+            JOIN primary_t pt ON pt.from_id = e.id AND pt.rn = 1
+            WHERE e.lang = 'tg' AND e.frequency >= 40
+        ),
+        curriculum AS (
+            SELECT *,
+                   ROW_NUMBER() OVER (
+                       ORDER BY (prank IS NULL) ASC, (syn_rn > 1) ASC, freq_band ASC, prank ASC, frequency DESC, id ASC
+                   ) AS curriculum_pos
+            FROM ranked
+        )
+        SELECT c.id, c.lang, c.headword, c.pos, c.frequency, c.topic,
+               \(Self.previewColumn(entry: "c", limit: 2, fixedPartner: true)) AS preview,
+               c.prank,
+               c.syn_rn,
+               c.curriculum_pos
+        FROM curriculum c
+        WHERE c.curriculum_pos BETWEEN ? AND ?
+        ORDER BY RANDOM()
+        LIMIT 25
+        """
+
+        var combined: [WordCardCandidate] = []
+        for (lo, hi) in bands {
             let rows = try db.query(
                 sql,
-                bindings: [.text(mode.partner.rawValue), .int64(Int64(lo)), .int64(Int64(hi))]
+                bindings: [
+                    .text(mode.partner.rawValue),
+                    .text(mode.partner.rawValue),
+                    .int64(Int64(lo)),
+                    .int64(Int64(hi)),
+                ]
             ) { row in
                 WordCardCandidate(
                     entryId: row.int64(0),
@@ -807,7 +928,10 @@ actor DictionaryRepository {
                     frequency: row.int(4),
                     topic: row.stringOrNil(5),
                     exampleTg: nil,
-                    examplePartner: nil
+                    examplePartner: nil,
+                    partnerRank: row.intOrNil(7),
+                    isPrimaryConcept: row.int(8) == 1,
+                    curriculumRank: row.intOrNil(9)
                 )
             }
             combined.append(contentsOf: rows)
@@ -815,48 +939,72 @@ actor DictionaryRepository {
         return combined
     }
 
-    /// Fetches candidates for specific entry IDs (e.g. Favorites deck) in partner mode,
-    /// normalizing any non-Tajik entry IDs to their primary Tajik entry.
-    func learningCandidates(forEntryIds ids: [Int64], mode: DictionaryMode) throws -> [WordCardCandidate] {
+    /// Fetches candidates for specific entry IDs (e.g. Favorites deck or active reviews) in partner mode,
+    /// resolving any non-Tajik entry IDs to their primary Tajik entry.
+    func learningCandidates(
+        forEntryIds ids: [Int64],
+        mode: DictionaryMode,
+        canonicalizeToTajik: Bool = false
+    ) throws -> [WordCardCandidate] {
         guard !ids.isEmpty else { return [] }
         let partnerCol = mode.partner == .russian ? "ex.ru" : "ex.en"
-        let placeholders = ids.map { _ in "?" }.joined(separator: ",")
-        let sql = """
-        SELECT req.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
-               \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
-               (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
-               (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner
-        FROM entries req
-        JOIN entries e ON e.id = CASE
-            WHEN req.lang = 'tg' THEN req.id
-            ELSE (
-                SELECT t.to_id FROM translations t
-                JOIN entries pe ON pe.id = t.to_id
-                WHERE t.from_id = req.id AND pe.lang = 'tg'
-                ORDER BY t.position ASC LIMIT 1
-            )
-        END
-        WHERE req.id IN (\(placeholders))
-        ORDER BY e.frequency DESC, req.id ASC
-        """
-        var bindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
-        ids.forEach { bindings.append(.int64($0)) }
+        var allRows: [WordCardCandidate] = []
+        var seenIds = Set<Int64>()
 
-        let rows = try db.query(sql, bindings: bindings) { row in
-            WordCardCandidate(
-                entryId: row.int64(0),
-                language: Language(rawValue: row.string(1)) ?? .tajik,
-                headword: row.string(2),
-                preview: row.stringOrNil(6) ?? "",
-                pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
-                frequency: row.int(4),
-                topic: row.stringOrNil(5),
-                exampleTg: row.stringOrNil(7),
-                examplePartner: row.stringOrNil(8),
-                partnerRank: row.intOrNil(9)
-            )
+        for chunkStart in stride(from: 0, to: ids.count, by: 400) {
+            let chunk = Array(ids[chunkStart..<min(chunkStart + 400, ids.count)])
+            let placeholders = chunk.map { _ in "?" }.joined(separator: ",")
+            let sql = """
+            SELECT req.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
+                   \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
+                   (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
+                   (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner,
+                   (SELECT e2.rank
+                      FROM translations t
+                      JOIN entries e2 ON e2.id = t.to_id
+                     WHERE t.from_id = e.id AND e2.lang = ?
+                     ORDER BY t.position ASC, t.id ASC
+                     LIMIT 1) AS partner_rank,
+                   e.id AS canonical_tg_id
+            FROM entries req
+            JOIN entries e ON e.id = CASE
+                WHEN req.lang = 'tg' THEN req.id
+                ELSE (
+                    SELECT t.to_id FROM translations t
+                    JOIN entries pe ON pe.id = t.to_id
+                    WHERE t.from_id = req.id AND pe.lang = 'tg'
+                    ORDER BY t.position ASC LIMIT 1
+                )
+            END
+            WHERE req.id IN (\(placeholders))
+            ORDER BY (partner_rank IS NULL) ASC, partner_rank ASC, e.frequency DESC, req.id ASC
+            """
+            var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text(mode.partner.rawValue)]
+            chunk.forEach { bindings.append(.int64($0)) }
+
+            let rows = try db.query(sql, bindings: bindings) { row -> WordCardCandidate in
+                let resolvedId = canonicalizeToTajik ? row.int64(10) : row.int64(0)
+                return WordCardCandidate(
+                    entryId: resolvedId,
+                    language: Language(rawValue: row.string(1)) ?? .tajik,
+                    headword: row.string(2),
+                    preview: row.stringOrNil(6) ?? "",
+                    pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
+                    frequency: row.int(4),
+                    topic: row.stringOrNil(5),
+                    exampleTg: row.stringOrNil(7),
+                    examplePartner: row.stringOrNil(8),
+                    partnerRank: row.intOrNil(9)
+                )
+            }
+            for row in rows {
+                guard !row.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                if seenIds.insert(row.entryId).inserted {
+                    allRows.append(row)
+                }
+            }
         }
-        return rows.filter { !$0.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return allRows.sorted(by: WordGameEngine.trainerOrder)
     }
 
     func topTajikHeadwords(limit: Int = 50) throws -> [String] {

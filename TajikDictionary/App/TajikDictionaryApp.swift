@@ -37,7 +37,7 @@ struct RootView: View {
         TabView(selection: $selectedTab) {
             SearchView(deepLinkEntryId: $deepLinkEntryId)
                 .id(settings.activeProfileId)
-                .stickyBannerAd()
+                .stickyBannerAd(isActive: selectedTab == .dictionary && !showOnboarding && !showPlacementTest)
                 .tabItem {
                     Label(String(localized: "Dictionary"), systemImage: "character.book.closed")
                 }
@@ -45,7 +45,7 @@ struct RootView: View {
 
             LearnView()
                 .id(settings.activeProfileId)
-                .stickyBannerAd()
+                .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest)
                 .tabItem {
                     Label(String(localized: "Learn"), systemImage: "graduationcap")
                 }
@@ -53,7 +53,7 @@ struct RootView: View {
 
             FavoritesView()
                 .id(settings.activeProfileId)
-                .stickyBannerAd()
+                .stickyBannerAd(isActive: selectedTab == .saved && !showOnboarding && !showPlacementTest)
                 .tabItem {
                     Label(String(localized: "Saved"), systemImage: "star")
                 }
@@ -61,7 +61,7 @@ struct RootView: View {
 
             HistoryView()
                 .id(settings.activeProfileId)
-                .stickyBannerAd()
+                .stickyBannerAd(isActive: selectedTab == .history && !showOnboarding && !showPlacementTest)
                 .tabItem {
                     Label(String(localized: "History"), systemImage: "clock")
                 }
@@ -76,11 +76,15 @@ struct RootView: View {
         }
         .preferredColorScheme(settings.theme.colorScheme)
         .task(id: settings.activeProfileId) {
+            AdsManager.shared.isChildProfileActive = settings.activeProfile.isChild
             await relinkUserDataIfNeeded()
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
             checkOnboarding()
             // On first launch the consent form waits until onboarding (and the optional test) is done.
             if !showOnboarding { await AdsManager.shared.start() }
+        }
+        .onChange(of: settings.activeProfile.kind) { _, newKind in
+            AdsManager.shared.isChildProfileActive = (newKind == .child)
         }
         .fullScreenCover(isPresented: $showOnboarding, onDismiss: {
             // Present the test only after the onboarding cover is gone; two covers can't animate at once.

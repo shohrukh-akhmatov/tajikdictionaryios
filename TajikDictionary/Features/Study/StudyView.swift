@@ -9,6 +9,12 @@ struct StudyCard: Identifiable {
     let preview: String
 }
 
+private enum StudyDeck: Hashable {
+    case frequency
+    case saved
+    case topic(String)
+}
+
 struct StudyView: View {
     var initialTopic: String? = nil
 
@@ -20,7 +26,7 @@ struct StudyView: View {
     @Query private var progress: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
 
-    @State private var selectedTopic: String?
+    @State private var selectedDeck: StudyDeck
     @State private var topics: [TopicCount] = []
     @State private var cards: [StudyCard] = []
     @State private var currentIndex = 0
@@ -35,19 +41,27 @@ struct StudyView: View {
 
     init(initialTopic: String? = nil) {
         self.initialTopic = initialTopic
-        _selectedTopic = State(initialValue: initialTopic)
+        _selectedDeck = State(initialValue: initialTopic.map { .topic($0) } ?? .frequency)
+    }
+
+    private var selectedTopicName: String? {
+        if case .topic(let name) = selectedDeck { return name }
+        return nil
     }
 
     var body: some View {
         VStack(spacing: 12) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    deckPill(title: String(localized: "Saved"), active: selectedTopic == nil) {
-                        selectedTopic = nil
+                    deckPill(title: String(localized: "Most Common"), active: selectedDeck == .frequency) {
+                        selectedDeck = .frequency
+                    }
+                    deckPill(title: String(localized: "Saved"), active: selectedDeck == .saved) {
+                        selectedDeck = .saved
                     }
                     ForEach(topics) { item in
-                        deckPill(title: TopicLocalization.displayName(for: item.topic), active: selectedTopic == item.topic) {
-                            selectedTopic = item.topic
+                        deckPill(title: TopicLocalization.displayName(for: item.topic), active: selectedDeck == .topic(item.topic)) {
+                            selectedDeck = .topic(item.topic)
                         }
                     }
                 }
@@ -68,9 +82,7 @@ struct StudyView: View {
                     Text("You reviewed \(reviewedCount) cards.")
                 } actions: {
                     Button(String(localized: "Study Again")) {
-                        currentIndex = 0
-                        reviewedCount = 0
-                        flipped = false
+                        Task { await reloadCards() }
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -186,12 +198,12 @@ struct StudyView: View {
         }
         .padding(.bottom, 16)
         .background(AppTheme.background)
-        .navigationTitle(selectedTopic.map { String(localized: "Study: \(TopicLocalization.displayName(for: $0))") } ?? String(localized: "Flashcards"))
+        .navigationTitle(selectedTopicName.map { String(localized: "Study: \(TopicLocalization.displayName(for: $0))") } ?? String(localized: "Flashcards"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 StudyLanguageMenu(
-                    title: selectedTopic.map { String(localized: "Study: \(TopicLocalization.displayName(for: $0))") } ?? String(localized: "Flashcards")
+                    title: selectedTopicName.map { String(localized: "Study: \(TopicLocalization.displayName(for: $0))") } ?? String(localized: "Flashcards")
                 )
             }
         }
@@ -199,7 +211,7 @@ struct StudyView: View {
             topics = (try? await repository.topics()) ?? []
             await reloadCards()
         }
-        .onChange(of: selectedTopic) { _, _ in
+        .onChange(of: selectedDeck) { _, _ in
             Task { await reloadCards() }
         }
         .onChange(of: settings.studyMode) { _, _ in
@@ -259,36 +271,57 @@ struct StudyView: View {
         let now = Date.now
         let progressById = Dictionary(uniqueKeysWithValues: progress.map { ($0.entryId, $0) })
         let raw: [StudyCard]
-        if let topic = selectedTopic {
-            let rows = (try? await repository.entries(inTopic: topic, mode: settings.studyMode)) ?? []
-            raw = rows
-                .filter { !$0.preview.isEmpty }
-                .map { StudyCard(entryId: $0.id, language: $0.language, headword: $0.headword, preview: $0.preview) }
-        } else {
+        switch selectedDeck {
+        case .frequency:
+            let startOffset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
+            let rows = (try? await repository.learningCandidates(
+                topic: nil,
+                mode: settings.studyMode,
+                startOffset: startOffset,
+                limit: 100
+            )) ?? []
+            raw = rows.map { StudyCard(entryId: $0.entryId, language: $0.language, headword: $0.headword, preview: $0.preview) }
+        case .topic(let topic):
+            let rows = (try? await repository.learningCandidates(
+                topic: topic,
+                mode: settings.studyMode,
+                limit: 200
+            )) ?? []
+            raw = rows.map { StudyCard(entryId: $0.entryId, language: $0.language, headword: $0.headword, preview: $0.preview) }
+        case .saved:
             let resolved = (try? await repository.learningCandidates(
                 forEntryIds: favorites.map(\.entryId),
-                mode: settings.studyMode
+                mode: settings.studyMode,
+                canonicalizeToTajik: true
             )) ?? []
             let resolvedById = Dictionary(uniqueKeysWithValues: resolved.map { ($0.entryId, $0) })
             var list: [StudyCard] = []
-            for fav in favorites {
-                if let cand = resolvedById[fav.entryId], !cand.preview.isEmpty {
-                    list.append(StudyCard(entryId: cand.entryId, language: cand.language, headword: cand.headword, preview: cand.preview))
-                } else {
-                    let fresh = (try? await repository.preview(id: fav.entryId, mode: settings.studyMode)) ?? ""
-                    let p = fresh.isEmpty ? fav.preview : fresh
-                    if !p.isEmpty {
-                        list.append(StudyCard(entryId: fav.entryId, language: fav.language, headword: fav.headword, preview: p))
-                    }
+            var seen = Set<Int64>()
+            for cand in resolved where seen.insert(cand.entryId).inserted {
+                list.append(StudyCard(entryId: cand.entryId, language: cand.language, headword: cand.headword, preview: cand.preview))
+            }
+            for fav in favorites where !seen.contains(fav.entryId) && resolvedById[fav.entryId] == nil {
+                let fresh = (try? await repository.preview(id: fav.entryId, mode: settings.studyMode)) ?? ""
+                let p = fresh.isEmpty ? fav.preview : fresh
+                if !p.isEmpty, seen.insert(fav.entryId).inserted {
+                    list.append(StudyCard(entryId: fav.entryId, language: fav.language, headword: fav.headword, preview: p))
                 }
             }
             raw = list
         }
-        let sorted = raw.sorted {
-            (progressById[$0.entryId]?.nextReviewAt ?? .distantPast) < (progressById[$1.entryId]?.nextReviewAt ?? .distantPast)
+        // Preserve frequency-list order among cards that are equally due (or not yet studied).
+        let indexed = Array(raw.enumerated())
+        let dueOnly = indexed.filter { _, card in
+            let item = progressById[card.entryId]
+            return item?.isKnownSkipped != true && (item?.nextReviewAt ?? .distantPast) <= now
         }
-        let due = sorted.filter { (progressById[$0.entryId]?.nextReviewAt ?? .distantPast) <= now }
-        cards = due.isEmpty ? sorted : due
+        let chosen = dueOnly.isEmpty ? indexed : dueOnly
+        cards = chosen.sorted { lhs, rhs in
+            let dl = progressById[lhs.element.entryId]?.nextReviewAt ?? .distantPast
+            let dr = progressById[rhs.element.entryId]?.nextReviewAt ?? .distantPast
+            if dl != dr { return dl < dr }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
         currentIndex = 0
         flipped = false
         reviewedCount = 0

@@ -130,6 +130,10 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
     /// Usage rank of the English/Russian word this card teaches (1 = most used).
     /// `nil` when the word is outside the 50k usage lists; such cards sort after ranked ones.
     let partnerRank: Int?
+    /// True when this Tajik entry is the highest-frequency Tajik word for its primary partner translation.
+    let isPrimaryConcept: Bool
+    /// Position in the frequency-ordered curriculum (1 = first word taught), when available.
+    let curriculumRank: Int?
 
     init(
         entryId: Int64,
@@ -141,7 +145,9 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
         topic: String?,
         exampleTg: String?,
         examplePartner: String?,
-        partnerRank: Int? = nil
+        partnerRank: Int? = nil,
+        isPrimaryConcept: Bool = true,
+        curriculumRank: Int? = nil
     ) {
         self.entryId = entryId
         self.language = language
@@ -153,6 +159,8 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
         self.exampleTg = exampleTg
         self.examplePartner = examplePartner
         self.partnerRank = partnerRank
+        self.isPrimaryConcept = isPrimaryConcept
+        self.curriculumRank = curriculumRank
     }
 }
 
@@ -277,13 +285,17 @@ enum WordGameEngine {
         return min(99.0, max(0.0, pct))
     }
 
-    /// Selects a balanced batch of overdue periodic reviews + level-appropriate high-frequency new words.
-    /// Trainer ordering: the most-used English/Russian words first (partner usage rank),
-    /// then the dictionary's own frequency, then a stable id order.
+    /// Trainer ordering: primary-concept everyday words ordered by the most-used English/Russian
+    /// frequency word list first (`partnerRank` ascending), then rare synonyms/archaisms, then
+    /// unranked entries by dictionary `frequency` descending, then entry id.
     static func trainerOrder(_ lhs: WordCardCandidate, _ rhs: WordCardCandidate) -> Bool {
         switch (lhs.partnerRank, rhs.partnerRank) {
-        case let (left?, right?) where left != right:
-            return left < right
+        case let (left?, right?):
+            if lhs.isPrimaryConcept != rhs.isPrimaryConcept { return lhs.isPrimaryConcept }
+            let lhsEveryday = lhs.frequency >= 70
+            let rhsEveryday = rhs.frequency >= 70
+            if lhsEveryday != rhsEveryday { return lhsEveryday }
+            if left != right { return left < right }
         case (.some, .none):
             return true
         case (.none, .some):
@@ -850,19 +862,41 @@ enum WordGameEngine {
 
     static func buildPlacementQuestions(pool: [WordCardCandidate]) -> [PlacementQuestion] {
         let usable = pool.filter { !$0.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let tiers: [(Int, ClosedRange<Int>)] = [
-            (1, 90...100),
-            (2, 80...89),
-            (3, 70...79),
-            (4, 40...69),
-        ]
+        let usesCurriculum = usable.contains { $0.curriculumRank != nil }
+
+        let tierBuckets: [(Int, [WordCardCandidate])]
+        if usesCurriculum {
+            let ranges: [(Int, ClosedRange<Int>)] = [
+                (1, 1...300),
+                (2, 301...1000),
+                (3, 1001...2500),
+                (4, 2501...Int.max),
+            ]
+            tierBuckets = ranges.map { tier, range in
+                let matches = usable.filter {
+                    if let rank = $0.curriculumRank { return range.contains(rank) }
+                    return false
+                }
+                return (tier, matches)
+            }
+        } else {
+            let ranges: [(Int, ClosedRange<Int>)] = [
+                (1, 90...100),
+                (2, 80...89),
+                (3, 70...79),
+                (4, 40...69),
+            ]
+            tierBuckets = ranges.map { tier, range in
+                (tier, usable.filter { range.contains($0.frequency) })
+            }
+        }
 
         var questions: [PlacementQuestion] = []
         var usedIds = Set<Int64>()
 
-        for (tier, range) in tiers {
-            let tierWords = usable
-                .filter { range.contains($0.frequency) && !usedIds.contains($0.entryId) }
+        for (tier, bucket) in tierBuckets {
+            let tierWords = bucket
+                .filter { !usedIds.contains($0.entryId) }
                 .shuffled()
             for candidate in tierWords.prefix(3) {
                 usedIds.insert(candidate.entryId)

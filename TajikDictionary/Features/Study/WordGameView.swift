@@ -39,7 +39,6 @@ struct WordGameView: View {
     // Active card state
     @State private var cardPresentedAt: Date = .now
     @State private var typedAnswer: String = ""
-    @State private var selectedTileIndices: [Int] = []
     @State private var selectedChoice: String?
     @State private var usedHint: Bool = false
     @State private var nearMissTarget: String?
@@ -51,6 +50,7 @@ struct WordGameView: View {
     @State private var lastAttempt: String = ""
 
     // Round metrics
+    @State private var roundGeneration: Int = 0
     @State private var comboCount: Int = 0
     @State private var sessionXp: Int = 0
     @State private var firstTryCorrectCount: Int = 0
@@ -58,7 +58,6 @@ struct WordGameView: View {
     @State private var newlyLearnedInRound: Int = 0
     @State private var roundFinished = false
     @State private var lexiconStats: LexiconStats = .fallback
-    @State private var speaker = SpeechSpeaker()
 
     private var currentItem: GameRoundItem? { queue.first }
 
@@ -117,11 +116,11 @@ struct WordGameView: View {
         }
         .onChange(of: settings.studyMode) { _, _ in
             // Answers are saved as they happen, so restarting loses nothing.
-            speaker.stop()
+            SpeechSpeaker.shared.stop()
             Task { await startNewRound() }
         }
         .onDisappear {
-            speaker.stop()
+            SpeechSpeaker.shared.stop()
         }
     }
 
@@ -157,13 +156,11 @@ struct WordGameView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if item.challengeKind != .multipleChoice,
-                           let locale = settings.studyMode.partner.speechLocaleIdentifier,
-                           !item.buildTarget.isEmpty {
+                        if SpeechSpeaker.shared.canSpeak(.tajik) {
                             Button {
-                                speaker.speak(
-                                    item.buildTarget,
-                                    localeIdentifier: locale,
+                                SpeechSpeaker.shared.speak(
+                                    item.card.headword,
+                                    language: .tajik,
                                     rate: settings.avSpeechRate
                                 )
                             } label: {
@@ -335,7 +332,7 @@ struct WordGameView: View {
 
             if let target = nearMissTarget {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Almost! Watch the Tajik letter: \(target)")
+                    Text(String(localized: "Almost! Check the spelling: \(target)"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.orange)
                     Button {
@@ -386,7 +383,7 @@ struct WordGameView: View {
                 if let locale = settings.studyMode.partner.speechLocaleIdentifier,
                    !item.buildTarget.isEmpty {
                     Button {
-                        speaker.speak(
+                        SpeechSpeaker.shared.speak(
                             item.buildTarget,
                             localeIdentifier: locale,
                             rate: settings.avSpeechRate
@@ -584,12 +581,13 @@ struct WordGameView: View {
     private func speakTarget(_ word: String) {
         guard let locale = settings.studyMode.partner.speechLocaleIdentifier,
               !word.isEmpty else { return }
-        speaker.speak(word, localeIdentifier: locale, rate: settings.avSpeechRate)
+        SpeechSpeaker.shared.speak(word, localeIdentifier: locale, rate: settings.avSpeechRate)
     }
 
     // MARK: - Actions & Persistence
 
     private func startNewRound() async {
+        roundGeneration += 1
         isLoading = true
         roundFinished = false
         graduatedCount = 0
@@ -605,16 +603,18 @@ struct WordGameView: View {
         let mode = settings.studyMode
         let roundSize = settings.activeProfile.kind.roundSize
         let progressById = Dictionary(uniqueKeysWithValues: progress.map { ($0.entryId, $0.snapshot) })
-        let ceilingFreq = settings.hasCompletedPlacement ? settings.placementCeilingFreq : 100
         let pool: [WordCardCandidate]
         let selected: [WordCardCandidate]
         switch source {
         case .smartMix:
+            let studiedOrSkippedIds = Set(progress.filter { $0.isKnownSkipped || $0.lastReviewedAt != nil }.map(\.entryId))
+            let startOffset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
             let frontierPool = (try? await repository.learningCandidates(
                 topic: nil,
                 mode: mode,
-                maxFrequency: ceilingFreq,
-                limit: 450
+                startOffset: startOffset,
+                excludingIds: studiedOrSkippedIds,
+                limit: 80
             )) ?? []
             let activeIds = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
             let activeCandidates = (try? await repository.learningCandidates(forEntryIds: activeIds, mode: mode)) ?? []
@@ -625,19 +625,13 @@ struct WordGameView: View {
                     merged.append(item)
                 }
             }
-            if merged.count < roundSize, ceilingFreq < 100 {
-                let broad = (try? await repository.learningCandidates(topic: nil, mode: mode, maxFrequency: 100, limit: 200)) ?? []
-                for item in broad where seen.insert(item.entryId).inserted {
-                    merged.append(item)
-                }
-            }
             pool = merged
             selected = WordGameEngine.buildRoundQueue(
                 candidates: pool,
                 progressById: progressById,
                 now: .now,
                 roundSize: roundSize,
-                targetMaxFrequency: ceilingFreq
+                targetMaxFrequency: nil
             )
         case .dueReviews:
             let activeIds = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
@@ -659,7 +653,7 @@ struct WordGameView: View {
                 roundSize: roundSize
             )
         case .topic(let topic):
-            pool = (try? await repository.learningCandidates(topic: topic, mode: mode, limit: 450)) ?? []
+            pool = (try? await repository.learningCandidates(topic: topic, mode: mode, limit: 250)) ?? []
             selected = WordGameEngine.buildRoundQueue(
                 candidates: pool,
                 progressById: progressById,
@@ -669,7 +663,7 @@ struct WordGameView: View {
             )
         case .saved:
             let ids = favorites.map(\.entryId)
-            pool = (try? await repository.learningCandidates(forEntryIds: ids, mode: mode)) ?? []
+            pool = (try? await repository.learningCandidates(forEntryIds: ids, mode: mode, canonicalizeToTajik: true)) ?? []
             selected = WordGameEngine.buildRoundQueue(
                 candidates: pool,
                 progressById: progressById,
@@ -699,8 +693,8 @@ struct WordGameView: View {
         let items: [GameRoundItem] = settings.activeProfile.isChild
             ? rawItems.map { item in
                 var copy = item
-                if copy.challengeKind == .typing {
-                    copy.challengeKind = .wordBuilder
+                if copy.challengeKind == .typing || copy.challengeKind == .wordBuilder {
+                    copy.challengeKind = .multipleChoice
                 }
                 return copy
             }
@@ -718,8 +712,11 @@ struct WordGameView: View {
         if isCorrect {
             feedbackBanner = (String(localized: "Correct!"), true)
             speakTarget(item.buildTarget)
+            let gen = roundGeneration
+            let expectedId = item.id
             Task {
                 try? await Task.sleep(for: .milliseconds(320))
+                guard roundGeneration == gen, currentItem?.id == expectedId else { return }
                 completeAnswer(isCorrect: true, usedHintOrNearMiss: false)
             }
         } else {
@@ -958,12 +955,13 @@ struct WordGameView: View {
             ))
         }
         try? modelContext.save()
-        AdsManager.shared.recordFinishedRound()
+        if !settings.activeProfile.isChild {
+            AdsManager.shared.recordFinishedRound()
+        }
     }
 
     private func resetCardInputs() {
         typedAnswer = ""
-        selectedTileIndices = []
         selectedChoice = nil
         usedHint = false
         nearMissTarget = nil

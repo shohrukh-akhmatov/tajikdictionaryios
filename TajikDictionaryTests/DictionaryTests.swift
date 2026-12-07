@@ -64,7 +64,7 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(verbOutcome.matchType, .stem)
         XCTAssertTrue(verbOutcome.results.contains { $0.headword == "рафтан" })
 
-        let fuzzyOutcome = try await repo.search(query: "салам", mode: .tjRu)
+        let fuzzyOutcome = try await repo.search(query: "саоом", mode: .tjRu)
         XCTAssertEqual(fuzzyOutcome.matchType, .fuzzy)
         XCTAssertTrue(fuzzyOutcome.results.contains { $0.headword == "салом" })
 
@@ -375,11 +375,12 @@ final class DictionaryTests: XCTestCase {
         ]
         let now = Date(timeIntervalSince1970: 1_731_000_000)
         let items = WordGameEngine.makeRoundItems(
-            selected: Array(candidates.prefix(2)),
+            selected: Array(candidates.prefix(3)),
             allPool: candidates,
             fallbackDistractors: ["салом", "дӯст"],
             progressById: [
-                2: WordProgressSnapshot(entryId: 2, masteryStage: 1, stabilityDays: 1.5, repetitions: 1, lapses: 0, lastReviewedAt: now, nextReviewAt: now.addingTimeInterval(3600))
+                2: WordProgressSnapshot(entryId: 2, masteryStage: 1, stabilityDays: 1.5, repetitions: 1, lapses: 0, lastReviewedAt: now, nextReviewAt: now.addingTimeInterval(3600)),
+                3: WordProgressSnapshot(entryId: 3, masteryStage: 2, stabilityDays: 4.0, repetitions: 2, lapses: 0, lastReviewedAt: now, nextReviewAt: now.addingTimeInterval(3600))
             ]
         )
         let houseItem = items[0]
@@ -392,11 +393,13 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(houseItem.clozeTranslation, "Ин хона калон аст.")
 
         let goItem = items[1]
-        XCTAssertEqual(goItem.challengeKind, .wordBuilder)
+        XCTAssertEqual(goItem.challengeKind, .multipleChoice)
         XCTAssertEqual(goItem.targetAnswer, "to go")
         XCTAssertEqual(goItem.buildTarget, "go")
-        XCTAssertEqual(goItem.tiles, ["o", "g"])
         XCTAssertEqual(goItem.clozeSentence, "I ____ to school.")
+
+        let bookItem = items[2]
+        XCTAssertEqual(bookItem.challengeKind, .typing)
 
         XCTAssertEqual(WordGameEngine.checkTypedAnswer(input: "house", target: houseItem.buildTarget, acceptedAnswers: houseItem.acceptedAnswers), .exact)
         XCTAssertEqual(WordGameEngine.checkTypedAnswer(input: "home", target: houseItem.buildTarget, acceptedAnswers: houseItem.acceptedAnswers), .exact)
@@ -422,10 +425,10 @@ final class DictionaryTests: XCTestCase {
         store.applyPlacement(
             PlacementResult(
                 cefrLevel: .b1,
-                estimatedKnownWords: 1800,
-                textRecognitionPercent: 78.0,
                 correctCount: 12,
                 totalCount: 16,
+                estimatedKnownWords: 1800,
+                textRecognitionPercent: 78.0,
                 knownEntryIds: [],
                 focusEntryIds: []
             )
@@ -533,5 +536,66 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(decoded.profiles[1].profile.name, "Zarina")
         XCTAssertEqual(decoded.profiles[1].profile.kind, .child)
         XCTAssertEqual(decoded.profiles[1].settings.dailyGoal, 5)
+    }
+
+    func testFrequencyWordListOrderingAndDeduplication() async throws {
+        let repo = try DictionaryRepository()
+        let rareOrArchaic: Set<String> = ["инҷониб", "валек", "валекин", "ҳу", "бадон", "эдар", "ҳува", "маа"]
+
+        for mode in [DictionaryMode.tjEn, .tjRu] {
+            let top = try await repo.learningCandidates(topic: nil, mode: mode, limit: 40)
+            XCTAssertEqual(top.count, 40)
+            for item in top {
+                XCTAssertFalse(rareOrArchaic.contains(item.headword), "Unexpected rare/archaic word \(item.headword) in top 40 for \(mode)")
+                XCTAssertTrue(item.isPrimaryConcept)
+                XCTAssertGreaterThanOrEqual(item.frequency, 70)
+            }
+            let ranks = top.compactMap(\.partnerRank)
+            XCTAssertEqual(ranks.count, 40)
+            XCTAssertEqual(Set(ranks).count, 40, "Duplicate partnerRank in top 40 for \(mode)")
+            XCTAssertEqual(ranks, ranks.sorted(), "Non-monotonic partnerRank in top 40 for \(mode)")
+        }
+    }
+
+    func testLearningCandidatesExcludingIdsAndStartOffset() async throws {
+        let repo = try DictionaryRepository()
+        let first500 = try await repo.learningCandidates(topic: nil, mode: .tjEn, limit: 500)
+        XCTAssertEqual(first500.count, 500)
+        let excluded = Set(first500.map(\.entryId))
+
+        let nextBatch = try await repo.learningCandidates(topic: nil, mode: .tjEn, excludingIds: excluded, limit: 20)
+        XCTAssertEqual(nextBatch.count, 20)
+        XCTAssertTrue(nextBatch.allSatisfy { !excluded.contains($0.entryId) })
+        XCTAssertEqual(nextBatch.first?.curriculumRank, 501)
+
+        let offsetBatch = try await repo.learningCandidates(topic: nil, mode: .tjEn, startOffset: 150, limit: 15)
+        XCTAssertEqual(offsetBatch.count, 15)
+        XCTAssertEqual(offsetBatch.first?.curriculumRank, 151)
+        XCTAssertFalse(offsetBatch.contains { $0.headword == "инҷониб" })
+    }
+
+    func testLearningCandidatesForEntryIdsReturnsPartnerRankAndCanonicalizes() async throws {
+        let repo = try DictionaryRepository()
+        let waterEn = try await repo.search(query: "water", mode: .tjEn).results.first { $0.headword == "water" }
+        let waterRu = try await repo.search(query: "вода", mode: .tjRu).results.first { $0.headword == "вода" }
+        let obTg = try await repo.search(query: "об", mode: .tjEn).results.first { $0.headword == "об" && $0.language == .tajik }
+
+        let ids = [try XCTUnwrap(waterEn?.id), try XCTUnwrap(waterRu?.id), try XCTUnwrap(obTg?.id)]
+        let canonical = try await repo.learningCandidates(forEntryIds: ids, mode: .tjEn, canonicalizeToTajik: true)
+        XCTAssertEqual(canonical.count, 1)
+        XCTAssertEqual(canonical.first?.entryId, obTg?.id)
+        XCTAssertEqual(canonical.first?.headword, "об")
+        XCTAssertNotNil(canonical.first?.partnerRank)
+    }
+
+    func testPlacementPoolUsesCurriculumRanks() async throws {
+        let repo = try DictionaryRepository()
+        let pool = try await repo.placementPool(mode: .tjEn)
+        XCTAssertFalse(pool.isEmpty)
+        XCTAssertTrue(pool.allSatisfy { $0.curriculumRank != nil })
+
+        let questions = WordGameEngine.buildPlacementQuestions(pool: pool)
+        XCTAssertEqual(questions.count, 12)
+        XCTAssertEqual(Set(questions.map(\.tier)), Set(1...4))
     }
 }

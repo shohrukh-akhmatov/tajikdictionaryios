@@ -12,7 +12,6 @@ struct EntryDetailView: View {
     @Query private var progressItems: [FlashcardProgress]
     @State private var detail: EntryDetail?
     @State private var isLoading = true
-    @State private var speaker = SpeechSpeaker()
     @State private var copied = false
 
     init(entryId: Int64) {
@@ -40,7 +39,10 @@ struct EntryDetailView: View {
         }
         // The tab's pinned banner switches to the word-detail ad unit while this screen is shown.
         .onAppear { AdsManager.shared.entryScreensVisible += 1 }
-        .onDisappear { AdsManager.shared.entryScreensVisible -= 1 }
+        .onDisappear {
+            AdsManager.shared.entryScreensVisible = max(0, AdsManager.shared.entryScreensVisible - 1)
+            SpeechSpeaker.shared.stop()
+        }
         .navigationTitle(detail?.entry.headword ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -64,9 +66,6 @@ struct EntryDetailView: View {
             if let loaded {
                 recordHistory(loaded)
             }
-        }
-        .onDisappear {
-            speaker.stop()
         }
     }
 
@@ -130,9 +129,9 @@ struct EntryDetailView: View {
                         }
 
                         HStack(spacing: 8) {
-                            if speaker.canSpeak(detail.entry.language) {
+                            if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
                                 Button {
-                                    speaker.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)
+                                    SpeechSpeaker.shared.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)
                                 } label: {
                                     Label(String(localized: "Listen"), systemImage: "speaker.wave.2.fill")
                                         .font(.caption.weight(.semibold))
@@ -267,9 +266,9 @@ struct EntryDetailView: View {
                                         }
                                         .buttonStyle(.plain)
 
-                                        if speaker.canSpeak(tr.language) {
+                                        if SpeechSpeaker.shared.canSpeak(tr.language) {
                                             Button {
-                                                speaker.speak(tr.headword, language: tr.language, rate: settings.avSpeechRate)
+                                                SpeechSpeaker.shared.speak(tr.headword, language: tr.language, rate: settings.avSpeechRate)
                                             } label: {
                                                 Image(systemName: "speaker.wave.2.fill")
                                                     .font(.caption)
@@ -322,9 +321,9 @@ struct EntryDetailView: View {
                                         }
                                     }
                                     Spacer(minLength: 0)
-                                    if speaker.canSpeak(.tajik) {
+                                    if SpeechSpeaker.shared.canSpeak(.tajik) {
                                         Button {
-                                            speaker.speak(ex.tg, language: .tajik, rate: settings.avSpeechRate)
+                                            SpeechSpeaker.shared.speak(ex.tg, language: .tajik, rate: settings.avSpeechRate)
                                         } label: {
                                             Image(systemName: "speaker.wave.2.fill")
                                                 .font(.caption)
@@ -445,9 +444,9 @@ struct EntryDetailView: View {
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if speaker.canSpeak(language) {
+            if SpeechSpeaker.shared.canSpeak(language) {
                 Button {
-                    speaker.speak(text, language: language, rate: settings.avSpeechRate)
+                    SpeechSpeaker.shared.speak(text, language: language, rate: settings.avSpeechRate)
                 } label: {
                     Image(systemName: "speaker.wave.2.fill")
                         .font(.caption)

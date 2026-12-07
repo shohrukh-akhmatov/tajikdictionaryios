@@ -12,7 +12,6 @@ struct SearchView: View {
     @State private var query: String = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var navigationPath = NavigationPath()
-    @State private var speaker = SpeechSpeaker()
 
     init(deepLinkEntryId: Binding<Int64?> = .constant(nil)) {
         _deepLinkEntryId = deepLinkEntryId
@@ -99,7 +98,7 @@ struct SearchView: View {
             }
         }
         .onDisappear {
-            speaker.stop()
+            SpeechSpeaker.shared.stop()
         }
         .onChange(of: deepLinkEntryId) { _, entryId in
             guard let entryId else { return }
@@ -275,7 +274,7 @@ struct SearchView: View {
     }
 
     private func wordOfTheDayCard(_ wotd: (entry: Entry, preview: String)) -> some View {
-        let canSpeak = speaker.canSpeak(wotd.entry.language) || (!wotd.preview.isEmpty && speaker.canSpeak(settings.mode.partner))
+        let canSpeak = SpeechSpeaker.shared.canSpeak(wotd.entry.language) || (!wotd.preview.isEmpty && SpeechSpeaker.shared.canSpeak(settings.mode.partner))
 
         return AppCard(cornerRadius: 20, borderColor: AppTheme.accent.opacity(0.25)) {
             VStack(alignment: .leading, spacing: 10) {
@@ -320,11 +319,11 @@ struct SearchView: View {
 
                     if canSpeak {
                         Button {
-                            if speaker.canSpeak(wotd.entry.language) {
-                                speaker.speak(wotd.entry.headword, language: wotd.entry.language, rate: settings.avSpeechRate)
+                            if SpeechSpeaker.shared.canSpeak(wotd.entry.language) {
+                                SpeechSpeaker.shared.speak(wotd.entry.headword, language: wotd.entry.language, rate: settings.avSpeechRate)
                             } else if !wotd.preview.isEmpty {
                                 let firstMeaning = wotd.preview.split(separator: ",").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? wotd.preview
-                                speaker.speak(firstMeaning, language: settings.mode.partner, rate: settings.avSpeechRate)
+                                SpeechSpeaker.shared.speak(firstMeaning, language: settings.mode.partner, rate: settings.avSpeechRate)
                             }
                         } label: {
                             Image(systemName: "speaker.wave.2.fill")

@@ -15,6 +15,7 @@ struct PlacementTestView: View {
     @State private var selectedChoice: String?
     @State private var isLoading = true
     @State private var result: PlacementResult?
+    @State private var testGeneration = 0
 
     var body: some View {
         NavigationStack {
@@ -222,6 +223,7 @@ struct PlacementTestView: View {
     }
 
     private func loadQuestions() async {
+        testGeneration += 1
         isLoading = true
         currentIndex = 0
         answers = []
@@ -235,8 +237,12 @@ struct PlacementTestView: View {
     private func pick(choice: String, for question: PlacementQuestion) {
         selectedChoice = choice
         let isCorrect = choice == question.candidate.preview
+        let gen = testGeneration
         Task {
             try? await Task.sleep(for: .milliseconds(250))
+            guard testGeneration == gen,
+                  currentIndex < questions.count,
+                  questions[currentIndex].id == question.id else { return }
             recordAndAdvance(question: question, isCorrect: isCorrect)
         }
     }

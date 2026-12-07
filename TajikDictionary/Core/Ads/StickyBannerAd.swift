@@ -15,15 +15,16 @@ import UIKit
 /// - Hidden while the keyboard is up, so it never sits between the text field and the keys.
 /// - Switches to the word-detail ad unit while a word detail screen is pushed in this tab.
 struct StickyBannerAd: View {
+    var isActive: Bool = true
     @Environment(SettingsStore.self) private var settings: SettingsStore?
     private let ads = AdsManager.shared
     @State private var keyboardVisible = false
 
     var body: some View {
         VStack(spacing: 0) {
-            if ads.canShowAds, !(settings?.activeProfile.isChild ?? false), !keyboardVisible, AdsAvailability.shared.shouldTryAds {
+            if isActive, ads.canShowAds, !(settings?.activeProfile.isChild ?? false), AdsAvailability.shared.shouldTryAds {
                 let isEntry = ads.entryScreensVisible > 0
-                WaterfallBannerSlot(slot: isEntry ? AdConfig.entryBanner : AdConfig.banner)
+                WaterfallBannerSlot(slot: isEntry ? AdConfig.entryBanner : AdConfig.banner, isHidden: keyboardVisible)
                     .id(isEntry) // fresh waterfall when the ad unit changes
             }
         }
@@ -38,6 +39,7 @@ struct StickyBannerAd: View {
 
 private struct WaterfallBannerSlot: View {
     let slot: AdConfig.Slot
+    let isHidden: Bool
 
     @State private var width = 0
     @State private var waterfall = BannerWaterfallState.initial(tryYandex: AdsAvailability.shared.shouldTryYandex)
@@ -61,8 +63,10 @@ private struct WaterfallBannerSlot: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: waterfall.loaded ? loadedHeight : 0, alignment: .top)
+        .frame(height: (!isHidden && waterfall.loaded) ? loadedHeight : 0, alignment: .top)
         .clipped()
+        .opacity(isHidden ? 0 : 1)
+        .allowsHitTesting(!isHidden)
         .background(AppTheme.background)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Advertisement"))
@@ -195,18 +199,28 @@ private struct BannerHost: UIViewRepresentable {
             onEvent(event)
         }
 
+        private nonisolated func runOnMain(_ work: @escaping @MainActor () -> Void) {
+            if Thread.isMainThread {
+                MainActor.assumeIsolated(work)
+            } else {
+                Task { @MainActor in work() }
+            }
+        }
+
         // Yandex
         nonisolated func bannerAdViewDidLoad(_ adView: BannerAdView) {
-            MainActor.assumeIsolated {
-                send(.yandexLoaded(attemptId: attemptId), height: adView.adContentSize().height)
+            runOnMain { [weak self] in
+                guard let self else { return }
+                self.send(.yandexLoaded(attemptId: self.attemptId), height: adView.adContentSize().height)
             }
         }
 
         nonisolated func bannerAdViewDidFailLoading(_ adView: BannerAdView, error: Error) {
             let message = error.localizedDescription
-            MainActor.assumeIsolated {
+            runOnMain { [weak self] in
+                guard let self else { return }
                 AdsManager.log("Yandex banner failed: \(message)")
-                send(.yandexFailed(attemptId: attemptId))
+                self.send(.yandexFailed(attemptId: self.attemptId))
             }
         }
 
@@ -219,16 +233,18 @@ private struct BannerHost: UIViewRepresentable {
 
         // AdMob
         nonisolated func bannerViewDidReceiveAd(_ bannerView: BannerView) {
-            MainActor.assumeIsolated {
-                send(.googleLoaded(attemptId: attemptId), height: bannerView.adSize.size.height)
+            runOnMain { [weak self] in
+                guard let self else { return }
+                self.send(.googleLoaded(attemptId: self.attemptId), height: bannerView.adSize.size.height)
             }
         }
 
         nonisolated func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
             let message = error.localizedDescription
-            MainActor.assumeIsolated {
+            runOnMain { [weak self] in
+                guard let self else { return }
                 AdsManager.log("AdMob banner failed: \(message)")
-                send(.googleFailed(attemptId: attemptId))
+                self.send(.googleFailed(attemptId: self.attemptId))
             }
         }
     }
@@ -237,9 +253,9 @@ private struct BannerHost: UIViewRepresentable {
 extension View {
     /// Pins the waterfall banner to the bottom of a screen (above the tab bar in a tab), covering
     /// the screens pushed in it.
-    func stickyBannerAd() -> some View {
+    func stickyBannerAd(isActive: Bool = true) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
-            StickyBannerAd()
+            StickyBannerAd(isActive: isActive)
         }
     }
 }

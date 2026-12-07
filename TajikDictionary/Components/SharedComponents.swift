@@ -269,9 +269,13 @@ struct FlowLayout: Layout {
 }
 
 @MainActor
-@Observable
 final class SpeechSpeaker {
+    static let shared = SpeechSpeaker()
+
     private let synthesizer = AVSpeechSynthesizer()
+    private var audioSessionConfigured = false
+
+    private init() {}
 
     func canSpeak(_ language: Language) -> Bool {
         switch language {
@@ -297,17 +301,30 @@ final class SpeechSpeaker {
     }
 
     func speak(_ text: String, localeIdentifier: String, rate: Float = AVSpeechUtteranceDefaultSpeechRate) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !audioSessionConfigured {
+            try? AVAudioSession.sharedInstance().setCategory(
+                .playback,
+                mode: .spokenAudio,
+                options: [.mixWithOthers, .duckOthers]
+            )
+            audioSessionConfigured = true
+        }
+        try? AVAudioSession.sharedInstance().setActive(true)
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
-        let utterance = AVSpeechUtterance(string: text)
+        let utterance = AVSpeechUtterance(string: trimmed)
         utterance.voice = AVSpeechSynthesisVoice(language: localeIdentifier)
         utterance.rate = rate
         synthesizer.speak(utterance)
     }
 
     func stop() {
-        synthesizer.stopSpeaking(at: .immediate)
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+        }
     }
 }
 

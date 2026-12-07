@@ -354,8 +354,8 @@ struct ProfileSwitcherSheet: View {
                                                 return "🔥 \(stat.currentStreakDays)d · \(stat.totalXp) XP · \(stat.cefrCode)"
                                             }
                                             return profile.isChild
-                                                ? String(localized: "6-word rounds · choice & tiles only · no ads")
-                                                : String(localized: "10-word rounds · typing & tiles")
+                                                ? String(localized: "6-word rounds · multiple choice · no ads")
+                                                : String(localized: "10-word rounds · choice & typing")
                                         }()
                                         Text(subText)
                                             .font(.caption)
@@ -535,8 +535,8 @@ struct ProfileEditorSheet: View {
 
                     Text(
                         kind == .child
-                            ? String(localized: "6-word rounds · choice & tiles only · no ads")
-                            : String(localized: "10-word rounds · typing & tiles")
+                            ? String(localized: "6-word rounds · multiple choice · no ads")
+                            : String(localized: "10-word rounds · choice & typing")
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
