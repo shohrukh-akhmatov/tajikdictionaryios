@@ -102,14 +102,16 @@ final class DictionaryTests: XCTestCase {
         let repo = try DictionaryRepository()
 
         // Phrases that aren't entries fall back to word-by-word lookups in query order.
-        let ru = try await repo.search(query: "добрый день", mode: .tjRu)
+        // ("добрый день" and "good morning" are dictionary entries since the collocation batch,
+        // so they now resolve directly; these pairs still have no phrase entry.)
+        let ru = try await repo.search(query: "хороший день", mode: .tjRu)
         XCTAssertEqual(ru.matchType, .words)
-        XCTAssertEqual(ru.results.prefix(2).map(\.headword), ["добрый", "день"])
+        XCTAssertEqual(ru.results.prefix(2).map(\.headword), ["хороший", "день"])
 
-        let en = try await repo.search(query: "good morning", mode: .tjEn)
+        let en = try await repo.search(query: "red car", mode: .tjEn)
         XCTAssertEqual(en.matchType, .words)
-        XCTAssertTrue(en.results.contains { $0.headword == "good" })
-        XCTAssertTrue(en.results.contains { $0.headword == "morning" })
+        XCTAssertTrue(en.results.contains { $0.headword == "red" })
+        XCTAssertTrue(en.results.contains { $0.headword == "car" })
 
         // Two Tajik homographs "ташаккур" must not show up twice in the preview.
         let thanks = try await repo.search(query: "спасибо", mode: .tjRu)
