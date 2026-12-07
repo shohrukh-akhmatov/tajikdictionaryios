@@ -598,4 +598,27 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(questions.count, 12)
         XCTAssertEqual(Set(questions.map(\.tier)), Set(1...4))
     }
+
+    func testCollocationsSecondarySchoolAndCleanMaktabkhona() async throws {
+        let repo = try DictionaryRepository()
+        let en = try await repo.search(query: "secondary school", mode: .tjEn)
+        XCTAssertEqual(en.matchType, .direct)
+        XCTAssertEqual(en.results.first?.language, .english)
+        XCTAssertEqual(en.results.first?.headword, "secondary school")
+        XCTAssertTrue(en.results.first?.preview.contains("мактаби миёна") == true)
+
+        let ru = try await repo.search(query: "средняя школа", mode: .tjRu)
+        XCTAssertEqual(ru.matchType, .direct)
+        XCTAssertEqual(ru.results.first?.language, .russian)
+        XCTAssertEqual(ru.results.first?.headword, "средняя школа")
+        XCTAssertTrue(ru.results.first?.preview.contains("мактаби миёна") == true)
+
+        let tg = try await repo.search(query: "мактаби миёна", mode: .tjEn)
+        XCTAssertEqual(tg.matchType, .direct)
+        XCTAssertEqual(tg.results.first?.language, .tajik)
+        XCTAssertTrue(tg.results.first?.preview.contains("secondary school") == true)
+
+        let maktabkhona = try await repo.search(query: "мактабхона", mode: .tjEn)
+        XCTAssertEqual(maktabkhona.results.first?.preview, "school building")
+    }
 }
