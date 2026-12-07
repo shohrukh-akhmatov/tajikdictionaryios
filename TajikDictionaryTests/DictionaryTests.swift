@@ -27,10 +27,11 @@ final class DictionaryTests: XCTestCase {
             let query: String
             let first: [String]
             let previewContains: String?
+            let phrasesContain: String?
         }
         let url = Self.repoRootURL.appendingPathComponent("shared/spec/search_golden.json")
         let cases = try JSONDecoder().decode([GoldenCase].self, from: try Data(contentsOf: url))
-        XCTAssertGreaterThanOrEqual(cases.count, 8)
+        XCTAssertGreaterThanOrEqual(cases.count, 10)
         let repo = try DictionaryRepository()
         for c in cases {
             let mode: DictionaryMode = c.mode == "tjEn" ? .tjEn : .tjRu
@@ -40,6 +41,12 @@ final class DictionaryTests: XCTestCase {
             XCTAssertTrue(c.first.contains(actual), "Golden mismatch for \(c.query): got \(actual), expected \(c.first)")
             if let expectedPreview = c.previewContains {
                 XCTAssertTrue(hit.preview.contains(expectedPreview), "Preview mismatch for \(c.query): got \(hit.preview)")
+            }
+            if let expectedPhrase = c.phrasesContain {
+                XCTAssertTrue(
+                    outcome.phrases.contains { $0.headword == expectedPhrase },
+                    "Expected phrase \(expectedPhrase) in phrases for \(c.query), got \(outcome.phrases.map(\.headword))"
+                )
             }
         }
     }

@@ -345,6 +345,37 @@ struct EntryDetailView: View {
                     }
                 }
 
+                // Common phrases
+                if !detail.phrases.isEmpty {
+                    SectionHeader(title: String(localized: "Common phrases"))
+                    AppCard {
+                        ForEach(Array(detail.phrases.enumerated()), id: \.element.id) { idx, item in
+                            NavigationLink(value: item.id) {
+                                HStack {
+                                    WordRowView(
+                                        language: item.language,
+                                        headword: item.headword,
+                                        pos: item.pos,
+                                        preview: item.preview
+                                    )
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textSecondary.opacity(0.6))
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if idx < detail.phrases.count - 1 {
+                                Divider().padding(.horizontal, 16)
+                            }
+                        }
+                    }
+                }
+
                 // Synonyms
                 if !detail.synonyms.isEmpty {
                     SectionHeader(title: String(localized: "Synonyms"))

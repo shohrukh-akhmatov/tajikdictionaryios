@@ -19,6 +19,7 @@ enum SearchMatchType: Sendable {
 struct SearchOutcome: Sendable {
     let query: String
     let results: [SearchResult]
+    let phrases: [SearchResult]
     let searchedLanguages: Set<Language>
     let suggestedMode: DictionaryMode?
     let matchType: SearchMatchType
@@ -28,10 +29,12 @@ struct SearchOutcome: Sendable {
         results: [SearchResult],
         searchedLanguages: Set<Language>,
         suggestedMode: DictionaryMode?,
-        matchType: SearchMatchType = .direct
+        matchType: SearchMatchType = .direct,
+        phrases: [SearchResult] = []
     ) {
         self.query = query
         self.results = results
+        self.phrases = phrases
         self.searchedLanguages = searchedLanguages
         self.suggestedMode = suggestedMode
         self.matchType = matchType
@@ -79,6 +82,7 @@ struct EntryDetail: Sendable {
     let homographs: [SearchResult]
     let synonyms: [SearchResult]
     let relatedWords: [SearchResult]
+    let phrases: [SearchResult]
 
     init(
         entry: Entry,
@@ -86,7 +90,8 @@ struct EntryDetail: Sendable {
         examples: [Example],
         homographs: [SearchResult] = [],
         synonyms: [SearchResult] = [],
-        relatedWords: [SearchResult] = []
+        relatedWords: [SearchResult] = [],
+        phrases: [SearchResult] = []
     ) {
         self.entry = entry
         self.translations = translations
@@ -94,6 +99,7 @@ struct EntryDetail: Sendable {
         self.homographs = homographs
         self.synonyms = synonyms
         self.relatedWords = relatedWords
+        self.phrases = phrases
     }
 }
 

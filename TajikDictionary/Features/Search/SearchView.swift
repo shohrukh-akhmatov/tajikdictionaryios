@@ -131,23 +131,44 @@ struct SearchView: View {
                 .buttonStyle(.borderedProminent)
             }
         } else if let outcome = viewModel?.outcome, outcome.results.isEmpty {
-            ContentUnavailableView.search(text: trimmed)
+            ContentUnavailableView {
+                Label(String(localized: "No Results for \"\(trimmed)\""), systemImage: "magnifyingglass")
+            } description: {
+                Text(String(localized: "Check the spelling or try a different word."))
+            } actions: {
+                if let reportURL = missingWordMailURL(query: trimmed) {
+                    Link(destination: reportURL) {
+                        Label(String(localized: "Report missing word"), systemImage: "envelope")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
         } else if let outcome = viewModel?.outcome {
             ScrollView {
                 VStack(spacing: 12) {
                     if outcome.matchType != .direct {
-                        Group {
-                            switch outcome.matchType {
-                            case .stem:
-                                Text("Showing base forms for “\(trimmed)”")
-                            case .words:
-                                Text(String(localized: "Phrase not found — showing each word separately"))
-                            case .fuzzy, .direct:
-                                Text(String(localized: "Showing closest spelling matches"))
+                        VStack(alignment: .leading, spacing: 8) {
+                            Group {
+                                switch outcome.matchType {
+                                case .stem:
+                                    Text("Showing base forms for “\(trimmed)”")
+                                case .words:
+                                    Text(String(localized: "Phrase not found — showing each word separately"))
+                                case .fuzzy, .direct:
+                                    Text(String(localized: "Showing closest spelling matches"))
+                                }
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.onAccentSoft)
+
+                            if outcome.matchType == .words, let reportURL = missingWordMailURL(query: trimmed) {
+                                Link(destination: reportURL) {
+                                    Label(String(localized: "Report missing word"), systemImage: "envelope")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(AppTheme.accent)
                             }
                         }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(AppTheme.onAccentSoft)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
@@ -181,10 +202,55 @@ struct SearchView: View {
                             }
                         }
                     }
+
+                    if !outcome.phrases.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            SectionHeader(title: String(localized: "Phrases with “\(trimmed)”"))
+                            AppCard {
+                                ForEach(Array(outcome.phrases.enumerated()), id: \.element.id) { idx, row in
+                                    NavigationLink(value: row.id) {
+                                        HStack {
+                                            WordRowView(
+                                                language: row.language,
+                                                headword: row.headword,
+                                                pos: row.pos,
+                                                preview: row.preview
+                                            )
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(AppTheme.textSecondary.opacity(0.6))
+                                        }
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 8)
+                                        .frame(maxWidth: .infinity)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if idx < outcome.phrases.count - 1 {
+                                        Divider()
+                                            .padding(.horizontal, 16)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
                 }
                 .padding(16)
             }
         }
+    }
+
+    private func missingWordMailURL(query: String) -> URL? {
+        var comps = URLComponents()
+        comps.scheme = "mailto"
+        comps.path = "support@tajikdictionary.tj"
+        comps.queryItems = [
+            URLQueryItem(name: "subject", value: "Missing word: \(query)"),
+            URLQueryItem(name: "body", value: "Please add: \(query) (\(settings.mode.title))"),
+        ]
+        return comps.url
     }
 
     private var homeScrollView: some View {

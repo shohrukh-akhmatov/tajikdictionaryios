@@ -46,7 +46,33 @@ actor DictionaryRepository {
         let direct = try prefixSearch(key: key, languages: languages, mode: mode, limit: limit)
         let hasExactDirect = direct.contains { TextNormalizer.searchKey($0.headword) == key }
         if !direct.isEmpty, hasExactDirect {
-            return SearchOutcome(query: rawQuery, results: direct, searchedLanguages: languages, suggestedMode: nil, matchType: .direct)
+            let relatedPhrases = key.contains(" ")
+                ? []
+                : (try? phrasesContaining(token: key, languages: languages, mode: mode, excludingId: nil, limit: 8)) ?? []
+            return SearchOutcome(
+                query: rawQuery,
+                results: direct,
+                searchedLanguages: languages,
+                suggestedMode: nil,
+                matchType: .direct,
+                phrases: relatedPhrases
+            )
+        }
+
+        // Phase D4: multi-word all-tokens phrase match (any token order, izofat & stem tolerant)
+        if key.contains(" ") {
+            let phraseHits = try allTokensPhraseSearch(key: key, languages: languages, mode: mode, limit: limit)
+            if !phraseHits.isEmpty {
+                let phraseIds = Set(phraseHits.map(\.id))
+                let combined = Array((phraseHits + direct.filter { !phraseIds.contains($0.id) }).prefix(limit))
+                return SearchOutcome(
+                    query: rawQuery,
+                    results: combined,
+                    searchedLanguages: languages,
+                    suggestedMode: nil,
+                    matchType: .direct
+                )
+            }
         }
 
         // Phase 1 fallback 1: morphological stem hints (exact lemma match)
@@ -117,6 +143,103 @@ actor DictionaryRepository {
         }
 
         return SearchOutcome(query: rawQuery, results: [], searchedLanguages: languages, suggestedMode: nil)
+    }
+
+    private static let englishPhraseStopwords: Set<String> = ["a", "an", "the", "of", "to"]
+
+    /// Matches multi-word entries (`word_count >= 2`) containing every query token (in any order),
+    /// using the `phrase_tokens` index plus Tajik izofat-stripped and stemmed variants.
+    private func allTokensPhraseSearch(
+        key: String,
+        languages: Set<Language>,
+        mode: DictionaryMode,
+        limit: Int
+    ) throws -> [SearchResult] {
+        var rawTokens = key.split(separator: " ").map(String.init).filter { $0.count >= 2 }
+        if languages == [.english] {
+            let filtered = rawTokens.filter { !Self.englishPhraseStopwords.contains($0) }
+            if filtered.count >= 2 { rawTokens = filtered }
+        }
+        guard rawTokens.count >= 2 else { return [] }
+        let queryTokens = Array(rawTokens.prefix(6))
+
+        let orderedLangs = languages.sorted { $0.rawValue < $1.rawValue }
+        let langPlaceholders = orderedLangs.map { _ in "?" }.joined(separator: ",")
+        var bindings: [SQLiteValue] = [.text(mode.partner.rawValue)]
+        orderedLangs.forEach { bindings.append(.text($0.rawValue)) }
+
+        var existsClauses: [String] = []
+        for tok in queryTokens {
+            var variants: [String] = [tok]
+            var seen: Set<String> = [tok]
+            if languages.contains(.tajik), tok.count >= 4, tok.hasSuffix("и") {
+                let stem = String(tok.dropLast())
+                if seen.insert(stem).inserted { variants.append(stem) }
+            }
+            for s in WordStemmer.candidateStems(for: tok, languages: languages) where s.count >= 2 {
+                if seen.insert(s).inserted { variants.append(s) }
+            }
+            let ph = variants.map { _ in "?" }.joined(separator: ",")
+            existsClauses.append("EXISTS (SELECT 1 FROM phrase_tokens pt WHERE pt.entry_id = e.id AND pt.token IN (\(ph)))")
+            variants.forEach { bindings.append(.text($0)) }
+        }
+
+        let sql = """
+        SELECT e.id, e.lang, e.headword, e.pos,
+               \(Self.previewColumn(entry: "e", limit: 4)) AS preview
+        FROM entries e
+        WHERE e.lang IN (\(langPlaceholders))
+          AND e.word_count >= 2
+          AND \(existsClauses.joined(separator: " AND "))
+        ORDER BY e.frequency DESC, e.word_count ASC, length(e.headword) ASC, e.headword ASC
+        LIMIT \(limit)
+        """
+        return try db.query(sql, bindings: bindings) { row in
+            SearchResult(
+                id: row.int64(0),
+                language: Language(rawValue: row.string(1)) ?? .tajik,
+                headword: row.string(2),
+                pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
+                preview: row.stringOrNil(4) ?? ""
+            )
+        }
+    }
+
+    /// Returns up to `limit` multi-word phrases containing `token`, ranked by frequency.
+    private func phrasesContaining(
+        token: String,
+        languages: Set<Language>,
+        mode: DictionaryMode,
+        excludingId: Int64?,
+        limit: Int
+    ) throws -> [SearchResult] {
+        guard !token.contains(" "), token.count >= 2, !languages.isEmpty else { return [] }
+        let orderedLangs = languages.sorted { $0.rawValue < $1.rawValue }
+        let langPlaceholders = orderedLangs.map { _ in "?" }.joined(separator: ",")
+        let excludeClause = excludingId == nil ? "" : "AND e.id != ?"
+        let sql = """
+        SELECT e.id, e.lang, e.headword, e.pos,
+               \(Self.previewColumn(entry: "e", limit: 4)) AS preview
+        FROM phrase_tokens pt
+        JOIN entries e ON e.id = pt.entry_id
+        WHERE pt.token = ?
+          AND e.lang IN (\(langPlaceholders))
+          \(excludeClause)
+        ORDER BY e.frequency DESC, e.word_count ASC, e.headword ASC
+        LIMIT \(limit)
+        """
+        var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text(token)]
+        orderedLangs.forEach { bindings.append(.text($0.rawValue)) }
+        if let excludingId { bindings.append(.int64(excludingId)) }
+        return try db.query(sql, bindings: bindings) { row in
+            SearchResult(
+                id: row.int64(0),
+                language: Language(rawValue: row.string(1)) ?? .tajik,
+                headword: row.string(2),
+                pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
+                preview: row.stringOrNil(4) ?? ""
+            )
+        }
     }
 
     /// Looks up each word of a multi-word key separately (exact form or base form first, then prefix),
@@ -444,6 +567,16 @@ actor DictionaryRepository {
             relatedWords = []
         }
 
+        let phrases = entryKey.contains(" ")
+            ? []
+            : (try? phrasesContaining(
+                token: entryKey,
+                languages: [entry.language],
+                mode: mode,
+                excludingId: id,
+                limit: 8
+            )) ?? []
+
         let grouped = Dictionary(grouping: translations, by: \.language)
         return EntryDetail(
             entry: entry,
@@ -451,7 +584,8 @@ actor DictionaryRepository {
             examples: examples,
             homographs: homographs,
             synonyms: synonyms,
-            relatedWords: relatedWords
+            relatedWords: relatedWords,
+            phrases: phrases
         )
     }
 

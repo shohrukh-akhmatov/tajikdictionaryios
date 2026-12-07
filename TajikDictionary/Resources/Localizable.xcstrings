@@ -6909,6 +6909,27 @@
         "ru": { "stringUnit": { "state": "translated", "value": "Отмена" } },
         "tg": { "stringUnit": { "state": "translated", "value": "Бекор кардан" } }
       }
+    },
+    "Phrases with “%@”": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Phrases with “%@”" } },
+        "ru": { "stringUnit": { "state": "translated", "value": "Фразы со словом «%@»" } },
+        "tg": { "stringUnit": { "state": "translated", "value": "Ибораҳо бо «%@»" } }
+      }
+    },
+    "Common phrases": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Common phrases" } },
+        "ru": { "stringUnit": { "state": "translated", "value": "Частые фразы" } },
+        "tg": { "stringUnit": { "state": "translated", "value": "Ибораҳои маъмул" } }
+      }
+    },
+    "Report missing word": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Report missing word" } },
+        "ru": { "stringUnit": { "state": "translated", "value": "Сообщить об отсутствующем слове" } },
+        "tg": { "stringUnit": { "state": "translated", "value": "Дар бораи калимаи набуда хабар диҳед" } }
+      }
     }
   },
   "version": "1.1"
