@@ -128,7 +128,7 @@ struct EntryDetailView: View {
                             }
                         }
 
-                        HStack(spacing: 8) {
+                        FlowLayout(spacing: 8) {
                             if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
                                 Button {
                                     SpeechSpeaker.shared.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)

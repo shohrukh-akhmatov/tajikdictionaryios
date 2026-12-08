@@ -51,7 +51,8 @@ struct SearchView: View {
                         }
                     }
                     .padding(.horizontal, 12)
-                    .frame(height: 46)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 46)
                     .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)

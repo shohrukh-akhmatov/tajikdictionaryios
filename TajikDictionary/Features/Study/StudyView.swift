@@ -100,7 +100,8 @@ struct StudyView: View {
                 VStack(spacing: 14) {
                     LanguageTag(language: card.language)
                     Text(card.headword)
-                        .font(.system(size: 34, weight: .bold))
+                        .font(.system(size: 34 * settings.fontScale.multiplier, weight: .bold))
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(AppTheme.textPrimary)
                         .multilineTextAlignment(.center)
                     if card.language == .tajik {
@@ -177,17 +178,26 @@ struct StudyView: View {
                 } else {
                     HStack(spacing: 10) {
                         Button(role: .destructive) { grade(card, .again) } label: {
-                            Text(AppLanguage.localized( "Again")).frame(maxWidth: .infinity)
+                            Text(AppLanguage.localized( "Again"))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
 
                         Button { grade(card, .good) } label: {
-                            Text(AppLanguage.localized( "Good")).frame(maxWidth: .infinity)
+                            Text(AppLanguage.localized( "Good"))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
 
                         Button { grade(card, .easy) } label: {
-                            Text(AppLanguage.localized( "Easy")).frame(maxWidth: .infinity)
+                            Text(AppLanguage.localized( "Easy"))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                     }

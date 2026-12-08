@@ -93,9 +93,13 @@ struct LearnProgressView: View {
                     VStack(spacing: 0) {
                         Text(String(format: "%.0f%%", summary.textRecognitionPercent))
                             .font(.title3.bold())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                             .foregroundStyle(AppTheme.textPrimary)
                         Text(summary.cefrLevel.rawValue)
                             .font(.caption2.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                             .foregroundStyle(AppTheme.accent)
                     }
                 }

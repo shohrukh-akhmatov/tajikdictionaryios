@@ -66,12 +66,30 @@ struct VocabularyListView: View {
     var body: some View {
         List {
             Section {
-                Picker(AppLanguage.localized( "Filter"), selection: $filter) {
-                    ForEach(VocabFilter.allCases) { f in
-                        Text(f.title).tag(f)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(VocabFilter.allCases) { f in
+                            let selected = filter == f
+                            Button {
+                                filter = f
+                            } label: {
+                                Text(f.title)
+                                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .foregroundStyle(selected ? .white : AppTheme.textPrimary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        selected ? AppTheme.accent : AppTheme.cardSubtle,
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                    .padding(.vertical, 2)
                 }
-                .pickerStyle(.segmented)
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
             }
 
             if filteredItems.isEmpty {

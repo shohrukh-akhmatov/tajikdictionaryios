@@ -269,7 +269,8 @@ struct PlacementTestView: View {
                             Spacer()
                         }
                         Text(q.candidate.headword)
-                            .font(.system(size: 32, weight: .bold))
+                            .font(.system(size: 32 * settings.fontScale.multiplier, weight: .bold))
+                            .minimumScaleFactor(0.75)
                         Text(AppLanguage.localized( "Choose the matching meaning"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -356,6 +357,8 @@ struct PlacementTestView: View {
             VStack(spacing: 20) {
                 Text(res.cefrLevel.rawValue)
                     .font(.system(size: 46, weight: .heavy, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(.white)
                     .frame(width: 96, height: 96)
                     .background(Color.accentColor, in: Circle())

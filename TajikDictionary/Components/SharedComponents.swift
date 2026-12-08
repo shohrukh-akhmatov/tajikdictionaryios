@@ -128,9 +128,12 @@ struct ModeSwitcher: View {
                 } label: {
                     Text(item.title)
                         .font(.subheadline.weight(selected ? .bold : .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .foregroundStyle(selected ? .white : AppTheme.textSecondary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                         .background(
                             selected ? AppTheme.accent : Color.clear,
                             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -180,7 +183,9 @@ struct TajikLettersBar: View {
                         Text(letter)
                             .font(.body.weight(.medium))
                             .foregroundStyle(AppTheme.textPrimary)
-                            .frame(width: 44, height: 36)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .frame(minWidth: 44, minHeight: 36)
                             .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
