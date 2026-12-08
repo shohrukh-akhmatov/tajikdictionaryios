@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 /// App-wide circuit breaker for the ad waterfall (Yandex → Google), same rules as the Android app.
 ///
@@ -25,12 +26,25 @@ final class AdsAvailability {
     private var yandexCooldownUntil: TimeInterval = 0
     private var adsFailures = 0
     private var adsCooldownUntil: TimeInterval = 0
+    private(set) var isOnline = true
+    private var pathMonitor: NWPathMonitor?
 
     /// Monotonic seconds that keep counting while the device sleeps. Injectable for tests.
     private let now: () -> TimeInterval
 
-    init(now: @escaping () -> TimeInterval = AdsAvailability.monotonicNow) {
+    init(now: @escaping () -> TimeInterval = AdsAvailability.monotonicNow, monitorNetwork: Bool = true) {
         self.now = now
+        if monitorNetwork {
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                let online = path.status != .unsatisfied
+                Task { @MainActor [weak self] in
+                    self?.isOnline = online
+                }
+            }
+            monitor.start(queue: DispatchQueue(label: "tj.tajikdictionary.ads.network"))
+            self.pathMonitor = monitor
+        }
     }
 
     nonisolated static func monotonicNow() -> TimeInterval {
@@ -54,7 +68,8 @@ final class AdsAvailability {
         adsCooldownUntil = 0
     }
 
-    func recordYandexFailure() {
+    func recordYandexFailure(isOnline: Bool = true) {
+        guard isOnline else { return }
         yandexFailures += 1
         let backoff: TimeInterval = switch yandexFailures {
         case 1: Self.yandexBackoffRetry
@@ -64,7 +79,8 @@ final class AdsAvailability {
         yandexCooldownUntil = now() + backoff
     }
 
-    func recordAdsFailure() {
+    func recordAdsFailure(isOnline: Bool = true) {
+        guard isOnline else { return }
         adsFailures += 1
         if adsFailures >= Self.adsFailureThreshold {
             adsFailures = 0

@@ -181,17 +181,22 @@ final class AdsManager {
         }
     }
 
-    /// Preloads the next interstitial: Yandex first (unless its breaker is open), then AdMob.
+    /// Preloads the next interstitial: Yandex first (unless its breaker is open or unit is empty), then AdMob.
     private func loadInterstitial() {
         guard canShowAds, !isChildProfileActive, !isLoadingInterstitial else { return }
         if let interstitial, InterstitialPacing.isFresh(loadedAt: interstitial.loadedAt, now: now) { return }
         interstitial = nil
-        guard availability.shouldTryAds else { return }
+        guard availability.isOnline, availability.shouldTryAds else { return }
+        let hasYandex = !AdConfig.interstitial.yandex.isEmpty
+        let hasGoogle = !AdConfig.interstitial.admob.isEmpty
+        guard hasYandex || hasGoogle else { return }
         isLoadingInterstitial = true
-        if availability.shouldTryYandex {
+        if hasYandex && availability.shouldTryYandex {
             loadYandexInterstitial()
-        } else {
+        } else if hasGoogle {
             loadGoogleInterstitial()
+        } else {
+            isLoadingInterstitial = false
         }
     }
 
@@ -224,11 +229,21 @@ final class AdsManager {
     private func yandexInterstitialFailed(_ message: String, leg: Int) {
         guard leg == interstitialLeg, isLoadingInterstitial else { return }
         Self.log("Yandex interstitial failed, trying AdMob: \(message)")
-        availability.recordYandexFailure()
-        loadGoogleInterstitial()
+        availability.recordYandexFailure(isOnline: availability.isOnline)
+        if !AdConfig.interstitial.admob.isEmpty {
+            loadGoogleInterstitial()
+        } else {
+            interstitialLeg += 1
+            isLoadingInterstitial = false
+        }
     }
 
     private func loadGoogleInterstitial() {
+        guard !AdConfig.interstitial.admob.isEmpty else {
+            interstitialLeg += 1
+            isLoadingInterstitial = false
+            return
+        }
         interstitialLeg += 1
         let leg = interstitialLeg
         GoogleMobileAds.InterstitialAd.load(with: AdConfig.interstitial.admob, request: Request()) { [weak self] ad, error in
@@ -256,7 +271,7 @@ final class AdsManager {
     private func googleInterstitialFailed(_ message: String, leg: Int) {
         guard leg == interstitialLeg, isLoadingInterstitial else { return }
         Self.log("AdMob interstitial failed: \(message)")
-        availability.recordAdsFailure()
+        availability.recordAdsFailure(isOnline: availability.isOnline)
         interstitialLeg += 1
         isLoadingInterstitial = false
     }

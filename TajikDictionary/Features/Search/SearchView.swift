@@ -30,8 +30,8 @@ struct SearchView: View {
                             .foregroundStyle(AppTheme.accent)
                         TextField(
                             settings.mode == .tjRu
-                                ? String(localized: "Search Tajik or Russian…")
-                                : String(localized: "Search Tajik or English…"),
+                                ? AppLanguage.localized( "Search Tajik or Russian…")
+                                : AppLanguage.localized( "Search Tajik or English…"),
                             text: $query
                         )
                         .foregroundStyle(AppTheme.textPrimary)
@@ -76,7 +76,7 @@ struct SearchView: View {
                     .dismissesKeyboardOnTap()
             }
             .background(AppTheme.background)
-            .navigationTitle(String(localized: "Dictionary"))
+            .navigationTitle(AppLanguage.localized( "Dictionary"))
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Int64.self) { entryId in
                 EntryDetailView(entryId: entryId)
@@ -121,7 +121,7 @@ struct SearchView: View {
             homeScrollView
         } else if let suggested = viewModel?.outcome.suggestedMode {
             ContentUnavailableView {
-                Label(String(localized: "Different language detected"), systemImage: "character.bubble")
+                Label(AppLanguage.localized( "Different language detected"), systemImage: "character.bubble")
             } description: {
                 Text("No matches in \(settings.mode.title). Switch to \(suggested.title)?")
             } actions: {
@@ -132,13 +132,13 @@ struct SearchView: View {
             }
         } else if let outcome = viewModel?.outcome, outcome.results.isEmpty {
             ContentUnavailableView {
-                Label(String(localized: "No Results for \"\(trimmed)\""), systemImage: "magnifyingglass")
+                Label(AppLanguage.localized( "No Results for \"\(trimmed)\""), systemImage: "magnifyingglass")
             } description: {
-                Text(String(localized: "Check the spelling or try a different word."))
+                Text(AppLanguage.localized( "Check the spelling or try a different word."))
             } actions: {
                 if let reportURL = missingWordMailURL(query: trimmed) {
                     Link(destination: reportURL) {
-                        Label(String(localized: "Report missing word"), systemImage: "envelope")
+                        Label(AppLanguage.localized( "Report missing word"), systemImage: "envelope")
                     }
                     .buttonStyle(.bordered)
                 }
@@ -153,9 +153,9 @@ struct SearchView: View {
                                 case .stem:
                                     Text("Showing base forms for “\(trimmed)”")
                                 case .words:
-                                    Text(String(localized: "Phrase not found — showing each word separately"))
+                                    Text(AppLanguage.localized( "Phrase not found — showing each word separately"))
                                 case .fuzzy, .direct:
-                                    Text(String(localized: "Showing closest spelling matches"))
+                                    Text(AppLanguage.localized( "Showing closest spelling matches"))
                                 }
                             }
                             .font(.caption.weight(.medium))
@@ -163,7 +163,7 @@ struct SearchView: View {
 
                             if outcome.matchType == .words, let reportURL = missingWordMailURL(query: trimmed) {
                                 Link(destination: reportURL) {
-                                    Label(String(localized: "Report missing word"), systemImage: "envelope")
+                                    Label(AppLanguage.localized( "Report missing word"), systemImage: "envelope")
                                         .font(.caption.weight(.semibold))
                                 }
                                 .foregroundStyle(AppTheme.accent)
@@ -205,7 +205,7 @@ struct SearchView: View {
 
                     if !outcome.phrases.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            SectionHeader(title: String(localized: "Phrases with “\(trimmed)”"))
+                            SectionHeader(title: AppLanguage.localized( "Phrases with “\(trimmed)”"))
                             AppCard {
                                 ForEach(Array(outcome.phrases.enumerated()), id: \.element.id) { idx, row in
                                     NavigationLink(value: row.id) {
@@ -262,7 +262,7 @@ struct SearchView: View {
 
                 if let topics = viewModel?.topics, !topics.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        SectionHeader(title: String(localized: "Topics"))
+                        SectionHeader(title: AppLanguage.localized( "Topics"))
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(topics) { item in
@@ -297,8 +297,8 @@ struct SearchView: View {
                     let items = Array(recent.prefix(15))
                     VStack(alignment: .leading, spacing: 8) {
                         SectionHeader(
-                            title: String(localized: "Recent searches"),
-                            actionTitle: String(localized: "Clear")
+                            title: AppLanguage.localized( "Recent searches"),
+                            actionTitle: AppLanguage.localized( "Clear")
                         ) {
                             clearHistory()
                         }
@@ -351,7 +351,7 @@ struct SearchView: View {
                             .foregroundStyle(AppTheme.accent)
                             .frame(width: 24, height: 24)
                             .background(AppTheme.accentSoft, in: Circle())
-                        Text(String(localized: "Word of the day"))
+                        Text(AppLanguage.localized( "Word of the day"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
                     }
@@ -399,7 +399,7 @@ struct SearchView: View {
                                 .background(AppTheme.accentSoft, in: Circle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Listen"))
+                        .accessibilityLabel(AppLanguage.localized( "Listen"))
                     }
                 }
 

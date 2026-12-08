@@ -16,9 +16,9 @@ enum Language: String, CaseIterable, Codable, Hashable, Sendable {
 
     var displayName: String {
         switch self {
-        case .tajik: return String(localized: "Tajik")
-        case .russian: return String(localized: "Russian")
-        case .english: return String(localized: "English")
+        case .tajik: return AppLanguage.localized( "Tajik")
+        case .russian: return AppLanguage.localized( "Russian")
+        case .english: return AppLanguage.localized( "English")
         }
     }
 
@@ -87,17 +87,17 @@ enum PartOfSpeech: String, CaseIterable, Sendable {
 
     var label: String {
         switch self {
-        case .noun: return String(localized: "noun")
-        case .verb: return String(localized: "verb")
-        case .adjective: return String(localized: "adj.")
-        case .adverb: return String(localized: "adv.")
-        case .pronoun: return String(localized: "pron.")
-        case .numeral: return String(localized: "num.")
-        case .preposition: return String(localized: "prep.")
-        case .conjunction: return String(localized: "conj.")
-        case .interjection: return String(localized: "interj.")
-        case .particle: return String(localized: "part.")
-        case .phrase: return String(localized: "phrase")
+        case .noun: return AppLanguage.localized( "noun")
+        case .verb: return AppLanguage.localized( "verb")
+        case .adjective: return AppLanguage.localized( "adj.")
+        case .adverb: return AppLanguage.localized( "adv.")
+        case .pronoun: return AppLanguage.localized( "pron.")
+        case .numeral: return AppLanguage.localized( "num.")
+        case .preposition: return AppLanguage.localized( "prep.")
+        case .conjunction: return AppLanguage.localized( "conj.")
+        case .interjection: return AppLanguage.localized( "interj.")
+        case .particle: return AppLanguage.localized( "part.")
+        case .phrase: return AppLanguage.localized( "phrase")
         }
     }
 }

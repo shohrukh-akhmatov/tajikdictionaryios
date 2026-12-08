@@ -34,7 +34,7 @@ struct StudyLanguagePicker: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(String(localized: "Learning language"))
+        .accessibilityLabel(AppLanguage.localized( "Learning language"))
     }
 }
 
@@ -47,7 +47,7 @@ struct StudyLanguageMenu: View {
     var body: some View {
         @Bindable var settings = settings
         Menu {
-            Picker(String(localized: "Learning language"), selection: $settings.studyMode) {
+            Picker(AppLanguage.localized( "Learning language"), selection: $settings.studyMode) {
                 ForEach(DictionaryMode.allCases) { mode in
                     Text(mode.partner.displayName).tag(mode)
                 }
@@ -66,6 +66,6 @@ struct StudyLanguageMenu: View {
                 .foregroundStyle(AppTheme.accent)
             }
         }
-        .accessibilityLabel(Text(verbatim: "\(title), \(String(localized: "Learning language")): \(settings.studyMode.partner.displayName)"))
+        .accessibilityLabel(Text(verbatim: "\(title), \(AppLanguage.localized( "Learning language")): \(settings.studyMode.partner.displayName)"))
     }
 }

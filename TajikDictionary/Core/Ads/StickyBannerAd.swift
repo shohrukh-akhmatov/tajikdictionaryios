@@ -22,10 +22,17 @@ struct StickyBannerAd: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if isActive, ads.canShowAds, !(settings?.activeProfile.isChild ?? false), AdsAvailability.shared.shouldTryAds {
+            if isActive,
+               ads.canShowAds,
+               !(settings?.activeProfile.isChild ?? false),
+               AdsAvailability.shared.isOnline,
+               AdsAvailability.shared.shouldTryAds {
                 let isEntry = ads.entryScreensVisible > 0
-                WaterfallBannerSlot(slot: isEntry ? AdConfig.entryBanner : AdConfig.banner, isHidden: keyboardVisible)
-                    .id(isEntry) // fresh waterfall when the ad unit changes
+                let slot = isEntry ? AdConfig.entryBanner : AdConfig.banner
+                if !slot.yandex.isEmpty || !slot.admob.isEmpty {
+                    WaterfallBannerSlot(slot: slot, isHidden: keyboardVisible)
+                        .id(isEntry) // fresh waterfall when the ad unit changes
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -42,8 +49,20 @@ private struct WaterfallBannerSlot: View {
     let isHidden: Bool
 
     @State private var width = 0
-    @State private var waterfall = BannerWaterfallState.initial(tryYandex: AdsAvailability.shared.shouldTryYandex)
+    @State private var waterfall: BannerWaterfallState
     @State private var loadedHeight: CGFloat = 0
+
+    init(slot: AdConfig.Slot, isHidden: Bool) {
+        self.slot = slot
+        self.isHidden = isHidden
+        _waterfall = State(
+            initialValue: BannerWaterfallState.initial(
+                tryYandex: AdsAvailability.shared.shouldTryYandex,
+                hasYandexUnit: !slot.yandex.isEmpty,
+                hasGoogleUnit: !slot.admob.isEmpty
+            )
+        )
+    }
 
     private static let minWidth = 32
 
@@ -69,21 +88,26 @@ private struct WaterfallBannerSlot: View {
         .allowsHitTesting(!isHidden)
         .background(AppTheme.background)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(String(localized: "Advertisement"))
+        .accessibilityLabel(AppLanguage.localized( "Advertisement"))
         .onGeometryChange(for: Int.self) { proxy in
             Int(proxy.size.width.rounded())
         } action: { newWidth in
             guard newWidth != width else { return }
             width = newWidth
             // Rotation or a resized window: start the waterfall over at the new width.
-            waterfall = .initial(tryYandex: AdsAvailability.shared.shouldTryYandex)
+            waterfall = .initial(
+                tryYandex: AdsAvailability.shared.shouldTryYandex,
+                hasYandexUnit: !slot.yandex.isEmpty,
+                hasGoogleUnit: !slot.admob.isEmpty
+            )
             loadedHeight = 0
         }
         .task(id: LegKey(provider: waterfall.provider, attemptId: waterfall.attemptId, width: waterfall.loaded ? -1 : width)) {
-            guard !waterfall.loaded, width >= Self.minWidth else { return }
+            guard !waterfall.loaded, width >= Self.minWidth, waterfall.provider != .exhausted else { return }
             let attemptId = waterfall.attemptId
+            let timeout = waterfall.provider == .yandex ? BannerWaterfall.yandexTimeout : BannerWaterfall.googleTimeout
             do {
-                try await Task.sleep(for: BannerWaterfall.legTimeout)
+                try await Task.sleep(for: timeout)
             } catch {
                 return // the leg ended (loaded, failed, or the view went away)
             }
@@ -102,16 +126,17 @@ private struct WaterfallBannerSlot: View {
 
     private func handle(_ event: BannerWaterfallEvent) {
         let previous = waterfall
-        let next = BannerWaterfall.reduce(previous, event)
+        let next = BannerWaterfall.reduce(previous, event, hasGoogleUnit: !slot.admob.isEmpty)
         guard next != previous else { return }
         let availability = AdsAvailability.shared
+        let isOnline = availability.isOnline
         switch event {
         case .yandexLoaded: availability.recordYandexSuccess()
         case .googleLoaded: availability.recordAdsSuccess()
-        case .yandexFailed, .yandexTimedOut: availability.recordYandexFailure()
+        case .yandexFailed, .yandexTimedOut: availability.recordYandexFailure(isOnline: isOnline)
         case .googleFailed, .googleTimedOut: break
         }
-        if next.provider == .exhausted { availability.recordAdsFailure() }
+        if next.provider == .exhausted { availability.recordAdsFailure(isOnline: isOnline) }
         waterfall = next
     }
 }

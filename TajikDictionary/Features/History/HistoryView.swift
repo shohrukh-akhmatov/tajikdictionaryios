@@ -11,9 +11,9 @@ struct HistoryView: View {
             Group {
                 if history.isEmpty {
                     ContentUnavailableView(
-                        String(localized: "No history yet"),
+                        AppLanguage.localized( "No history yet"),
                         systemImage: "clock",
-                        description: Text(String(localized: "Words you open will appear here."))
+                        description: Text(AppLanguage.localized( "Words you open will appear here."))
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AppTheme.background)
@@ -41,7 +41,7 @@ struct HistoryView: View {
                                             .frame(width: 32, height: 32)
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel(String(localized: "Remove"))
+                                    .accessibilityLabel(AppLanguage.localized( "Remove"))
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
@@ -56,22 +56,22 @@ struct HistoryView: View {
                     .background(AppTheme.background)
                 }
             }
-            .navigationTitle(String(localized: "History"))
+            .navigationTitle(AppLanguage.localized( "History"))
             .toolbar {
                 if !history.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(String(localized: "Clear")) {
+                        Button(AppLanguage.localized( "Clear")) {
                             showClearConfirm = true
                         }
                     }
                 }
             }
             .confirmationDialog(
-                String(localized: "Clear history?"),
+                AppLanguage.localized( "Clear history?"),
                 isPresented: $showClearConfirm,
                 titleVisibility: .visible
             ) {
-                Button(String(localized: "Clear"), role: .destructive) {
+                Button(AppLanguage.localized( "Clear"), role: .destructive) {
                     for item in history { modelContext.delete(item) }
                 }
             }

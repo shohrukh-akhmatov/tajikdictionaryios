@@ -354,31 +354,31 @@ final class SpeechSpeaker {
 enum TopicLocalization {
     static func displayName(for topic: String) -> String {
         switch topic.lowercased() {
-        case "adjectives": return String(localized: "Adjectives")
-        case "verbs": return String(localized: "Verbs")
-        case "nature": return String(localized: "Nature")
-        case "education": return String(localized: "Education")
-        case "time": return String(localized: "Time")
-        case "animals": return String(localized: "Animals")
-        case "food": return String(localized: "Food")
-        case "body": return String(localized: "Body")
-        case "family": return String(localized: "Family")
-        case "home": return String(localized: "Home")
-        case "travel": return String(localized: "Travel")
-        case "grammar": return String(localized: "Grammar")
-        case "colors": return String(localized: "Colors")
-        case "numbers": return String(localized: "Numbers")
-        case "pronouns": return String(localized: "Pronouns")
-        case "greetings": return String(localized: "Greetings")
-        case "language": return String(localized: "Language")
-        case "basics": return String(localized: "Basics")
-        case "abstract": return String(localized: "Abstract")
-        case "questions": return String(localized: "Questions")
-        case "places": return String(localized: "Places")
-        case "people": return String(localized: "People")
-        case "health": return String(localized: "Health")
-        case "work": return String(localized: "Work")
-        case "feelings": return String(localized: "Feelings")
+        case "adjectives": return AppLanguage.localized( "Adjectives")
+        case "verbs": return AppLanguage.localized( "Verbs")
+        case "nature": return AppLanguage.localized( "Nature")
+        case "education": return AppLanguage.localized( "Education")
+        case "time": return AppLanguage.localized( "Time")
+        case "animals": return AppLanguage.localized( "Animals")
+        case "food": return AppLanguage.localized( "Food")
+        case "body": return AppLanguage.localized( "Body")
+        case "family": return AppLanguage.localized( "Family")
+        case "home": return AppLanguage.localized( "Home")
+        case "travel": return AppLanguage.localized( "Travel")
+        case "grammar": return AppLanguage.localized( "Grammar")
+        case "colors": return AppLanguage.localized( "Colors")
+        case "numbers": return AppLanguage.localized( "Numbers")
+        case "pronouns": return AppLanguage.localized( "Pronouns")
+        case "greetings": return AppLanguage.localized( "Greetings")
+        case "language": return AppLanguage.localized( "Language")
+        case "basics": return AppLanguage.localized( "Basics")
+        case "abstract": return AppLanguage.localized( "Abstract")
+        case "questions": return AppLanguage.localized( "Questions")
+        case "places": return AppLanguage.localized( "Places")
+        case "people": return AppLanguage.localized( "People")
+        case "health": return AppLanguage.localized( "Health")
+        case "work": return AppLanguage.localized( "Work")
+        case "feelings": return AppLanguage.localized( "Feelings")
         default: return topic.capitalized
         }
     }
@@ -387,14 +387,14 @@ enum TopicLocalization {
 enum StudyDurationFormatter {
     static func format(seconds: Int) -> String {
         if seconds < 60 {
-            return String(localized: "\(max(0, seconds)) s")
+            return AppLanguage.localized( "\(max(0, seconds)) s")
         }
         let minutes = seconds / 60
         if minutes < 60 {
-            return String(localized: "\(minutes) min")
+            return AppLanguage.localized( "\(minutes) min")
         }
         let hours = minutes / 60
         let remMin = minutes % 60
-        return String(localized: "\(hours) h \(remMin) m")
+        return AppLanguage.localized( "\(hours) h \(remMin) m")
     }
 }

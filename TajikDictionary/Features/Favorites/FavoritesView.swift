@@ -12,9 +12,9 @@ struct FavoritesView: View {
             Group {
                 if favorites.isEmpty {
                     ContentUnavailableView(
-                        String(localized: "No saved words"),
+                        AppLanguage.localized( "No saved words"),
                         systemImage: "star",
-                        description: Text(String(localized: "Tap the star on any word to save it here for quick offline review."))
+                        description: Text(AppLanguage.localized( "Tap the star on any word to save it here for quick offline review."))
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AppTheme.background)
@@ -41,7 +41,7 @@ struct FavoritesView: View {
                                             .frame(width: 32, height: 32)
                                     }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel(String(localized: "Remove"))
+                                    .accessibilityLabel(AppLanguage.localized( "Remove"))
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
@@ -56,7 +56,7 @@ struct FavoritesView: View {
                     .background(AppTheme.background)
                 }
             }
-            .navigationTitle(String(localized: "Saved"))
+            .navigationTitle(AppLanguage.localized( "Saved"))
             .toolbar {
                 if !favorites.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -64,7 +64,7 @@ struct FavoritesView: View {
                             settings.studyMode = settings.mode
                             showGame = true
                         } label: {
-                            Label(String(localized: "Practice"), systemImage: "play.fill")
+                            Label(AppLanguage.localized( "Practice"), systemImage: "play.fill")
                         }
                     }
                 }

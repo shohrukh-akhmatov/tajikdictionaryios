@@ -21,11 +21,11 @@ struct OnboardingView: View {
                         Image(systemName: "chevron.left")
                             .font(.headline)
                     }
-                    .accessibilityLabel(String(localized: "Back"))
+                    .accessibilityLabel(AppLanguage.localized( "Back"))
                 }
                 Spacer()
                 if step > 0 {
-                    Button(String(localized: "Skip")) { onFinish(false) }
+                    Button(AppLanguage.localized( "Skip")) { onFinish(false) }
                         .font(.subheadline.weight(.semibold))
                 }
             }
@@ -33,19 +33,26 @@ struct OnboardingView: View {
             .frame(height: 44)
             .padding(.horizontal, 20)
 
-            Group {
-                switch step {
-                case 0: welcomeStep
-                case 1: languageStep
-                case 2: goalStep
-                default: levelStep
-                }
+            TabView(selection: $step) {
+                welcomeStep
+                    .frame(maxWidth: 520, maxHeight: .infinity)
+                    .padding(.horizontal, 24)
+                    .tag(0)
+                languageStep
+                    .frame(maxWidth: 520, maxHeight: .infinity)
+                    .padding(.horizontal, 24)
+                    .tag(1)
+                goalStep
+                    .frame(maxWidth: 520, maxHeight: .infinity)
+                    .padding(.horizontal, 24)
+                    .tag(2)
+                levelStep
+                    .frame(maxWidth: 520, maxHeight: .infinity)
+                    .padding(.horizontal, 24)
+                    .tag(3)
             }
-            .frame(maxWidth: 520, maxHeight: .infinity)
-            .padding(.horizontal, 24)
-            .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
-                                    removal: .opacity))
-            .id(step)
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .animation(.easeInOut, value: step)
 
             pageDots
                 .padding(.bottom, 16)
@@ -65,7 +72,7 @@ struct OnboardingView: View {
                 .frame(width: 120, height: 120)
                 .background(AppTheme.accentSoft, in: Circle())
             VStack(spacing: 8) {
-                Text(String(localized: "Welcome to Tajik Dictionary"))
+                Text(AppLanguage.localized( "Welcome to Tajik Dictionary"))
                     .font(.title.bold())
                     .multilineTextAlignment(.center)
                 Text(verbatim: "Луғати тоҷикӣ")
@@ -73,21 +80,21 @@ struct OnboardingView: View {
                     .foregroundStyle(AppTheme.accent)
             }
             VStack(alignment: .leading, spacing: 14) {
-                featureRow(icon: "magnifyingglass", text: String(localized: "Search 16,000+ words, even offline"))
-                featureRow(icon: "gamecontroller.fill", text: String(localized: "Learn words with a short daily game"))
-                featureRow(icon: "star.fill", text: String(localized: "Save words and track your progress"))
+                featureRow(icon: "magnifyingglass", text: AppLanguage.localized( "Search 16,000+ words, even offline"))
+                featureRow(icon: "gamecontroller.fill", text: AppLanguage.localized( "Learn words with a short daily game"))
+                featureRow(icon: "star.fill", text: AppLanguage.localized( "Save words and track your progress"))
             }
             .padding(.top, 8)
             Spacer()
-            primaryButton(String(localized: "Get started")) { next() }
+            primaryButton(AppLanguage.localized( "Get started")) { next() }
         }
     }
 
     private var languageStep: some View {
         VStack(spacing: 20) {
             stepHeader(
-                title: String(localized: "Which language do you know?"),
-                subtitle: String(localized: "Translations and the learning game will use it. You can change it anytime.")
+                title: AppLanguage.localized( "Which language do you know?"),
+                subtitle: AppLanguage.localized( "Translations and the learning game will use it. You can change it anytime.")
             )
             VStack(spacing: 12) {
                 languageOption(.tjRu, native: "Русский")
@@ -100,14 +107,14 @@ struct OnboardingView: View {
     private var goalStep: some View {
         VStack(spacing: 20) {
             stepHeader(
-                title: String(localized: "Set a daily goal"),
-                subtitle: String(localized: "A few words every day works better than many once a week.")
+                title: AppLanguage.localized( "Set a daily goal"),
+                subtitle: AppLanguage.localized( "A few words every day works better than many once a week.")
             )
             VStack(spacing: 10) {
-                goalOption(5, label: String(localized: "Casual"))
-                goalOption(10, label: String(localized: "Regular"))
-                goalOption(15, label: String(localized: "Serious"))
-                goalOption(20, label: String(localized: "Intense"))
+                goalOption(5, label: AppLanguage.localized( "Casual"))
+                goalOption(10, label: AppLanguage.localized( "Regular"))
+                goalOption(15, label: AppLanguage.localized( "Serious"))
+                goalOption(20, label: AppLanguage.localized( "Intense"))
             }
             Spacer()
         }
@@ -116,20 +123,20 @@ struct OnboardingView: View {
     private var levelStep: some View {
         VStack(spacing: 20) {
             stepHeader(
-                title: String(localized: "Do you already know some Tajik?"),
-                subtitle: String(localized: "A 1-minute test lets the game skip words you already know.")
+                title: AppLanguage.localized( "Do you already know some Tajik?"),
+                subtitle: AppLanguage.localized( "A 1-minute test lets the game skip words you already know.")
             )
             VStack(spacing: 12) {
                 choiceCard(
                     icon: "slider.horizontal.3",
-                    title: String(localized: "Check my level"),
-                    subtitle: String(localized: "1-minute test"),
+                    title: AppLanguage.localized( "Check my level"),
+                    subtitle: AppLanguage.localized( "1-minute test"),
                     selected: false
                 ) { finish(startPlacement: true) }
                 choiceCard(
                     icon: "leaf.fill",
-                    title: String(localized: "I'm a beginner"),
-                    subtitle: String(localized: "Start with the most common words"),
+                    title: AppLanguage.localized( "I'm a beginner"),
+                    subtitle: AppLanguage.localized( "Start with the most common words"),
                     selected: false
                 ) { finish(startPlacement: false) }
             }
@@ -183,7 +190,7 @@ struct OnboardingView: View {
         choiceCard(
             icon: "target",
             title: label,
-            subtitle: String(localized: "\(goal) words a day"),
+            subtitle: AppLanguage.localized( "\(goal) words a day"),
             selected: settings.dailyGoal == goal
         ) {
             settings.dailyGoal = goal

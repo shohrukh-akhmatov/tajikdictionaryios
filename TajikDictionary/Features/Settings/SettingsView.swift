@@ -21,23 +21,32 @@ struct SettingsView: View {
         @Bindable var settings = settings
         NavigationStack {
             Form {
-                Section(String(localized: "Dictionary mode")) {
+                Section(AppLanguage.localized("App language")) {
+                    Picker(AppLanguage.localized("App language"), selection: $settings.appLanguage) {
+                        ForEach(AppLanguage.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section(AppLanguage.localized( "Dictionary mode")) {
                     ModeSwitcher(mode: $settings.mode)
                 }
 
-                Section(String(localized: "Learning language")) {
+                Section(AppLanguage.localized( "Learning language")) {
                     ModeSwitcher(mode: $settings.studyMode)
                 }
 
-                Section(String(localized: "Appearance")) {
-                    Picker(String(localized: "Theme"), selection: $settings.theme) {
+                Section(AppLanguage.localized( "Appearance")) {
+                    Picker(AppLanguage.localized( "Theme"), selection: $settings.theme) {
                         ForEach(ThemeSetting.allCases) { item in
                             Text(item.title).tag(item)
                         }
                     }
                     .pickerStyle(.segmented)
 
-                    Picker(String(localized: "Word size"), selection: $settings.fontScale) {
+                    Picker(AppLanguage.localized( "Word size"), selection: $settings.fontScale) {
                         ForEach(FontScaleSetting.allCases) { item in
                             Text(item.title).tag(item)
                         }
@@ -45,11 +54,11 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                 }
 
-                Section(String(localized: "Pronunciation")) {
-                    Toggle(String(localized: "Slow speech (0.75×)"), isOn: $settings.slowSpeech)
+                Section(AppLanguage.localized( "Pronunciation")) {
+                    Toggle(AppLanguage.localized( "Slow speech (0.75×)"), isOn: $settings.slowSpeech)
                 }
 
-                Section(String(localized: "Learning")) {
+                Section(AppLanguage.localized( "Learning")) {
                     Button {
                         showProfileSwitcher = true
                     } label: {
@@ -64,7 +73,7 @@ struct SettingsView: View {
                                 Text(settings.activeProfile.localizedDisplayName)
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(AppTheme.textPrimary)
-                                Text(String(localized: "\(settings.profiles.count) / \(LearnerProfile.maxProfiles) profiles"))
+                                Text(AppLanguage.localized( "\(settings.profiles.count) / \(LearnerProfile.maxProfiles) profiles"))
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textSecondary)
                             }
@@ -76,10 +85,10 @@ struct SettingsView: View {
                     }
 
                     if settings.profiles.count >= 2 {
-                        Toggle(String(localized: "Ask “Who's learning?” on Learn tab"), isOn: $settings.askWhoIsLearning)
+                        Toggle(AppLanguage.localized( "Ask “Who's learning?” on Learn tab"), isOn: $settings.askWhoIsLearning)
                     }
 
-                    Picker(String(localized: "Daily word goal"), selection: $settings.dailyGoal) {
+                    Picker(AppLanguage.localized( "Daily word goal"), selection: $settings.dailyGoal) {
                         ForEach([5, 10, 15, 20], id: \.self) { goal in
                             Text("\(goal)").tag(goal)
                         }
@@ -90,31 +99,31 @@ struct SettingsView: View {
                         showPlacementTest = true
                     } label: {
                         LabeledContent(
-                            String(localized: "Level Test"),
-                            value: settings.placementLevel.map { "\($0.rawValue) · \($0.title)" } ?? String(localized: "Not taken")
+                            AppLanguage.localized( "Level Test"),
+                            value: settings.placementLevel.map { "\($0.rawValue) · \($0.title)" } ?? AppLanguage.localized( "Not taken")
                         )
                     }
 
                     NavigationLink {
                         StudyView()
                     } label: {
-                        Label(String(localized: "Flashcards"), systemImage: "graduationcap")
+                        Label(AppLanguage.localized( "Flashcards"), systemImage: "graduationcap")
                     }
                     NavigationLink {
                         GrammarGuideView()
                     } label: {
-                        Label(String(localized: "Tajik Alphabet & Grammar"), systemImage: "text.book.closed")
+                        Label(AppLanguage.localized( "Tajik Alphabet & Grammar"), systemImage: "text.book.closed")
                     }
                 }
 
-                Section(String(localized: "Backup & Transfer")) {
+                Section(AppLanguage.localized( "Backup & Transfer")) {
                     HStack(spacing: 12) {
                         Image(systemName: "icloud.and.arrow.up")
                             .foregroundStyle(AppTheme.accent)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(String(localized: "iCloud Auto Backup"))
+                            Text(AppLanguage.localized( "iCloud Auto Backup"))
                                 .font(.subheadline.weight(.semibold))
-                            Text(String(localized: "Up to \(LearnerProfile.maxProfiles) local profiles are backed up automatically & can be exported to iCloud Drive"))
+                            Text(AppLanguage.localized( "Up to \(LearnerProfile.maxProfiles) local profiles are backed up automatically & can be exported to iCloud Drive"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -126,13 +135,13 @@ struct SettingsView: View {
                             isExporting = true
                         }
                     } label: {
-                        Label(String(localized: "Export all profiles (iCloud Drive / JSON)"), systemImage: "square.and.arrow.up")
+                        Label(AppLanguage.localized( "Export all profiles (iCloud Drive / JSON)"), systemImage: "square.and.arrow.up")
                     }
 
                     Button {
                         isImporting = true
                     } label: {
-                        Label(String(localized: "Restore profiles from backup (JSON)"), systemImage: "square.and.arrow.down")
+                        Label(AppLanguage.localized( "Restore profiles from backup (JSON)"), systemImage: "square.and.arrow.down")
                     }
 
                     if let backupMessage {
@@ -142,12 +151,12 @@ struct SettingsView: View {
                     }
                 }
 
-                Section(String(localized: "About")) {
-                    LabeledContent(String(localized: "App"), value: "\(String(localized: "Tajik Dictionary")) 0.3.0")
-                    LabeledContent(String(localized: "Dictionary version"), value: info?.dataVersion ?? "…")
+                Section(AppLanguage.localized( "About")) {
+                    LabeledContent(AppLanguage.localized( "App"), value: "\(AppLanguage.localized( "Tajik Dictionary")) 0.3.0")
+                    LabeledContent(AppLanguage.localized( "Dictionary version"), value: info?.dataVersion ?? "…")
                     if let formatted = DictionaryStatsFormatter.formatLines(from: info?.stats) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(String(localized: "Offline word counts"))
+                            Text(AppLanguage.localized( "Offline word counts"))
                             Text(formatted.languagesLine)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -159,33 +168,33 @@ struct SettingsView: View {
                         }
                     }
                     Link(destination: URL(string: "mailto:support@tajikdictionary.tj?subject=Tajik%20Dictionary%20Feedback")!) {
-                        Label(String(localized: "Report a mistake / Suggest a word"), systemImage: "envelope")
+                        Label(AppLanguage.localized( "Report a mistake / Suggest a word"), systemImage: "envelope")
                     }
                     Link(destination: AppWebLinks.website) {
-                        Label(String(localized: "Website"), systemImage: "globe")
+                        Label(AppLanguage.localized( "Website"), systemImage: "globe")
                     }
                     Link(destination: AppWebLinks.support) {
-                        Label(String(localized: "Support"), systemImage: "questionmark.circle")
+                        Label(AppLanguage.localized( "Support"), systemImage: "questionmark.circle")
                     }
                     Link(destination: AppWebLinks.privacyPolicy) {
-                        Label(String(localized: "Privacy Policy"), systemImage: "hand.raised.square")
+                        Label(AppLanguage.localized( "Privacy Policy"), systemImage: "hand.raised.square")
                     }
                     Link(destination: AppWebLinks.termsOfUse) {
-                        Label(String(localized: "Terms of Use"), systemImage: "doc.text")
+                        Label(AppLanguage.localized( "Terms of Use"), systemImage: "doc.text")
                     }
-                    Text("Frequency data: Leipzig Corpora Collection (CC BY 4.0) & OpenSubtitles 2018")
+                    Text(AppLanguage.localized("Frequency data: Leipzig Corpora Collection (CC BY 4.0) & OpenSubtitles 2018"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     if AdsManager.shared.isPrivacyOptionsRequired {
                         Button {
                             Task { await AdsManager.shared.presentPrivacyOptions() }
                         } label: {
-                            Label(String(localized: "Privacy settings"), systemImage: "hand.raised")
+                            Label(AppLanguage.localized( "Privacy settings"), systemImage: "hand.raised")
                         }
                     }
                 }
             }
-            .navigationTitle(String(localized: "Settings"))
+            .navigationTitle(AppLanguage.localized( "Settings"))
             .scrollContentBackground(.hidden)
             .background(AppTheme.background)
             .task {
@@ -205,9 +214,9 @@ struct SettingsView: View {
             ) { result in
                 switch result {
                 case .success:
-                    backupMessage = String(localized: "Exported \(favorites.count + flashcards.count) saved words")
+                    backupMessage = AppLanguage.localized( "Exported \(favorites.count + flashcards.count) saved words")
                 case .failure:
-                    backupMessage = String(localized: "Could not save backup file")
+                    backupMessage = AppLanguage.localized( "Could not save backup file")
                 }
             }
             .fileImporter(
@@ -223,12 +232,12 @@ struct SettingsView: View {
                     do {
                         let data = try Data(contentsOf: url)
                         let importedCount = try settings.importProfilesBackup(from: data)
-                        backupMessage = String(localized: "Imported \(importedCount) saved words")
+                        backupMessage = AppLanguage.localized( "Imported \(importedCount) saved words")
                     } catch {
-                        backupMessage = String(localized: "Could not read backup file")
+                        backupMessage = AppLanguage.localized( "Could not read backup file")
                     }
                 case .failure:
-                    backupMessage = String(localized: "Could not read backup file")
+                    backupMessage = AppLanguage.localized( "Could not read backup file")
                 }
             }
         }
@@ -242,7 +251,7 @@ struct FormattedDictionaryStats: Equatable {
 
 private enum AppWebLinks {
     private static var isRussian: Bool {
-        Locale.current.language.languageCode?.identifier == "ru"
+        AppLanguage.current != .english
     }
 
     static var website: URL {
@@ -302,12 +311,12 @@ enum DictionaryStatsFormatter {
 
         var extraParts: [String] = []
         if let tr = intValue("translations"), tr > 0 {
-            extraParts.append("\(String(localized: "Translations")): \(formatCount(tr))")
+            extraParts.append("\(AppLanguage.localized( "Translations")): \(formatCount(tr))")
         }
         if let cloze = intValue("cloze_cards"), cloze > 0 {
-            extraParts.append("\(String(localized: "Practice sentences")): \(formatCount(cloze))")
+            extraParts.append("\(AppLanguage.localized( "Practice sentences")): \(formatCount(cloze))")
         } else if let examples = intValue("examples"), examples > 0 {
-            extraParts.append("\(String(localized: "Practice sentences")): \(formatCount(examples))")
+            extraParts.append("\(AppLanguage.localized( "Practice sentences")): \(formatCount(examples))")
         }
 
         return FormattedDictionaryStats(

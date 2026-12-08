@@ -3,7 +3,7 @@ import SwiftUI
 extension LearnerProfile {
     var localizedDisplayName: String {
         if id == Self.defaultProfileId && name == Self.defaultName {
-            return String(localized: "Me")
+            return AppLanguage.localized( "Me")
         }
         return name
     }
@@ -62,7 +62,7 @@ struct ProfileHeaderChip: View {
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
                 if activeProfile.isChild {
-                    Text(String(localized: "Kid mode"))
+                    Text(AppLanguage.localized( "Kid mode"))
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(accent)
                         .padding(.horizontal, 6)
@@ -149,7 +149,7 @@ struct FamilyLearnersCard: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text(String(localized: "Learning with family?"))
+                            Text(AppLanguage.localized( "Learning with family?"))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.textPrimary)
                             Text("1/\(LearnerProfile.maxProfiles)")
@@ -159,7 +159,7 @@ struct FamilyLearnersCard: View {
                                 .padding(.vertical, 2)
                                 .background(AppTheme.cardSubtle, in: Capsule())
                         }
-                        Text(String(localized: "Add up to \(LearnerProfile.maxProfiles) local profiles on this phone — each with their own streak, level & saved words."))
+                        Text(AppLanguage.localized( "Add up to \(LearnerProfile.maxProfiles) local profiles on this phone — each with their own streak, level & saved words."))
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
@@ -167,7 +167,7 @@ struct FamilyLearnersCard: View {
                     Spacer(minLength: 0)
 
                     Button(action: onAddProfile) {
-                        Label(String(localized: "Add learner"), systemImage: "person.badge.plus")
+                        Label(AppLanguage.localized( "Add learner"), systemImage: "person.badge.plus")
                             .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.borderedProminent)
@@ -181,22 +181,22 @@ struct FamilyLearnersCard: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 8) {
-                                Text(String(localized: "Family & Learners"))
+                                Text(AppLanguage.localized( "Family & Learners"))
                                     .font(.headline)
                                     .foregroundStyle(AppTheme.textPrimary)
-                                Text(String(localized: "\(profiles.count) / \(LearnerProfile.maxProfiles) profiles"))
+                                Text(AppLanguage.localized( "\(profiles.count) / \(LearnerProfile.maxProfiles) profiles"))
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(AppTheme.accent)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 2)
                                     .background(AppTheme.accentSoft, in: Capsule())
                             }
-                            Text(String(localized: "Tap any learner to switch in one tap"))
+                            Text(AppLanguage.localized( "Tap any learner to switch in one tap"))
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
                         Spacer()
-                        Button(String(localized: "Switch learner"), action: onOpenSwitcher)
+                        Button(AppLanguage.localized( "Switch learner"), action: onOpenSwitcher)
                             .font(.caption.weight(.semibold))
                     }
 
@@ -228,7 +228,7 @@ struct FamilyLearnersCard: View {
                                             .foregroundStyle(AppTheme.textPrimary)
                                             .lineLimit(1)
                                         if isCurrent {
-                                            Text(String(localized: "Active"))
+                                            Text(AppLanguage.localized( "Active"))
                                                 .font(.caption2.weight(.bold))
                                                 .foregroundStyle(.white)
                                                 .padding(.horizontal, 7)
@@ -236,7 +236,7 @@ struct FamilyLearnersCard: View {
                                                 .background(accent, in: Capsule())
                                         }
                                         if profile.isChild {
-                                            Text(String(localized: "Kid mode"))
+                                            Text(AppLanguage.localized( "Kid mode"))
                                                 .font(.caption2.weight(.semibold))
                                                 .foregroundStyle(accent)
                                                 .padding(.horizontal, 6)
@@ -244,7 +244,7 @@ struct FamilyLearnersCard: View {
                                                 .background(accent.opacity(0.18), in: Capsule())
                                         }
                                     }
-                                    Text("\(stat.totalXp) XP · \(stat.knownWordsCount) \(String(localized: "words"))")
+                                    Text("\(stat.totalXp) XP · \(stat.knownWordsCount) \(AppLanguage.localized( "words"))")
                                         .font(.caption)
                                         .foregroundStyle(AppTheme.textSecondary)
                                 }
@@ -253,7 +253,7 @@ struct FamilyLearnersCard: View {
                                     Image(systemName: "star.fill")
                                         .font(.caption)
                                         .foregroundStyle(.yellow)
-                                        .accessibilityLabel(String(localized: "Practised today"))
+                                        .accessibilityLabel(AppLanguage.localized( "Practised today"))
                                 }
                                 HStack(spacing: 3) {
                                     Image(systemName: "flame.fill")
@@ -280,7 +280,7 @@ struct FamilyLearnersCard: View {
 
                     if profiles.count < LearnerProfile.maxProfiles {
                         Button(action: onAddProfile) {
-                            Label(String(localized: "Add learner"), systemImage: "plus")
+                            Label(AppLanguage.localized( "Add learner"), systemImage: "plus")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                         }
@@ -306,11 +306,11 @@ struct ProfileSwitcherSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text(String(localized: "Tap a profile to switch streaks, progress and saved words."))
+                        Text(AppLanguage.localized( "Tap a profile to switch streaks, progress and saved words."))
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                         Spacer()
-                        Text(String(localized: "\(settings.profiles.count) / \(LearnerProfile.maxProfiles) profiles"))
+                        Text(AppLanguage.localized( "\(settings.profiles.count) / \(LearnerProfile.maxProfiles) profiles"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
                             .padding(.horizontal, 10)
@@ -341,7 +341,7 @@ struct ProfileSwitcherSheet: View {
                                                 .font(.headline)
                                                 .foregroundStyle(AppTheme.textPrimary)
                                             if profile.isChild {
-                                                Text(String(localized: "Kid mode"))
+                                                Text(AppLanguage.localized( "Kid mode"))
                                                     .font(.caption2.weight(.bold))
                                                     .foregroundStyle(accent)
                                                     .padding(.horizontal, 6)
@@ -354,8 +354,8 @@ struct ProfileSwitcherSheet: View {
                                                 return "🔥 \(stat.currentStreakDays)d · \(stat.totalXp) XP · \(stat.cefrCode)"
                                             }
                                             return profile.isChild
-                                                ? String(localized: "6-word rounds · multiple choice · no ads")
-                                                : String(localized: "10-word rounds · choice & typing")
+                                                ? AppLanguage.localized( "6-word rounds · multiple choice · no ads")
+                                                : AppLanguage.localized( "10-word rounds · choice & typing")
                                         }()
                                         Text(subText)
                                             .font(.caption)
@@ -381,7 +381,7 @@ struct ProfileSwitcherSheet: View {
                                     .background(AppTheme.cardSubtle, in: Circle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Edit profile"))
+                            .accessibilityLabel(AppLanguage.localized( "Edit profile"))
                         }
                         .padding(14)
                         .background(
@@ -398,14 +398,14 @@ struct ProfileSwitcherSheet: View {
                         Button {
                             showingAddEditor = true
                         } label: {
-                            Label(String(localized: "Add learner"), systemImage: "person.badge.plus")
+                            Label(AppLanguage.localized( "Add learner"), systemImage: "person.badge.plus")
                                 .font(.headline)
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
                     } else {
-                        Text(String(localized: "Limit of \(LearnerProfile.maxProfiles) profiles per phone reached."))
+                        Text(AppLanguage.localized( "Limit of \(LearnerProfile.maxProfiles) profiles per phone reached."))
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                             .padding(12)
@@ -418,7 +418,7 @@ struct ProfileSwitcherSheet: View {
                     HStack(spacing: 10) {
                         Image(systemName: "icloud.and.arrow.up")
                             .foregroundStyle(AppTheme.accent)
-                        Text(String(localized: "Local profiles are automatically backed up with iCloud and can be exported anytime."))
+                        Text(AppLanguage.localized( "Local profiles are automatically backed up with iCloud and can be exported anytime."))
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
@@ -426,11 +426,11 @@ struct ProfileSwitcherSheet: View {
                 .padding(20)
             }
             .background(AppTheme.background)
-            .navigationTitle(String(localized: "Who's learning?"))
+            .navigationTitle(AppLanguage.localized( "Who's learning?"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "Done")) {
+                    Button(AppLanguage.localized( "Done")) {
                         settings.recordProfileConfirmed()
                         dismiss()
                     }
@@ -467,10 +467,10 @@ struct ProfileEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section(String(localized: "Learner name")) {
+                Section(AppLanguage.localized( "Learner name")) {
                     HStack(spacing: 12) {
                         ProfileAvatarCircle(avatar: avatar, colorHex: colorHex, size: 48, fontSize: 24)
-                        TextField(String(localized: "e.g. Zarina"), text: $name)
+                        TextField(AppLanguage.localized( "e.g. Zarina"), text: $name)
                             .onChange(of: name) { _, newValue in
                                 if newValue.count > 24 {
                                     name = String(newValue.prefix(24))
@@ -479,7 +479,7 @@ struct ProfileEditorSheet: View {
                     }
                 }
 
-                Section(String(localized: "Avatar")) {
+                Section(AppLanguage.localized( "Avatar")) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6), spacing: 10) {
                         ForEach(LearnerProfile.avatars, id: \.self) { item in
                             let selected = item == avatar
@@ -501,7 +501,7 @@ struct ProfileEditorSheet: View {
                     .padding(.vertical, 4)
                 }
 
-                Section(String(localized: "Color")) {
+                Section(AppLanguage.localized( "Color")) {
                     HStack(spacing: 14) {
                         ForEach(LearnerProfile.colors, id: \.self) { hex in
                             let c = Color.fromProfileHex(hex)
@@ -526,17 +526,17 @@ struct ProfileEditorSheet: View {
                     .padding(.vertical, 4)
                 }
 
-                Section(String(localized: "Profile type")) {
-                    Picker(String(localized: "Profile type"), selection: $kind) {
-                        Text(String(localized: "Standard")).tag(ProfileKind.adult)
-                        Text(String(localized: "Kid mode")).tag(ProfileKind.child)
+                Section(AppLanguage.localized( "Profile type")) {
+                    Picker(AppLanguage.localized( "Profile type"), selection: $kind) {
+                        Text(AppLanguage.localized( "Standard")).tag(ProfileKind.adult)
+                        Text(AppLanguage.localized( "Kid mode")).tag(ProfileKind.child)
                     }
                     .pickerStyle(.segmented)
 
                     Text(
                         kind == .child
-                            ? String(localized: "6-word rounds · multiple choice · no ads")
-                            : String(localized: "10-word rounds · choice & typing")
+                            ? AppLanguage.localized( "6-word rounds · multiple choice · no ads")
+                            : AppLanguage.localized( "10-word rounds · choice & typing")
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -547,23 +547,23 @@ struct ProfileEditorSheet: View {
                         Button(role: .destructive) {
                             confirmDelete = true
                         } label: {
-                            Label(String(localized: "Delete profile"), systemImage: "trash")
+                            Label(AppLanguage.localized( "Delete profile"), systemImage: "trash")
                         }
                     }
                 }
             }
             .navigationTitle(
                 initialProfile == nil
-                    ? String(localized: "Add learner")
-                    : String(localized: "Edit profile")
+                    ? AppLanguage.localized( "Add learner")
+                    : AppLanguage.localized( "Edit profile")
             )
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(String(localized: "Cancel")) { dismiss() }
+                    Button(AppLanguage.localized( "Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "Save")) {
+                    Button(AppLanguage.localized( "Save")) {
                         let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         let resolvedName = finalName.isEmpty ? LearnerProfile.defaultName : finalName
                         if let existing = initialProfile {
@@ -603,18 +603,18 @@ struct ProfileEditorSheet: View {
                 }
             }
             .alert(
-                String(localized: "Delete \(initialProfile?.localizedDisplayName ?? "")?"),
+                AppLanguage.localized( "Delete \(initialProfile?.localizedDisplayName ?? "")?"),
                 isPresented: $confirmDelete
             ) {
-                Button(String(localized: "Remove"), role: .destructive) {
+                Button(AppLanguage.localized( "Remove"), role: .destructive) {
                     if let id = initialProfile?.id {
                         settings.deleteProfile(id: id)
                     }
                     dismiss()
                 }
-                Button(String(localized: "Cancel"), role: .cancel) {}
+                Button(AppLanguage.localized( "Cancel"), role: .cancel) {}
             } message: {
-                Text(String(localized: "This removes all learning progress and saved words for \(initialProfile?.localizedDisplayName ?? "") on this device."))
+                Text(AppLanguage.localized( "This removes all learning progress and saved words for \(initialProfile?.localizedDisplayName ?? "") on this device."))
             }
         }
     }

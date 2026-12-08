@@ -3,39 +3,39 @@ import SwiftUI
 struct GrammarGuideView: View {
     private var letters: [(String, String, String)] {
         [
-            ("Ғ ғ", "gh / г", String(localized: "voiced uvular fricative: ғамгин")),
-            ("Ӣ ӣ", "ī / и", String(localized: "stressed long i at word ends: бинӣ, зиндагӣ")),
-            ("Қ қ", "q / к", String(localized: "deep uvular k from back of throat: қалам, вақт")),
-            ("Ӯ ӯ", "ū / у", String(localized: "rounded mid vowel: хӯрдан, кӯҳ, дӯст")),
-            ("Ҳ ҳ", "h / х", String(localized: "soft breathy h: ҳафта, шаҳр")),
-            ("Ҷ ҷ", "j / ч", String(localized: "English j in 'jam': ҷавоб, куҷо")),
+            ("Ғ ғ", "gh / г", AppLanguage.localized( "voiced uvular fricative: ғамгин")),
+            ("Ӣ ӣ", "ī / и", AppLanguage.localized( "stressed long i at word ends: бинӣ, зиндагӣ")),
+            ("Қ қ", "q / к", AppLanguage.localized( "deep uvular k from back of throat: қалам, вақт")),
+            ("Ӯ ӯ", "ū / у", AppLanguage.localized( "rounded mid vowel: хӯрдан, кӯҳ, дӯст")),
+            ("Ҳ ҳ", "h / х", AppLanguage.localized( "soft breathy h: ҳафта, шаҳр")),
+            ("Ҷ ҷ", "j / ч", AppLanguage.localized( "English j in 'jam': ҷавоб, куҷо")),
         ]
     }
 
     private var patterns: [(String, String)] {
         [
             (
-                String(localized: "Plural: -ҳо / -он"),
-                String(localized: "китоб → китобҳо (books), дӯст → дӯстон (friends)")
+                AppLanguage.localized( "Plural: -ҳо / -он"),
+                AppLanguage.localized( "китоб → китобҳо (books), дӯст → дӯстон (friends)")
             ),
             (
-                String(localized: "Ezafe: -и"),
-                String(localized: "хонаи калон (big house), китоби ман (my book)")
+                AppLanguage.localized( "Ezafe: -и"),
+                AppLanguage.localized( "хонаи калон (big house), китоби ман (my book)")
             ),
             (
-                String(localized: "Object marker: -ро"),
-                String(localized: "Дарро пӯшед. (Close the door.)")
+                AppLanguage.localized( "Object marker: -ро"),
+                AppLanguage.localized( "Дарро пӯшед. (Close the door.)")
             ),
             (
-                String(localized: "Present tense: ме- + stem + ending"),
-                String(localized: "рафтан → меравам (I go / am going)")
+                AppLanguage.localized( "Present tense: ме- + stem + ending"),
+                AppLanguage.localized( "рафтан → меравам (I go / am going)")
             ),
         ]
     }
 
     var body: some View {
         List {
-            Section(String(localized: "Tajik-specific letters")) {
+            Section(AppLanguage.localized( "Tajik-specific letters")) {
                 ForEach(letters, id: \.0) { letter, fold, desc in
                     HStack(spacing: 14) {
                         Text(letter)
@@ -50,7 +50,7 @@ struct GrammarGuideView: View {
                 }
             }
 
-            Section(String(localized: "Common grammar patterns")) {
+            Section(AppLanguage.localized( "Common grammar patterns")) {
                 ForEach(patterns, id: \.0) { title, example in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title).font(.headline)
@@ -62,7 +62,8 @@ struct GrammarGuideView: View {
         }
         .scrollContentBackground(.hidden)
         .background(AppTheme.background)
-        .navigationTitle(String(localized: "Tajik Alphabet & Grammar"))
+        .navigationTitle(AppLanguage.localized( "Tajik Alphabet & Grammar"))
         .navigationBarTitleDisplayMode(.inline)
+        .stickyBannerAd()
     }
 }

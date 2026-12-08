@@ -53,10 +53,10 @@ struct StudyView: View {
         VStack(spacing: 12) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    deckPill(title: String(localized: "Most Common"), active: selectedDeck == .frequency) {
+                    deckPill(title: AppLanguage.localized( "Most Common"), active: selectedDeck == .frequency) {
                         selectedDeck = .frequency
                     }
-                    deckPill(title: String(localized: "Saved"), active: selectedDeck == .saved) {
+                    deckPill(title: AppLanguage.localized( "Saved"), active: selectedDeck == .saved) {
                         selectedDeck = .saved
                     }
                     ForEach(topics) { item in
@@ -71,17 +71,17 @@ struct StudyView: View {
 
             if cards.isEmpty {
                 ContentUnavailableView(
-                    String(localized: "Nothing to study yet"),
+                    AppLanguage.localized( "Nothing to study yet"),
                     systemImage: "graduationcap",
-                    description: Text(String(localized: "Save a few words with the star icon or pick a topic above."))
+                    description: Text(AppLanguage.localized( "Save a few words with the star icon or pick a topic above."))
                 )
             } else if currentIndex >= cards.count {
                 ContentUnavailableView {
-                    Label(String(localized: "Session complete!"), systemImage: "checkmark.circle.fill")
+                    Label(AppLanguage.localized( "Session complete!"), systemImage: "checkmark.circle.fill")
                 } description: {
-                    Text("You reviewed \(reviewedCount) cards.")
+                    Text(AppLanguage.localized("You reviewed \(reviewedCount) cards."))
                 } actions: {
-                    Button(String(localized: "Study Again")) {
+                    Button(AppLanguage.localized( "Study Again")) {
                         Task { await reloadCards() }
                     }
                     .buttonStyle(.borderedProminent)
@@ -117,7 +117,7 @@ struct StudyView: View {
                             .foregroundStyle(AppTheme.accent)
                             .multilineTextAlignment(.center)
                     } else {
-                        Text(String(localized: "Tap card to reveal translation"))
+                        Text(AppLanguage.localized( "Tap card to reveal translation"))
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
@@ -155,10 +155,10 @@ struct StudyView: View {
                             }
                         }
                 )
-                .accessibilityAction(named: Text(String(localized: "Good"))) { grade(card, .good) }
-                .accessibilityAction(named: Text(String(localized: "Again"))) { grade(card, .again) }
+                .accessibilityAction(named: Text(AppLanguage.localized( "Good"))) { grade(card, .good) }
+                .accessibilityAction(named: Text(AppLanguage.localized( "Again"))) { grade(card, .again) }
 
-                Text(String(localized: "Swipe right if you know it, left to repeat"))
+                Text(AppLanguage.localized( "Swipe right if you know it, left to repeat"))
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
 
@@ -168,7 +168,7 @@ struct StudyView: View {
                     Button {
                         flipped = true
                     } label: {
-                        Text(String(localized: "Show Answer"))
+                        Text(AppLanguage.localized( "Show Answer"))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -177,17 +177,17 @@ struct StudyView: View {
                 } else {
                     HStack(spacing: 10) {
                         Button(role: .destructive) { grade(card, .again) } label: {
-                            Text(String(localized: "Again")).frame(maxWidth: .infinity)
+                            Text(AppLanguage.localized( "Again")).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
 
                         Button { grade(card, .good) } label: {
-                            Text(String(localized: "Good")).frame(maxWidth: .infinity)
+                            Text(AppLanguage.localized( "Good")).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
 
                         Button { grade(card, .easy) } label: {
-                            Text(String(localized: "Easy")).frame(maxWidth: .infinity)
+                            Text(AppLanguage.localized( "Easy")).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                     }
@@ -198,12 +198,12 @@ struct StudyView: View {
         }
         .padding(.bottom, 16)
         .background(AppTheme.background)
-        .navigationTitle(selectedTopicName.map { String(localized: "Study: \(TopicLocalization.displayName(for: $0))") } ?? String(localized: "Flashcards"))
+        .navigationTitle(selectedTopicName.map { AppLanguage.localized( "Study: \(TopicLocalization.displayName(for: $0))") } ?? AppLanguage.localized( "Flashcards"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 StudyLanguageMenu(
-                    title: selectedTopicName.map { String(localized: "Study: \(TopicLocalization.displayName(for: $0))") } ?? String(localized: "Flashcards")
+                    title: selectedTopicName.map { AppLanguage.localized( "Study: \(TopicLocalization.displayName(for: $0))") } ?? AppLanguage.localized( "Flashcards")
                 )
             }
         }
@@ -225,7 +225,7 @@ struct StudyView: View {
         let strength = min(1, abs(dragOffset) / swipeThreshold)
         if dragOffset != 0 {
             let right = dragOffset > 0
-            Text(right ? String(localized: "Good") : String(localized: "Again"))
+            Text(right ? AppLanguage.localized( "Good") : AppLanguage.localized( "Again"))
                 .font(.headline.weight(.heavy))
                 .textCase(.uppercase)
                 .foregroundStyle(right ? AppTheme.accent : Color.red)

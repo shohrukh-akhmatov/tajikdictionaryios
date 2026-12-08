@@ -868,11 +868,11 @@ enum WeeklyChallengeEngine {
     /// Display title for a medal (localized through the standard string catalog).
     static func medalTitle(_ medal: WeeklyMedal) -> String {
         switch medal {
-        case .none: return String(localized: "No medal")
-        case .bronze: return String(localized: "Bronze")
-        case .silver: return String(localized: "Silver")
-        case .gold: return String(localized: "Gold")
-        case .diamond: return String(localized: "Diamond")
+        case .none: return AppLanguage.localized( "No medal")
+        case .bronze: return AppLanguage.localized( "Bronze")
+        case .silver: return AppLanguage.localized( "Silver")
+        case .gold: return AppLanguage.localized( "Gold")
+        case .diamond: return AppLanguage.localized( "Diamond")
         }
     }
 

@@ -29,9 +29,16 @@ struct PlacementTestView: View {
                     resultView(result)
                 } else if currentIndex < questions.count {
                     questionView(questions[currentIndex])
+                } else {
+                    ContentUnavailableView {
+                        Label(AppLanguage.localized( "Nothing to practice yet"), systemImage: "sparkles")
+                    } actions: {
+                        Button(AppLanguage.localized( "Close")) { dismiss() }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
             }
-            .navigationTitle(String(localized: "Level Test"))
+            .navigationTitle(AppLanguage.localized( "Level Test"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -42,12 +49,10 @@ struct PlacementTestView: View {
                     }
                 }
                 ToolbarItem(placement: .principal) {
-                    StudyLanguageMenu(title: String(localized: "Level Test"))
+                    StudyLanguageMenu(title: AppLanguage.localized( "Level Test"))
                 }
             }
         }
-        // No ad while it runs as part of first-launch onboarding: ads only start once it is closed.
-        .stickyBannerAd()
         .task {
             await loadQuestions()
         }
@@ -85,7 +90,7 @@ struct PlacementTestView: View {
                         Image(systemName: "text.cursor")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
-                        Text(String(localized: "Type the missing word to test your level"))
+                        Text(AppLanguage.localized( "Type the missing word to test your level"))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(AppTheme.textSecondary)
                         Spacer(minLength: 0)
@@ -99,7 +104,7 @@ struct PlacementTestView: View {
                             HStack(spacing: 6) {
                                 if prompt.isCollocation {
                                     tagChip(
-                                        text: String(localized: "Collocation"),
+                                        text: AppLanguage.localized( "Collocation"),
                                         foreground: .purple,
                                         background: Color.purple.opacity(0.12)
                                     )
@@ -166,8 +171,8 @@ struct PlacementTestView: View {
                                 .foregroundStyle(checkedOutcome.isCorrect ? .green : .orange)
                             Text(
                                 checkedOutcome.isCorrect
-                                    ? String(localized: "Correct!")
-                                    : String(localized: "Answer: \(checkedOutcome.revealedTarget)")
+                                    ? AppLanguage.localized( "Correct!")
+                                    : AppLanguage.localized( "Answer: \(checkedOutcome.revealedTarget)")
                             )
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(checkedOutcome.isCorrect ? .green : .orange)
@@ -181,8 +186,8 @@ struct PlacementTestView: View {
                     } else {
                         let hasInput = !typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         let placeholder = prompt.isCollocation
-                            ? String(localized: "Type the missing phrase")
-                            : String(localized: "Type the missing word")
+                            ? AppLanguage.localized( "Type the missing phrase")
+                            : AppLanguage.localized( "Type the missing word")
 
                         VStack(alignment: .leading, spacing: 6) {
                             TextField(
@@ -228,7 +233,7 @@ struct PlacementTestView: View {
                                     for: q
                                 )
                             } label: {
-                                Text(String(localized: "Check"))
+                                Text(AppLanguage.localized( "Check"))
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
@@ -237,7 +242,7 @@ struct PlacementTestView: View {
                             Button(role: .destructive) {
                                 skipClozeQuestion(revealedTarget: prompt.target, for: q)
                             } label: {
-                                Text(String(localized: "I don't know"))
+                                Text(AppLanguage.localized( "I don't know"))
                                     .font(.subheadline.weight(.medium))
                             }
                             .buttonStyle(.borderless)
@@ -245,7 +250,7 @@ struct PlacementTestView: View {
                             Button {
                                 skipClozeQuestion(revealedTarget: prompt.target, for: q)
                             } label: {
-                                Text(String(localized: "I don't know"))
+                                Text(AppLanguage.localized( "I don't know"))
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.bordered)
@@ -265,7 +270,7 @@ struct PlacementTestView: View {
                         }
                         Text(q.candidate.headword)
                             .font(.system(size: 32, weight: .bold))
-                        Text(String(localized: "Choose the matching meaning"))
+                        Text(AppLanguage.localized( "Choose the matching meaning"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -299,7 +304,7 @@ struct PlacementTestView: View {
                     Button(role: .destructive) {
                         skipUnknown(for: q)
                     } label: {
-                        Text(String(localized: "I don't know"))
+                        Text(AppLanguage.localized( "I don't know"))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -359,7 +364,7 @@ struct PlacementTestView: View {
                 VStack(spacing: 6) {
                     Text(res.cefrLevel.title)
                         .font(.title.bold())
-                    Text("\(res.correctCount) / \(res.totalCount) \(String(localized: "correct"))")
+                    Text("\(res.correctCount) / \(res.totalCount) \(AppLanguage.localized( "correct"))")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -369,7 +374,7 @@ struct PlacementTestView: View {
                         Text(String(format: "%.1f%%", res.textRecognitionPercent))
                             .font(.title2.bold())
                             .foregroundStyle(.green)
-                        Text(String(localized: "Text recognized"))
+                        Text(AppLanguage.localized( "Text recognized"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -381,7 +386,7 @@ struct PlacementTestView: View {
                         Text("~\(res.estimatedKnownWords)")
                             .font(.title2.bold())
                             .foregroundStyle(Color.accentColor)
-                        Text(String(localized: "Known words"))
+                        Text(AppLanguage.localized( "Known words"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -390,7 +395,7 @@ struct PlacementTestView: View {
                     .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
 
-                Text(String(localized: "Your Smart Mix will now prioritize vocabulary tailored to your level."))
+                Text(AppLanguage.localized( "Your Smart Mix will now prioritize vocabulary tailored to your level."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -399,7 +404,7 @@ struct PlacementTestView: View {
                     Button {
                         dismiss()
                     } label: {
-                        Text(String(localized: "Start Learning at My Level"))
+                        Text(AppLanguage.localized( "Start Learning at My Level"))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -410,7 +415,7 @@ struct PlacementTestView: View {
                     Button {
                         Task { await loadQuestions() }
                     } label: {
-                        Text(String(localized: "Retake Test"))
+                        Text(AppLanguage.localized( "Retake Test"))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -423,10 +428,10 @@ struct PlacementTestView: View {
 
     private func tierLabel(_ tier: Int) -> String {
         switch tier {
-        case 1: return String(localized: "Core")
-        case 2: return String(localized: "Everyday")
-        case 3: return String(localized: "Intermediate")
-        default: return String(localized: "Advanced")
+        case 1: return AppLanguage.localized( "Core")
+        case 2: return AppLanguage.localized( "Everyday")
+        case 3: return AppLanguage.localized( "Intermediate")
+        default: return AppLanguage.localized( "Advanced")
         }
     }
 

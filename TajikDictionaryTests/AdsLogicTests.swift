@@ -7,7 +7,7 @@ import XCTest
 final class AdsAvailabilityTests: XCTestCase {
     // XCTest creates a new instance per test, so every test starts with a fresh breaker.
     private var clock: TimeInterval = 1_000
-    private lazy var availability = AdsAvailability(now: { [unowned self] in self.clock })
+    private lazy var availability = AdsAvailability(now: { [unowned self] in self.clock }, monitorNetwork: false)
 
     func testFreshStateTriesEverything() {
         XCTAssertTrue(availability.shouldTryYandex)
@@ -218,5 +218,20 @@ final class InterstitialPacingTests: XCTestCase {
     func testLoadedAdGoesStaleAfter55Minutes() {
         XCTAssertTrue(InterstitialPacing.isFresh(loadedAt: 0, now: 55 * 60 - 1))
         XCTAssertFalse(InterstitialPacing.isFresh(loadedAt: 0, now: 55 * 60))
+    }
+}
+
+final class AppLanguageTests: XCTestCase {
+    func testEnglishSystemLanguageDefaultsToEnglish() {
+        XCTAssertEqual(AppLanguage.resolveDefault(languageTag: "en"), .english)
+        XCTAssertEqual(AppLanguage.resolveDefault(languageTag: "en-US"), .english)
+        XCTAssertEqual(AppLanguage.defaultLanguage(from: ["en-GB", "ru-RU"]), .english)
+    }
+
+    func testNonEnglishSystemLanguageDefaultsToRussian() {
+        for tag in ["ru", "ru-RU", "tg", "tg-TJ", "uz", "de", "fr", "", nil] {
+            XCTAssertEqual(AppLanguage.resolveDefault(languageTag: tag), .russian)
+        }
+        XCTAssertEqual(AppLanguage.defaultLanguage(from: ["tg-TJ", "en-US"]), .russian)
     }
 }

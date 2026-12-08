@@ -1082,65 +1082,72 @@ actor DictionaryRepository {
     func placementPool(mode: DictionaryMode) throws -> [WordCardCandidate] {
         let rankCol = Self.learnRankColumn(for: mode)
         let bands: [(Int, Int)] = [(1, 250), (251, 1000), (1001, 3000), (3001, 20000)]
-        let sql = """
-        SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
-               \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
-               e.\(rankCol) AS learn_rank,
-               \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
-               cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
-               cc.accepted_en, cc.accepted_ru, cc.difficulty
-        FROM entries e
-        JOIN cloze_cards cc ON cc.id = (
-            SELECT cc2.id FROM cloze_cards cc2
-            WHERE cc2.entry_id = e.id
-            ORDER BY cc2.difficulty ASC, cc2.id ASC
-            LIMIT 1
-        )
-        WHERE e.lang = 'tg'
-          AND e.\(rankCol) BETWEEN ? AND ?
-        ORDER BY RANDOM()
-        LIMIT 25
-        """
 
-        var combined: [WordCardCandidate] = []
-        for (lo, hi) in bands {
-            let rows = try db.query(
-                sql,
-                bindings: [
-                    .text(mode.partner.rawValue),
-                    .text("ru"),
-                    .int64(Int64(lo)),
-                    .int64(Int64(hi)),
-                ]
-            ) { row in
-                let rank = row.intOrNil(7)
-                return WordCardCandidate(
-                    entryId: row.int64(0),
-                    language: Language(rawValue: row.string(1)) ?? .tajik,
-                    headword: row.string(2),
-                    preview: row.stringOrNil(6) ?? "",
-                    pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
-                    frequency: row.int(4),
-                    topic: row.stringOrNil(5),
-                    exampleTg: nil,
-                    examplePartner: nil,
-                    partnerRank: rank,
-                    isPrimaryConcept: true,
-                    curriculumRank: rank,
-                    previewRu: row.stringOrNil(8),
-                    clozeEn: row.stringOrNil(9),
-                    clozeRu: row.stringOrNil(10),
-                    clozeTgSentence: row.stringOrNil(11),
-                    clozeHintEn: row.stringOrNil(12),
-                    clozeHintRu: row.stringOrNil(13),
-                    clozeAcceptedEn: Self.splitAcceptedList(row.stringOrNil(14)),
-                    clozeAcceptedRu: Self.splitAcceptedList(row.stringOrNil(15)),
-                    clozeDifficulty: row.intOrNil(16)
-                )
+        func queryBands(requireCloze: Bool) throws -> [WordCardCandidate] {
+            let joinKeyword = requireCloze ? "JOIN" : "LEFT JOIN"
+            let sql = """
+            SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
+                   \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
+                   e.\(rankCol) AS learn_rank,
+                   \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
+                   cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
+                   cc.accepted_en, cc.accepted_ru, cc.difficulty
+            FROM entries e
+            \(joinKeyword) cloze_cards cc ON cc.id = (
+                SELECT cc2.id FROM cloze_cards cc2
+                WHERE cc2.entry_id = e.id
+                ORDER BY cc2.difficulty ASC, cc2.id ASC
+                LIMIT 1
+            )
+            WHERE e.lang = 'tg'
+              AND e.\(rankCol) BETWEEN ? AND ?
+            ORDER BY RANDOM()
+            LIMIT 25
+            """
+
+            var combined: [WordCardCandidate] = []
+            for (lo, hi) in bands {
+                let rows = try db.query(
+                    sql,
+                    bindings: [
+                        .text(mode.partner.rawValue),
+                        .text("ru"),
+                        .int64(Int64(lo)),
+                        .int64(Int64(hi)),
+                    ]
+                ) { row in
+                    let rank = row.intOrNil(7)
+                    return WordCardCandidate(
+                        entryId: row.int64(0),
+                        language: Language(rawValue: row.string(1)) ?? .tajik,
+                        headword: row.string(2),
+                        preview: row.stringOrNil(6) ?? "",
+                        pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
+                        frequency: row.int(4),
+                        topic: row.stringOrNil(5),
+                        exampleTg: nil,
+                        examplePartner: nil,
+                        partnerRank: rank,
+                        isPrimaryConcept: true,
+                        curriculumRank: rank,
+                        previewRu: row.stringOrNil(8),
+                        clozeEn: row.stringOrNil(9),
+                        clozeRu: row.stringOrNil(10),
+                        clozeTgSentence: row.stringOrNil(11),
+                        clozeHintEn: row.stringOrNil(12),
+                        clozeHintRu: row.stringOrNil(13),
+                        clozeAcceptedEn: Self.splitAcceptedList(row.stringOrNil(14)),
+                        clozeAcceptedRu: Self.splitAcceptedList(row.stringOrNil(15)),
+                        clozeDifficulty: row.intOrNil(16)
+                    )
+                }
+                combined.append(contentsOf: rows)
             }
-            combined.append(contentsOf: rows)
+            return combined
         }
-        return combined
+
+        let clozeBacked = try queryBands(requireCloze: true)
+        return clozeBacked.count >= 12 ? clozeBacked : try queryBands(requireCloze: false)
     }
 
     /// Fetches candidates for specific entry IDs (e.g. Favorites deck or active reviews) in partner mode,

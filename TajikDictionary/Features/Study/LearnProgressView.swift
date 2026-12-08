@@ -27,17 +27,17 @@ struct LearnProgressView: View {
                         .padding(16)
                 }
 
-                SectionHeader(title: String(localized: "Achievements"))
+                SectionHeader(title: AppLanguage.localized( "Achievements"))
                 achievementsGrid
             }
             .padding(16)
         }
         .background(AppTheme.background)
-        .navigationTitle(String(localized: "Progress"))
+        .navigationTitle(AppLanguage.localized( "Progress"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                ShareCardButton(content: .progress(summary), title: String(localized: "Share"), style: .pill)
+                ShareCardButton(content: .progress(summary), title: AppLanguage.localized( "Share"), style: .pill)
             }
         }
         .fullScreenCover(isPresented: $showPlacementTest) {
@@ -69,7 +69,7 @@ struct LearnProgressView: View {
                         }
                         Spacer(minLength: 0)
                         if badge.unlocked {
-                            ShareCardButton(content: .badge(badge, summary: summary), title: String(localized: "Share"), style: .compact)
+                            ShareCardButton(content: .badge(badge, summary: summary), title: AppLanguage.localized( "Share"), style: .compact)
                         }
                     }
                     .padding(12)
@@ -102,13 +102,13 @@ struct LearnProgressView: View {
                 .frame(width: 82, height: 82)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(String(localized: "Everyday Tajik recognized"))
+                    Text(AppLanguage.localized( "Everyday Tajik recognized"))
                         .font(.headline)
                         .foregroundStyle(AppTheme.textPrimary)
                     Text("\(summary.cefrLevel.rawValue) · \(summary.cefrLevel.title)")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.accent)
-                    Text("\(summary.estimatedKnownWords) / \(summary.totalLexiconCount) \(String(localized: "words"))")
+                    Text("\(summary.estimatedKnownWords) / \(summary.totalLexiconCount) \(AppLanguage.localized( "words"))")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
@@ -122,8 +122,8 @@ struct LearnProgressView: View {
                     Image(systemName: "slider.horizontal.3")
                     Text(
                         settings.hasCompletedPlacement
-                            ? String(localized: "Retake Level Placement Test")
-                            : String(localized: "Check Your Level (1-min Test)")
+                            ? AppLanguage.localized( "Retake Level Placement Test")
+                            : AppLanguage.localized( "Check Your Level (1-min Test)")
                     )
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -138,32 +138,32 @@ struct LearnProgressView: View {
 
     private var studyAnalyticsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(String(localized: "Study Analytics"))
+            Text(AppLanguage.localized( "Study Analytics"))
                 .font(.headline)
                 .foregroundStyle(AppTheme.textPrimary)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 analyticsTile(
                     value: "\(summary.estimatedKnownWords)",
-                    label: String(localized: "Words known"),
+                    label: AppLanguage.localized( "Words known"),
                     icon: "text.book.closed.fill",
                     color: AppTheme.accent
                 )
                 analyticsTile(
                     value: StudyDurationFormatter.format(seconds: summary.totalStudySeconds),
-                    label: String(localized: "Time studied"),
+                    label: AppLanguage.localized( "Time studied"),
                     icon: "clock.fill",
                     color: .purple
                 )
                 analyticsTile(
                     value: "\(summary.activeDaysCount)",
-                    label: String(localized: "Active days"),
+                    label: AppLanguage.localized( "Active days"),
                     icon: "calendar",
                     color: .orange
                 )
                 analyticsTile(
                     value: "\(summary.overallAccuracyPercent)%",
-                    label: "\(summary.totalReviews) \(String(localized: "reviews"))",
+                    label: "\(summary.totalReviews) \(AppLanguage.localized( "reviews"))",
                     icon: "target",
                     color: AppTheme.accent
                 )
@@ -176,7 +176,7 @@ struct LearnProgressView: View {
     private var vocabularyProgressCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(String(localized: "Vocabulary Progress"))
+                Text(AppLanguage.localized( "Vocabulary Progress"))
                     .font(.headline)
                     .foregroundStyle(AppTheme.textPrimary)
                 Spacer()
@@ -184,7 +184,7 @@ struct LearnProgressView: View {
                     VocabularyListView()
                 } label: {
                     HStack(spacing: 4) {
-                        Text("\(String(localized: "My Vocabulary")) (\(vocabularyCount))")
+                        Text("\(AppLanguage.localized( "My Vocabulary")) (\(vocabularyCount))")
                         Image(systemName: "chevron.right")
                             .font(.caption2)
                     }
@@ -194,9 +194,9 @@ struct LearnProgressView: View {
             }
 
             HStack(spacing: 10) {
-                vocabStat(count: summary.encounteredCount, label: String(localized: "Seen"), color: .blue)
-                vocabStat(count: summary.learningCount, label: String(localized: "Learning"), color: .orange)
-                vocabStat(count: summary.masteredCount, label: String(localized: "Mastered"), color: AppTheme.accent)
+                vocabStat(count: summary.encounteredCount, label: AppLanguage.localized( "Seen"), color: .blue)
+                vocabStat(count: summary.learningCount, label: AppLanguage.localized( "Learning"), color: .orange)
+                vocabStat(count: summary.masteredCount, label: AppLanguage.localized( "Mastered"), color: AppTheme.accent)
             }
 
             ForEach(summary.tierBreakdown) { tier in
@@ -223,7 +223,7 @@ struct LearnProgressView: View {
     private var sevenDayChart: some View {
         let maxCount = max(summary.dailyGoal, summary.recent7Days.map(\.wordsReviewed).max() ?? 1)
         return VStack(alignment: .leading, spacing: 8) {
-            Text(String(localized: "Last 7 days"))
+            Text(AppLanguage.localized( "Last 7 days"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(AppTheme.textSecondary)
 

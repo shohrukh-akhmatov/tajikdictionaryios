@@ -76,7 +76,7 @@ struct LearnView: View {
                 .padding(16)
             }
             .background(AppTheme.background)
-            .navigationTitle(String(localized: "Learn"))
+            .navigationTitle(AppLanguage.localized( "Learn"))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     ProfileHeaderChip(
@@ -157,20 +157,20 @@ struct LearnView: View {
     private var trainerStartTitle: String {
         if WordGameEngine.isStarterWarmUp(completedRounds: completedRounds) {
             switch completedRounds {
-            case ...0: return String(localized: "Start \(activeRoundSize)-Card Quick Warm-Up")
-            case 1: return String(localized: "Start \(activeRoundSize)-Card Warm-Up")
-            default: return String(localized: "Start \(activeRoundSize)-Card Practice")
+            case ...0: return AppLanguage.localized( "Start \(activeRoundSize)-Card Quick Warm-Up")
+            case 1: return AppLanguage.localized( "Start \(activeRoundSize)-Card Warm-Up")
+            default: return AppLanguage.localized( "Start \(activeRoundSize)-Card Practice")
             }
         }
-        return String(localized: "Start \(activeRoundSize)-Word Round")
+        return AppLanguage.localized( "Start \(activeRoundSize)-Word Round")
     }
 
     private var trainerStartCaption: String? {
         guard WordGameEngine.isStarterWarmUp(completedRounds: completedRounds) else { return nil }
         switch completedRounds {
-        case ...0: return String(localized: "Takes ~1 min · Fill in the missing word")
-        case 1: return String(localized: "Quick 2-min practice to build the habit")
-        default: return String(localized: "Almost at full sessions · Keep going!")
+        case ...0: return AppLanguage.localized( "Takes ~1 min · Fill in the missing word")
+        case 1: return AppLanguage.localized( "Quick 2-min practice to build the habit")
+        default: return AppLanguage.localized( "Almost at full sessions · Keep going!")
         }
     }
 
@@ -184,13 +184,13 @@ struct LearnView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(String(localized: "Word Trainer"))
+                        Text(AppLanguage.localized( "Word Trainer"))
                             .font(.title3.bold())
                             .foregroundStyle(AppTheme.textPrimary)
                         Text(
                             summary.dueNowCount > 0
-                                ? "\(summary.dueNowCount) \(String(localized: "words due for periodic review"))"
-                                : String(localized: "Complete sentences · Type the missing word")
+                                ? "\(summary.dueNowCount) \(AppLanguage.localized( "words due for periodic review"))"
+                                : AppLanguage.localized( "Complete sentences · Type the missing word")
                         )
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.textSecondary)
@@ -210,15 +210,15 @@ struct LearnView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        deckChip(title: String(localized: "Smart Mix"), source: .smartMix)
+                        deckChip(title: AppLanguage.localized( "Smart Mix"), source: .smartMix)
                         if summary.dueNowCount > 0 {
-                            deckChip(title: "\(String(localized: "Due Reviews")) (\(summary.dueNowCount))", source: .dueReviews)
+                            deckChip(title: "\(AppLanguage.localized( "Due Reviews")) (\(summary.dueNowCount))", source: .dueReviews)
                         }
                         if weakWordsCount > 0 {
-                            deckChip(title: "\(String(localized: "Weak Words")) (\(weakWordsCount))", source: .weakWords)
+                            deckChip(title: "\(AppLanguage.localized( "Weak Words")) (\(weakWordsCount))", source: .weakWords)
                         }
                         if !favorites.isEmpty {
-                            deckChip(title: String(localized: "Saved"), source: .saved)
+                            deckChip(title: AppLanguage.localized( "Saved"), source: .saved)
                         }
                         ForEach(topics) { item in
                             deckChip(title: TopicLocalization.displayName(for: item.topic), source: .topic(item.topic))
@@ -228,7 +228,7 @@ struct LearnView: View {
 
                 if !settings.activeProfile.isChild && completedRounds >= 3 {
                     HStack(spacing: 8) {
-                        Text(String(localized: "Session"))
+                        Text(AppLanguage.localized( "Session"))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(AppTheme.textSecondary)
                         Spacer()
@@ -274,7 +274,7 @@ struct LearnView: View {
                 NavigationLink {
                     StudyView(initialTopic: selectedTopicName)
                 } label: {
-                    Label(String(localized: "Classic Flip Flashcards"), systemImage: "rectangle.stack")
+                    Label(AppLanguage.localized( "Classic Flip Flashcards"), systemImage: "rectangle.stack")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -299,10 +299,10 @@ struct LearnView: View {
                     .frame(width: 40, height: 40)
                     .background(AppTheme.accentSoft, in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(String(localized: "Check Your Level (1-min Test)"))
+                    Text(AppLanguage.localized( "Check Your Level (1-min Test)"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.textPrimary)
-                    Text(String(localized: "The game will skip words you already know."))
+                    Text(AppLanguage.localized( "The game will skip words you already know."))
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
@@ -330,10 +330,10 @@ struct LearnView: View {
                     .frame(width: 40, height: 40)
                     .background(AppTheme.accentSoft, in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(String(localized: "Progress & achievements"))
+                    Text(AppLanguage.localized( "Progress & achievements"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.textPrimary)
-                    Text(verbatim: "\(summary.cefrLevel.rawValue) · \(summary.estimatedKnownWords) \(String(localized: "words")) · 🏅 \(unlocked)/\(summary.badges.count)")
+                    Text(verbatim: "\(summary.cefrLevel.rawValue) · \(summary.estimatedKnownWords) \(AppLanguage.localized( "words")) · 🏅 \(unlocked)/\(summary.badges.count)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(AppTheme.textSecondary)
                 }
@@ -361,16 +361,16 @@ struct LearnView: View {
                             in: Circle()
                         )
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(summary.currentStreakDays) \(String(localized: "day streak"))")
+                        Text("\(summary.currentStreakDays) \(AppLanguage.localized( "day streak"))")
                             .font(.headline)
                             .foregroundStyle(AppTheme.textPrimary)
-                        Text("\(String(localized: "Best")): \(summary.longestStreakDays)d")
+                        Text("\(AppLanguage.localized( "Best")): \(summary.longestStreakDays)d")
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
                 }
                 Spacer()
-                ShareCardButton(content: .progress(summary), title: String(localized: "Share"), style: .pill)
+                ShareCardButton(content: .progress(summary), title: AppLanguage.localized( "Share"), style: .pill)
                     .padding(.trailing, 4)
                 VStack(alignment: .trailing, spacing: 1) {
                     Text("Lv. \(summary.level) · \(summary.levelTitle)")
@@ -384,7 +384,7 @@ struct LearnView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(String(localized: "Today's goal"))
+                    Text(AppLanguage.localized( "Today's goal"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(AppTheme.textSecondary)
                     Spacer()
@@ -401,7 +401,7 @@ struct LearnView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(String(localized: "Level progress"))
+                    Text(AppLanguage.localized( "Level progress"))
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                     Spacer()

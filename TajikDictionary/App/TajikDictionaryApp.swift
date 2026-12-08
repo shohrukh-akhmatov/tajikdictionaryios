@@ -39,7 +39,7 @@ struct RootView: View {
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .dictionary && !showOnboarding && !showPlacementTest)
                 .tabItem {
-                    Label(String(localized: "Dictionary"), systemImage: "character.book.closed")
+                    Label(AppLanguage.localized( "Dictionary"), systemImage: "character.book.closed")
                 }
                 .tag(AppTab.dictionary)
 
@@ -47,7 +47,7 @@ struct RootView: View {
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest)
                 .tabItem {
-                    Label(String(localized: "Learn"), systemImage: "graduationcap")
+                    Label(AppLanguage.localized( "Learn"), systemImage: "graduationcap")
                 }
                 .tag(AppTab.learn)
 
@@ -55,7 +55,7 @@ struct RootView: View {
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .saved && !showOnboarding && !showPlacementTest)
                 .tabItem {
-                    Label(String(localized: "Saved"), systemImage: "star")
+                    Label(AppLanguage.localized( "Saved"), systemImage: "star")
                 }
                 .tag(AppTab.saved)
 
@@ -63,18 +63,20 @@ struct RootView: View {
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .history && !showOnboarding && !showPlacementTest)
                 .tabItem {
-                    Label(String(localized: "History"), systemImage: "clock")
+                    Label(AppLanguage.localized( "History"), systemImage: "clock")
                 }
                 .tag(AppTab.history)
 
             SettingsView()
                 .id(settings.activeProfileId)
                 .tabItem {
-                    Label(String(localized: "Settings"), systemImage: "gearshape")
+                    Label(AppLanguage.localized( "Settings"), systemImage: "gearshape")
                 }
                 .tag(AppTab.settings)
         }
         .preferredColorScheme(settings.theme.colorScheme)
+        .environment(\.locale, settings.appLanguage.locale)
+        .id(settings.appLanguage)
         .task(id: settings.activeProfileId) {
             AdsManager.shared.isChildProfileActive = settings.activeProfile.isChild
             await relinkUserDataIfNeeded()
@@ -267,6 +269,7 @@ struct TajikDictionaryApp: App {
             RootView()
                 .environment(settings)
                 .environment(\.dictionaryRepository, repository)
+                .environment(\.locale, settings.appLanguage.locale)
                 .modelContainer(settings.activeModelContainer)
         }
     }

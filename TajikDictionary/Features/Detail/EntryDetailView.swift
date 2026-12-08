@@ -32,7 +32,7 @@ struct EntryDetailView: View {
             } else if let detail {
                 detailScrollView(detail)
             } else {
-                ContentUnavailableView(String(localized: "Word not found"), systemImage: "book.closed")
+                ContentUnavailableView(AppLanguage.localized( "Word not found"), systemImage: "book.closed")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AppTheme.background)
             }
@@ -54,7 +54,7 @@ struct EntryDetailView: View {
                         Image(systemName: isFavorite ? "star.fill" : "star")
                             .foregroundStyle(isFavorite ? AppTheme.accent : AppTheme.textSecondary)
                     }
-                    .accessibilityLabel(String(localized: "Favorite"))
+                    .accessibilityLabel(AppLanguage.localized( "Favorite"))
                 }
             }
         }
@@ -133,7 +133,7 @@ struct EntryDetailView: View {
                                 Button {
                                     SpeechSpeaker.shared.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)
                                 } label: {
-                                    Label(String(localized: "Listen"), systemImage: "speaker.wave.2.fill")
+                                    Label(AppLanguage.localized( "Listen"), systemImage: "speaker.wave.2.fill")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(AppTheme.onAccentSoft)
                                         .padding(.horizontal, 12)
@@ -148,7 +148,7 @@ struct EntryDetailView: View {
                                 copied = true
                             } label: {
                                 Label(
-                                    copied ? String(localized: "Copied") : String(localized: "Copy"),
+                                    copied ? AppLanguage.localized( "Copied") : AppLanguage.localized( "Copy"),
                                     systemImage: copied ? "checkmark" : "doc.on.doc"
                                 )
                                 .font(.caption.weight(.semibold))
@@ -160,7 +160,7 @@ struct EntryDetailView: View {
                             .buttonStyle(.plain)
 
                             ShareLink(item: shareText(for: detail)) {
-                                Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
+                                Label(AppLanguage.localized( "Share"), systemImage: "square.and.arrow.up")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 13)
@@ -175,7 +175,7 @@ struct EntryDetailView: View {
 
                 // Homographs / Other parts of speech (e.g. соҳибӣ n. vs adj.)
                 if !detail.homographs.isEmpty {
-                    SectionHeader(title: String(localized: "Other meanings & parts of speech"))
+                    SectionHeader(title: AppLanguage.localized( "Other meanings & parts of speech"))
                     AppCard(backgroundColor: AppTheme.cardSubtle) {
                         ForEach(Array(detail.homographs.enumerated()), id: \.element.id) { idx, item in
                             NavigationLink(value: item.id) {
@@ -223,7 +223,7 @@ struct EntryDetailView: View {
                                             .foregroundStyle(.white)
                                             .frame(width: 20, height: 20)
                                             .background(AppTheme.accent, in: Circle())
-                                        Text("\(String(localized: "Sense")) \(group.senseNumber)")
+                                        Text("\(AppLanguage.localized( "Sense")) \(group.senseNumber)")
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(AppTheme.accent)
                                     }
@@ -276,7 +276,7 @@ struct EntryDetailView: View {
                                                     .frame(width: 30, height: 30)
                                             }
                                             .buttonStyle(.plain)
-                                            .accessibilityLabel(String(localized: "Listen"))
+                                            .accessibilityLabel(AppLanguage.localized( "Listen"))
                                         }
 
                                         NavigationLink(value: tr.entryId) {
@@ -304,7 +304,7 @@ struct EntryDetailView: View {
 
                 // Examples
                 if !detail.examples.isEmpty {
-                    SectionHeader(title: String(localized: "Examples"))
+                    SectionHeader(title: AppLanguage.localized( "Examples"))
                     ForEach(detail.examples) { ex in
                         AppCard {
                             VStack(alignment: .leading, spacing: 8) {
@@ -347,7 +347,7 @@ struct EntryDetailView: View {
 
                 // Common phrases
                 if !detail.phrases.isEmpty {
-                    SectionHeader(title: String(localized: "Common phrases"))
+                    SectionHeader(title: AppLanguage.localized( "Common phrases"))
                     AppCard {
                         ForEach(Array(detail.phrases.enumerated()), id: \.element.id) { idx, item in
                             NavigationLink(value: item.id) {
@@ -378,7 +378,7 @@ struct EntryDetailView: View {
 
                 // Synonyms
                 if !detail.synonyms.isEmpty {
-                    SectionHeader(title: String(localized: "Synonyms"))
+                    SectionHeader(title: AppLanguage.localized( "Synonyms"))
                     FlowLayout(spacing: 8) {
                         ForEach(detail.synonyms) { item in
                             relatedChip(item)
@@ -388,7 +388,7 @@ struct EntryDetailView: View {
 
                 // Related words
                 if !detail.relatedWords.isEmpty {
-                    SectionHeader(title: String(localized: "Related words"))
+                    SectionHeader(title: AppLanguage.localized( "Related words"))
                     FlowLayout(spacing: 8) {
                         ForEach(detail.relatedWords) { item in
                             relatedChip(item)
@@ -410,7 +410,7 @@ struct EntryDetailView: View {
                                         .foregroundStyle(AppTheme.accent)
                                         .frame(width: 28, height: 28)
                                         .background(AppTheme.accentSoft, in: Circle())
-                                    Text(String(localized: "Word Trainer"))
+                                    Text(AppLanguage.localized( "Word Trainer"))
                                         .font(.headline)
                                         .foregroundStyle(AppTheme.textPrimary)
                                 }
@@ -437,8 +437,8 @@ struct EntryDetailView: View {
                                 } label: {
                                     Label(
                                         cardProgress == nil
-                                            ? String(localized: "Add to Learning Queue")
-                                            : String(localized: "Practice Again"),
+                                            ? AppLanguage.localized( "Add to Learning Queue")
+                                            : AppLanguage.localized( "Practice Again"),
                                         systemImage: "plus.circle"
                                     )
                                     .font(.subheadline.weight(.semibold))
@@ -450,7 +450,7 @@ struct EntryDetailView: View {
                                     Button {
                                         markKnown(detail)
                                     } label: {
-                                        Label(String(localized: "Mark as Known"), systemImage: "checkmark.circle")
+                                        Label(AppLanguage.localized( "Mark as Known"), systemImage: "checkmark.circle")
                                             .font(.subheadline.weight(.semibold))
                                             .frame(maxWidth: .infinity)
                                     }
@@ -566,11 +566,11 @@ struct EntryDetailView: View {
     }
 
     private func learningStatusLabel(for item: FlashcardProgress?) -> String {
-        guard let item else { return String(localized: "Not studied yet") }
+        guard let item else { return AppLanguage.localized( "Not studied yet") }
         if item.isKnownSkipped || item.masteryStage >= 4 {
-            return String(localized: "Mastered / Known")
+            return AppLanguage.localized( "Mastered / Known")
         }
-        return "\(String(localized: "Learning")) · \(String(localized: "Stage")) \(item.masteryStage)/4"
+        return "\(AppLanguage.localized( "Learning")) · \(AppLanguage.localized( "Stage")) \(item.masteryStage)/4"
     }
 
     private func queueForPractice(_ detail: EntryDetail) {

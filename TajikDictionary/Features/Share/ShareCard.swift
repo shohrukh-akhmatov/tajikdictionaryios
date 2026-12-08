@@ -43,7 +43,7 @@ struct ShareCardContent: Hashable, Sendable {
         var lines = [headline]
         if let subtitle { lines.append(subtitle) }
         lines.append(stats.map { "\($0.label): \($0.value)" }.joined(separator: " · "))
-        lines.append("\(String(localized: "Learn Tajik for free, even offline")) \(AppLinks.hashtag)")
+        lines.append("\(AppLanguage.localized( "Learn Tajik for free, even offline")) \(AppLinks.hashtag)")
         lines.append(AppLinks.shareURL.absoluteString)
         return lines.joined(separator: "\n")
     }
@@ -53,14 +53,14 @@ extension ShareCardContent {
     static func round(xp: Int, accuracy: Int, newWords: Int, streakDays: Int, cefr: String) -> ShareCardContent {
         var stats = [
             ShareCardStat(value: "+\(xp)", label: "XP"),
-            ShareCardStat(value: "\(accuracy)%", label: String(localized: "Accuracy")),
+            ShareCardStat(value: "\(accuracy)%", label: AppLanguage.localized( "Accuracy")),
         ]
-        if newWords > 0 { stats.append(ShareCardStat(value: "\(newWords)", label: String(localized: "New words"))) }
-        if streakDays > 0 { stats.append(ShareCardStat(value: "\(streakDays)", label: String(localized: "Streak"))) }
+        if newWords > 0 { stats.append(ShareCardStat(value: "\(newWords)", label: AppLanguage.localized( "New words"))) }
+        if streakDays > 0 { stats.append(ShareCardStat(value: "\(streakDays)", label: AppLanguage.localized( "Streak"))) }
         return ShareCardContent(
             symbol: "trophy.fill",
-            headline: String(localized: "Round complete!"),
-            subtitle: String(localized: "My Tajik level: \(cefr)"),
+            headline: AppLanguage.localized( "Round complete!"),
+            subtitle: AppLanguage.localized( "My Tajik level: \(cefr)"),
             stats: stats
         )
     }
@@ -68,29 +68,29 @@ extension ShareCardContent {
     static func placement(_ result: PlacementResult) -> ShareCardContent {
         ShareCardContent(
             symbol: "graduationcap.fill",
-            headline: String(localized: "My Tajik level: \(result.cefrLevel.rawValue)"),
+            headline: AppLanguage.localized( "My Tajik level: \(result.cefrLevel.rawValue)"),
             subtitle: result.cefrLevel.title,
             stats: [
-                ShareCardStat(value: "~\(result.estimatedKnownWords)", label: String(localized: "Known words")),
-                ShareCardStat(value: String(format: "%.0f%%", result.textRecognitionPercent), label: String(localized: "Text recognized")),
-                ShareCardStat(value: "\(result.correctCount)/\(result.totalCount)", label: String(localized: "Score")),
+                ShareCardStat(value: "~\(result.estimatedKnownWords)", label: AppLanguage.localized( "Known words")),
+                ShareCardStat(value: String(format: "%.0f%%", result.textRecognitionPercent), label: AppLanguage.localized( "Text recognized")),
+                ShareCardStat(value: "\(result.correctCount)/\(result.totalCount)", label: AppLanguage.localized( "Score")),
             ]
         )
     }
 
     static func progress(_ summary: GamificationSummary) -> ShareCardContent {
         let headline = summary.currentStreakDays > 0
-            ? String(localized: "\(summary.currentStreakDays)-day streak!")
-            : String(localized: "My Tajik progress")
+            ? AppLanguage.localized( "\(summary.currentStreakDays)-day streak!")
+            : AppLanguage.localized( "My Tajik progress")
         return ShareCardContent(
             symbol: "flame.fill",
             headline: headline,
-            subtitle: String(localized: "Level \(summary.level) · \(summary.levelTitle)"),
+            subtitle: AppLanguage.localized( "Level \(summary.level) · \(summary.levelTitle)"),
             stats: [
                 ShareCardStat(value: "\(summary.totalXp)", label: "XP"),
-                ShareCardStat(value: "\(summary.masteredCount)", label: String(localized: "Mastered")),
-                ShareCardStat(value: "~\(summary.estimatedKnownWords)", label: String(localized: "Known words")),
-                ShareCardStat(value: summary.cefrLevel.rawValue, label: String(localized: "Level")),
+                ShareCardStat(value: "\(summary.masteredCount)", label: AppLanguage.localized( "Mastered")),
+                ShareCardStat(value: "~\(summary.estimatedKnownWords)", label: AppLanguage.localized( "Known words")),
+                ShareCardStat(value: summary.cefrLevel.rawValue, label: AppLanguage.localized( "Level")),
             ]
         )
     }
@@ -98,11 +98,11 @@ extension ShareCardContent {
     static func badge(_ badge: AchievementBadge, summary: GamificationSummary) -> ShareCardContent {
         ShareCardContent(
             symbol: badge.systemImage,
-            headline: String(localized: "Achievement unlocked"),
+            headline: AppLanguage.localized( "Achievement unlocked"),
             subtitle: "\(badge.title) — \(badge.subtitle)",
             stats: [
                 ShareCardStat(value: "\(summary.totalXp)", label: "XP"),
-                ShareCardStat(value: "\(summary.longestStreakDays)", label: String(localized: "Best streak")),
+                ShareCardStat(value: "\(summary.longestStreakDays)", label: AppLanguage.localized( "Best streak")),
             ]
         )
     }
@@ -129,7 +129,7 @@ struct ShareCardView: View {
                     .frame(width: 30, height: 30)
                     .background(mint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Tajik Dictionary")
+                    Text(AppLanguage.localized("Tajik Dictionary"))
                         .font(.system(size: 14, weight: .bold))
                     Text(verbatim: "Луғати тоҷикӣ")
                         .font(.system(size: 11, weight: .medium))
@@ -192,7 +192,7 @@ struct ShareCardView: View {
 
             HStack(alignment: .bottom, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(String(localized: "Learn Tajik for free, even offline"))
+                    Text(AppLanguage.localized( "Learn Tajik for free, even offline"))
                         .font(.system(size: 12, weight: .semibold))
                     Text(AppLinks.displayURL)
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -262,7 +262,7 @@ enum ShareButtonStyle {
 /// Share button: renders the card only when tapped, then shows a preview sheet with the system share button.
 struct ShareCardButton: View {
     let content: ShareCardContent
-    var title: String = String(localized: "Share result")
+    var title: String = AppLanguage.localized( "Share result")
     var prominent: Bool = false
     var style: ShareButtonStyle? = nil
 
@@ -341,7 +341,7 @@ struct ShareCardSheet: View {
                         message: Text(content.shareText),
                         preview: SharePreview(content.headline, image: rendered.image)
                     ) {
-                        Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
+                        Label(AppLanguage.localized( "Share"), systemImage: "square.and.arrow.up")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -355,7 +355,7 @@ struct ShareCardSheet: View {
             .background(AppTheme.background)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(String(localized: "Close")) { dismiss() }
+                    Button(AppLanguage.localized( "Close")) { dismiss() }
                 }
             }
         }

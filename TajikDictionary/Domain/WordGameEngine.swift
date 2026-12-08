@@ -31,11 +31,11 @@ enum CefrLevel: String, CaseIterable, Comparable, Sendable {
 
     var title: String {
         switch self {
-        case .a0: return String(localized: "Starter")
-        case .a1: return String(localized: "Elementary")
-        case .a2: return String(localized: "Pre-Intermediate")
-        case .b1: return String(localized: "Intermediate")
-        case .b2: return String(localized: "Upper-Intermediate")
+        case .a0: return AppLanguage.localized( "Starter")
+        case .a1: return AppLanguage.localized( "Elementary")
+        case .a2: return AppLanguage.localized( "Pre-Intermediate")
+        case .b1: return AppLanguage.localized( "Intermediate")
+        case .b2: return AppLanguage.localized( "Upper-Intermediate")
         }
     }
 
@@ -1306,12 +1306,12 @@ enum WordGameEngine {
 
         let levelTitle: String
         switch level {
-        case 1: levelTitle = String(localized: "Novice")
-        case 2: levelTitle = String(localized: "Explorer")
-        case 3: levelTitle = String(localized: "Learner")
-        case 4: levelTitle = String(localized: "Speaker")
-        case 5: levelTitle = String(localized: "Scholar")
-        default: levelTitle = String(localized: "Master")
+        case 1: levelTitle = AppLanguage.localized( "Novice")
+        case 2: levelTitle = AppLanguage.localized( "Explorer")
+        case 3: levelTitle = AppLanguage.localized( "Learner")
+        case 4: levelTitle = AppLanguage.localized( "Speaker")
+        case 5: levelTitle = AppLanguage.localized( "Scholar")
+        default: levelTitle = AppLanguage.localized( "Master")
         }
 
         let activeDays = Set(logs.filter { $0.wordsReviewed > 0 }.map(\.dateKey))
@@ -1399,10 +1399,10 @@ enum WordGameEngine {
         let tOtherKnown = min(lexiconStats.tierOtherCount, remainingCredit)
 
         let tiers = [
-            FrequencyTierProgress(id: "t90", label: String(localized: "Core Survival (90–100)"), knownCount: t90Known, totalCount: lexiconStats.tier90Count),
-            FrequencyTierProgress(id: "t80", label: String(localized: "Everyday (80–89)"), knownCount: t80Known, totalCount: lexiconStats.tier80Count),
-            FrequencyTierProgress(id: "t70", label: String(localized: "Conversational (70–79)"), knownCount: t70Known, totalCount: lexiconStats.tier70Count),
-            FrequencyTierProgress(id: "t40", label: String(localized: "Advanced (40–69)"), knownCount: tOtherKnown, totalCount: lexiconStats.tierOtherCount),
+            FrequencyTierProgress(id: "t90", label: AppLanguage.localized( "Core Survival (90–100)"), knownCount: t90Known, totalCount: lexiconStats.tier90Count),
+            FrequencyTierProgress(id: "t80", label: AppLanguage.localized( "Everyday (80–89)"), knownCount: t80Known, totalCount: lexiconStats.tier80Count),
+            FrequencyTierProgress(id: "t70", label: AppLanguage.localized( "Conversational (70–79)"), knownCount: t70Known, totalCount: lexiconStats.tier70Count),
+            FrequencyTierProgress(id: "t40", label: AppLanguage.localized( "Advanced (40–69)"), knownCount: tOtherKnown, totalCount: lexiconStats.tierOtherCount),
         ]
 
         // Last 7 days activity chart
@@ -1427,43 +1427,43 @@ enum WordGameEngine {
         let badges = [
             AchievementBadge(
                 id: "first_word",
-                title: String(localized: "First Step"),
-                subtitle: String(localized: "Learn your first word"),
+                title: AppLanguage.localized( "First Step"),
+                subtitle: AppLanguage.localized( "Learn your first word"),
                 systemImage: "sparkles",
                 unlocked: encountered >= 1
             ),
             AchievementBadge(
                 id: "ten_words",
-                title: String(localized: "10 Words"),
-                subtitle: String(localized: "Practice 10 different words"),
+                title: AppLanguage.localized( "10 Words"),
+                subtitle: AppLanguage.localized( "Practice 10 different words"),
                 systemImage: "leaf.fill",
                 unlocked: encountered >= 10
             ),
             AchievementBadge(
                 id: "streak_3",
-                title: String(localized: "3-Day Streak"),
-                subtitle: String(localized: "Study 3 days in a row"),
+                title: AppLanguage.localized( "3-Day Streak"),
+                subtitle: AppLanguage.localized( "Study 3 days in a row"),
                 systemImage: "flame.fill",
                 unlocked: longestStreak >= 3
             ),
             AchievementBadge(
                 id: "streak_7",
-                title: String(localized: "Weekly Habit"),
-                subtitle: String(localized: "Study 7 days in a row"),
+                title: AppLanguage.localized( "Weekly Habit"),
+                subtitle: AppLanguage.localized( "Study 7 days in a row"),
                 systemImage: "calendar.badge.checkmark",
                 unlocked: longestStreak >= 7
             ),
             AchievementBadge(
                 id: "master_25",
-                title: String(localized: "Word Master"),
-                subtitle: String(localized: "Master 25 Tajik words"),
+                title: AppLanguage.localized( "Word Master"),
+                subtitle: AppLanguage.localized( "Master 25 Tajik words"),
                 systemImage: "crown.fill",
                 unlocked: mastered >= 25
             ),
             AchievementBadge(
                 id: "reviews_100",
-                title: String(localized: "Dedicated"),
-                subtitle: String(localized: "Complete 100 word reviews"),
+                title: AppLanguage.localized( "Dedicated"),
+                subtitle: AppLanguage.localized( "Complete 100 word reviews"),
                 systemImage: "bolt.fill",
                 unlocked: totalReviews >= 100
             ),

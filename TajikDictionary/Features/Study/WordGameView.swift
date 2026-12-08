@@ -10,10 +10,10 @@ enum GameDeckSource: Hashable {
 
     var title: String {
         switch self {
-        case .smartMix: return String(localized: "Smart Mix")
-        case .dueReviews: return String(localized: "Due Reviews")
-        case .weakWords: return String(localized: "Weak Words")
-        case .saved: return String(localized: "Saved")
+        case .smartMix: return AppLanguage.localized( "Smart Mix")
+        case .dueReviews: return AppLanguage.localized( "Due Reviews")
+        case .weakWords: return AppLanguage.localized( "Weak Words")
+        case .saved: return AppLanguage.localized( "Saved")
         case .topic(let topic): return TopicLocalization.displayName(for: topic)
         }
     }
@@ -87,9 +87,9 @@ struct WordGameView: View {
                     ProgressView()
                 } else if initialCount == 0 {
                     ContentUnavailableView(
-                        String(localized: "Nothing to practice yet"),
+                        AppLanguage.localized( "Nothing to practice yet"),
                         systemImage: "sparkles",
-                        description: Text(String(localized: "Save a few words or choose Smart Mix to start learning."))
+                        description: Text(AppLanguage.localized( "Save a few words or choose Smart Mix to start learning."))
                     )
                 } else if roundFinished || queue.isEmpty {
                     roundSummaryView
@@ -106,7 +106,7 @@ struct WordGameView: View {
                     } label: {
                         Image(systemName: "xmark")
                     }
-                    .accessibilityLabel(String(localized: "Close"))
+                    .accessibilityLabel(AppLanguage.localized( "Close"))
                 }
                 ToolbarItem(placement: .principal) {
                     StudyLanguageMenu(title: source.title)
@@ -129,7 +129,6 @@ struct WordGameView: View {
                 }
             }
         }
-        .stickyBannerAd()
         .task {
             await startNewRound()
         }
@@ -154,10 +153,10 @@ struct WordGameView: View {
                     .tint(Color.accentColor)
 
                     HStack {
-                        Text("\(graduatedCount) / \(initialCount) \(String(localized: "learned"))")
+                        Text("\(graduatedCount) / \(initialCount) \(AppLanguage.localized( "learned"))")
                         Spacer()
                         if queue.count > 1 {
-                            Text("\(queue.count) \(String(localized: "in queue"))")
+                            Text("\(queue.count) \(AppLanguage.localized( "in queue"))")
                         }
                     }
                     .font(.caption)
@@ -169,7 +168,7 @@ struct WordGameView: View {
                         Image(systemName: "sparkles")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
-                        Text(String(localized: "Type the missing word — tap Hint for a letter"))
+                        Text(AppLanguage.localized( "Type the missing word — tap Hint for a letter"))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(AppTheme.textSecondary)
                         Spacer(minLength: 0)
@@ -207,7 +206,7 @@ struct WordGameView: View {
 
                         if item.isCollocation {
                             tagChip(
-                                text: String(localized: "Collocation"),
+                                text: AppLanguage.localized( "Collocation"),
                                 foreground: .purple,
                                 background: Color.purple.opacity(0.12)
                             )
@@ -362,11 +361,11 @@ struct WordGameView: View {
         let (label, color): (String, Color) = {
             if item.hadMistakeInRound {
                 let remaining = max(1, item.requiredCorrectInRound - item.correctInRound)
-                return ("\(String(localized: "Practice")) ×\(remaining)", .orange)
+                return ("\(AppLanguage.localized( "Practice")) ×\(remaining)", .orange)
             } else if item.isNewWord {
-                return (String(localized: "New"), .blue)
+                return (AppLanguage.localized( "New"), .blue)
             } else {
-                return (String(localized: "Review"), .green)
+                return (AppLanguage.localized( "Review"), .green)
             }
         }()
 
@@ -408,7 +407,7 @@ struct WordGameView: View {
                 Button {
                     requeueAfterReveal(item: item)
                 } label: {
-                    Text(String(localized: "Got it, practice again"))
+                    Text(AppLanguage.localized( "Got it, practice again"))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -418,7 +417,7 @@ struct WordGameView: View {
                     Button(role: .destructive) {
                         revealAnswer(item: item)
                     } label: {
-                        Label(String(localized: "Show answer"), systemImage: "eye")
+                        Label(AppLanguage.localized( "Show answer"), systemImage: "eye")
                             .font(.subheadline.weight(.medium))
                     }
                     .buttonStyle(.bordered)
@@ -444,8 +443,8 @@ struct WordGameView: View {
                         .foregroundStyle(.green)
                     Text(
                         wasSpellingPractice
-                            ? String(localized: "Spelling practiced — we'll ask again soon.")
-                            : (xp > 0 ? "\(String(localized: "Correct!")) +\(xp) XP" : String(localized: "Correct!"))
+                            ? AppLanguage.localized( "Spelling practiced — we'll ask again soon.")
+                            : (xp > 0 ? "\(AppLanguage.localized( "Correct!")) +\(xp) XP" : AppLanguage.localized( "Correct!"))
                     )
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.green)
@@ -460,7 +459,7 @@ struct WordGameView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if cardPhase == .revealed {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(String(localized: "Type “\(item.buildTarget)” to practice spelling"))
+                        Text(AppLanguage.localized( "Type “\(item.buildTarget)” to practice spelling"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.orange)
                         if !lastAttempt.isEmpty {
@@ -475,8 +474,8 @@ struct WordGameView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(
                             lastAttemptWasNearMiss
-                                ? String(localized: "Almost! Check the spelling")
-                                : String(localized: "Not quite — fix the spelling or tap Hint")
+                                ? AppLanguage.localized( "Almost! Check the spelling")
+                                : AppLanguage.localized( "Not quite — fix the spelling or tap Hint")
                         )
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.orange)
@@ -490,8 +489,8 @@ struct WordGameView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     let placeholder = item.isCollocation
-                        ? String(localized: "Type the missing phrase")
-                        : String(localized: "Type the missing word")
+                        ? AppLanguage.localized( "Type the missing phrase")
+                        : AppLanguage.localized( "Type the missing word")
                     TextField(
                         "",
                         text: $typedAnswer,
@@ -542,7 +541,7 @@ struct WordGameView: View {
                         hintsUsedOnCard += 1
                         answerFocused = true
                     } label: {
-                        Label(String(localized: "Hint"), systemImage: "lightbulb")
+                        Label(AppLanguage.localized( "Hint"), systemImage: "lightbulb")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
@@ -552,7 +551,7 @@ struct WordGameView: View {
                         Button {
                             revealAnswer(item: item)
                         } label: {
-                            Label(String(localized: "Learn the word"), systemImage: "eye")
+                            Label(AppLanguage.localized( "Learn the word"), systemImage: "eye")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
@@ -565,7 +564,7 @@ struct WordGameView: View {
                                 submitTextAnswer(typedAnswer, item: item)
                             }
                         } label: {
-                            Text(String(localized: "Check"))
+                            Text(AppLanguage.localized( "Check"))
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
@@ -579,7 +578,7 @@ struct WordGameView: View {
                         Button {
                             requeueAfterReveal(item: item)
                         } label: {
-                            Text(String(localized: "Skip & practice later"))
+                            Text(AppLanguage.localized( "Skip & practice later"))
                                 .font(.subheadline.weight(.medium))
                         }
                         .buttonStyle(.borderless)
@@ -587,7 +586,7 @@ struct WordGameView: View {
                         Button(role: .destructive) {
                             revealAnswer(item: item)
                         } label: {
-                            Label(String(localized: "Show answer"), systemImage: "eye")
+                            Label(AppLanguage.localized( "Show answer"), systemImage: "eye")
                                 .font(.subheadline.weight(.medium))
                         }
                         .buttonStyle(.borderless)
@@ -599,7 +598,7 @@ struct WordGameView: View {
                         Button {
                             markAlreadyKnown(item: item)
                         } label: {
-                            Text(String(localized: "Already know"))
+                            Text(AppLanguage.localized( "Already know"))
                                 .font(.subheadline)
                         }
                         .buttonStyle(.borderless)
@@ -651,14 +650,14 @@ struct WordGameView: View {
                 }
                 .padding(.top, 12)
 
-                Text(String(localized: "Round complete, \(settings.activeProfile.localizedDisplayName)!"))
+                Text(AppLanguage.localized( "Round complete, \(settings.activeProfile.localizedDisplayName)!"))
                     .font(.largeTitle.bold())
                     .multilineTextAlignment(.center)
 
                 Text(
                     isStillWarmUp
-                        ? String(localized: "Great start! Try \(nextSize) cards next to lock in your habit.")
-                        : String(localized: "Every word in this round was practiced until learned.")
+                        ? AppLanguage.localized( "Great start! Try \(nextSize) cards next to lock in your habit.")
+                        : AppLanguage.localized( "Every word in this round was practiced until learned.")
                 )
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -666,12 +665,12 @@ struct WordGameView: View {
 
                 HStack(spacing: 12) {
                     statPill(value: "+\(sessionXp)", label: "XP", color: .blue)
-                    statPill(value: "\(accuracy)%", label: String(localized: "Accuracy"), color: .green)
-                    statPill(value: "\(summary.currentStreakDays)d", label: String(localized: "Streak"), color: .orange)
+                    statPill(value: "\(accuracy)%", label: AppLanguage.localized( "Accuracy"), color: .green)
+                    statPill(value: "\(summary.currentStreakDays)d", label: AppLanguage.localized( "Streak"), color: .orange)
                 }
 
                 HStack(spacing: 10) {
-                    Text("\(summary.cefrLevel.rawValue) · \(String(format: "%.1f%%", summary.textRecognitionPercent)) \(String(localized: "Text recognized"))")
+                    Text("\(summary.cefrLevel.rawValue) · \(String(format: "%.1f%%", summary.textRecognitionPercent)) \(AppLanguage.localized( "Text recognized"))")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 12)
@@ -679,7 +678,7 @@ struct WordGameView: View {
                         .background(Color.accentColor.opacity(0.12), in: Capsule())
 
                     if summary.todayReviewed >= summary.dailyGoal {
-                        Label(String(localized: "Daily goal met"), systemImage: "checkmark.circle.fill")
+                        Label(AppLanguage.localized( "Daily goal met"), systemImage: "checkmark.circle.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.green)
                             .padding(.horizontal, 10)
@@ -712,8 +711,8 @@ struct WordGameView: View {
                     } label: {
                         Text(
                             isStillWarmUp
-                                ? String(localized: "Start \(nextSize)-Card Round →")
-                                : String(localized: "Play Another Round")
+                                ? AppLanguage.localized( "Start \(nextSize)-Card Round →")
+                                : AppLanguage.localized( "Play Another Round")
                         )
                         .frame(maxWidth: .infinity)
                     }
@@ -727,7 +726,7 @@ struct WordGameView: View {
                             AdsManager.shared.showInterstitialIfDue { dismiss() }
                         }
                     } label: {
-                        Text(String(localized: "Done"))
+                        Text(AppLanguage.localized( "Done"))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
@@ -917,7 +916,7 @@ struct WordGameView: View {
         selectedChoice = choice
         let isCorrect = choice.caseInsensitiveCompare(item.targetAnswer) == .orderedSame
         if isCorrect {
-            feedbackBanner = (String(localized: "Correct!"), true)
+            feedbackBanner = (AppLanguage.localized( "Correct!"), true)
             speakSentence(for: item)
             let gen = roundGeneration
             let expectedId = item.id

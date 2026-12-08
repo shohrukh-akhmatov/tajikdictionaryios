@@ -48,7 +48,7 @@ struct TopicEntriesView: View {
                         settings.studyMode = settings.mode
                         showGame = true
                     } label: {
-                        Label(String(localized: "Practice"), systemImage: "play.fill")
+                        Label(AppLanguage.localized( "Practice"), systemImage: "play.fill")
                     }
                 }
             }

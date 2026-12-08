@@ -40,7 +40,7 @@ enum AdConfig {
     static let debugForceEEA = false
     #else
     static let isEnabled = [production.banner, production.entryBanner, production.interstitial]
-        .allSatisfy { !$0.yandex.isEmpty && !$0.admob.isEmpty }
+        .contains { !$0.yandex.isEmpty || !$0.admob.isEmpty }
     static let banner = production.banner
     static let entryBanner = production.entryBanner
     static let interstitial = production.interstitial

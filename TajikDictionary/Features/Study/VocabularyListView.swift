@@ -12,11 +12,11 @@ private enum VocabFilter: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .all: return String(localized: "All")
-        case .due: return String(localized: "Due")
-        case .weak: return String(localized: "Weak")
-        case .learning: return String(localized: "Learning")
-        case .mastered: return String(localized: "Mastered")
+        case .all: return AppLanguage.localized( "All")
+        case .due: return AppLanguage.localized( "Due")
+        case .weak: return AppLanguage.localized( "Weak")
+        case .learning: return AppLanguage.localized( "Learning")
+        case .mastered: return AppLanguage.localized( "Mastered")
         }
     }
 }
@@ -66,7 +66,7 @@ struct VocabularyListView: View {
     var body: some View {
         List {
             Section {
-                Picker(String(localized: "Filter"), selection: $filter) {
+                Picker(AppLanguage.localized( "Filter"), selection: $filter) {
                     ForEach(VocabFilter.allCases) { f in
                         Text(f.title).tag(f)
                     }
@@ -76,9 +76,9 @@ struct VocabularyListView: View {
 
             if filteredItems.isEmpty {
                 ContentUnavailableView(
-                    String(localized: "No words match"),
+                    AppLanguage.localized( "No words match"),
                     systemImage: "books.vertical",
-                    description: Text(String(localized: "Words you study in Word Trainer or Flashcards appear here."))
+                    description: Text(AppLanguage.localized( "Words you study in Word Trainer or Flashcards appear here."))
                 )
             } else {
                 ForEach(filteredItems) { item in
@@ -111,26 +111,26 @@ struct VocabularyListView: View {
                         Button {
                             queueForPractice(item)
                         } label: {
-                            Label(String(localized: "Practice"), systemImage: "arrow.counterclockwise")
+                            Label(AppLanguage.localized( "Practice"), systemImage: "arrow.counterclockwise")
                         }
                         .tint(.orange)
                     }
                 }
             }
         }
-        .searchable(text: $searchText, prompt: Text(String(localized: "Filter vocabulary")))
+        .searchable(text: $searchText, prompt: Text(AppLanguage.localized( "Filter vocabulary")))
         .scrollDismissesKeyboard(.immediately)
         .scrollContentBackground(.hidden)
         .background(AppTheme.background)
-        .navigationTitle(String(localized: "My Vocabulary"))
+        .navigationTitle(AppLanguage.localized( "My Vocabulary"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                StudyLanguageMenu(title: String(localized: "My Vocabulary"))
+                StudyLanguageMenu(title: AppLanguage.localized( "My Vocabulary"))
             }
             if hasWeakWords {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "Drill Weak")) {
+                    Button(AppLanguage.localized( "Drill Weak")) {
                         practiceSource = .weakWords
                     }
                 }
@@ -150,12 +150,12 @@ struct VocabularyListView: View {
     private func stageBadge(for item: FlashcardProgress) -> some View {
         let (title, color): (String, Color) = {
             if item.isKnownSkipped || item.masteryStage >= 4 {
-                return (String(localized: "Mastered"), .green)
+                return (AppLanguage.localized( "Mastered"), .green)
             }
             if item.lapses > 0 && item.masteryStage <= 1 {
-                return (String(localized: "Weak"), .orange)
+                return (AppLanguage.localized( "Weak"), .orange)
             }
-            return ("\(String(localized: "Stage")) \(item.masteryStage)/4", .blue)
+            return ("\(AppLanguage.localized( "Stage")) \(item.masteryStage)/4", .blue)
         }()
         Text(title)
             .font(.caption2.weight(.semibold))
@@ -166,8 +166,8 @@ struct VocabularyListView: View {
     }
 
     private func dueLabel(for item: FlashcardProgress) -> String {
-        if item.isKnownSkipped { return String(localized: "Known") }
-        if item.nextReviewAt <= now { return String(localized: "Due now") }
+        if item.isKnownSkipped { return AppLanguage.localized( "Known") }
+        if item.nextReviewAt <= now { return AppLanguage.localized( "Due now") }
         let days = max(1, Int((item.nextReviewAt.timeIntervalSince(now) / WordGameEngine.daySeconds).rounded()))
         return "+\(days)d"
     }

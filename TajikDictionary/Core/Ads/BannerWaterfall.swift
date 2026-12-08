@@ -15,9 +15,19 @@ struct BannerWaterfallState: Sendable, Equatable {
     var loaded = false
 
     /// Starts at Google (attempt 1, the id the Yandex leg would have advanced to) when the
-    /// Yandex breaker is open, so it doesn't pay a full Yandex timeout first.
-    static func initial(tryYandex: Bool) -> BannerWaterfallState {
-        tryYandex ? BannerWaterfallState() : BannerWaterfallState(provider: .google, attemptId: 1)
+    /// Yandex breaker is open or the Yandex unit ID is empty.
+    static func initial(
+        tryYandex: Bool,
+        hasYandexUnit: Bool = true,
+        hasGoogleUnit: Bool = true
+    ) -> BannerWaterfallState {
+        if hasYandexUnit && tryYandex {
+            return BannerWaterfallState()
+        }
+        if hasGoogleUnit {
+            return BannerWaterfallState(provider: .google, attemptId: 1)
+        }
+        return BannerWaterfallState(provider: .exhausted, attemptId: 2)
     }
 }
 
@@ -39,10 +49,15 @@ enum BannerWaterfallEvent: Sendable, Equatable {
 }
 
 enum BannerWaterfall {
-    /// How long one network gets to answer before the waterfall moves on.
-    static let legTimeout: Duration = .seconds(30)
+    /// Per-provider request deadlines matching Somoni.
+    static let yandexTimeout: Duration = .seconds(8)
+    static let googleTimeout: Duration = .seconds(15)
 
-    static func reduce(_ state: BannerWaterfallState, _ event: BannerWaterfallEvent) -> BannerWaterfallState {
+    static func reduce(
+        _ state: BannerWaterfallState,
+        _ event: BannerWaterfallEvent,
+        hasGoogleUnit: Bool = true
+    ) -> BannerWaterfallState {
         guard event.attemptId == state.attemptId else { return state }
         switch event {
         case .yandexLoaded:
@@ -52,7 +67,10 @@ enum BannerWaterfall {
             return next
         case .yandexFailed, .yandexTimedOut:
             guard state.provider == .yandex, !state.loaded else { return state }
-            return BannerWaterfallState(provider: .google, attemptId: state.attemptId + 1)
+            if hasGoogleUnit {
+                return BannerWaterfallState(provider: .google, attemptId: state.attemptId + 1)
+            }
+            return BannerWaterfallState(provider: .exhausted, attemptId: state.attemptId + 1)
         case .googleLoaded:
             guard state.provider == .google else { return state }
             var next = state
