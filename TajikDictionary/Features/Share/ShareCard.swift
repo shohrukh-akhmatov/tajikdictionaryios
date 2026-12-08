@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Public links used on share cards and in share text.
 /// The download page will live on GitHub Pages — replace `shareURL` once it is published (single source of truth).
 enum AppLinks {
-    static let shareURL = URL(string: "https://shohrukh-akhmatov.github.io/tajikdictionary/")!
+    static let shareURL = URL(string: "https://shohrukh-akhmatov.github.io/tajikdictionary/download/")!
     static let hashtag = "#LearnTajik"
 
     static func challengeURL(code: String) -> URL {
@@ -16,7 +16,7 @@ enum AppLinks {
         "tajikdictionary://c/\(code)"
     }
 
-    /// Host + path without scheme, for printing on the card ("shohrukh-akhmatov.github.io/tajikdictionary").
+    /// Host + path without scheme, for printing on the card ("shohrukh-akhmatov.github.io/tajikdictionary/download").
     static var displayURL: String {
         var text = shareURL.absoluteString
         for prefix in ["https://", "http://"] where text.hasPrefix(prefix) { text.removeFirst(prefix.count) }
