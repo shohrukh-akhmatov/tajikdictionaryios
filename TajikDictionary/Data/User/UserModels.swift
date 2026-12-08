@@ -145,3 +145,94 @@ final class DailyStudyLog {
         )
     }
 }
+
+/// Per-profile weekly challenge state (WEEKLY_CHALLENGES.md §7): one row per ISO week key.
+/// Stores the best of at most three ranked attempts plus the once-per-week quest claim flags.
+@Model
+final class WeeklyChallengeRecord {
+    /// ISO week key, e.g. `"2026-W50"` (WEEKLY_CHALLENGES.md §1).
+    @Attribute(.unique) var weekKey: String
+    var bestScore: Int
+    var bestAccuracy: Int
+    /// Ranked attempts in this week, clamped to `0...3`.
+    var attempts: Int
+    var bestStreakDays: Int
+    var bestWeeklyXp: Int
+    var lastPlayedAt: Date
+    var sprintXpClaimed: Bool
+    var explorerXpClaimed: Bool
+    var habitXpClaimed: Bool
+    var shieldGranted: Bool
+
+    init(
+        weekKey: String,
+        bestScore: Int = 0,
+        bestAccuracy: Int = 0,
+        attempts: Int = 0,
+        bestStreakDays: Int = 0,
+        bestWeeklyXp: Int = 0,
+        lastPlayedAt: Date = .now,
+        sprintXpClaimed: Bool = false,
+        explorerXpClaimed: Bool = false,
+        habitXpClaimed: Bool = false,
+        shieldGranted: Bool = false
+    ) {
+        self.weekKey = weekKey
+        self.bestScore = bestScore
+        self.bestAccuracy = bestAccuracy
+        self.attempts = attempts
+        self.bestStreakDays = bestStreakDays
+        self.bestWeeklyXp = bestWeeklyXp
+        self.lastPlayedAt = lastPlayedAt
+        self.sprintXpClaimed = sprintXpClaimed
+        self.explorerXpClaimed = explorerXpClaimed
+        self.habitXpClaimed = habitXpClaimed
+        self.shieldGranted = shieldGranted
+    }
+}
+
+/// A weekly challenge peer imported from a Challenge Code (WEEKLY_CHALLENGES.md §6/§7).
+/// Other people's data: lives in the profile store but is never included in backups.
+@Model
+final class LeaderboardPeerEntry {
+    /// Stable 24-bit sender tag from the code; keyed per peer so re-imports upsert one row.
+    @Attribute(.unique) var senderTag: Int
+    /// Display name, or `nil` when the code carried no name (always true for child profiles).
+    var name: String?
+    var avatarIndex: Int
+    var weekKey: String
+    var weekIndex: Int
+    var score: Int
+    var accuracy: Int
+    var streakDays: Int
+    var weeklyXp: Int
+    /// `"ios"` or `"android"` (WEEKLY_CHALLENGES.md §6.1).
+    var platform: String
+    var importedAt: Date
+
+    init(
+        senderTag: Int,
+        name: String? = nil,
+        avatarIndex: Int = 0,
+        weekKey: String = "",
+        weekIndex: Int = 0,
+        score: Int = 0,
+        accuracy: Int = 0,
+        streakDays: Int = 0,
+        weeklyXp: Int = 0,
+        platform: String = "ios",
+        importedAt: Date = .now
+    ) {
+        self.senderTag = senderTag
+        self.name = name
+        self.avatarIndex = avatarIndex
+        self.weekKey = weekKey
+        self.weekIndex = weekIndex
+        self.score = score
+        self.accuracy = accuracy
+        self.streakDays = streakDays
+        self.weeklyXp = weeklyXp
+        self.platform = platform
+        self.importedAt = importedAt
+    }
+}

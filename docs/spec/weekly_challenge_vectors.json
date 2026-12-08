@@ -1,0 +1,1769 @@
+{
+  "spec": "weekly-challenges-v1",
+  "schemaVersion": 1,
+  "themes": [
+    "Core Survival Mix",
+    "food",
+    "verbs",
+    "travel",
+    "family",
+    "home",
+    "nature",
+    "time",
+    "animals",
+    "body",
+    "education",
+    "adjectives"
+  ],
+  "constants": {
+    "prng": "SplitMix64",
+    "hash": "FNV-1a-64 over UTF-8",
+    "tierHighMaxRank": 1500,
+    "tierMediumMaxRank": 3500,
+    "adultQuotas": [
+      4,
+      4,
+      2
+    ],
+    "kidQuotas": [
+      3,
+      2,
+      1
+    ],
+    "adultWords": 10,
+    "kidWords": 6,
+    "fallbackEn": [
+      "water",
+      "house",
+      "book",
+      "time",
+      "school",
+      "friend"
+    ],
+    "fallbackRu": [
+      "вода",
+      "дом",
+      "книга",
+      "время",
+      "школа",
+      "друг"
+    ]
+  },
+  "weeks": [
+    {
+      "y": 2025,
+      "m": 12,
+      "d": 28,
+      "weekKey": "2025-W52",
+      "weekIndex": -1,
+      "themeIndex": null
+    },
+    {
+      "y": 2025,
+      "m": 12,
+      "d": 29,
+      "weekKey": "2026-W01",
+      "weekIndex": 0,
+      "themeIndex": 0
+    },
+    {
+      "y": 2026,
+      "m": 1,
+      "d": 1,
+      "weekKey": "2026-W01",
+      "weekIndex": 0,
+      "themeIndex": 0
+    },
+    {
+      "y": 2026,
+      "m": 1,
+      "d": 4,
+      "weekKey": "2026-W01",
+      "weekIndex": 0,
+      "themeIndex": 0
+    },
+    {
+      "y": 2026,
+      "m": 3,
+      "d": 2,
+      "weekKey": "2026-W10",
+      "weekIndex": 9,
+      "themeIndex": 9
+    },
+    {
+      "y": 2026,
+      "m": 12,
+      "d": 7,
+      "weekKey": "2026-W50",
+      "weekIndex": 49,
+      "themeIndex": 1
+    },
+    {
+      "y": 2026,
+      "m": 12,
+      "d": 28,
+      "weekKey": "2026-W53",
+      "weekIndex": 52,
+      "themeIndex": 4
+    },
+    {
+      "y": 2026,
+      "m": 12,
+      "d": 31,
+      "weekKey": "2026-W53",
+      "weekIndex": 52,
+      "themeIndex": 4
+    },
+    {
+      "y": 2027,
+      "m": 1,
+      "d": 3,
+      "weekKey": "2026-W53",
+      "weekIndex": 52,
+      "themeIndex": 4
+    },
+    {
+      "y": 2027,
+      "m": 1,
+      "d": 4,
+      "weekKey": "2027-W01",
+      "weekIndex": 53,
+      "themeIndex": 5
+    }
+  ],
+  "fnv1a64": [
+    {
+      "input": "TJ-WEEKLY|2026-W50|ru|0",
+      "hashHex": "2218386D5EFEA4C9"
+    },
+    {
+      "input": "TJ-WEEKLY|2026-W50|en|1",
+      "hashHex": "964062CC3C1C1748"
+    },
+    {
+      "input": "",
+      "hashHex": "CBF29CE484222325"
+    },
+    {
+      "input": "abc",
+      "hashHex": "E71FA2190541574B"
+    },
+    {
+      "input": "Забони тоҷикӣ",
+      "hashHex": "72750A3CF5FF319C"
+    }
+  ],
+  "splitmix64": [
+    {
+      "seedHex": "0000000000000000",
+      "outputsHex": [
+        "E220A8397B1DCDAF",
+        "6E789E6AA1B965F4",
+        "06C45D188009454F",
+        "F88BB8A8724C81EC",
+        "1B39896A51A8749B",
+        "53CB9F0C747EA2EA"
+      ]
+    },
+    {
+      "seedHex": "0123456789ABCDEF",
+      "outputsHex": [
+        "157A3807A48FAA9D",
+        "D573529B34A1D093",
+        "2F90B72E996DCCBE",
+        "A2D419334C4667EC",
+        "01404CE914938008",
+        "14BC574C2A2B4C72"
+      ]
+    },
+    {
+      "seedHex": "FFFFFFFFFFFFFFFF",
+      "outputsHex": [
+        "E4D971771B652C20",
+        "E99FF867DBF682C9",
+        "382FF84CB27281E9",
+        "6D1DB36CCBA982D2",
+        "B4A0472E578069AE",
+        "D31DADBDA438BB33"
+      ]
+    }
+  ],
+  "deckSeeds": [
+    {
+      "weekKey": "2026-W50",
+      "partner": "ru",
+      "isKid": false,
+      "seedHex": "2218386D5EFEA4C9",
+      "theme": "food"
+    },
+    {
+      "weekKey": "2026-W50",
+      "partner": "ru",
+      "isKid": true,
+      "seedHex": "2218376D5EFEA316",
+      "theme": "food"
+    },
+    {
+      "weekKey": "2026-W50",
+      "partner": "en",
+      "isKid": false,
+      "seedHex": "964063CC3C1C18FB",
+      "theme": "food"
+    },
+    {
+      "weekKey": "2026-W50",
+      "partner": "en",
+      "isKid": true,
+      "seedHex": "964062CC3C1C1748",
+      "theme": "food"
+    }
+  ],
+  "deckFixtures": [
+    {
+      "weekKey": "2026-W50",
+      "partner": "ru",
+      "isKid": false,
+      "theme": null,
+      "pool": [
+        {
+          "id": 100,
+          "rank": 900
+        },
+        {
+          "id": 101,
+          "rank": 1200
+        },
+        {
+          "id": 102,
+          "rank": 1450
+        },
+        {
+          "id": 103,
+          "rank": 300
+        },
+        {
+          "id": 104,
+          "rank": 700
+        },
+        {
+          "id": 105,
+          "rank": 1500
+        },
+        {
+          "id": 106,
+          "rank": 1600
+        },
+        {
+          "id": 107,
+          "rank": 1800
+        },
+        {
+          "id": 108,
+          "rank": 2100
+        },
+        {
+          "id": 109,
+          "rank": 2500
+        },
+        {
+          "id": 110,
+          "rank": 3000
+        },
+        {
+          "id": 111,
+          "rank": 3500
+        },
+        {
+          "id": 112,
+          "rank": 1900
+        },
+        {
+          "id": 113,
+          "rank": 3600
+        },
+        {
+          "id": 114,
+          "rank": 4200
+        },
+        {
+          "id": 115,
+          "rank": 5000
+        },
+        {
+          "id": 116,
+          "rank": 7000
+        },
+        {
+          "id": 117,
+          "rank": 9000
+        },
+        {
+          "id": 118,
+          "rank": 12000
+        },
+        {
+          "id": 119,
+          "rank": 15000
+        }
+      ],
+      "expectedIds": [
+        109,
+        119,
+        110,
+        100,
+        103,
+        111,
+        101,
+        115,
+        104,
+        106
+      ]
+    },
+    {
+      "weekKey": "2026-W50",
+      "partner": "en",
+      "isKid": true,
+      "theme": null,
+      "pool": [
+        {
+          "id": 100,
+          "rank": 900
+        },
+        {
+          "id": 101,
+          "rank": 1200
+        },
+        {
+          "id": 102,
+          "rank": 1450
+        },
+        {
+          "id": 103,
+          "rank": 300
+        },
+        {
+          "id": 104,
+          "rank": 700
+        },
+        {
+          "id": 105,
+          "rank": 1500
+        },
+        {
+          "id": 106,
+          "rank": 1600
+        },
+        {
+          "id": 107,
+          "rank": 1800
+        },
+        {
+          "id": 108,
+          "rank": 2100
+        },
+        {
+          "id": 109,
+          "rank": 2500
+        },
+        {
+          "id": 110,
+          "rank": 3000
+        },
+        {
+          "id": 111,
+          "rank": 3500
+        },
+        {
+          "id": 112,
+          "rank": 1900
+        },
+        {
+          "id": 113,
+          "rank": 3600
+        },
+        {
+          "id": 114,
+          "rank": 4200
+        },
+        {
+          "id": 115,
+          "rank": 5000
+        },
+        {
+          "id": 116,
+          "rank": 7000
+        },
+        {
+          "id": 117,
+          "rank": 9000
+        },
+        {
+          "id": 118,
+          "rank": 12000
+        },
+        {
+          "id": 119,
+          "rank": 15000
+        }
+      ],
+      "expectedIds": [
+        103,
+        104,
+        107,
+        105,
+        106,
+        113
+      ]
+    },
+    {
+      "weekKey": "2027-W01",
+      "partner": "ru",
+      "isKid": false,
+      "theme": null,
+      "pool": [
+        {
+          "id": 100,
+          "rank": 900
+        },
+        {
+          "id": 101,
+          "rank": 1200
+        },
+        {
+          "id": 102,
+          "rank": 1450
+        },
+        {
+          "id": 103,
+          "rank": 300
+        },
+        {
+          "id": 104,
+          "rank": 700
+        },
+        {
+          "id": 105,
+          "rank": 1500
+        },
+        {
+          "id": 106,
+          "rank": 1600
+        },
+        {
+          "id": 107,
+          "rank": 1800
+        },
+        {
+          "id": 108,
+          "rank": 2100
+        },
+        {
+          "id": 109,
+          "rank": 2500
+        },
+        {
+          "id": 110,
+          "rank": 3000
+        },
+        {
+          "id": 111,
+          "rank": 3500
+        },
+        {
+          "id": 112,
+          "rank": 1900
+        },
+        {
+          "id": 113,
+          "rank": 3600
+        },
+        {
+          "id": 114,
+          "rank": 4200
+        },
+        {
+          "id": 115,
+          "rank": 5000
+        },
+        {
+          "id": 116,
+          "rank": 7000
+        },
+        {
+          "id": 117,
+          "rank": 9000
+        },
+        {
+          "id": 118,
+          "rank": 12000
+        },
+        {
+          "id": 119,
+          "rank": 15000
+        }
+      ],
+      "expectedIds": [
+        105,
+        118,
+        101,
+        107,
+        103,
+        114,
+        110,
+        104,
+        112,
+        111
+      ]
+    }
+  ],
+  "realDecks": [
+    {
+      "weekKey": "2026-W49",
+      "weekIndex": 48,
+      "theme": "Core Survival Mix",
+      "partner": "ru",
+      "isKid": false,
+      "poolSize": 3380,
+      "expectedIds": [
+        17548,
+        50798,
+        25785,
+        6822,
+        21343,
+        33554,
+        12213,
+        10185,
+        5157,
+        15749
+      ]
+    },
+    {
+      "weekKey": "2026-W49",
+      "weekIndex": 48,
+      "theme": "Core Survival Mix",
+      "partner": "en",
+      "isKid": true,
+      "poolSize": 3056,
+      "expectedIds": [
+        24691,
+        23812,
+        15394,
+        17140,
+        17160,
+        28712
+      ]
+    },
+    {
+      "weekKey": "2026-W50",
+      "weekIndex": 49,
+      "theme": "food",
+      "partner": "ru",
+      "isKid": false,
+      "poolSize": 231,
+      "expectedIds": [
+        15098,
+        12550,
+        15087,
+        24838,
+        6178,
+        21739,
+        64019,
+        16661,
+        23568,
+        8312
+      ]
+    },
+    {
+      "weekKey": "2026-W50",
+      "weekIndex": 49,
+      "theme": "food",
+      "partner": "en",
+      "isKid": false,
+      "poolSize": 231,
+      "expectedIds": [
+        61388,
+        60233,
+        64009,
+        8348,
+        2571,
+        1934,
+        4040,
+        21229,
+        64373,
+        89
+      ]
+    },
+    {
+      "weekKey": "2026-W50",
+      "weekIndex": 49,
+      "theme": "food",
+      "partner": "ru",
+      "isKid": true,
+      "poolSize": 231,
+      "expectedIds": [
+        16661,
+        37333,
+        6178,
+        1934,
+        20642,
+        19187
+      ]
+    },
+    {
+      "weekKey": "2026-W51",
+      "weekIndex": 50,
+      "theme": "verbs",
+      "partner": "ru",
+      "isKid": false,
+      "poolSize": 1969,
+      "expectedIds": [
+        47725,
+        44309,
+        23098,
+        49533,
+        12553,
+        10197,
+        6288,
+        12420,
+        22247,
+        26078
+      ]
+    },
+    {
+      "weekKey": "2026-W53",
+      "weekIndex": 52,
+      "theme": "family",
+      "partner": "ru",
+      "isKid": false,
+      "poolSize": 166,
+      "expectedIds": [
+        26974,
+        49807,
+        5490,
+        12042,
+        12012,
+        44693,
+        5622,
+        37996,
+        41440,
+        2542
+      ]
+    },
+    {
+      "weekKey": "2027-W01",
+      "weekIndex": 53,
+      "theme": "home",
+      "partner": "en",
+      "isKid": false,
+      "poolSize": 152,
+      "expectedIds": [
+        15519,
+        64300,
+        7926,
+        7811,
+        24099,
+        60,
+        15378,
+        63796,
+        17133,
+        63795
+      ]
+    },
+    {
+      "weekKey": "2027-W07",
+      "weekIndex": 59,
+      "theme": "adjectives",
+      "partner": "ru",
+      "isKid": false,
+      "poolSize": 4497,
+      "expectedIds": [
+        6704,
+        18182,
+        8795,
+        20702,
+        16087,
+        1336,
+        14363,
+        20328,
+        38027,
+        15144
+      ]
+    },
+    {
+      "weekKey": "2027-W08",
+      "weekIndex": 60,
+      "theme": "Core Survival Mix",
+      "partner": "ru",
+      "isKid": false,
+      "poolSize": 3380,
+      "expectedIds": [
+        18366,
+        15853,
+        12336,
+        15257,
+        5726,
+        1692,
+        21954,
+        28322,
+        45495,
+        23505
+      ]
+    }
+  ],
+  "scoring": [
+    {
+      "name": "all_exact_fast",
+      "isKid": false,
+      "results": [
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        }
+      ],
+      "score": 980,
+      "accuracy": 100,
+      "medal": "diamond",
+      "wordPoints": [
+        92,
+        94,
+        96,
+        98,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "rawTotal": 980
+    },
+    {
+      "name": "mixed",
+      "isKid": false,
+      "results": [
+        {
+          "kind": "exact",
+          "elapsedMs": 2000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 4500
+        },
+        {
+          "kind": "nearMiss",
+          "elapsedMs": 3500
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 8000
+        },
+        {
+          "kind": "nearMiss",
+          "elapsedMs": 9000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 11000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 12500
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 1000
+        }
+      ],
+      "score": 752,
+      "accuracy": 90,
+      "medal": "silver",
+      "wordPoints": [
+        92,
+        90,
+        74,
+        0,
+        92,
+        82,
+        62,
+        80,
+        80,
+        100
+      ],
+      "rawTotal": 752
+    },
+    {
+      "name": "all_wrong",
+      "isKid": false,
+      "results": [
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        }
+      ],
+      "score": 0,
+      "accuracy": 0,
+      "medal": "none",
+      "wordPoints": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rawTotal": 0
+    },
+    {
+      "name": "steady",
+      "isKid": false,
+      "results": [
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 5000
+        }
+      ],
+      "score": 930,
+      "accuracy": 100,
+      "medal": "gold",
+      "wordPoints": [
+        87,
+        89,
+        91,
+        93,
+        95,
+        95,
+        95,
+        95,
+        95,
+        95
+      ],
+      "rawTotal": 930
+    },
+    {
+      "name": "kid_good",
+      "isKid": true,
+      "results": [
+        {
+          "kind": "exact",
+          "elapsedMs": 2000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "nearMiss",
+          "elapsedMs": 4000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 6000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 9000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 2000
+        }
+      ],
+      "score": 893,
+      "accuracy": 100,
+      "medal": "gold",
+      "wordPoints": [
+        92,
+        94,
+        73,
+        91,
+        86,
+        100
+      ],
+      "rawTotal": 536
+    },
+    {
+      "name": "kid_all_fast",
+      "isKid": true,
+      "results": [
+        {
+          "kind": "exact",
+          "elapsedMs": 1000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 1000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 1000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 1000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 1000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 1000
+        }
+      ],
+      "score": 967,
+      "accuracy": 100,
+      "medal": "diamond",
+      "wordPoints": [
+        92,
+        94,
+        96,
+        98,
+        100,
+        100
+      ],
+      "rawTotal": 580
+    },
+    {
+      "name": "boundary",
+      "isKid": false,
+      "results": [
+        {
+          "kind": "exact",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "exact",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        },
+        {
+          "kind": "wrong",
+          "elapsedMs": 3000
+        }
+      ],
+      "score": 480,
+      "accuracy": 50,
+      "medal": "bronze",
+      "wordPoints": [
+        92,
+        94,
+        96,
+        98,
+        100,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rawTotal": 480
+    }
+  ],
+  "challengeCodes": [
+    {
+      "name": "Zarina",
+      "label": "adult_ru_ios_named",
+      "weekIndex": 49,
+      "mode": "tjRu",
+      "platform": "ios",
+      "score": 860,
+      "accuracy": 92,
+      "streak": 12,
+      "avatar": 2,
+      "weeklyXp": 340,
+      "senderTag": 4865948,
+      "code": "TJ1-20RG-TWQ0-610N-8JHZ-KHJT-C5S6-JVK1-1D8Z",
+      "codeLength": 43,
+      "decoded": {
+        "version": 1,
+        "weekIndex": 49,
+        "mode": "tjRu",
+        "platform": "ios",
+        "score": 860,
+        "accuracy": 92,
+        "streakDays": 12,
+        "avatarIndex": 2,
+        "weeklyXp": 340,
+        "senderTag": 4865948,
+        "name": "Zarina"
+      },
+      "url": "https://shohrukh-akhmatov.github.io/tajikdictionary/?c=TJ1-20RG-TWQ0-610N-8JHZ-KHJT-C5S6-JVK1-1D8Z"
+    },
+    {
+      "name": "Зарина",
+      "label": "adult_ru_android_cyrillic_name",
+      "weekIndex": 50,
+      "mode": "tjRu",
+      "platform": "android",
+      "score": 990,
+      "accuracy": 100,
+      "streak": 53,
+      "avatar": 11,
+      "weeklyXp": 1234,
+      "senderTag": 773615,
+      "code": "TJ1-20S1-YYS0-TNJD-42YD-XZ6G-JZ8B-1MC0-T2WD-1FEG-P07W-DC",
+      "codeLength": 56,
+      "decoded": {
+        "version": 1,
+        "weekIndex": 50,
+        "mode": "tjRu",
+        "platform": "android",
+        "score": 990,
+        "accuracy": 100,
+        "streakDays": 53,
+        "avatarIndex": 11,
+        "weeklyXp": 1234,
+        "senderTag": 773615,
+        "name": "Зарина"
+      },
+      "url": "https://shohrukh-akhmatov.github.io/tajikdictionary/?c=TJ1-20S1-YYS0-TNJD-42YD-XZ6G-JZ8B-1MC0-T2WD-1FEG-P07W-DC"
+    },
+    {
+      "name": "",
+      "label": "kid_en_android_anonymous",
+      "weekIndex": 51,
+      "mode": "kidTjEn",
+      "platform": "android",
+      "score": 1000,
+      "accuracy": 100,
+      "streak": 511,
+      "avatar": 31,
+      "weeklyXp": 8191,
+      "senderTag": 16777215,
+      "code": "TJ1-20SX-Z8S7-ZZZZ-ZZZZ-ZW0A-540",
+      "codeLength": 32,
+      "decoded": {
+        "version": 1,
+        "weekIndex": 51,
+        "mode": "kidTjEn",
+        "platform": "android",
+        "score": 1000,
+        "accuracy": 100,
+        "streakDays": 511,
+        "avatarIndex": 31,
+        "weeklyXp": 8191,
+        "senderTag": 16777215,
+        "name": ""
+      },
+      "url": "https://shohrukh-akhmatov.github.io/tajikdictionary/?c=TJ1-20SX-Z8S7-ZZZZ-ZZZZ-ZW0A-540"
+    },
+    {
+      "name": "Abdurahmonovich",
+      "label": "adult_en_ios_truncated_name",
+      "weekIndex": 53,
+      "mode": "tjEn",
+      "platform": "ios",
+      "score": 0,
+      "accuracy": 0,
+      "streak": 0,
+      "avatar": 0,
+      "weeklyXp": 0,
+      "senderTag": 1,
+      "code": "TJ1-20TM-0000-0000-0000-0721-C9J7-AWK1-D1PP-YVKF-ER4E-FM",
+      "codeLength": 56,
+      "decoded": {
+        "version": 1,
+        "weekIndex": 53,
+        "mode": "tjEn",
+        "platform": "ios",
+        "score": 0,
+        "accuracy": 0,
+        "streakDays": 0,
+        "avatarIndex": 0,
+        "weeklyXp": 0,
+        "senderTag": 1,
+        "name": "Abdurahmonov"
+      },
+      "url": "https://shohrukh-akhmatov.github.io/tajikdictionary/?c=TJ1-20TM-0000-0000-0000-0721-C9J7-AWK1-D1PP-YVKF-ER4E-FM"
+    },
+    {
+      "name": "🚀Zarina",
+      "label": "emoji_name",
+      "weekIndex": 0,
+      "mode": "tjRu",
+      "platform": "ios",
+      "score": 400,
+      "accuracy": 50,
+      "streak": 1,
+      "avatar": 4,
+      "weeklyXp": 75,
+      "senderTag": 11259375,
+      "code": "TJ1-2000-CGCG-0J04-QAYD-XYQG-KYD8-0PK1-E9MP-WR87-HRR",
+      "codeLength": 52,
+      "decoded": {
+        "version": 1,
+        "weekIndex": 0,
+        "mode": "tjRu",
+        "platform": "ios",
+        "score": 400,
+        "accuracy": 50,
+        "streakDays": 1,
+        "avatarIndex": 4,
+        "weeklyXp": 75,
+        "senderTag": 11259375,
+        "name": "🚀Zarina"
+      },
+      "url": "https://shohrukh-akhmatov.github.io/tajikdictionary/?c=TJ1-2000-CGCG-0J04-QAYD-XYQG-KYD8-0PK1-E9MP-WR87-HRR"
+    }
+  ],
+  "invalidCodes": [
+    {
+      "name": "tampered",
+      "code": "TJ1-20ZG-TWQ0-610N-8JHZ-KHJT-C5S6-JVK1-1D8Z",
+      "reason": "crc"
+    },
+    {
+      "name": "bad_prefix",
+      "code": "XX1-20RG-TWQ0-610N-8JHZ-KHJT-C5S6-JVK1-1D8Z",
+      "reason": "prefix"
+    },
+    {
+      "name": "truncated",
+      "code": "TJ1-20RG-TWQ0-610N-8JHZ-KHJT-C5S6-JVK1-",
+      "reason": "length/crc"
+    },
+    {
+      "name": "bad_alphabet",
+      "code": "TJ1-20RG-TUQ0-610N-8JHZ-KHJT-C5S6-JVK1-1D8Z",
+      "reason": "alphabet"
+    }
+  ],
+  "extract": [
+    {
+      "text": "Zarina challenged you! TJ1-20RG-TWQ0-610N-8JHZ-KHJT-C5S6-JVK1-1D8Z Beat that.",
+      "expected": "TJ1-20RG-TWQ0-610N-8JHZ-KHJT-C5S6-JVK1-1D8Z"
+    },
+    {
+      "text": "https://shohrukh-akhmatov.github.io/tajikdictionary/?c=TJ1-20RG-TWQ0-610N-8JHZ-KHJT-C5S6-JVK1-1D8Z",
+      "expected": "TJ1-20RG-TWQ0-610N-8JHZ-KHJT-C5S6-JVK1-1D8Z"
+    },
+    {
+      "text": "no code here TJ1X",
+      "expected": null
+    }
+  ],
+  "roundItems": [
+    {
+      "cardId": 1,
+      "weekKey": "2026-W50",
+      "target": "house",
+      "pos": "n",
+      "frequency": 80,
+      "pool": [
+        {
+          "id": 1,
+          "pos": "n",
+          "frequency": 80,
+          "target": "house"
+        },
+        {
+          "id": 2,
+          "pos": "n",
+          "frequency": 75,
+          "target": "water"
+        },
+        {
+          "id": 3,
+          "pos": "n",
+          "frequency": 60,
+          "target": "bread"
+        },
+        {
+          "id": 4,
+          "pos": "n",
+          "frequency": 90,
+          "target": "friend"
+        },
+        {
+          "id": 5,
+          "pos": "v",
+          "frequency": 80,
+          "target": "to go"
+        },
+        {
+          "id": 6,
+          "pos": "v",
+          "frequency": 70,
+          "target": "to eat"
+        },
+        {
+          "id": 7,
+          "pos": "adj",
+          "frequency": 80,
+          "target": "big"
+        },
+        {
+          "id": 8,
+          "pos": "adj",
+          "frequency": 50,
+          "target": "small"
+        },
+        {
+          "id": 9,
+          "pos": "n",
+          "frequency": 40,
+          "target": "road"
+        },
+        {
+          "id": 10,
+          "pos": "n",
+          "frequency": 30,
+          "target": "tree"
+        }
+      ],
+      "fallback": [
+        "water",
+        "house",
+        "book",
+        "time",
+        "school",
+        "friend"
+      ],
+      "builtIn": [
+        "book",
+        "day",
+        "night",
+        "hand"
+      ],
+      "choices": [
+        "water",
+        "house",
+        "friend",
+        "bread"
+      ],
+      "tiles": [
+        "h",
+        "e",
+        "s",
+        "o",
+        "u"
+      ]
+    },
+    {
+      "cardId": 4,
+      "weekKey": "2026-W50",
+      "target": "friend",
+      "pos": "n",
+      "frequency": 90,
+      "pool": [
+        {
+          "id": 1,
+          "pos": "n",
+          "frequency": 80,
+          "target": "house"
+        },
+        {
+          "id": 2,
+          "pos": "n",
+          "frequency": 75,
+          "target": "water"
+        },
+        {
+          "id": 3,
+          "pos": "n",
+          "frequency": 60,
+          "target": "bread"
+        },
+        {
+          "id": 4,
+          "pos": "n",
+          "frequency": 90,
+          "target": "friend"
+        },
+        {
+          "id": 5,
+          "pos": "v",
+          "frequency": 80,
+          "target": "to go"
+        },
+        {
+          "id": 6,
+          "pos": "v",
+          "frequency": 70,
+          "target": "to eat"
+        },
+        {
+          "id": 7,
+          "pos": "adj",
+          "frequency": 80,
+          "target": "big"
+        },
+        {
+          "id": 8,
+          "pos": "adj",
+          "frequency": 50,
+          "target": "small"
+        },
+        {
+          "id": 9,
+          "pos": "n",
+          "frequency": 40,
+          "target": "road"
+        },
+        {
+          "id": 10,
+          "pos": "n",
+          "frequency": 30,
+          "target": "tree"
+        }
+      ],
+      "fallback": [
+        "water",
+        "house",
+        "book",
+        "time",
+        "school",
+        "friend"
+      ],
+      "builtIn": [
+        "book",
+        "day",
+        "night",
+        "hand"
+      ],
+      "choices": [
+        "friend",
+        "house",
+        "water",
+        "bread"
+      ],
+      "tiles": [
+        "e",
+        "r",
+        "n",
+        "i",
+        "d",
+        "f"
+      ]
+    },
+    {
+      "cardId": 9,
+      "weekKey": "2026-W50",
+      "target": "road",
+      "pos": "n",
+      "frequency": 40,
+      "pool": [
+        {
+          "id": 1,
+          "pos": "n",
+          "frequency": 80,
+          "target": "house"
+        },
+        {
+          "id": 2,
+          "pos": "n",
+          "frequency": 75,
+          "target": "water"
+        },
+        {
+          "id": 3,
+          "pos": "n",
+          "frequency": 60,
+          "target": "bread"
+        },
+        {
+          "id": 4,
+          "pos": "n",
+          "frequency": 90,
+          "target": "friend"
+        },
+        {
+          "id": 5,
+          "pos": "v",
+          "frequency": 80,
+          "target": "to go"
+        },
+        {
+          "id": 6,
+          "pos": "v",
+          "frequency": 70,
+          "target": "to eat"
+        },
+        {
+          "id": 7,
+          "pos": "adj",
+          "frequency": 80,
+          "target": "big"
+        },
+        {
+          "id": 8,
+          "pos": "adj",
+          "frequency": 50,
+          "target": "small"
+        },
+        {
+          "id": 9,
+          "pos": "n",
+          "frequency": 40,
+          "target": "road"
+        },
+        {
+          "id": 10,
+          "pos": "n",
+          "frequency": 30,
+          "target": "tree"
+        }
+      ],
+      "fallback": [
+        "water",
+        "house",
+        "book",
+        "time",
+        "school",
+        "friend"
+      ],
+      "builtIn": [
+        "book",
+        "day",
+        "night",
+        "hand"
+      ],
+      "choices": [
+        "tree",
+        "road",
+        "bread",
+        "water"
+      ],
+      "tiles": [
+        "d",
+        "r",
+        "o",
+        "a"
+      ]
+    },
+    {
+      "cardId": 2,
+      "weekKey": "2026-W50",
+      "target": "water",
+      "pos": "n",
+      "frequency": 75,
+      "pool": [
+        {
+          "id": 1,
+          "pos": "n",
+          "frequency": 80,
+          "target": "house"
+        },
+        {
+          "id": 2,
+          "pos": "n",
+          "frequency": 75,
+          "target": "water"
+        },
+        {
+          "id": 3,
+          "pos": "n",
+          "frequency": 60,
+          "target": "bread"
+        },
+        {
+          "id": 4,
+          "pos": "n",
+          "frequency": 90,
+          "target": "friend"
+        },
+        {
+          "id": 5,
+          "pos": "v",
+          "frequency": 80,
+          "target": "to go"
+        },
+        {
+          "id": 6,
+          "pos": "v",
+          "frequency": 70,
+          "target": "to eat"
+        },
+        {
+          "id": 7,
+          "pos": "adj",
+          "frequency": 80,
+          "target": "big"
+        },
+        {
+          "id": 8,
+          "pos": "adj",
+          "frequency": 50,
+          "target": "small"
+        },
+        {
+          "id": 9,
+          "pos": "n",
+          "frequency": 40,
+          "target": "road"
+        },
+        {
+          "id": 10,
+          "pos": "n",
+          "frequency": 30,
+          "target": "tree"
+        }
+      ],
+      "fallback": [
+        "water",
+        "house",
+        "book",
+        "time",
+        "school",
+        "friend"
+      ],
+      "builtIn": [
+        "book",
+        "day",
+        "night",
+        "hand"
+      ],
+      "choices": [
+        "house",
+        "bread",
+        "water",
+        "friend"
+      ],
+      "tiles": [
+        "a",
+        "r",
+        "w",
+        "e",
+        "t"
+      ]
+    },
+    {
+      "name": "fallback_path",
+      "cardId": 1,
+      "weekKey": "2026-W50",
+      "target": "house",
+      "pos": "n",
+      "frequency": 80,
+      "pool": [
+        {
+          "id": 1,
+          "pos": "n",
+          "frequency": 80,
+          "target": "house"
+        },
+        {
+          "id": 2,
+          "pos": "n",
+          "frequency": 75,
+          "target": "water"
+        }
+      ],
+      "fallback": [
+        "water",
+        "house",
+        "book",
+        "time",
+        "school",
+        "friend"
+      ],
+      "builtIn": [
+        "book",
+        "day",
+        "night",
+        "hand"
+      ],
+      "choices": [
+        "water",
+        "house",
+        "book",
+        "time"
+      ],
+      "tiles": [
+        "h",
+        "e",
+        "s",
+        "o",
+        "u"
+      ]
+    },
+    {
+      "name": "builtin_path",
+      "cardId": 1,
+      "weekKey": "2026-W50",
+      "target": "house",
+      "pos": "n",
+      "frequency": 80,
+      "pool": [
+        {
+          "id": 1,
+          "pos": "n",
+          "frequency": 80,
+          "target": "house"
+        },
+        {
+          "id": 5,
+          "pos": "v",
+          "frequency": 80,
+          "target": "to go"
+        }
+      ],
+      "fallback": [],
+      "builtIn": [
+        "book",
+        "day",
+        "night",
+        "hand"
+      ],
+      "choices": [
+        "to go",
+        "house",
+        "book",
+        "day"
+      ],
+      "tiles": [
+        "h",
+        "e",
+        "s",
+        "o",
+        "u"
+      ]
+    }
+  ]
+}

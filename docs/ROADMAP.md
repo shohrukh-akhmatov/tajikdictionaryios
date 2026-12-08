@@ -44,6 +44,17 @@
 - [ ] Before release: real AdMob app IDs (iOS Info.plist `GADApplicationIdentifier`, Android manifest) + published GDPR message in AdMob, real Yandex and AdMob ad units, store privacy labels / Data safety form updated for advertising data
 - [x] Kid mode turns ads off while a child profile is active: COPPA, Google Play Families policy, App Store Kids category rules
 
+## Phase 3.7 — Weekly Challenges & Share Cards v2
+- [x] **Deterministic zero-server Weekly Sprint:** ISO-8601 week key, 12-week theme rotation, 10 words (6 in Kid Mode) drawn by a SplitMix64 deck straight from the bundled `dictionary.sqlite`; no backend, no network, no accounts
+- [x] **0–1000 scoring** with best-of-3 ranked attempts (after that it stays available as unranked practice) and Bronze / Silver / Gold / Diamond medals
+- [x] **3 offline personal weekly quests:** Weekly Sprint (+100 XP + trophy), Word Explorer (+75 XP), Steady Habit (+75 XP + 1 Streak Shield), granted once per profile per week
+- [x] **Challenge Code v1** (`TJ1-…`, Crockford base32 + CRC-16) embedded in a QR / deep link `tajikdictionary://c/<CODE>` and web link `https://shohrukh-akhmatov.github.io/tajikdictionary/?c=<CODE>`
+- [x] Static zero-server landing page at `docs/challenge-landing/` that decodes a `?c=` Challenge Code fully client-side
+- [x] Cross-platform parity: normative `shared/spec/WEEKLY_CHALLENGES.md` with `weekly_challenge_vectors.json` golden vectors, asserted by Android JUnit and iOS XCTest suites
+- [ ] **Peer-to-peer weekly leaderboard** from local family profiles + imported friends (no accounts; no child names or sync in Kid Mode)
+- [ ] **Share Cards v2:** 3 themes (Emerald Pride, Pamir Midnight, Navruz Sunrise), 4:5 feed + 9:16 story sizes, glass stat tiles, QR footer dock, Weekly / Word Spotlight / Podium card types
+- [ ] Phase B (future): optional ultra-light online community league — cache-first, one weekly document, opt-in anonymous, off in Kid Mode
+
 ## Phase 4 — Store Release & OTA Lexicon Updates
 - [ ] Over-the-air lightweight SQLite delta/manifest update check (keeping user data untouched in Room / SwiftData)
 - [ ] Community word submission & correction pipeline

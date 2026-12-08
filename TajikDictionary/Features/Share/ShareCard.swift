@@ -8,6 +8,14 @@ enum AppLinks {
     static let shareURL = URL(string: "https://shohrukh-akhmatov.github.io/tajikdictionary/")!
     static let hashtag = "#LearnTajik"
 
+    static func challengeURL(code: String) -> URL {
+        URL(string: "\(shareURL.absoluteString)?c=\(code)") ?? shareURL
+    }
+
+    static func challengeDeepLink(code: String) -> String {
+        "tajikdictionary://c/\(code)"
+    }
+
     /// Host + path without scheme, for printing on the card ("shohrukh-akhmatov.github.io/tajikdictionary").
     static var displayURL: String {
         var text = shareURL.absoluteString

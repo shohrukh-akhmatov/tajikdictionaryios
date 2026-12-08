@@ -87,6 +87,9 @@ final class SettingsStore {
         static func placementCeilingFreq(for profileId: String) -> String { "placement_ceiling_freq_\(profileId)" }
         static func placementBaselineWords(for profileId: String) -> String { "placement_baseline_words_\(profileId)" }
         static func hasCompletedPlacement(for profileId: String) -> String { "has_completed_placement_\(profileId)" }
+        static func senderTag(for profileId: String) -> String { "sender_tag_\(profileId)" }
+        static func showNameOnShareCards(for profileId: String) -> String { "show_name_on_share_cards_\(profileId)" }
+        static func streakShieldsAvailable(for profileId: String) -> String { "streak_shields_available_\(profileId)" }
     }
 
     // MARK: - Multi-user profiles
@@ -212,6 +215,64 @@ final class SettingsStore {
         }
     }
 
+    // MARK: - Weekly Challenges (per profile, WEEKLY_CHALLENGES.md §7)
+
+    /// Stable 24-bit nonzero sender tag of the active profile, generated once and persisted.
+    var senderTag: Int {
+        didSet {
+            guard !isReloadingProfileSettings else { return }
+            defaults.set(senderTag, forKey: Keys.senderTag(for: activeProfile.id))
+        }
+    }
+
+    /// Raw per-profile "show my name on share cards" preference. The public getter masks it to
+    /// `false` for child profiles; persistence happens through the public setter.
+    private var storedShowNameOnShareCards = true
+
+    /// Whether the profile name may be embedded in Challenge Codes and share cards. Always `false`
+    /// for child profiles (WEEKLY_CHALLENGES.md §6.1).
+    var showNameOnShareCards: Bool {
+        get { activeProfile.isChild ? false : storedShowNameOnShareCards }
+        set {
+            guard !isReloadingProfileSettings else { return }
+            storedShowNameOnShareCards = newValue
+            defaults.set(newValue, forKey: Keys.showNameOnShareCards(for: activeProfile.id))
+        }
+    }
+
+    /// Streak Shields earned through the Steady Habit weekly quest (default 0 per profile).
+    var streakShieldsAvailable: Int {
+        didSet {
+            guard !isReloadingProfileSettings else { return }
+            defaults.set(streakShieldsAvailable, forKey: Keys.streakShieldsAvailable(for: activeProfile.id))
+        }
+    }
+
+    /// Persisted sender tag for any profile, or `0` when none has been generated yet.
+    func senderTag(for profileId: String) -> Int {
+        let raw = defaults.integer(forKey: Keys.senderTag(for: profileId))
+        return (1...0xFF_FFFF).contains(raw) ? raw : 0
+    }
+
+    /// Returns the profile's sender tag, generating and persisting a 24-bit nonzero one on first use.
+    @discardableResult
+    func ensureSenderTag(for profileId: String) -> Int {
+        let existing = senderTag(for: profileId)
+        if existing != 0 { return existing }
+        let generated = Int.random(in: 1...0xFF_FFFF)
+        defaults.set(generated, forKey: Keys.senderTag(for: profileId))
+        if profileId == activeProfile.id, !isReloadingProfileSettings {
+            senderTag = generated
+        }
+        return generated
+    }
+
+    /// Grants `count` Streak Shields to the active profile (Steady Habit weekly quest reward).
+    func addStreakShield(_ count: Int = 1) {
+        guard count != 0 else { return }
+        streakShieldsAvailable = max(0, streakShieldsAvailable + count)
+    }
+
     var placementLevel: CefrLevel? {
         hasCompletedPlacement ? CefrLevel(rawValue: placementLevelRaw) : nil
     }
@@ -262,6 +323,8 @@ final class SettingsStore {
         self.placementCeilingFreq = 100
         self.placementBaselineWords = 0
         self.hasCompletedPlacement = false
+        self.senderTag = 0
+        self.streakShieldsAvailable = 0
 
         // Existing users who already changed a setting never see onboarding; RootView also checks for saved data.
         self.hasCompletedOnboarding = defaults.object(forKey: Keys.hasCompletedOnboarding) as? Bool
@@ -303,6 +366,12 @@ final class SettingsStore {
         let scopedHasPlacement = defaults.object(forKey: Keys.hasCompletedPlacement(for: profile.id)) as? Bool
         let fallbackHasPlacement = isDef ? defaults.bool(forKey: Keys.hasCompletedPlacement) : false
         self.hasCompletedPlacement = scopedHasPlacement ?? fallbackHasPlacement
+
+        // Weekly Challenges: lazily generate the sender tag once, then keep it stable per profile.
+        self.senderTag = ensureSenderTag(for: profile.id)
+        self.streakShieldsAvailable = max(0, defaults.integer(forKey: Keys.streakShieldsAvailable(for: profile.id)))
+        self.storedShowNameOnShareCards =
+            (defaults.object(forKey: Keys.showNameOnShareCards(for: profile.id)) as? Bool) ?? true
     }
 
     func applyPlacement(_ result: PlacementResult) {
@@ -339,6 +408,7 @@ final class SettingsStore {
         )
         defaults.set(kind.defaultDailyGoal, forKey: Keys.dailyGoal(for: newId))
         defaults.set(DictionaryMode.tjEn.rawValue, forKey: Keys.studyMode(for: newId))
+        ensureSenderTag(for: newId)
         profiles.append(profile)
         if switchToNew {
             switchProfile(to: newId, now: now)
@@ -481,6 +551,7 @@ final class SettingsStore {
         if makeActive {
             activeProfileId = target.id
         }
+        ensureSenderTag(for: target.id)
         reloadActiveProfileSettings()
         return target
     }
@@ -492,6 +563,9 @@ final class SettingsStore {
         defaults.removeObject(forKey: Keys.placementCeilingFreq(for: profileId))
         defaults.removeObject(forKey: Keys.placementBaselineWords(for: profileId))
         defaults.removeObject(forKey: Keys.hasCompletedPlacement(for: profileId))
+        defaults.removeObject(forKey: Keys.senderTag(for: profileId))
+        defaults.removeObject(forKey: Keys.showNameOnShareCards(for: profileId))
+        defaults.removeObject(forKey: Keys.streakShieldsAvailable(for: profileId))
     }
 
     // MARK: - Per-Profile SwiftData ModelContainer & Cloud/File Backup
@@ -509,6 +583,8 @@ final class SettingsStore {
             HistoryItem.self,
             FlashcardProgress.self,
             DailyStudyLog.self,
+            WeeklyChallengeRecord.self,
+            LeaderboardPeerEntry.self,
         ])
         let container: ModelContainer
         if profileId == LearnerProfile.defaultProfileId {
@@ -553,6 +629,8 @@ final class SettingsStore {
             let favs = (try? ctx.fetch(FetchDescriptor<FavoriteItem>())) ?? []
             let cards = (try? ctx.fetch(FetchDescriptor<FlashcardProgress>())) ?? []
             let logs = (try? ctx.fetch(FetchDescriptor<DailyStudyLog>())) ?? []
+            let weeklyRecords = ((try? ctx.fetch(FetchDescriptor<WeeklyChallengeRecord>())) ?? [])
+                .sorted { $0.weekKey < $1.weekKey }
             let favRecords = favs.map { item in
                 FavoritesBackup.Record(
                     entryId: item.entryId,
@@ -590,13 +668,29 @@ final class SettingsStore {
                     correctReviews: item.correctReviews
                 )
             }
+            let weeklyBackupRecords = weeklyRecords.map { item in
+                FavoritesBackup.WeeklyChallengeRecordBackup(
+                    weekKey: item.weekKey,
+                    bestScore: item.bestScore,
+                    bestAccuracy: item.bestAccuracy,
+                    attempts: item.attempts,
+                    bestStreakDays: item.bestStreakDays,
+                    bestWeeklyXp: item.bestWeeklyXp,
+                    lastPlayedAt: Int64(item.lastPlayedAt.timeIntervalSince1970 * 1000),
+                    sprintXpClaimed: item.sprintXpClaimed,
+                    explorerXpClaimed: item.explorerXpClaimed,
+                    habitXpClaimed: item.habitXpClaimed,
+                    shieldGranted: item.shieldGranted
+                )
+            }
             entries.append(
                 FavoritesBackup.ProfileEntryBackup(
                     profile: profile,
                     settings: profileSettingsBackup(for: profile.id),
                     favorites: favRecords,
                     flashcards: cardRecords,
-                    dailyLogs: logRecords
+                    dailyLogs: logRecords,
+                    weeklyChallenges: weeklyBackupRecords
                 )
             )
         }
@@ -614,7 +708,13 @@ final class SettingsStore {
         if !isMultiFormat {
             let full = try FavoritesBackup.decodeFull(from: data)
             let ctx = activeModelContainer.mainContext
-            let count = Self.importRecords(into: ctx, favorites: full.favorites, flashcards: full.flashcards, dailyLogs: full.dailyLogs)
+            let count = Self.importRecords(
+                into: ctx,
+                favorites: full.favorites,
+                flashcards: full.flashcards,
+                dailyLogs: full.dailyLogs,
+                weeklyChallenges: []
+            )
             if let p = full.placement, let cefr = CefrLevel(rawValue: p.cefrLevel) {
                 placementLevelRaw = cefr.rawValue
                 placementCeilingFreq = p.ceilingFreq
@@ -635,7 +735,13 @@ final class SettingsStore {
                 makeActive: makeActive
             ) else { continue }
             let ctx = modelContainer(for: targetProfile.id).mainContext
-            totalImported += Self.importRecords(into: ctx, favorites: entry.favorites, flashcards: entry.flashcards, dailyLogs: entry.dailyLogs)
+            totalImported += Self.importRecords(
+                into: ctx,
+                favorites: entry.favorites,
+                flashcards: entry.flashcards,
+                dailyLogs: entry.dailyLogs,
+                weeklyChallenges: entry.weeklyChallenges
+            )
             refreshStats(for: targetProfile.id, context: ctx)
         }
         reloadActiveProfileSettings()
@@ -656,6 +762,10 @@ final class SettingsStore {
             placementBaselineWords: cfg.placementBaselineWords
         )
         let latestKey = logs.filter { $0.wordsReviewed > 0 }.map(\.dateKey).max()
+        // Week snapshot for the Family board (WEEKLY_CHALLENGES.md §7); absent record means no
+        // ranked attempt yet this week.
+        let currentWeekKey = WeeklyChallengeEngine.week(for: .now).key
+        let weeklyRecord = WeeklyChallengeStore.current(context, weekKey: currentWeekKey)
         updateProfileStats(
             ProfileStatsSnapshot(
                 profileId: profileId,
@@ -667,7 +777,11 @@ final class SettingsStore {
                 todayReviewed: summary.todayReviewed,
                 dailyGoal: summary.dailyGoal,
                 cefrCode: summary.cefrLevel.rawValue,
-                lastActiveDateKey: latestKey
+                lastActiveDateKey: latestKey,
+                weeklyWeekKey: currentWeekKey,
+                weeklyScore: weeklyRecord?.bestScore ?? 0,
+                weeklyAccuracy: weeklyRecord?.bestAccuracy ?? 0,
+                weeklyXp: weeklyRecord?.bestWeeklyXp ?? 0
             )
         )
     }
@@ -676,7 +790,8 @@ final class SettingsStore {
         into modelContext: ModelContext,
         favorites: [FavoritesBackup.Record],
         flashcards: [FavoritesBackup.FlashcardRecord],
-        dailyLogs: [FavoritesBackup.DailyLogRecord]
+        dailyLogs: [FavoritesBackup.DailyLogRecord],
+        weeklyChallenges: [FavoritesBackup.WeeklyChallengeRecordBackup] = []
     ) -> Int {
         for record in favorites {
             let targetId = record.entryId
@@ -757,6 +872,44 @@ final class SettingsStore {
                     roundsCompleted: log.roundsCompleted,
                     studySeconds: log.studySeconds,
                     correctReviews: log.correctReviews
+                ))
+            }
+        }
+        // Weekly challenges are merged field-by-field: importing a backup must never lower an
+        // existing best result or revoke an already claimed quest.
+        for weekly in weeklyChallenges {
+            let weekKey = weekly.weekKey
+            let existing = (try? modelContext.fetch(
+                FetchDescriptor<WeeklyChallengeRecord>(predicate: #Predicate { $0.weekKey == weekKey })
+            ))?.first
+            let importedLastPlayedAt = Date(timeIntervalSince1970: Double(weekly.lastPlayedAt) / 1000.0)
+            if let existing {
+                if weekly.bestScore > existing.bestScore
+                    || (weekly.bestScore == existing.bestScore && weekly.bestAccuracy > existing.bestAccuracy) {
+                    existing.bestScore = weekly.bestScore
+                    existing.bestAccuracy = weekly.bestAccuracy
+                }
+                existing.attempts = max(existing.attempts, weekly.attempts)
+                existing.bestStreakDays = max(existing.bestStreakDays, weekly.bestStreakDays)
+                existing.bestWeeklyXp = max(existing.bestWeeklyXp, weekly.bestWeeklyXp)
+                existing.lastPlayedAt = max(existing.lastPlayedAt, importedLastPlayedAt)
+                existing.sprintXpClaimed = existing.sprintXpClaimed || weekly.sprintXpClaimed
+                existing.explorerXpClaimed = existing.explorerXpClaimed || weekly.explorerXpClaimed
+                existing.habitXpClaimed = existing.habitXpClaimed || weekly.habitXpClaimed
+                existing.shieldGranted = existing.shieldGranted || weekly.shieldGranted
+            } else {
+                modelContext.insert(WeeklyChallengeRecord(
+                    weekKey: weekly.weekKey,
+                    bestScore: weekly.bestScore,
+                    bestAccuracy: weekly.bestAccuracy,
+                    attempts: weekly.attempts,
+                    bestStreakDays: weekly.bestStreakDays,
+                    bestWeeklyXp: weekly.bestWeeklyXp,
+                    lastPlayedAt: importedLastPlayedAt,
+                    sprintXpClaimed: weekly.sprintXpClaimed,
+                    explorerXpClaimed: weekly.explorerXpClaimed,
+                    habitXpClaimed: weekly.habitXpClaimed,
+                    shieldGranted: weekly.shieldGranted
                 ))
             }
         }

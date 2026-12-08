@@ -216,6 +216,83 @@ struct ProfileStatsSnapshot: Codable, Equatable, Sendable {
     var dailyGoal: Int = 10
     var cefrCode: String = "A0"
     var lastActiveDateKey: String? = nil
+    /// Current ISO week key (`"2026-W50"`), so the Family board can rank weekly results
+    /// without opening the other profiles' stores (WEEKLY_CHALLENGES.md §7).
+    var weeklyWeekKey: String = ""
+    var weeklyScore: Int = 0
+    var weeklyAccuracy: Int = 0
+    var weeklyXp: Int = 0
+
+    init(
+        profileId: String,
+        currentStreakDays: Int = 0,
+        longestStreakDays: Int = 0,
+        totalXp: Int = 0,
+        masteredCount: Int = 0,
+        knownWordsCount: Int = 0,
+        todayReviewed: Int = 0,
+        dailyGoal: Int = 10,
+        cefrCode: String = "A0",
+        lastActiveDateKey: String? = nil,
+        weeklyWeekKey: String = "",
+        weeklyScore: Int = 0,
+        weeklyAccuracy: Int = 0,
+        weeklyXp: Int = 0
+    ) {
+        self.profileId = profileId
+        self.currentStreakDays = currentStreakDays
+        self.longestStreakDays = longestStreakDays
+        self.totalXp = totalXp
+        self.masteredCount = masteredCount
+        self.knownWordsCount = knownWordsCount
+        self.todayReviewed = todayReviewed
+        self.dailyGoal = dailyGoal
+        self.cefrCode = cefrCode
+        self.lastActiveDateKey = lastActiveDateKey
+        self.weeklyWeekKey = weeklyWeekKey
+        self.weeklyScore = weeklyScore
+        self.weeklyAccuracy = weeklyAccuracy
+        self.weeklyXp = weeklyXp
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case profileId
+        case currentStreakDays
+        case longestStreakDays
+        case totalXp
+        case masteredCount
+        case knownWordsCount
+        case todayReviewed
+        case dailyGoal
+        case cefrCode
+        case lastActiveDateKey
+        case weeklyWeekKey
+        case weeklyScore
+        case weeklyAccuracy
+        case weeklyXp
+    }
+
+    /// Backward-compatible decoder: snapshots written before Weekly Challenges decode the new
+    /// weekly keys as defaults (`""` / `0`), and encode(to:) stays synthesized.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            profileId: (try? c.decodeIfPresent(String.self, forKey: .profileId)) ?? LearnerProfile.defaultProfileId,
+            currentStreakDays: (try? c.decodeIfPresent(Int.self, forKey: .currentStreakDays)) ?? 0,
+            longestStreakDays: (try? c.decodeIfPresent(Int.self, forKey: .longestStreakDays)) ?? 0,
+            totalXp: (try? c.decodeIfPresent(Int.self, forKey: .totalXp)) ?? 0,
+            masteredCount: (try? c.decodeIfPresent(Int.self, forKey: .masteredCount)) ?? 0,
+            knownWordsCount: (try? c.decodeIfPresent(Int.self, forKey: .knownWordsCount)) ?? 0,
+            todayReviewed: (try? c.decodeIfPresent(Int.self, forKey: .todayReviewed)) ?? 0,
+            dailyGoal: (try? c.decodeIfPresent(Int.self, forKey: .dailyGoal)) ?? 10,
+            cefrCode: (try? c.decodeIfPresent(String.self, forKey: .cefrCode)) ?? "A0",
+            lastActiveDateKey: try? c.decodeIfPresent(String.self, forKey: .lastActiveDateKey),
+            weeklyWeekKey: (try? c.decodeIfPresent(String.self, forKey: .weeklyWeekKey)) ?? "",
+            weeklyScore: (try? c.decodeIfPresent(Int.self, forKey: .weeklyScore)) ?? 0,
+            weeklyAccuracy: (try? c.decodeIfPresent(Int.self, forKey: .weeklyAccuracy)) ?? 0,
+            weeklyXp: (try? c.decodeIfPresent(Int.self, forKey: .weeklyXp)) ?? 0
+        )
+    }
 
     func practicedToday(todayDateKey: String) -> Bool {
         lastActiveDateKey == todayDateKey && todayReviewed > 0

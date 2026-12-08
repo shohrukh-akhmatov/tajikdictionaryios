@@ -1026,6 +1026,35 @@ actor DictionaryRepository {
         }
     }
 
+    /// Eligible weekly-challenge pool (WEEKLY_CHALLENGES.md §2.1): Tajik entries with a build-time
+    /// curriculum rank for the learner's partner language, ordered by id ASC (order is part of the
+    /// cross-platform contract). `theme == nil` is the unfiltered Core Survival Mix (rank ≤ 6000);
+    /// every other value is the literal `entries.topic` filter.
+    func weeklyChallengePool(theme: String?, mode: DictionaryMode) throws -> [WeeklyDeckCandidate] {
+        let rankCol = Self.learnRankColumn(for: mode)
+        let sql: String
+        var bindings: [SQLiteValue] = []
+        if let theme {
+            sql = """
+            SELECT id, \(rankCol) AS rank
+            FROM entries
+            WHERE lang = 'tg' AND topic = ? AND \(rankCol) IS NOT NULL
+            ORDER BY id ASC
+            """
+            bindings.append(.text(theme))
+        } else {
+            sql = """
+            SELECT id, \(rankCol) AS rank
+            FROM entries
+            WHERE lang = 'tg' AND topic IS NULL AND \(rankCol) IS NOT NULL AND \(rankCol) <= 6000
+            ORDER BY id ASC
+            """
+        }
+        return try db.query(sql, bindings: bindings) { row in
+            WeeklyDeckCandidate(id: row.int64(0), rank: row.int(1))
+        }
+    }
+
     func lexiconStats() throws -> LexiconStats {
         let rows = try db.query(
             """

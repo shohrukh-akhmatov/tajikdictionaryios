@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Weekly Challenge — Tajik Dictionary</title>
+<style>
+  :root {
+    --bg: #f4f6fb;
+    --bg-accent: #e7ecf9;
+    --card: #ffffff;
+    --ink: #131a2a;
+    --muted: #5b6579;
+    --line: #dde3f0;
+    --brand: #1f6feb;
+    --brand-ink: #ffffff;
+    --gold: #e8b923;
+    --shadow: 0 18px 40px -22px rgba(19, 26, 42, .45);
+    --radius: 22px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0f19;
+      --bg-accent: #121a2b;
+      --card: #151c2c;
+      --ink: #eef2fa;
+      --muted: #9aa6bd;
+      --line: #263149;
+      --brand: #5b9bff;
+      --brand-ink: #08101f;
+      --gold: #f2c94c;
+      --shadow: 0 18px 44px -18px rgba(0, 0, 0, .8);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(900px 460px at 12% -8%, var(--bg-accent), transparent 70%),
+      radial-gradient(700px 420px at 92% 0%, var(--bg-accent), transparent 72%),
+      var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+      "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+    line-height: 1.45;
+    -webkit-text-size-adjust: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: clamp(16px, 4vw, 40px) 16px 28px;
+  }
+  .shell { width: 100%; max-width: 520px; }
+
+  /* ---------- top bar ---------- */
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .brand { display: inline-flex; align-items: center; gap: 9px; color: inherit; text-decoration: none; font-weight: 700; letter-spacing: -.01em; }
+  .brand-mark { font-size: 22px; line-height: 1; }
+  .brand-name { font-size: 15px; }
+  .langs { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .lang {
+    appearance: none; border: 0; background: transparent; color: var(--muted);
+    font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .04em;
+    padding: 6px 9px; border-radius: 999px; cursor: pointer;
+  }
+  .lang[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); }
+  .lang:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .tagline { margin: 2px 0 18px; font-size: 13px; color: var(--muted); letter-spacing: .02em; }
+
+  /* ---------- card ---------- */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: clamp(20px, 5vw, 28px);
+    overflow: hidden;
+    position: relative;
+    animation: rise .28s ease-out both;
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
+  .card::before {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 4px;
+    background: linear-gradient(90deg, var(--brand), var(--gold));
+    opacity: .9;
+  }
+
+  .head { display: flex; align-items: center; gap: 16px; }
+  .avatar {
+    flex: 0 0 auto; width: 68px; height: 68px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 34px; line-height: 1;
+    background: radial-gradient(circle at 32% 26%, var(--bg-accent), var(--bg));
+    border: 2px solid var(--line);
+    box-shadow: inset 0 0 0 4px var(--card);
+  }
+  .identity { min-width: 0; }
+  .name {
+    margin: 0; font-size: clamp(22px, 6vw, 27px); line-height: 1.15;
+    letter-spacing: -.02em; overflow-wrap: anywhere;
+  }
+  .challenged { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+    padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line);
+    color: var(--muted); background: transparent; white-space: nowrap;
+  }
+  .chip--medal { color: var(--ink); border-color: transparent; background: color-mix(in srgb, var(--gold) 26%, transparent); }
+  @supports not (background: color-mix(in srgb, red 50%, blue)) { .chip--medal { background: var(--bg-accent); } }
+  .chip--medal .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gold); }
+  .chip--diamond .dot { background: #59c8f5; }
+  .chip--silver .dot { background: #aeb7c6; }
+  .chip--bronze .dot { background: #c58a5c; }
+  .chip--participant .dot { background: var(--muted); }
+
+  /* ---------- stats ---------- */
+  .stats {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+    margin: 20px 0 0; padding: 0; list-style: none;
+  }
+  .stat { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 11px 13px; }
+  .stat dt { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .stat dd { margin: 2px 0 0; font-size: 20px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .stat dd small { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .bar-track { margin-top: 8px; height: 5px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--brand), var(--gold)); }
+
+  .mode { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .mode .k { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .mode .v { font-size: 14px; font-weight: 650; text-align: right; }
+
+  .code-box { margin-top: 14px; background: var(--bg); border: 1px dashed var(--line); border-radius: 14px; padding: 11px 13px; }
+  .code-box .k { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .code {
+    display: block; margin-top: 3px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; color: var(--ink);
+    -webkit-user-select: all; user-select: all;
+  }
+
+  /* ---------- buttons ---------- */
+  .actions { display: grid; gap: 9px; margin-top: 18px; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; padding: 13px 16px; border-radius: 14px; border: 1px solid transparent;
+    font: inherit; font-size: 15px; font-weight: 700; text-decoration: none; cursor: pointer;
+    background: var(--brand); color: var(--brand-ink);
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn--ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+  .btn--ghost:hover { background: var(--bg); }
+  .btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .status { min-height: 18px; margin: 8px 0 0; font-size: 12px; color: var(--muted); text-align: center; }
+
+  .stores { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
+  .store {
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 9px 6px; border-radius: 12px; border: 1px solid var(--line);
+    color: var(--ink); text-decoration: none; font-size: 11.5px; font-weight: 700; text-align: center;
+  }
+  .store:hover { background: var(--bg); }
+  .store span.mark { font-size: 15px; line-height: 1; }
+  .store small { font-size: 9px; font-weight: 600; color: var(--muted); letter-spacing: .03em; }
+  .store:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+  .verified { display: flex; align-items: center; gap: 6px; margin: 14px 0 0; font-size: 11.5px; color: var(--muted); }
+  .verified b { color: #2fa36b; font-weight: 800; }
+  @media (prefers-color-scheme: dark) { .verified b { color: #4ed08c; } }
+
+  /* ---------- error card ---------- */
+  .card--error .head { align-items: flex-start; }
+  .error-mark {
+    flex: 0 0 auto; width: 52px; height: 52px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 25px;
+    background: var(--bg-accent); border: 1px solid var(--line);
+  }
+  .err-title { margin: 0; font-size: 21px; letter-spacing: -.01em; }
+  .err-hint { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); }
+  details.err { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 12.5px; color: var(--muted); }
+  details.err summary { cursor: pointer; font-weight: 700; color: var(--muted); }
+  details.err summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  details.err ul { margin: 8px 0 0; padding-left: 18px; }
+  details.err li { margin: 4px 0; }
+  code.inline { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+
+  /* ---------- footer ---------- */
+  .foot { margin: 20px auto 0; max-width: 520px; text-align: center; font-size: 11.5px; color: var(--muted); }
+  .foot a { color: inherit; }
+
+  @media (min-width: 460px) { .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="bar">
+    <a class="brand" href="./" aria-label="Tajik Dictionary">
+      <span class="brand-mark" aria-hidden="true">📖</span>
+      <span class="brand-name" data-i18n="brand">Tajik Dictionary</span>
+    </a>
+    <div class="langs" role="group" aria-label="Language">
+      <button type="button" class="lang" data-lang="en" aria-pressed="false">EN</button>
+      <button type="button" class="lang" data-lang="ru" aria-pressed="false">RU</button>
+      <button type="button" class="lang" data-lang="tj" aria-pressed="false">TJ</button>
+    </div>
+  </header>
+  <p class="tagline" data-i18n="tagline">Weekly challenge</p>
+  <main id="app" aria-live="polite"></main>
+  <footer class="foot"><p data-i18n="footNote"></p></footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* =====================================================================
+     PLACEHOLDER STORE LINKS — replace these three URLs before publishing.
+     They are deliberately obvious dummies; nothing else depends on them.
+     ===================================================================== */
+  var APP_STORE_URL  = 'https://apps.apple.com/REPLACE-WITH-APP-ID';                              // TODO(placeholder): App Store
+  var GOOGLE_PLAY_URL = 'https://play.google.com/store/apps/details?id=REPLACE.WITH.PACKAGE';     // TODO(placeholder): Google Play
+  var RUSTORE_URL    = 'https://www.rustore.ru/catalog/app/REPLACE.WITH.PACKAGE';                 // TODO(placeholder): RuStore
+  var DEEP_LINK_BASE = 'tajikdictionary://c/';                                                     // deep link from spec §6.4
+
+  /* ---------------------------------------------------------------------
+     i18n
+     --------------------------------------------------------------------- */
+  var AVATARS = ['🦊', '🦁', '🐼', '🦉', '🐯', '🦋', '🚀', '🌟', '📚', '🏔️', '🎨', '⚽'];
+
+  var I18N = {
+    en: {
+      brand: 'Tajik Dictionary',
+      tagline: 'Weekly challenge',
+      challenged: 'challenges you',
+      nameFallback: 'A Tajik learner',
+      week: 'Week',
+      mode: 'Mode',
+      score: 'Score',
+      accuracy: 'Accuracy',
+      streak: 'Streak',
+      xp: 'Weekly XP',
+      code: 'Challenge code',
+      openInApp: 'Open in the app',
+      copyLink: 'Copy link',
+      copied: 'Link copied',
+      copyFailed: 'Could not copy — select the code above.',
+      appStore: 'App Store', googlePlay: 'Google Play', rustore: 'RuStore',
+      errorTitle: 'This challenge code doesn’t look right',
+      errorHint: 'Check that the whole link was copied, then open it again. You can also start a challenge yourself in the app.',
+      missingTitle: 'No challenge code yet',
+      missingHint: 'A friend needs to share their challenge link with you. Open the app to play the weekly challenge and send one of your own.',
+      details: 'Details',
+      verified: 'Verified challenge code',
+      footNote: 'Challenges are anonymous: no account, no tracking. Your name is only shared if you choose to.',
+      platformIos: 'iOS', platformAndroid: 'Android',
+      medalDiamond: 'Diamond', medalGold: 'Gold', medalSilver: 'Silver', medalBronze: 'Bronze', medalParticipant: 'Player',
+      modeTjRu: 'Tajik ⇄ Russian', modeTjEn: 'Tajik ⇄ English',
+      modeKidTjRu: 'Kids · Tajik ⇄ Russian', modeKidTjEn: 'Kids · Tajik ⇄ English',
+      reasonMissing: 'No code was found in this link.',
+      reasonPrefix: 'The code is missing the TJ1- prefix.',
+      reasonAlphabet: 'The code contains a character that is not part of the code alphabet (it may be mistyped).',
+      reasonPadding: 'The code length is not valid — some characters are probably missing.',
+      reasonLength: 'The code is too short or has an invalid length.',
+      reasonCrc: 'The checksum does not match, so the code was modified or cut off.',
+      reasonVersion: 'The code was created by an unsupported app version.',
+      reasonPlatform: 'The code contains an unknown platform value.',
+      reasonScore: 'The score field is out of range.',
+      reasonAccuracy: 'The accuracy field is out of range.',
+      reasonNameLen: 'The name field is out of range.',
+      reasonTruncated: 'The name in the code is incomplete.',
+      reasonNamePad: 'The code has non-zero trailing bits (it is not in canonical form).',
+      reasonUtf8: 'The name in the code is not valid UTF-8.'
+    },
+    ru: {
+      brand: 'Таджикский словарь',
+      tagline: 'Вызов недели',
+      challenged: 'бросает вам вызов',
+      nameFallback: 'Ученик таджикского',
+      week: 'Неделя',
+      mode: 'Режим',
+      score: 'Счёт',
+      accuracy: 'Точность',
+      streak: 'Серия',
+      xp: 'XP за неделю',
+      code: 'Код вызова',
+      openInApp: 'Открыть в приложении',
+      copyLink: 'Скопировать ссылку',
+      copied: 'Ссылка скопирована',
+      copyFailed: 'Не удалось скопировать — выделите код выше.',
+      appStore: 'App Store', googlePlay: 'Google Play', rustore: 'RuStore',
+      errorTitle: 'Код вызова выглядит неверно',
+      errorHint: 'Проверьте, что ссылка скопирована полностью, и откройте её снова. Вы также можете начать свой вызов в приложении.',
+      missingTitle: 'Кода вызова пока нет',
+      missingHint: 'Друг должен поделиться с вами ссылкой на вызов. Откройте приложение, сыграйте недельный вызов и отправьте свой.',
+      details: 'Подробности',
+      verified: 'Код вызова проверен',
+      footNote: 'Вызовы анонимны: без аккаунта и без трекинга. Имя передаётся, только если вы сами этого хотите.',
+      platformIos: 'iOS', platformAndroid: 'Android',
+      medalDiamond: 'Алмаз', medalGold: 'Золото', medalSilver: 'Серебро', medalBronze: 'Бронза', medalParticipant: 'Игрок',
+      modeTjRu: 'Таджикский ⇄ Русский', modeTjEn: 'Таджикский ⇄ Английский',
+      modeKidTjRu: 'Детский · тадж. ⇄ рус.', modeKidTjEn: 'Детский · тадж. ⇄ англ.',
+      reasonMissing: 'В ссылке не найден код.',
+      reasonPrefix: 'В коде нет префикса TJ1-.',
+      reasonAlphabet: 'Код содержит недопустимый символ (возможна опечатка).',
+      reasonPadding: 'Неверная длина кода — вероятно, не хватает символов.',
+      reasonLength: 'Код слишком короткий или имеет недопустимую длину.',
+      reasonCrc: 'Контрольная сумма не совпадает: код был изменён или обрезан.',
+      reasonVersion: 'Код создан неподдерживаемой версией приложения.',
+      reasonPlatform: 'В коде неизвестное значение платформы.',
+      reasonScore: 'Поле счёта вне допустимого диапазона.',
+      reasonAccuracy: 'Поле точности вне допустимого диапазона.',
+      reasonNameLen: 'Поле длины имени вне допустимого диапазона.',
+      reasonTruncated: 'Имя в коде неполное.',
+      reasonNamePad: 'В коде ненулевые хвостовые биты (не каноническая форма).',
+      reasonUtf8: 'Имя в коде — некорректный UTF-8.'
+    },
+    tj: {
+      brand: 'Луғати тоҷикӣ',
+      tagline: 'Даъвати ҳафтагӣ',
+      challenged: 'ба шумо даъват мефиристад',
+      nameFallback: 'Омӯзандаи тоҷикӣ',
+      week: 'Ҳафта',
+      mode: 'Режим',
+      score: 'Ҳисоб',
+      accuracy: 'Дақиқӣ',
+      streak: 'Силсила',
+      xp: 'XP-и ҳафта',
+      code: 'Рамзи даъват',
+      openInApp: 'Дар барнома кушодан',
+      copyLink: 'Нусхаи пайванд',
+      copied: 'Пайванд нусхабардорӣ шуд',
+      copyFailed: 'Нусхабардорӣ нашуд — рамзро дар боло интихоб кунед.',
+      appStore: 'App Store', googlePlay: 'Google Play', rustore: 'RuStore',
+      errorTitle: 'Рамзи даъват дуруст нест',
+      errorHint: 'Боварӣ ҳосил кунед, ки пайванд пурра нусхабардорӣ шудааст ва онро аз нав кушоед. Инчунин метавонед дар барнома даъвати худро оғоз кунед.',
+      missingTitle: 'Ҳанӯз рамзи даъват нест',
+      missingHint: 'Дӯст бояд пайванди даъвати худро ба шумо фиристад. Барномаро кушоед, даъвати ҳафтагиро бозӣ кунед ва даъвати худро фиристед.',
+      details: 'Тафсилот',
+      verified: 'Рамзи даъват тасдиқ шуд',
+      footNote: 'Даъватҳо беноманд: ҳисоб ва пайгирӣ нест. Ном танҳо бо хоҳиши шумо фиристода мешавад.',
+      platformIos: 'iOS', platformAndroid: 'Android',
+      medalDiamond: 'Алмос', medalGold: 'Тилло', medalSilver: 'Нуқра', medalBronze: 'Биринҷӣ', medalParticipant: 'Бозингар',
+      modeTjRu: 'Тоҷикӣ ⇄ Русӣ', modeTjEn: 'Тоҷикӣ ⇄ Англисӣ',
+      modeKidTjRu: 'Кӯдакон · тоҷ. ⇄ рус.', modeKidTjEn: 'Кӯдакон · тоҷ. ⇄ англ.',
+      reasonMissing: 'Дар пайванд рамз ёфт нашуд.',
+      reasonPrefix: 'Дар рамз пешванди TJ1- нест.',
+      reasonAlphabet: 'Рамз аломати нодуруст дорад (эҳтимоли хатои навишт).',
+      reasonPadding: 'Дарозии рамз нодуруст аст — эҳтимолан аломатҳо кам аст.',
+      reasonLength: 'Рамз хеле кӯтоҳ аст ё дарозии нодуруст дорад.',
+      reasonCrc: 'Санҷиши назоратӣ мувофиқ нест: рамз тағйир ёфтааст ё бурида шудааст.',
+      reasonVersion: 'Рамз аз версияи дастгиришавандаи барнома нест.',
+      reasonVersionDup: 'Рамз аз версияи дастгиришавандаи барнома нест.',
+      reasonPlatform: 'Дар рамз арзиши платформаи номаълум аст.',
+      reasonScore: 'Майдони ҳисоб берун аз ҳудуд аст.',
+      reasonAccuracy: 'Майдони дақиқӣ берун аз ҳудуд аст.',
+      reasonNameLen: 'Майдони дарозии ном берун аз ҳудуд аст.',
+      reasonTruncated: 'Ном дар рамз нопурра аст.',
+      reasonNamePad: 'Дар рамз битҳои охирини ғайринулӣ ҳаст (шакли канонӣ нест).',
+      reasonUtf8: 'Ном дар рамз UTF-8-и нодуруст аст.'
+    }
+  };
+
+  // ==== decoder core (pure functions) ====
+  // Self-contained: no DOM, no globals besides the deliberate export below.
+  // Load with:  new Function(coreSource + '; return globalThis.TJChallenge;')()
+  var CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  var CRC_SALT = 'TJCHAL1';
+  var MODE_NAMES = ['tjRu', 'tjEn', 'kidTjRu', 'kidTjEn'];
+  var PLATFORM_NAMES = ['ios', 'android'];
+
+  function hex2(n) { return (n < 16 ? '0' : '') + n.toString(16); }
+
+  // CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, xorout 0.
+  function crcBytes(bytes) {
+    var crc = 0xffff;
+    for (var i = 0; i < bytes.length; i++) {
+      crc ^= (bytes[i] & 0xff) << 8;
+      for (var bit = 0; bit < 8; bit++) {
+        crc = (crc & 0x8000) ? (((crc << 1) ^ 0x1021) & 0xffff) : ((crc << 1) & 0xffff);
+      }
+    }
+    return crc & 0xffff;
+  }
+
+  // Accepts a string (ASCII/UTF-8), Uint8Array or plain array of bytes.
+  function crc16(input) {
+    var bytes = [];
+    if (typeof input === 'string') {
+      for (var i = 0; i < input.length; i++) {
+        var c = input.charCodeAt(i);
+        if (c < 0x80) bytes.push(c);
+        else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+        else bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+      }
+    } else if (input && typeof input.length === 'number') {
+      for (var j = 0; j < input.length; j++) bytes.push(input[j] & 0xff);
+    } else {
+      return null;
+    }
+    return crcBytes(bytes);
+  }
+
+  function crockfordValue(ch) {
+    var up = ch.toUpperCase();
+    if (up === 'O') up = '0';
+    if (up === 'I' || up === 'L') up = '1';
+    var idx = CROCKFORD.indexOf(up);
+    return idx < 0 ? -1 : idx;
+  }
+
+  // Extract the first TJ1 code out of arbitrary text / links (§6.4).
+  function extractCode(text) {
+    if (typeof text !== 'string') return null;
+    var m = text.match(/TJ1(?:-[0-9A-Za-z]{1,4})+/i);
+    return m ? m[0] : null;
+  }
+
+  function encodeBase32(bytes) {
+    var bits = [];
+    for (var i = 0; i < bytes.length; i++) {
+      var b = bytes[i] & 0xff;
+      for (var k = 7; k >= 0; k--) bits.push((b >> k) & 1);
+    }
+    while (bits.length % 5 !== 0) bits.push(0);
+    var out = '';
+    for (var p = 0; p < bits.length; p += 5) {
+      var v = 0;
+      for (var q = 0; q < 5; q++) v = (v << 1) | bits[p + q];
+      out += CROCKFORD[v];
+    }
+    return out;
+  }
+
+  function canonicalCode(bytes) {
+    var raw = encodeBase32(bytes);
+    var groups = [];
+    for (var i = 0; i < raw.length; i += 4) groups.push(raw.slice(i, i + 4));
+    return 'TJ1-' + groups.join('-');
+  }
+
+  function isValidUtf8(bytes) { return utf8Decode(bytes) !== null; }
+
+  // Strict UTF-8 decoder (no lone surrogates, no overlongs, no truncated runs).
+  function utf8Decode(bytes) {
+    var out = '';
+    var i = 0;
+    while (i < bytes.length) {
+      var b0 = bytes[i++];
+      if (b0 < 0x80) { out += String.fromCharCode(b0); continue; }
+      var need, cp, min;
+      if (b0 >= 0xc2 && b0 <= 0xdf) { need = 1; cp = b0 & 0x1f; min = 0x80; }
+      else if (b0 >= 0xe0 && b0 <= 0xef) { need = 2; cp = b0 & 0x0f; min = 0x800; }
+      else if (b0 >= 0xf0 && b0 <= 0xf4) { need = 3; cp = b0 & 0x07; min = 0x10000; }
+      else return null;
+      if (i + need > bytes.length) return null;
+      for (var k = 0; k < need; k++) {
+        var bx = bytes[i++];
+        if ((bx & 0xc0) !== 0x80) return null;
+        cp = (cp << 6) | (bx & 0x3f);
+      }
+      if (cp < min || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return null;
+      if (cp < 0x10000) {
+        out += String.fromCharCode(cp);
+      } else {
+        cp -= 0x10000;
+        out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+      }
+    }
+    return out;
+  }
+
+  function fail(reason, detail) {
+    return { ok: false, reason: reason, detail: detail || '' };
+  }
+
+  // Full §6.3 decode + validation. Never throws; returns
+  //   { ok: true, code, bytes, decoded: {version, weekIndex, mode, platform,
+  //     score, accuracy, streakDays, avatarIndex, weeklyXp, senderTag, name} }
+  //   { ok: false, reason, detail }
+  function decodeCode(input) {
+    if (typeof input !== 'string') return fail('missing', 'input is not a string');
+    var text = input.trim();
+    if (!text) return fail('missing', 'empty input');
+    if (!/^TJ1-/i.test(text)) return fail('prefix', 'missing TJ1- prefix');
+    var body = text.replace(/^TJ1-/i, '').replace(/[-\s]/g, '');
+    if (!body) return fail('length', 'no payload characters');
+
+    // --- Crockford base32 -> bits ---
+    var bits = [];
+    for (var ci = 0; ci < body.length; ci++) {
+      var v = crockfordValue(body.charAt(ci));
+      if (v < 0) return fail('alphabet', 'invalid character "' + body.charAt(ci) + '"');
+      for (var bk = 4; bk >= 0; bk--) bits.push((v >> bk) & 1);
+    }
+    if (bits.length % 8 > 4) return fail('padding', 'non-canonical base32 padding');
+    var padBits = bits.length % 8;
+    for (var pi = bits.length - padBits; pi < bits.length; pi++) {
+      if (bits[pi] !== 0) return fail('padding', 'trailing pad bits are not zero');
+    }
+    var usableBits = bits.length - padBits;
+    if (usableBits < 16) return fail('length', 'less than 2 bytes');
+
+    var bytes = [];
+    for (var off = 0; off < usableBits; off += 8) {
+      var byte = 0;
+      for (var bi = 0; bi < 8; bi++) byte = (byte << 1) | bits[off + bi];
+      bytes.push(byte & 0xff);
+    }
+
+    // --- split payload / CRC (last two bytes, big-endian) ---
+    if (bytes.length < 3) return fail('length', 'payload too short');
+    var payload = bytes.slice(0, bytes.length - 2);
+    var storedCrc = ((bytes[bytes.length - 2] & 0xff) << 8) | (bytes[bytes.length - 1] & 0xff);
+
+    var saltBytes = [];
+    for (var si = 0; si < CRC_SALT.length; si++) saltBytes.push(CRC_SALT.charCodeAt(si));
+    var computedCrc = crcBytes(saltBytes.concat(payload));
+    if (computedCrc !== storedCrc) {
+      return fail('crc', 'expected 0x' + hex2(storedCrc >> 8) + hex2(storedCrc & 0xff) +
+        ', computed 0x' + hex2(computedCrc >> 8) + hex2(computedCrc & 0xff));
+    }
+
+    // --- field reader over the payload bit stream, MSB-first ---
+    var pbits = [];
+    for (var pj = 0; pj < payload.length; pj++) {
+      for (var pkk = 7; pkk >= 0; pkk--) pbits.push((payload[pj] >> pkk) & 1);
+    }
+    function rd(offset, width) {
+      var acc = 0;
+      for (var i2 = 0; i2 < width; i2++) acc = (acc << 1) | pbits[offset + i2];
+      return acc;
+    }
+
+    if (pbits.length < 92) return fail('length', 'payload smaller than the fixed header');
+    var version = rd(0, 4);
+    var weekIndex = rd(4, 12);
+    var mode = rd(16, 2);
+    var platform = rd(18, 2);
+    var score = rd(20, 10);
+    var accuracy = rd(30, 7);
+    var streakDays = rd(37, 9);
+    var avatarIndex = rd(46, 5);
+    var weeklyXp = rd(51, 13);
+    var senderTag = rd(64, 24);
+    var nameLen = rd(88, 4);
+
+    if (version !== 1) return fail('version', 'version ' + version + ' != 1');
+    if (platform > 1) return fail('platform', 'platform ' + platform);
+    if (score > 1000) return fail('score', 'score ' + score + ' > 1000');
+    if (accuracy > 100) return fail('accuracy', 'accuracy ' + accuracy + ' > 100');
+    if (nameLen > 12) return fail('nameLen', 'nameLen ' + nameLen + ' > 12');
+
+    var expectedPayloadBytes = Math.ceil((92 + 8 * nameLen) / 8);
+    if (payload.length !== expectedPayloadBytes) {
+      return fail('length', 'payload is ' + payload.length + ' bytes, expected ' + expectedPayloadBytes);
+    }
+    var nameEnd = 92 + 8 * nameLen;
+    if (nameEnd > pbits.length) return fail('truncated', 'name bytes run past the payload');
+
+    var nameBytes = [];
+    for (var nb = 0; nb < nameLen; nb++) {
+      var nbv = 0;
+      for (var nbit = 0; nbit < 8; nbit++) nbv = (nbv << 1) | pbits[92 + nb * 8 + nbit];
+      nameBytes.push(nbv & 0xff);
+    }
+    for (var tb = nameEnd; tb < pbits.length; tb++) {
+      if (pbits[tb] !== 0) return fail('padding', 'non-zero trailing payload bits');
+    }
+    if (pbits.length - nameEnd > 7) return fail('length', 'too many trailing pad bits');
+
+    var name = '';
+    if (nameLen > 0) {
+      name = utf8Decode(nameBytes);
+      if (name === null) return fail('utf8', 'name is not valid UTF-8');
+    }
+
+    return {
+      ok: true,
+      code: canonicalCode(bytes),
+      bytes: bytes,
+      decoded: {
+        version: version,
+        weekIndex: weekIndex,
+        mode: MODE_NAMES[mode],
+        platform: PLATFORM_NAMES[platform],
+        score: score,
+        accuracy: accuracy,
+        streakDays: streakDays,
+        avatarIndex: avatarIndex,
+        weeklyXp: weeklyXp,
+        senderTag: senderTag,
+        name: name
+      }
+    };
+  }
+
+  globalThis.TJChallenge = {
+    decodeCode: decodeCode,
+    extractCode: extractCode,
+    crc16: crc16,
+    encodeBase32: encodeBase32,
+    canonicalCode: canonicalCode
+  };
+  // ==== end decoder core ====
+
+  /* ---------------------------------------------------------------------
+     page state + helpers
+     --------------------------------------------------------------------- */
+  var app = document.getElementById('app');
+  var state = { lang: initialLang(), result: null, code: '', error: null };
+  var copyTimer = null;
+
+  function initialLang() {
+    var nav = (typeof navigator !== 'undefined' && navigator.languages && navigator.languages[0]) ||
+      (typeof navigator !== 'undefined' && navigator.language) || 'en';
+    var l = String(nav).toLowerCase();
+    if (l.indexOf('tg') === 0 || l.indexOf('tj') === 0) return 'tj';
+    if (l.indexOf('ru') === 0) return 'ru';
+    return 'en';
+  }
+
+  function t(key) {
+    var dict = I18N[state.lang] || I18N.en;
+    return Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : (I18N.en[key] || key);
+  }
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      for (var key in attrs) {
+        if (!Object.prototype.hasOwnProperty.call(attrs, key)) continue;
+        var val = attrs[key];
+        if (val === null || val === undefined || val === false) continue;
+        if (key === 'text') node.textContent = String(val);
+        else if (key === 'class') node.className = val;
+        else node.setAttribute(key, val);
+      }
+    }
+    if (children) {
+      for (var i = 0; i < children.length; i++) {
+        var child = children[i];
+        if (child === null || child === undefined || child === false) continue;
+        node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+      }
+    }
+    return node;
+  }
+
+  function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
+
+  // Proper ISO year/week for the Monday of a global week index.
+  // weekIndex 0 == Monday 2025-12-29 == ISO 2026-W01 (spec §1).
+  function weekLabel(weekIndex) {
+    var EPOCH_MONDAY = Date.UTC(2025, 11, 29);
+    var monday = new Date(EPOCH_MONDAY + weekIndex * 7 * 86400000);
+    var thursday = new Date(Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate()));
+    var isoDay = thursday.getUTCDay() || 7;            // Mon = 1 ... Sun = 7
+    thursday.setUTCDate(thursday.getUTCDate() + 4 - isoDay); // jump to this week's Thursday
+    var isoYear = thursday.getUTCFullYear();
+    var yearStart = Date.UTC(isoYear, 0, 1);
+    var week = Math.floor((thursday.getTime() - yearStart) / 86400000 / 7) + 1;
+    return isoYear + '-W' + (week < 10 ? '0' : '') + week;
+  }
+
+  function medalKey(score, accuracy) {
+    if (score >= 950 && accuracy === 100) return 'Diamond';
+    if (score >= 850) return 'Gold';
+    if (score >= 650) return 'Silver';
+    if (score >= 400) return 'Bronze';
+    return 'Participant';
+  }
+
+  function modeKey(mode) {
+    var map = { tjRu: 'modeTjRu', tjEn: 'modeTjEn', kidTjRu: 'modeKidTjRu', kidTjEn: 'modeKidTjEn' };
+    return map[mode] || 'modeTjRu';
+  }
+
+  function shareBase() {
+    if (typeof location === 'undefined') return '';
+    var origin = location.origin;
+    if (origin && origin !== 'null') return origin + location.pathname.replace(/index\.html$/, '');
+    // file:// preview fallback: derive the base from the current URL
+    return location.href.replace(/[?#].*$/, '').replace(/index\.html$/, '');
+  }
+
+  function deepLink(code) { return DEEP_LINK_BASE + code; }
+
+  /* ---------------------------------------------------------------------
+     rendering
+     --------------------------------------------------------------------- */
+  function reasonText(reason) {
+    var key = 'reason' + reason.charAt(0).toUpperCase() + reason.slice(1);
+    var txt = t(key);
+    return txt === key ? null : txt;
+  }
+
+  function medalChip(medal) {
+    var labels = {
+      Diamond: ['medalDiamond', 'chip--diamond'],
+      Gold: ['medalGold', 'chip--gold'],
+      Silver: ['medalSilver', 'chip--silver'],
+      Bronze: ['medalBronze', 'chip--bronze'],
+      Participant: ['medalParticipant', 'chip--participant']
+    };
+    var pair = labels[medal] || labels.Participant;
+    return el('span', { class: 'chip chip--medal ' + pair[1] }, [
+      el('span', { class: 'dot' }),
+      el('span', { text: t(pair[0]) })
+    ]);
+  }
+
+  function storeLink(labelKey, mark, href) {
+    return el('a', {
+      class: 'store', href: href, target: '_blank', rel: 'noopener noreferrer',
+      'aria-label': t(labelKey) + ' (' + t('openInApp') + ')'
+    }, [
+      el('span', { class: 'mark', text: mark }),
+      el('span', { text: t(labelKey) })
+    ]);
+  }
+
+  function storeRow() {
+    return el('div', { class: 'stores' }, [
+      storeLink('appStore', '', APP_STORE_URL),
+      storeLink('googlePlay', '▶', GOOGLE_PLAY_URL),
+      storeLink('rustore', '◆', RUSTORE_URL)
+    ]);
+  }
+
+  function stat(dtText, ddText, extra) {
+    return el('div', { class: 'stat' }, [
+      el('dt', { text: dtText }),
+      el('dd', null, [document.createTextNode(String(ddText)), extra || null])
+    ]);
+  }
+
+  function actionsRow(code, opts) {
+    var openHref = code ? deepLink(code) : 'tajikdictionary://';
+    var copyBtn = el('button', {
+      type: 'button', class: 'btn btn--ghost', id: 'copy-btn',
+      'aria-describedby': 'copy-status'
+    }, [document.createTextNode(t('copyLink'))]);
+    copyBtn.addEventListener('click', function () {
+      copyShareLink(code);
+    });
+    return el('div', null, [
+      el('div', { class: 'actions' }, [
+        el('a', { class: 'btn', href: openHref }, [document.createTextNode(t('openInApp'))]),
+        code ? copyBtn : null
+      ]),
+      el('p', { class: 'status', id: 'copy-status', role: 'status', 'aria-live': 'polite' })
+    ]);
+  }
+
+  function copyShareLink(code) {
+    if (!code) return;
+    var url = shareBase() + '?c=' + encodeURIComponent(code);
+    var status = document.getElementById('copy-status');
+
+    function done(ok) {
+      if (status) status.textContent = ok ? t('copied') : t('copyFailed');
+      if (!ok) return;
+      var btn = document.getElementById('copy-btn');
+      if (btn) {
+        btn.textContent = t('copied');
+        if (copyTimer) clearTimeout(copyTimer);
+        copyTimer = setTimeout(function () {
+          var again = document.getElementById('copy-btn');
+          if (again) again.textContent = t('copyLink');
+        }, 2000);
+      }
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () { done(true); }, function () { legacyCopy(url, done); });
+    } else {
+      legacyCopy(url, done);
+    }
+  }
+
+  function legacyCopy(text, done) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', 'readonly');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      done(!!ok);
+    } catch (e) {
+      done(false);
+    }
+  }
+
+  function cardHeader(avatarEmoji, nameText, subKey, chips) {
+    var identity = el('div', { class: 'identity' }, [
+      el('h1', { class: 'name', text: nameText }),
+      el('p', { class: 'challenged', text: t(subKey) })
+    ]);
+    if (chips && chips.length) identity.appendChild(el('div', { class: 'chips' }, chips));
+    return el('div', { class: 'head' }, [
+      el('div', { class: 'avatar', 'aria-hidden': 'true', text: avatarEmoji }),
+      identity
+    ]);
+  }
+
+  function renderSuccess(result) {
+    var d = result.decoded;
+    var displayName = d.name && d.name.trim() ? d.name : t('nameFallback');
+    var avatarIndex = clamp(d.avatarIndex, 0, 11);
+    var emoji = AVATARS[avatarIndex] || AVATARS[0];
+    var medal = medalKey(d.score, d.accuracy);
+    var pct = clamp(d.score, 0, 1000) / 10;
+
+    var section = el('section', { class: 'card' }, [
+      cardHeader(emoji, displayName, 'challenged', [
+        medalChip(medal),
+        el('span', { class: 'chip' }, [document.createTextNode(t('week') + ' ' + weekLabel(d.weekIndex))]),
+        el('span', { class: 'chip' }, [
+          document.createTextNode(d.platform === 'android' ? t('platformAndroid') : t('platformIos'))
+        ])
+      ]),
+      el('dl', { class: 'stats' }, [
+        stat(t('score'), d.score + ' / 1000',
+          el('div', { class: 'bar-track', 'aria-hidden': 'true' }, [
+            el('div', { class: 'bar-fill', style: 'width:' + (pct < 2 ? 2 : pct) + '%' })
+          ])),
+        stat(t('accuracy'), d.accuracy + '%'),
+        stat(t('streak'), String(d.streakDays)),
+        stat(t('xp'), String(d.weeklyXp))
+      ]),
+      el('div', { class: 'mode' }, [
+        el('span', { class: 'k', text: t('mode') }),
+        el('span', { class: 'v', text: t(modeKey(d.mode)) })
+      ]),
+      el('div', { class: 'code-box' }, [
+        el('span', { class: 'k', text: t('code') }),
+        el('code', { class: 'code', text: result.code })
+      ]),
+      actionsRow(result.code),
+      storeRow(),
+      el('p', { class: 'verified' }, [
+        el('b', { text: '✓' }),
+        el('span', { text: t('verified') })
+      ])
+    ]);
+    return section;
+  }
+
+  function renderError(error) {
+    var titleKey = error.kind === 'missing' ? 'missingTitle' : 'errorTitle';
+    var hintKey = error.kind === 'missing' ? 'missingHint' : 'errorHint';
+    var reason = reasonText(error.reason);
+    var details = el('details', { class: 'err' }, [
+      el('summary', { text: t('details') }),
+      el('ul', null, [
+        el('li', null, [el('code', { class: 'inline', text: error.reason })]),
+        reason ? el('li', { text: reason }) : null,
+        error.detail ? el('li', { text: error.detail }) : null
+      ].filter(Boolean))
+    ]);
+
+    return el('section', { class: 'card card--error' }, [
+      el('div', { class: 'head' }, [
+        el('div', { class: 'error-mark', 'aria-hidden': 'true', text: '🔍' }),
+        el('div', { class: 'identity' }, [
+          el('h1', { class: 'err-title', text: t(titleKey) }),
+          el('p', { class: 'err-hint', text: t(hintKey) })
+        ])
+      ]),
+      details,
+      actionsRow(''),
+      storeRow()
+    ]);
+  }
+
+  function render() {
+    app.textContent = '';
+    app.appendChild(state.result ? renderSuccess(state.result) : renderError(state.error || { kind: 'missing', reason: 'missing', detail: '' }));
+    var html = document.documentElement;
+    html.setAttribute('lang', state.lang === 'tj' ? 'tg' : state.lang);
+    var buttons = document.querySelectorAll('.lang');
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-lang') === state.lang ? 'true' : 'false');
+    }
+    var statics = document.querySelectorAll('[data-i18n]');
+    for (var j = 0; j < statics.length; j++) {
+      statics[j].textContent = t(statics[j].getAttribute('data-i18n'));
+    }
+  }
+
+  /* ---------------------------------------------------------------------
+     boot
+     --------------------------------------------------------------------- */
+  function readCodeFromUrl() {
+    var raw = '';
+    try {
+      if (typeof location === 'undefined') return '';
+      raw = new URLSearchParams(location.search).get('c') || new URLSearchParams(location.search).get('code') || '';
+    } catch (e) {
+      raw = '';
+    }
+    if (!raw) return '';
+    var extracted = TJChallenge.extractCode(raw);
+    return extracted || raw.trim();
+  }
+
+  function start() {
+    var raw = readCodeFromUrl();
+    if (!raw) {
+      state.error = { kind: 'missing', reason: 'missing', detail: '' };
+    } else {
+      var result = TJChallenge.decodeCode(raw);
+      if (result.ok) {
+        state.result = result;
+        state.code = result.code;
+      } else {
+        state.error = { kind: 'invalid', reason: result.reason, detail: result.detail };
+      }
+    }
+    render();
+
+    var buttons = document.querySelectorAll('.lang');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].addEventListener('click', function (event) {
+        var next = event.currentTarget.getAttribute('data-lang');
+        if (next === state.lang) return;
+        state.lang = next;
+        render();
+      });
+    }
+  }
+
+  if (typeof document !== 'undefined' && document.getElementById('app')) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+  }
+})();
+</script>
+</body>
+</html>

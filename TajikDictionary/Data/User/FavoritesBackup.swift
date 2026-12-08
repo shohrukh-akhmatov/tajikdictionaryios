@@ -92,12 +92,75 @@ enum FavoritesBackup {
         let version: String
     }
 
+    /// Cross-platform weekly challenge record inside `ProfileBackup v1` (WEEKLY_CHALLENGES.md §7).
+    /// Wire keys are exactly the spec's JSON names; absent fields decode to defaults so old
+    /// backups keep importing.
+    struct WeeklyChallengeRecordBackup: Codable, Equatable, Sendable {
+        let weekKey: String
+        let bestScore: Int
+        let bestAccuracy: Int
+        let attempts: Int
+        let bestStreakDays: Int
+        let bestWeeklyXp: Int
+        /// Milliseconds since 1970-01-01 (matches the cross-platform backup format).
+        let lastPlayedAt: Int64
+        let sprintXpClaimed: Bool
+        let explorerXpClaimed: Bool
+        let habitXpClaimed: Bool
+        let shieldGranted: Bool
+
+        init(
+            weekKey: String,
+            bestScore: Int = 0,
+            bestAccuracy: Int = 0,
+            attempts: Int = 0,
+            bestStreakDays: Int = 0,
+            bestWeeklyXp: Int = 0,
+            lastPlayedAt: Int64 = 0,
+            sprintXpClaimed: Bool = false,
+            explorerXpClaimed: Bool = false,
+            habitXpClaimed: Bool = false,
+            shieldGranted: Bool = false
+        ) {
+            self.weekKey = weekKey
+            self.bestScore = bestScore
+            self.bestAccuracy = bestAccuracy
+            self.attempts = attempts
+            self.bestStreakDays = bestStreakDays
+            self.bestWeeklyXp = bestWeeklyXp
+            self.lastPlayedAt = lastPlayedAt
+            self.sprintXpClaimed = sprintXpClaimed
+            self.explorerXpClaimed = explorerXpClaimed
+            self.habitXpClaimed = habitXpClaimed
+            self.shieldGranted = shieldGranted
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(
+                weekKey: (try? c.decodeIfPresent(String.self, forKey: .weekKey)) ?? "",
+                bestScore: (try? c.decodeIfPresent(Int.self, forKey: .bestScore)) ?? 0,
+                bestAccuracy: (try? c.decodeIfPresent(Int.self, forKey: .bestAccuracy)) ?? 0,
+                attempts: (try? c.decodeIfPresent(Int.self, forKey: .attempts)) ?? 0,
+                bestStreakDays: (try? c.decodeIfPresent(Int.self, forKey: .bestStreakDays)) ?? 0,
+                bestWeeklyXp: (try? c.decodeIfPresent(Int.self, forKey: .bestWeeklyXp)) ?? 0,
+                lastPlayedAt: (try? c.decodeIfPresent(Int64.self, forKey: .lastPlayedAt)) ?? 0,
+                sprintXpClaimed: (try? c.decodeIfPresent(Bool.self, forKey: .sprintXpClaimed)) ?? false,
+                explorerXpClaimed: (try? c.decodeIfPresent(Bool.self, forKey: .explorerXpClaimed)) ?? false,
+                habitXpClaimed: (try? c.decodeIfPresent(Bool.self, forKey: .habitXpClaimed)) ?? false,
+                shieldGranted: (try? c.decodeIfPresent(Bool.self, forKey: .shieldGranted)) ?? false
+            )
+        }
+    }
+
     struct ProfileEntryBackup: Codable, Equatable, Sendable {
         let profile: LearnerProfile
         let settings: ProfileSettingsBackup
         let favorites: [Record]
         let flashcards: [FlashcardRecord]
         let dailyLogs: [DailyLogRecord]
+        /// Optional on the wire: backups written before Weekly Challenges decode to `[]`.
+        let weeklyChallenges: [WeeklyChallengeRecordBackup]
 
         enum CodingKeys: String, CodingKey {
             case profile
@@ -106,6 +169,7 @@ enum FavoritesBackup {
             case progress
             case flashcards
             case dailyLogs
+            case weeklyChallenges
         }
 
         init(
@@ -113,13 +177,15 @@ enum FavoritesBackup {
             settings: ProfileSettingsBackup,
             favorites: [Record],
             flashcards: [FlashcardRecord],
-            dailyLogs: [DailyLogRecord]
+            dailyLogs: [DailyLogRecord],
+            weeklyChallenges: [WeeklyChallengeRecordBackup] = []
         ) {
             self.profile = profile
             self.settings = settings
             self.favorites = favorites
             self.flashcards = flashcards
             self.dailyLogs = dailyLogs
+            self.weeklyChallenges = weeklyChallenges
         }
 
         init(from decoder: Decoder) throws {
@@ -135,6 +201,9 @@ enum FavoritesBackup {
             self.flashcards = cards.filter { !$0.lang.isEmpty && !$0.headword.isEmpty }
             self.dailyLogs = ((try? c.decode([DailyLogRecord].self, forKey: .dailyLogs)) ?? [])
                 .filter { !$0.dateKey.isEmpty }
+            self.weeklyChallenges =
+                ((try? c.decodeIfPresent([WeeklyChallengeRecordBackup].self, forKey: .weeklyChallenges)) ?? [])
+                .filter { !$0.weekKey.isEmpty }
         }
 
         func encode(to encoder: Encoder) throws {
@@ -144,6 +213,7 @@ enum FavoritesBackup {
             try c.encode(favorites, forKey: .favorites)
             try c.encode(flashcards, forKey: .progress)
             try c.encode(dailyLogs, forKey: .dailyLogs)
+            try c.encode(weeklyChallenges, forKey: .weeklyChallenges)
         }
     }
 

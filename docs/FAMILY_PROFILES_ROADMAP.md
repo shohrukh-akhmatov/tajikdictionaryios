@@ -128,6 +128,19 @@ That costs about 1 read and 1 write per session per profile, which stays within 
 - [ ] Weekly recap card (Sunday): words mastered, minutes, best day
 - [ ] Switch the link to App Store / Play / RuStore badges on the landing page once the apps are published; consider Universal Links / App Links so the QR opens the app if it is installed
 
+## 3.5 Weekly Challenges & Share Cards v2
+
+**Status:** `[x]` spec + Android/iOS engines + landing page · `[~]` peer leaderboard · `[ ]` Share Cards v2
+
+- [x] **Deterministic zero-server Weekly Sprint:** ISO-8601 week key, 12-week theme rotation, 10 words (6 in Kid Mode) drawn by a SplitMix64 deck straight from the bundled `dictionary.sqlite`; no backend, no network, no accounts. Normative spec: `shared/spec/WEEKLY_CHALLENGES.md`.
+- [x] **0–1000 scoring** with best-of-3 ranked attempts (after that it stays available as unranked practice) and Bronze / Silver / Gold / Diamond medals.
+- [x] **3 offline personal weekly quests:** Weekly Sprint (+100 XP + trophy), Word Explorer (+75 XP), Steady Habit (+75 XP + 1 Streak Shield), granted once per profile per week.
+- [x] **Challenge Code v1** (`TJ1-…`, Crockford base32 + CRC-16) embedded in a QR / deep link `tajikdictionary://c/<CODE>` and web link `https://shohrukh-akhmatov.github.io/tajikdictionary/?c=<CODE>`; imports are peer-to-peer and kept per week.
+- [x] Static zero-server landing page at `docs/challenge-landing/` (client-side decoder, no build step, no server).
+- [~] **Peer-to-peer weekly leaderboard** from local family profiles + imported friends (no accounts; no child names or sync in Kid Mode).
+- [ ] **Share Cards v2:** 3 themes (Emerald Pride, Pamir Midnight, Navruz Sunrise), 4:5 feed + 9:16 story sizes, glass stat tiles, QR footer dock, Weekly / Word Spotlight / Podium card types.
+- [ ] **Phase B (future):** optional ultra-light online community league — cache-first, one weekly document, opt-in anonymous, off in Kid Mode.
+
 ## 4. `ProfileBackup v1` format (shared)
 
 ```json

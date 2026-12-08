@@ -10,13 +10,13 @@
 		1B7A93295FB9A27EC7B12019 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C12BC18415C6F211F2B34A03 /* WidgetKit.framework */; };
 		1F152AE509615C27A32EC8D4 /* WordOfTheDayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90E3B5329609D0FD448B5CA /* WordOfTheDayWidget.swift */; };
 		73401227E27046883F0B315D /* TajikDictionaryWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 45CA23676F3AE0E127342AEB /* TajikDictionaryWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		82F80C292519FA42292433CC /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */; };
-		A5F0F45CB08DEE6C835726ED /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A915EEBB020937E52581F0D /* Foundation.framework */; };
-		B69CAAF597AA3D21770C58EE /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
 		7D0A00000000000000000113 /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
 		7D0A00000000000000000511 /* YandexMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000521 /* YandexMobileAds */; };
 		7D0A00000000000000000512 /* GoogleUserMessagingPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000522 /* GoogleUserMessagingPlatform */; };
 		7D0A00000000000000000513 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000523 /* GoogleMobileAds */; };
+		82F80C292519FA42292433CC /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */; };
+		A5F0F45CB08DEE6C835726ED /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A915EEBB020937E52581F0D /* Foundation.framework */; };
+		B69CAAF597AA3D21770C58EE /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
