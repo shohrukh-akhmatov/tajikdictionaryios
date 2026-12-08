@@ -161,6 +161,18 @@ struct SettingsView: View {
                     Link(destination: URL(string: "mailto:support@tajikdictionary.tj?subject=Tajik%20Dictionary%20Feedback")!) {
                         Label(String(localized: "Report a mistake / Suggest a word"), systemImage: "envelope")
                     }
+                    Link(destination: AppWebLinks.website) {
+                        Label(String(localized: "Website"), systemImage: "globe")
+                    }
+                    Link(destination: AppWebLinks.support) {
+                        Label(String(localized: "Support"), systemImage: "questionmark.circle")
+                    }
+                    Link(destination: AppWebLinks.privacyPolicy) {
+                        Label(String(localized: "Privacy Policy"), systemImage: "hand.raised.square")
+                    }
+                    Link(destination: AppWebLinks.termsOfUse) {
+                        Label(String(localized: "Terms of Use"), systemImage: "doc.text")
+                    }
                     Text("Frequency data: Leipzig Corpora Collection (CC BY 4.0) & OpenSubtitles 2018")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -226,6 +238,36 @@ struct SettingsView: View {
 struct FormattedDictionaryStats: Equatable {
     let languagesLine: String
     let extrasLine: String?
+}
+
+private enum AppWebLinks {
+    private static var isRussian: Bool {
+        Locale.current.language.languageCode?.identifier == "ru"
+    }
+
+    static var website: URL {
+        URL(string: isRussian
+            ? "https://shohrukh-akhmatov.github.io/tajikdictionary/?lang=ru"
+            : "https://shohrukh-akhmatov.github.io/tajikdictionary/")!
+    }
+
+    static var support: URL {
+        URL(string: isRussian
+            ? "https://shohrukh-akhmatov.github.io/support/?lang=ru"
+            : "https://shohrukh-akhmatov.github.io/support/")!
+    }
+
+    static var privacyPolicy: URL {
+        URL(string: isRussian
+            ? "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/privacy.html"
+            : "https://shohrukh-akhmatov.github.io/tajikdictionary/en/privacy.html")!
+    }
+
+    static var termsOfUse: URL {
+        URL(string: isRussian
+            ? "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/terms.html"
+            : "https://shohrukh-akhmatov.github.io/tajikdictionary/en/terms.html")!
+    }
 }
 
 enum DictionaryStatsFormatter {
