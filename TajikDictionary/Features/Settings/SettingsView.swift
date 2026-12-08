@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var backupMessage: String?
     @State private var showPlacementTest = false
     @State private var showProfileSwitcher = false
+    @State private var supportPayload: SupportEmailPayload?
 
     var body: some View {
         @Bindable var settings = settings
@@ -167,8 +168,20 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    Link(destination: URL(string: "mailto:support@tajikdictionary.tj?subject=Tajik%20Dictionary%20Feedback")!) {
-                        Label(AppLanguage.localized( "Report a mistake / Suggest a word"), systemImage: "envelope")
+                    Button {
+                        let diagnostics = SupportDiagnostics.buildSummary(extraContext: [
+                            ("App language", settings.appLanguage.rawValue),
+                            ("Dictionary mode", settings.mode.title),
+                            ("Kid mode", settings.activeProfile.isChild ? "true" : "false"),
+                            ("Ads enabled", AdConfig.isEnabled ? "true" : "false"),
+                        ])
+                        supportPayload = SupportEmailPayload(
+                            subject: "Tajik Dictionary Feedback",
+                            initialNote: "",
+                            diagnostics: diagnostics
+                        )
+                    } label: {
+                        Label(AppLanguage.localized("Report a mistake / Suggest a word"), systemImage: "envelope")
                     }
                     Link(destination: AppWebLinks.website) {
                         Label(AppLanguage.localized( "Website"), systemImage: "globe")
@@ -239,6 +252,9 @@ struct SettingsView: View {
                 case .failure:
                     backupMessage = AppLanguage.localized( "Could not read backup file")
                 }
+            }
+            .sheet(item: $supportPayload) { payload in
+                SupportFeedbackSheet(payload: payload)
             }
         }
     }

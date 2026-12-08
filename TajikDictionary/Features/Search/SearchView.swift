@@ -12,6 +12,7 @@ struct SearchView: View {
     @State private var query: String = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var navigationPath = NavigationPath()
+    @State private var supportPayload: SupportEmailPayload?
 
     init(deepLinkEntryId: Binding<Int64?> = .constant(nil)) {
         _deepLinkEntryId = deepLinkEntryId
@@ -112,6 +113,9 @@ struct SearchView: View {
             triggerSearch(query, mode: newMode)
             Task { await viewModel?.refreshWordOfTheDay(mode: newMode) }
         }
+        .sheet(item: $supportPayload) { payload in
+            SupportFeedbackSheet(payload: payload)
+        }
     }
 
     @ViewBuilder
@@ -136,12 +140,12 @@ struct SearchView: View {
             } description: {
                 Text(AppLanguage.localized( "Check the spelling or try a different word."))
             } actions: {
-                if let reportURL = missingWordMailURL(query: trimmed) {
-                    Link(destination: reportURL) {
-                        Label(AppLanguage.localized( "Report missing word"), systemImage: "envelope")
-                    }
-                    .buttonStyle(.bordered)
+                Button {
+                    presentMissingWordSupport(query: trimmed)
+                } label: {
+                    Label(AppLanguage.localized("Report missing word"), systemImage: "envelope")
                 }
+                .buttonStyle(.bordered)
             }
         } else if let outcome = viewModel?.outcome {
             ScrollView {
@@ -161,9 +165,11 @@ struct SearchView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(AppTheme.onAccentSoft)
 
-                            if outcome.matchType == .words, let reportURL = missingWordMailURL(query: trimmed) {
-                                Link(destination: reportURL) {
-                                    Label(AppLanguage.localized( "Report missing word"), systemImage: "envelope")
+                            if outcome.matchType == .words {
+                                Button {
+                                    presentMissingWordSupport(query: trimmed)
+                                } label: {
+                                    Label(AppLanguage.localized("Report missing word"), systemImage: "envelope")
                                         .font(.caption.weight(.semibold))
                                 }
                                 .foregroundStyle(AppTheme.accent)
@@ -242,15 +248,15 @@ struct SearchView: View {
         }
     }
 
-    private func missingWordMailURL(query: String) -> URL? {
-        var comps = URLComponents()
-        comps.scheme = "mailto"
-        comps.path = "support@tajikdictionary.tj"
-        comps.queryItems = [
-            URLQueryItem(name: "subject", value: "Missing word: \(query)"),
-            URLQueryItem(name: "body", value: "Please add: \(query) (\(settings.mode.title))"),
-        ]
-        return comps.url
+    private func presentMissingWordSupport(query: String) {
+        let diagnostics = SupportDiagnostics.buildSummary(extraContext: [
+            ("Dictionary mode", settings.mode.title),
+        ])
+        supportPayload = SupportEmailPayload(
+            subject: "Missing word: \(query)",
+            initialNote: "Please add: \(query) (\(settings.mode.title))",
+            diagnostics: diagnostics
+        )
     }
 
     private var homeScrollView: some View {
