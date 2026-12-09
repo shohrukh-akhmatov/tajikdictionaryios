@@ -13,24 +13,28 @@ final class SearchViewModel {
 
     var outcome: SearchOutcome = .empty
     var wordOfTheDay: (entry: Entry, preview: String)?
-    var topics: [TopicCount] = []
+    private var cachedWordOfTheDay: (entry: Entry, previews: [DictionaryMode: String])?
 
     init(repository: DictionaryRepository) {
         self.repository = repository
     }
 
-    func loadTopics() async {
-        topics = (try? await repository.topics()) ?? []
-    }
-
     func refreshWordOfTheDay(mode: DictionaryMode) async {
+        if let cached = cachedWordOfTheDay {
+            wordOfTheDay = (cached.entry, cached.previews[mode] ?? "")
+            return
+        }
         do {
             guard let entry = try await repository.wordOfTheDay() else {
                 wordOfTheDay = nil
                 return
             }
-            let preview = try await repository.preview(id: entry.id, mode: mode)
-            wordOfTheDay = (entry, preview)
+            var previews: [DictionaryMode: String] = [:]
+            for m in DictionaryMode.allCases {
+                previews[m] = (try? await repository.preview(id: entry.id, mode: m)) ?? ""
+            }
+            cachedWordOfTheDay = (entry, previews)
+            wordOfTheDay = (entry, previews[mode] ?? "")
         } catch {
             wordOfTheDay = nil
         }

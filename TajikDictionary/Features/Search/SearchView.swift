@@ -83,15 +83,11 @@ struct SearchView: View {
             .navigationDestination(for: Int64.self) { entryId in
                 EntryDetailView(entryId: entryId)
             }
-            .navigationDestination(for: TopicCount.self) { topicItem in
-                TopicEntriesView(topic: topicItem.topic)
-            }
         }
         .task {
             if viewModel == nil {
                 let vm = SearchViewModel(repository: repository)
                 viewModel = vm
-                await vm.loadTopics()
                 await vm.refreshWordOfTheDay(mode: settings.mode)
             }
             if let entryId = deepLinkEntryId {
@@ -265,39 +261,6 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 20) {
                 if let wotd = viewModel?.wordOfTheDay {
                     wordOfTheDayCard(wotd)
-                }
-
-                if let topics = viewModel?.topics, !topics.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        SectionHeader(title: AppLanguage.localized( "Topics"))
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(topics) { item in
-                                    NavigationLink(value: item) {
-                                        HStack(spacing: 8) {
-                                            Text(TopicLocalization.displayName(for: item.topic))
-                                                .font(.subheadline.weight(.medium))
-                                                .foregroundStyle(AppTheme.textPrimary)
-                                            Text("\(item.count)")
-                                                .font(.caption2.weight(.bold))
-                                                .foregroundStyle(AppTheme.onAccentSoft)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                        }
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 9)
-                                        .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                .stroke(AppTheme.border.opacity(0.7), lineWidth: 1)
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
                 }
 
                 if !recent.isEmpty {

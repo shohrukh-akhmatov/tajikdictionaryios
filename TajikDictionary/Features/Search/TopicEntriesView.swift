@@ -11,28 +11,44 @@ struct TopicEntriesView: View {
     var body: some View {
         ScrollView {
             if !entries.isEmpty {
-                AppCard {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(entries.enumerated()), id: \.element.id) { idx, row in
-                        NavigationLink(value: row.id) {
-                            HStack {
-                                WordRowView(
-                                    language: row.language,
-                                    headword: row.headword,
-                                    pos: row.pos,
-                                    preview: row.preview
-                                )
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(AppTheme.textSecondary.opacity(0.6))
+                        let isFirst = idx == 0
+                        let isLast = idx == entries.count - 1
+                        let topRadius: CGFloat = isFirst ? 18 : 0
+                        let bottomRadius: CGFloat = isLast ? 18 : 0
+                        let rowShape = UnevenRoundedRectangle(
+                            topLeadingRadius: topRadius,
+                            bottomLeadingRadius: bottomRadius,
+                            bottomTrailingRadius: bottomRadius,
+                            topTrailingRadius: topRadius,
+                            style: .continuous
+                        )
+                        VStack(alignment: .leading, spacing: 0) {
+                            NavigationLink(value: row.id) {
+                                HStack {
+                                    WordRowView(
+                                        language: row.language,
+                                        headword: row.headword,
+                                        pos: row.pos,
+                                        preview: row.preview
+                                    )
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textSecondary.opacity(0.6))
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                        }
-                        .buttonStyle(.plain)
+                            .buttonStyle(.plain)
 
-                        if idx < entries.count - 1 {
-                            Divider().padding(.horizontal, 16)
+                            if !isLast {
+                                Divider().padding(.horizontal, 16)
+                            }
                         }
+                        .background(AppTheme.card, in: rowShape)
                     }
                 }
                 .padding(16)
