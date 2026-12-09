@@ -15,6 +15,8 @@ struct LearnView: View {
     @State private var activeGameSource: GameDeckSource?
     @State private var preferredRoundSize: Int? = nil
     @State private var showPlacementTest = false
+    @State private var showTrainingPlacementPrompt = false
+    @State private var skippedPlacementOffer = false
     @State private var showProfileSwitcher = false
     @State private var showAddProfileSheet = false
     @State private var whoIsLearningChecked = false
@@ -116,6 +118,18 @@ struct LearnView: View {
             }
             .fullScreenCover(isPresented: $showPlacementTest) {
                 PlacementTestView()
+            }
+            .alert(AppLanguage.localized("Do you already know some Tajik?"), isPresented: $showTrainingPlacementPrompt) {
+                Button(AppLanguage.localized("Check my level")) {
+                    showPlacementTest = true
+                }
+                Button(AppLanguage.localized("Start from the beginning")) {
+                    skippedPlacementOffer = true
+                    activeGameSource = selectedSource
+                }
+                Button(AppLanguage.localized("Cancel"), role: .cancel) {}
+            } message: {
+                Text(AppLanguage.localized("A 1-minute test lets the game skip words you already know."))
             }
             .navigationDestination(for: Int64.self) { entryId in
                 EntryDetailView(entryId: entryId)
@@ -254,7 +268,11 @@ struct LearnView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
-                        activeGameSource = selectedSource
+                        if settings.placementLevel == nil && completedRounds == 0 && !skippedPlacementOffer {
+                            showTrainingPlacementPrompt = true
+                        } else {
+                            activeGameSource = selectedSource
+                        }
                     } label: {
                         Label(trainerStartTitle, systemImage: "play.fill")
                             .font(.headline)
