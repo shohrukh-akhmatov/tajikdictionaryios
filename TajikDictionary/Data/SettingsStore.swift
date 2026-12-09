@@ -88,6 +88,10 @@ final class SettingsStore {
         static func placementCeilingFreq(for profileId: String) -> String { "placement_ceiling_freq_\(profileId)" }
         static func placementBaselineWords(for profileId: String) -> String { "placement_baseline_words_\(profileId)" }
         static func hasCompletedPlacement(for profileId: String) -> String { "has_completed_placement_\(profileId)" }
+        static func placementLevel(for profileId: String, mode: DictionaryMode) -> String { "placement_level_\(profileId)_\(mode.rawValue)" }
+        static func placementCeilingFreq(for profileId: String, mode: DictionaryMode) -> String { "placement_ceiling_freq_\(profileId)_\(mode.rawValue)" }
+        static func placementBaselineWords(for profileId: String, mode: DictionaryMode) -> String { "placement_baseline_words_\(profileId)_\(mode.rawValue)" }
+        static func hasCompletedPlacement(for profileId: String, mode: DictionaryMode) -> String { "has_completed_placement_\(profileId)_\(mode.rawValue)" }
         static func senderTag(for profileId: String) -> String { "sender_tag_\(profileId)" }
         static func showNameOnShareCards(for profileId: String) -> String { "show_name_on_share_cards_\(profileId)" }
         static func streakShieldsAvailable(for profileId: String) -> String { "streak_shields_available_\(profileId)" }
@@ -157,6 +161,9 @@ final class SettingsStore {
             if activeProfile.id == LearnerProfile.defaultProfileId {
                 defaults.set(studyMode.rawValue, forKey: Keys.studyMode)
             }
+            if oldValue != studyMode {
+                reloadPlacementForActiveProfileAndMode()
+            }
         }
     }
 
@@ -186,6 +193,7 @@ final class SettingsStore {
     var placementLevelRaw: String {
         didSet {
             guard !isReloadingProfileSettings else { return }
+            defaults.set(placementLevelRaw, forKey: Keys.placementLevel(for: activeProfile.id, mode: studyMode))
             defaults.set(placementLevelRaw, forKey: Keys.placementLevel(for: activeProfile.id))
             if activeProfile.id == LearnerProfile.defaultProfileId {
                 defaults.set(placementLevelRaw, forKey: Keys.placementLevel)
@@ -196,6 +204,7 @@ final class SettingsStore {
     var placementCeilingFreq: Int {
         didSet {
             guard !isReloadingProfileSettings else { return }
+            defaults.set(placementCeilingFreq, forKey: Keys.placementCeilingFreq(for: activeProfile.id, mode: studyMode))
             defaults.set(placementCeilingFreq, forKey: Keys.placementCeilingFreq(for: activeProfile.id))
             if activeProfile.id == LearnerProfile.defaultProfileId {
                 defaults.set(placementCeilingFreq, forKey: Keys.placementCeilingFreq)
@@ -206,6 +215,7 @@ final class SettingsStore {
     var placementBaselineWords: Int {
         didSet {
             guard !isReloadingProfileSettings else { return }
+            defaults.set(placementBaselineWords, forKey: Keys.placementBaselineWords(for: activeProfile.id, mode: studyMode))
             defaults.set(placementBaselineWords, forKey: Keys.placementBaselineWords(for: activeProfile.id))
             if activeProfile.id == LearnerProfile.defaultProfileId {
                 defaults.set(placementBaselineWords, forKey: Keys.placementBaselineWords)
@@ -216,6 +226,7 @@ final class SettingsStore {
     var hasCompletedPlacement: Bool {
         didSet {
             guard !isReloadingProfileSettings else { return }
+            defaults.set(hasCompletedPlacement, forKey: Keys.hasCompletedPlacement(for: activeProfile.id, mode: studyMode))
             defaults.set(hasCompletedPlacement, forKey: Keys.hasCompletedPlacement(for: activeProfile.id))
             if activeProfile.id == LearnerProfile.defaultProfileId {
                 defaults.set(hasCompletedPlacement, forKey: Keys.hasCompletedPlacement)
@@ -361,29 +372,68 @@ final class SettingsStore {
         let resolvedGoal = scopedGoal > 0 ? scopedGoal : (fallbackGoal > 0 ? fallbackGoal : profile.kind.defaultDailyGoal)
         self.dailyGoal = resolvedGoal
 
-        let levelRaw = defaults.string(forKey: Keys.placementLevel(for: profile.id))
-            ?? (isDef ? defaults.string(forKey: Keys.placementLevel) : nil)
-            ?? CefrLevel.a0.rawValue
-        self.placementLevelRaw = levelRaw
-
-        let scopedCeiling = defaults.integer(forKey: Keys.placementCeilingFreq(for: profile.id))
-        let fallbackCeiling = isDef ? defaults.integer(forKey: Keys.placementCeilingFreq) : 0
-        let resolvedCeiling = scopedCeiling > 0 ? scopedCeiling : (fallbackCeiling > 0 ? fallbackCeiling : 100)
-        self.placementCeilingFreq = (40...100).contains(resolvedCeiling) ? resolvedCeiling : 100
-
-        let scopedBaseline = defaults.object(forKey: Keys.placementBaselineWords(for: profile.id)) as? Int
-        let fallbackBaseline = isDef ? defaults.integer(forKey: Keys.placementBaselineWords) : 0
-        self.placementBaselineWords = scopedBaseline ?? fallbackBaseline
-
-        let scopedHasPlacement = defaults.object(forKey: Keys.hasCompletedPlacement(for: profile.id)) as? Bool
-        let fallbackHasPlacement = isDef ? defaults.bool(forKey: Keys.hasCompletedPlacement) : false
-        self.hasCompletedPlacement = scopedHasPlacement ?? fallbackHasPlacement
+        reloadPlacementValues(for: profile.id, mode: studyMode)
 
         // Weekly Challenges: lazily generate the sender tag once, then keep it stable per profile.
         self.senderTag = ensureSenderTag(for: profile.id)
         self.streakShieldsAvailable = max(0, defaults.integer(forKey: Keys.streakShieldsAvailable(for: profile.id)))
         self.storedShowNameOnShareCards =
             (defaults.object(forKey: Keys.showNameOnShareCards(for: profile.id)) as? Bool) ?? true
+    }
+
+    private func reloadPlacementForActiveProfileAndMode() {
+        isReloadingProfileSettings = true
+        defer { isReloadingProfileSettings = false }
+        reloadPlacementValues(for: activeProfile.id, mode: studyMode)
+    }
+
+    private func reloadPlacementValues(for profileId: String, mode: DictionaryMode) {
+        let isDef = profileId == LearnerProfile.defaultProfileId
+        let hasAnyModeScoped = DictionaryMode.allCases.contains {
+            defaults.object(forKey: Keys.hasCompletedPlacement(for: profileId, mode: $0)) != nil
+        }
+
+        if let modeLevel = defaults.string(forKey: Keys.placementLevel(for: profileId, mode: mode)) {
+            self.placementLevelRaw = modeLevel
+        } else if hasAnyModeScoped {
+            self.placementLevelRaw = CefrLevel.a0.rawValue
+        } else {
+            self.placementLevelRaw = defaults.string(forKey: Keys.placementLevel(for: profileId))
+                ?? (isDef ? defaults.string(forKey: Keys.placementLevel) : nil)
+                ?? CefrLevel.a0.rawValue
+        }
+
+        let modeCeiling = defaults.integer(forKey: Keys.placementCeilingFreq(for: profileId, mode: mode))
+        if modeCeiling > 0 {
+            self.placementCeilingFreq = (40...100).contains(modeCeiling) ? modeCeiling : 100
+        } else if hasAnyModeScoped {
+            self.placementCeilingFreq = 100
+        } else {
+            let scopedCeiling = defaults.integer(forKey: Keys.placementCeilingFreq(for: profileId))
+            let fallbackCeiling = isDef ? defaults.integer(forKey: Keys.placementCeilingFreq) : 0
+            let resolvedCeiling = scopedCeiling > 0 ? scopedCeiling : (fallbackCeiling > 0 ? fallbackCeiling : 100)
+            self.placementCeilingFreq = (40...100).contains(resolvedCeiling) ? resolvedCeiling : 100
+        }
+
+        if let modeBaseline = defaults.object(forKey: Keys.placementBaselineWords(for: profileId, mode: mode)) as? Int {
+            self.placementBaselineWords = modeBaseline
+        } else if hasAnyModeScoped {
+            self.placementBaselineWords = 0
+        } else {
+            let scopedBaseline = defaults.object(forKey: Keys.placementBaselineWords(for: profileId)) as? Int
+            let fallbackBaseline = isDef ? defaults.integer(forKey: Keys.placementBaselineWords) : 0
+            self.placementBaselineWords = scopedBaseline ?? fallbackBaseline
+        }
+
+        if let modeHas = defaults.object(forKey: Keys.hasCompletedPlacement(for: profileId, mode: mode)) as? Bool {
+            self.hasCompletedPlacement = modeHas
+        } else if hasAnyModeScoped {
+            self.hasCompletedPlacement = false
+        } else {
+            let scopedHasPlacement = defaults.object(forKey: Keys.hasCompletedPlacement(for: profileId)) as? Bool
+            let fallbackHasPlacement = isDef ? defaults.bool(forKey: Keys.hasCompletedPlacement) : false
+            self.hasCompletedPlacement = scopedHasPlacement ?? fallbackHasPlacement
+        }
     }
 
     func applyPlacement(_ result: PlacementResult) {
@@ -575,6 +625,12 @@ final class SettingsStore {
         defaults.removeObject(forKey: Keys.placementCeilingFreq(for: profileId))
         defaults.removeObject(forKey: Keys.placementBaselineWords(for: profileId))
         defaults.removeObject(forKey: Keys.hasCompletedPlacement(for: profileId))
+        for m in DictionaryMode.allCases {
+            defaults.removeObject(forKey: Keys.placementLevel(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.placementCeilingFreq(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.placementBaselineWords(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.hasCompletedPlacement(for: profileId, mode: m))
+        }
         defaults.removeObject(forKey: Keys.senderTag(for: profileId))
         defaults.removeObject(forKey: Keys.showNameOnShareCards(for: profileId))
         defaults.removeObject(forKey: Keys.streakShieldsAvailable(for: profileId))

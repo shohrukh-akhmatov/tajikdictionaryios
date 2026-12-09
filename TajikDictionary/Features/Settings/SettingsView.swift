@@ -31,14 +31,6 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                 }
 
-                Section(AppLanguage.localized( "Dictionary mode")) {
-                    ModeSwitcher(mode: $settings.mode)
-                }
-
-                Section(AppLanguage.localized( "Learning language")) {
-                    ModeSwitcher(mode: $settings.studyMode)
-                }
-
                 Section(AppLanguage.localized( "Appearance")) {
                     Picker(AppLanguage.localized( "Theme"), selection: $settings.theme) {
                         ForEach(ThemeSetting.allCases) { item in
