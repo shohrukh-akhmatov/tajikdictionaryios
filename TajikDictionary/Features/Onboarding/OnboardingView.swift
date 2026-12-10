@@ -6,9 +6,11 @@ struct OnboardingView: View {
     /// Called once at the end. `startPlacement` is kept for compatibility (onboarding finishes into the app).
     let onFinish: (_ startPlacement: Bool) -> Void
 
+    @Environment(SettingsStore.self) private var settings
     @State private var step = 0
+    @State private var selectedAnchor: RoutineAnchor = .evening
 
-    private let stepCount = 3
+    private let stepCount = 4
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,7 +36,7 @@ struct OnboardingView: View {
                 introSlide(
                     icon: "character.book.closed.fill",
                     title: AppLanguage.localized("Offline Tajik Dictionary"),
-                    subtitle: "Луғати тоҷикӣ",
+                    subtitle: "Тоҷикӣ · Oʻzbekcha · Русский · English",
                     description: AppLanguage.localized("Search 16,000+ words in Tajik, Russian, and English — even without internet, with Latin-to-Cyrillic support."),
                     actionTitle: AppLanguage.localized("Next"),
                     action: { next() }
@@ -42,6 +44,11 @@ struct OnboardingView: View {
                 .frame(maxWidth: 520, maxHeight: .infinity)
                 .padding(.horizontal, 24)
                 .tag(0)
+
+                routineAnchorSlide
+                    .frame(maxWidth: 520, maxHeight: .infinity)
+                    .padding(.horizontal, 24)
+                    .tag(1)
 
                 introSlide(
                     icon: "gamecontroller.fill",
@@ -53,7 +60,7 @@ struct OnboardingView: View {
                 )
                 .frame(maxWidth: 520, maxHeight: .infinity)
                 .padding(.horizontal, 24)
-                .tag(1)
+                .tag(2)
 
                 introSlide(
                     icon: "star.fill",
@@ -65,7 +72,7 @@ struct OnboardingView: View {
                 )
                 .frame(maxWidth: 520, maxHeight: .infinity)
                 .padding(.horizontal, 24)
-                .tag(2)
+                .tag(3)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .animation(.easeInOut, value: step)
@@ -78,6 +85,45 @@ struct OnboardingView: View {
     }
 
     // MARK: Slides
+
+    private var routineAnchorSlide: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: "clock.badge.checkmark.fill")
+                .font(.system(size: 56))
+                .foregroundStyle(AppTheme.accent)
+            Text(AppLanguage.localized("When could you spare 1 minute?"))
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+            HStack(spacing: 8) {
+                Button("TJ ⇄ EN") { settings.mode = .tjEn; settings.studyMode = .tjEn }.buttonStyle(.bordered)
+                Button("UZ ⇄ EN") { settings.appLanguage = .uzbek; settings.mode = .uzEn; settings.studyMode = .uzEn }.buttonStyle(.bordered)
+                Button("RU ⇄ EN") { settings.mode = .ruEn; settings.studyMode = .ruEn }.buttonStyle(.bordered)
+            }
+            ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
+                Button {
+                    selectedAnchor = anchor
+                    settings.routineAnchor = anchor
+                } label: {
+                    Text(anchorLabel(anchor))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(selectedAnchor == anchor ? AppTheme.accent : AppTheme.textSecondary)
+            }
+            Spacer()
+            primaryButton(AppLanguage.localized("Next")) { next() }
+        }
+    }
+
+    private func anchorLabel(_ anchor: RoutineAnchor) -> String {
+        switch anchor {
+        case .morningTea: return AppLanguage.localized("After morning tea")
+        case .commute: return AppLanguage.localized("On the commute")
+        case .lunch: return AppLanguage.localized("Lunch break")
+        case .evening: return AppLanguage.localized("Before sleep")
+        }
+    }
 
     private func introSlide(
         icon: String,

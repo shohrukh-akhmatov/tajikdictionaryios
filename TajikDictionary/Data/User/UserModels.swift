@@ -29,13 +29,15 @@ final class HistoryItem {
     var headword: String
     var preview: String
     var viewedAt: Date
+    var lookupCount: Int = 1
 
-    init(entryId: Int64, lang: String, headword: String, preview: String, viewedAt: Date = .now) {
+    init(entryId: Int64, lang: String, headword: String, preview: String, viewedAt: Date = .now, lookupCount: Int = 1) {
         self.entryId = entryId
         self.lang = lang
         self.headword = headword
         self.preview = preview
         self.viewedAt = viewedAt
+        self.lookupCount = lookupCount
     }
 
     var language: Language { Language(rawValue: lang) ?? .tajik }
@@ -60,6 +62,14 @@ final class FlashcardProgress {
     var lastReviewedAt: Date? = nil
     var isKnownSkipped: Bool = false
 
+    var difficulty: Double = 5.0
+    var vocabState: String = "LEARNING"
+    var recognitionReps: Int = 0
+    var productionReps: Int = 0
+    var contextReps: Int = 0
+    var listeningReps: Int = 0
+    var isSuspended: Bool = false
+
     init(
         entryId: Int64,
         lang: String,
@@ -73,7 +83,14 @@ final class FlashcardProgress {
         stabilityDays: Double = 0,
         lapses: Int = 0,
         lastReviewedAt: Date? = nil,
-        isKnownSkipped: Bool = false
+        isKnownSkipped: Bool = false,
+        difficulty: Double = 5.0,
+        vocabState: String = "LEARNING",
+        recognitionReps: Int = 0,
+        productionReps: Int = 0,
+        contextReps: Int = 0,
+        listeningReps: Int = 0,
+        isSuspended: Bool = false
     ) {
         self.entryId = entryId
         self.lang = lang
@@ -88,6 +105,13 @@ final class FlashcardProgress {
         self.lapses = lapses
         self.lastReviewedAt = lastReviewedAt
         self.isKnownSkipped = isKnownSkipped
+        self.difficulty = difficulty
+        self.vocabState = vocabState
+        self.recognitionReps = recognitionReps
+        self.productionReps = productionReps
+        self.contextReps = contextReps
+        self.listeningReps = listeningReps
+        self.isSuspended = isSuspended
     }
 
     var snapshot: WordProgressSnapshot {
@@ -234,5 +258,49 @@ final class LeaderboardPeerEntry {
         self.weeklyXp = weeklyXp
         self.platform = platform
         self.importedAt = importedAt
+    }
+}
+
+@Model
+final class CoinTransactionRecord {
+    @Attribute(.unique) var id: String
+    var amount: Int
+    var kind: String
+    var reason: String
+    var status: String
+    var createdAt: Date
+    var synced: Bool = false
+
+    init(
+        id: String = UUID().uuidString,
+        amount: Int,
+        kind: String,
+        reason: String,
+        status: String = "credited",
+        createdAt: Date = .now,
+        synced: Bool = false
+    ) {
+        self.id = id
+        self.amount = amount
+        self.kind = kind
+        self.reason = reason
+        self.status = status
+        self.createdAt = createdAt
+        self.synced = synced
+    }
+}
+
+@Model
+final class WeeklyHabitRecord {
+    @Attribute(.unique) var weekKey: String
+    var goalDays: Int
+    var completedDays: Int
+    var pausedRestUsed: Int = 0
+
+    init(weekKey: String, goalDays: Int = 3, completedDays: Int = 0, pausedRestUsed: Int = 0) {
+        self.weekKey = weekKey
+        self.goalDays = goalDays
+        self.completedDays = completedDays
+        self.pausedRestUsed = pausedRestUsed
     }
 }

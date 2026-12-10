@@ -9,6 +9,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     case russian = "ru"
     case tajik = "tg"
     case english = "en"
+    case uzbek = "uz"
 
     var id: String { rawValue }
 
@@ -17,6 +18,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
         case .russian: "Русский"
         case .tajik: "Тоҷикӣ"
         case .english: "English"
+        case .uzbek: "Oʻzbekcha"
         }
     }
 

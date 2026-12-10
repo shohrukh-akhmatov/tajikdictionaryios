@@ -5,20 +5,23 @@ enum Language: String, CaseIterable, Codable, Hashable, Sendable {
     case tajik = "tg"
     case russian = "ru"
     case english = "en"
+    case uzbek = "uz"
 
     var tag: String {
         switch self {
         case .tajik: return "TJ"
         case .russian: return "RU"
         case .english: return "EN"
+        case .uzbek: return "UZ"
         }
     }
 
     var displayName: String {
         switch self {
-        case .tajik: return AppLanguage.localized( "Tajik")
-        case .russian: return AppLanguage.localized( "Russian")
-        case .english: return AppLanguage.localized( "English")
+        case .tajik: return AppLanguage.localized("Tajik")
+        case .russian: return AppLanguage.localized("Russian")
+        case .english: return AppLanguage.localized("English")
+        case .uzbek: return AppLanguage.localized("Uzbek")
         }
     }
 
@@ -29,46 +32,65 @@ enum Language: String, CaseIterable, Codable, Hashable, Sendable {
         case .tajik: return nil
         case .russian: return "ru-RU"
         case .english: return "en-US"
+        case .uzbek: return "uz-UZ"
         }
     }
 
-    /// Consistent brand badge color adapted for light & dark mode.
+    /// Scalable brand-neutral language badge color adapted for light & dark mode (never conflicts with success/error).
     var tagColor: Color {
         switch self {
-        case .tajik: return Color(light: Color(red: 0.031, green: 0.463, blue: 0.325), dark: Color(red: 0.435, green: 0.847, blue: 0.675))
-        case .russian: return Color(light: Color(red: 0.141, green: 0.349, blue: 0.780), dark: Color(red: 0.54, green: 0.71, blue: 1.0))
-        case .english: return Color(light: Color(red: 0.76, green: 0.25, blue: 0.05), dark: Color(red: 1.0, green: 0.64, blue: 0.42))
+        case .tajik: return Color(light: Color(red: 0.055, green: 0.455, blue: 0.565), dark: Color(red: 0.404, green: 0.910, blue: 0.976)) // #0E7490 / #67E8F9
+        case .russian: return Color(light: Color(red: 0.486, green: 0.227, blue: 0.929), dark: Color(red: 0.769, green: 0.710, blue: 0.992)) // #7C3AED / #C4B5FD
+        case .english: return Color(light: Color(red: 0.114, green: 0.306, blue: 0.847), dark: Color(red: 0.576, green: 0.773, blue: 0.992)) // #1D4ED8 / #93C5FD
+        case .uzbek: return Color(light: Color(red: 0.706, green: 0.325, blue: 0.035), dark: Color(red: 0.988, green: 0.827, blue: 0.302)) // #B45309 / #FCD34D
         }
     }
 }
 
-/// The two bidirectional dictionary modes. Each searches Tajik plus one partner language.
+/// Bidirectional dictionary and learning modes across Tajik, Russian, Uzbek, and English.
 enum DictionaryMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case tjRu
     case tjEn
+    case ruEn
+    case uzEn
+    case uzRu
+    case tjUz
 
     var id: String { rawValue }
 
+    var base: Language {
+        switch self {
+        case .tjRu, .tjEn, .tjUz: return .tajik
+        case .ruEn: return .russian
+        case .uzEn, .uzRu: return .uzbek
+        }
+    }
+
     var partner: Language {
         switch self {
-        case .tjRu: return .russian
-        case .tjEn: return .english
+        case .tjRu, .uzRu: return .russian
+        case .tjEn, .ruEn, .uzEn: return .english
+        case .tjUz: return .uzbek
         }
     }
 
     var languages: Set<Language> {
-        [.tajik, partner]
+        [base, partner]
     }
 
     var title: String {
         switch self {
         case .tjRu: return "TJK ⇄ RUS"
         case .tjEn: return "TJK ⇄ ENG"
+        case .ruEn: return "RUS ⇄ ENG"
+        case .uzEn: return "UZB ⇄ ENG"
+        case .uzRu: return "UZB ⇄ RUS"
+        case .tjUz: return "TJK ⇄ UZB"
         }
     }
 
     func translationTarget(for language: Language) -> Language {
-        language == .tajik ? partner : .tajik
+        language == base ? partner : base
     }
 }
 
@@ -87,17 +109,17 @@ enum PartOfSpeech: String, CaseIterable, Sendable {
 
     var label: String {
         switch self {
-        case .noun: return AppLanguage.localized( "noun")
-        case .verb: return AppLanguage.localized( "verb")
-        case .adjective: return AppLanguage.localized( "adj.")
-        case .adverb: return AppLanguage.localized( "adv.")
-        case .pronoun: return AppLanguage.localized( "pron.")
-        case .numeral: return AppLanguage.localized( "num.")
-        case .preposition: return AppLanguage.localized( "prep.")
-        case .conjunction: return AppLanguage.localized( "conj.")
-        case .interjection: return AppLanguage.localized( "interj.")
-        case .particle: return AppLanguage.localized( "part.")
-        case .phrase: return AppLanguage.localized( "phrase")
+        case .noun: return AppLanguage.localized("noun")
+        case .verb: return AppLanguage.localized("verb")
+        case .adjective: return AppLanguage.localized("adj.")
+        case .adverb: return AppLanguage.localized("adv.")
+        case .pronoun: return AppLanguage.localized("pron.")
+        case .numeral: return AppLanguage.localized("num.")
+        case .preposition: return AppLanguage.localized("prep.")
+        case .conjunction: return AppLanguage.localized("conj.")
+        case .interjection: return AppLanguage.localized("interj.")
+        case .particle: return AppLanguage.localized("part.")
+        case .phrase: return AppLanguage.localized("phrase")
         }
     }
 }

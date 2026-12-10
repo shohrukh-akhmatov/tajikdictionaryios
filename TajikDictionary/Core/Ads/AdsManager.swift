@@ -31,6 +31,19 @@ final class AdsManager {
             yandexLoader = nil
         }
     }
+    var isAdsSuppressed = false {
+        didSet {
+            guard isAdsSuppressed else { return }
+            interstitial = nil
+            interstitialLeg += 1
+            isLoadingInterstitial = false
+            yandexLoader = nil
+        }
+    }
+    var installTimestampEpoch: TimeInterval = 0
+    @ObservationIgnored private var lifetimeRoundsCompleted = AdConfig.newUserGraceRounds
+    @ObservationIgnored private var interstitialsShownToday = 0
+    @ObservationIgnored private var lastShownDayIndex = -1
 
     private static let sdkInitTimeout: Duration = .seconds(15)
     /// Only hit if the privacy form's callback is genuinely lost (the user may be reading it).
@@ -143,7 +156,8 @@ final class AdsManager {
 
     /// Counts a finished game round and makes sure a fresh interstitial is ready for "Done".
     func recordFinishedRound() {
-        guard !isChildProfileActive else { return }
+        lifetimeRoundsCompleted += 1
+        guard !isChildProfileActive, !isAdsSuppressed else { return }
         roundsSinceInterstitial += 1
         loadInterstitial()
     }
@@ -152,11 +166,25 @@ final class AdsManager {
     /// (or right away when nothing is shown).
     func showInterstitialIfDue(then completion: @escaping @MainActor () -> Void) {
         let now = self.now
+        let wallNow = Date().timeIntervalSince1970
+        let dayIndex = Int(wallNow / 86_400)
+        if lastShownDayIndex != dayIndex { interstitialsShownToday = 0 }
+        let daysSinceInstall = installTimestampEpoch > 0 ? max(0, Int((wallNow - installTimestampEpoch) / 86_400)) : AdConfig.newUserGraceDays
+
         guard canShowAds,
               !isChildProfileActive,
+              !isAdsSuppressed,
               let loaded = interstitial,
               InterstitialPacing.isFresh(loadedAt: loaded.loadedAt, now: now),
-              InterstitialPacing.isDue(roundsSinceLast: roundsSinceInterstitial, lastShownAt: lastInterstitialAt, now: now),
+              InterstitialPacing.isDue(
+                  roundsSinceLast: roundsSinceInterstitial,
+                  lastShownAt: lastInterstitialAt,
+                  now: now,
+                  daysSinceInstall: daysSinceInstall,
+                  lifetimeRounds: lifetimeRoundsCompleted,
+                  interstitialsShownToday: interstitialsShownToday,
+                  adsSuppressed: isAdsSuppressed
+              ),
               let presenter = UIApplication.topViewController() else {
             completion()
             return
@@ -171,6 +199,8 @@ final class AdsManager {
         interstitial = nil
         roundsSinceInterstitial = 0
         lastInterstitialAt = now
+        lastShownDayIndex = dayIndex
+        interstitialsShownToday += 1
         switch loaded.ad {
         case .yandex(let ad):
             ad.delegate = delegate

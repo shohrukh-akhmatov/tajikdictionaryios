@@ -9,6 +9,7 @@ struct WordOfTheDayWidgetEntry: TimelineEntry {
     let headword: String
     let previewRu: String
     let previewEn: String
+    let previewUz: String
 }
 
 private enum WidgetDictionaryLoader {
@@ -18,7 +19,8 @@ private enum WidgetDictionaryLoader {
             entryId: 1,
             headword: "салом",
             previewRu: "привет",
-            previewEn: "hello"
+            previewEn: "hello",
+            previewUz: "salom"
         )
         guard let url = Bundle.main.url(forResource: "dictionary", withExtension: "sqlite") else {
             return fallback
@@ -66,7 +68,8 @@ private enum WidgetDictionaryLoader {
 
         let ru = preview(db: db, entryId: entryId, partnerLang: "ru")
         let en = preview(db: db, entryId: entryId, partnerLang: "en")
-        return WordOfTheDayWidgetEntry(date: date, entryId: entryId, headword: headword, previewRu: ru, previewEn: en)
+        let uz = preview(db: db, entryId: entryId, partnerLang: "uz")
+        return WordOfTheDayWidgetEntry(date: date, entryId: entryId, headword: headword, previewRu: ru, previewEn: en, previewUz: uz)
     }
 
     private static func preview(db: OpaquePointer, entryId: Int64, partnerLang: String) -> String {
@@ -93,7 +96,7 @@ private enum WidgetDictionaryLoader {
 
 struct WordOfTheDayProvider: TimelineProvider {
     func placeholder(in context: Context) -> WordOfTheDayWidgetEntry {
-        WordOfTheDayWidgetEntry(date: .now, entryId: 1, headword: "салом", previewRu: "привет", previewEn: "hello")
+        WordOfTheDayWidgetEntry(date: .now, entryId: 1, headword: "салом", previewRu: "привет", previewEn: "hello", previewUz: "salom")
     }
 
     func getSnapshot(in context: Context, completion: @escaping (WordOfTheDayWidgetEntry) -> Void) {
@@ -116,6 +119,7 @@ struct WordOfTheDayWidgetView: View {
         switch code {
         case "ru": return "СЛОВО ДНЯ"
         case "tg": return "КАЛИМАИ РӮЗ"
+        case "uz": return "KUN SOʻZI"
         default: return "WORD OF THE DAY"
         }
     }
@@ -140,16 +144,10 @@ struct WordOfTheDayWidgetView: View {
                 .lineLimit(1)
 
             if !entry.previewRu.isEmpty {
-                Text(entry.previewRu)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Text(entry.previewRu).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             if !entry.previewEn.isEmpty {
-                Text(entry.previewEn)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Text(entry.previewEn).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
@@ -159,7 +157,54 @@ struct WordOfTheDayWidgetView: View {
     }
 }
 
-@main
+struct InteractiveWordCardWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    var entry: WordOfTheDayWidgetEntry
+
+    var body: some View {
+        switch family {
+        case .accessoryCircular:
+            Gauge(value: 2, in: 0...3) {
+                Text("WK")
+            } currentValueLabel: {
+                Text("2/3").font(.caption2.bold())
+            }
+            .gaugeStyle(.accessoryCircular)
+            .widgetURL(URL(string: "zabonomuz://practice"))
+        case .accessoryRectangular:
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.headword).font(.headline).lineLimit(1)
+                Text(entry.previewEn.isEmpty ? entry.previewRu : entry.previewEn)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .widgetURL(URL(string: "tajikdictionary://entry/\(entry.entryId)"))
+        default:
+            VStack(alignment: .leading, spacing: 6) {
+                Text(entry.headword).font(.headline.bold()).lineLimit(1)
+                Text(entry.previewEn.isEmpty ? entry.previewRu : entry.previewEn)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Link(destination: URL(string: "zabonomuz://practice")!) {
+                        Text("Practice 1m")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.teal.opacity(0.18), in: Capsule())
+                    }
+                    Spacer()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .containerBackground(.fill.tertiary, for: .widget)
+        }
+    }
+}
+
 struct TajikWordOfTheDayWidget: Widget {
     let kind = "TajikWordOfTheDayWidget"
 
@@ -170,5 +215,26 @@ struct TajikWordOfTheDayWidget: Widget {
         .configurationDisplayName("Word of the Day")
         .description("Learn a new Tajik word offline every day.")
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct InteractiveWordCardWidget: Widget {
+    let kind = "InteractiveWordCardWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: WordOfTheDayProvider()) { entry in
+            InteractiveWordCardWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Quick Practice & Goal Ring")
+        .description("Weekly goal ring and 1-tap 1-minute practice.")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
+    }
+}
+
+@main
+struct ZabonomuzWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        TajikWordOfTheDayWidget()
+        InteractiveWordCardWidget()
     }
 }

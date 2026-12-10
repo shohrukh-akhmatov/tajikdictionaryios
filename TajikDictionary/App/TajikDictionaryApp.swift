@@ -16,11 +16,11 @@ extension EnvironmentValues {
 }
 
 private enum AppTab: Hashable {
+    case today
     case dictionary
     case learn
-    case saved
-    case history
-    case settings
+    case myWords
+    case you
 }
 
 struct RootView: View {
@@ -32,12 +32,34 @@ struct RootView: View {
     @State private var showOnboarding = false
     @State private var placementAfterOnboarding = false
     @State private var showPlacementTest = false
+    @State private var defaultTabApplied = false
+    @State private var quickLookupQuery: String? = nil
+    @State private var showQuickPractice = false
+    @State private var showListening = false
+    @State private var showReader = false
+
+    private var quickLookupBinding: Binding<String?> { $quickLookupQuery }
 
     var body: some View {
         TabView(selection: $selectedTab) {
+            if !settings.activeProfile.isChild {
+                TodayView(
+                    onContinuePractice: { _, _ in showQuickPractice = true },
+                    onOpenSearch: { selectedTab = .dictionary },
+                    onOpenListening: { showListening = true },
+                    onOpenReader: { showReader = true }
+                )
+                .id(settings.activeProfileId)
+                .stickyBannerAd(isActive: selectedTab == .today && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
+                .tabItem {
+                    Label(AppLanguage.localized("Today"), systemImage: "sun.max")
+                }
+                .tag(AppTab.today)
+            }
+
             SearchView(deepLinkEntryId: $deepLinkEntryId)
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .dictionary && !showOnboarding && !showPlacementTest)
+                .stickyBannerAd(isActive: selectedTab == .dictionary && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
                 .tabItem {
                     Label(AppLanguage.localized( "Dictionary"), systemImage: "character.book.closed")
                 }
@@ -45,45 +67,47 @@ struct RootView: View {
 
             LearnView()
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest)
+                .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
                 .tabItem {
                     Label(AppLanguage.localized( "Learn"), systemImage: "graduationcap")
                 }
                 .tag(AppTab.learn)
 
-            FavoritesView()
+            MyWordsView()
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .saved && !showOnboarding && !showPlacementTest)
+                .stickyBannerAd(isActive: selectedTab == .myWords && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
                 .tabItem {
-                    Label(AppLanguage.localized( "Saved"), systemImage: "star")
+                    Label(AppLanguage.localized("My Words"), systemImage: "bookmark")
                 }
-                .tag(AppTab.saved)
+                .tag(AppTab.myWords)
 
-            HistoryView()
-                .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .history && !showOnboarding && !showPlacementTest)
-                .tabItem {
-                    Label(AppLanguage.localized( "History"), systemImage: "clock")
-                }
-                .tag(AppTab.history)
-
-            SettingsView()
-                .id(settings.activeProfileId)
-                .tabItem {
-                    Label(AppLanguage.localized( "Settings"), systemImage: "gearshape")
-                }
-                .tag(AppTab.settings)
+            if !settings.activeProfile.isChild {
+                YouView()
+                    .id(settings.activeProfileId)
+                    .stickyBannerAd(isActive: selectedTab == .you && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
+                    .tabItem {
+                        Label(AppLanguage.localized("You"), systemImage: "person.crop.circle")
+                    }
+                    .tag(AppTab.you)
+            }
         }
         .preferredColorScheme(settings.theme.colorScheme)
         .environment(\.locale, settings.appLanguage.locale)
         .id(settings.appLanguage)
         .task(id: settings.activeProfileId) {
+            AmbientNotificationManager.shared.registerCategoryAndDelegate()
             AdsManager.shared.isChildProfileActive = settings.activeProfile.isChild
+            AdsManager.shared.isAdsSuppressed = settings.adsRemoved || settings.plusActive
+            AdsManager.shared.installTimestampEpoch = settings.installTimestampEpoch
             await relinkUserDataIfNeeded()
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
             checkOnboarding()
+            applyAdaptiveDefaultTab()
             // On first launch the consent form waits until onboarding (and the optional test) is done.
             if !showOnboarding { await AdsManager.shared.start() }
+        }
+        .onChange(of: settings.adsRemoved) { _, removed in
+            AdsManager.shared.isAdsSuppressed = removed || settings.plusActive
         }
         .onChange(of: settings.activeProfile.kind) { _, newKind in
             AdsManager.shared.isChildProfileActive = (newKind == .child)
@@ -121,10 +145,64 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
-            if let id = SpotlightIndexer.entryId(from: url) {
-                selectedTab = .dictionary
-                deepLinkEntryId = id
+            handleIncomingURL(url)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .zabonomuzDeepLink)) { note in
+            if let url = note.object as? URL { handleIncomingURL(url) }
+        }
+        .sheet(isPresented: Binding(
+            get: { quickLookupQuery != nil },
+            set: { if !$0 { quickLookupQuery = nil } }
+        )) {
+            if let q = quickLookupQuery {
+                QuickLookupSheetView(query: q) { entryId in
+                    selectedTab = .dictionary
+                    deepLinkEntryId = entryId
+                }
             }
+        }
+        .fullScreenCover(isPresented: $showQuickPractice) {
+            WordGameView(source: .smartMix, roundSize: 5)
+        }
+        .fullScreenCover(isPresented: $showListening) {
+            ListeningSessionView()
+        }
+        .fullScreenCover(isPresented: $showReader) {
+            ReaderView()
+        }
+    }
+
+    private func handleIncomingURL(_ url: URL) {
+        if let id = SpotlightIndexer.entryId(from: url) {
+            selectedTab = .dictionary
+            deepLinkEntryId = id
+            return
+        }
+        if url.host == "practice" {
+            showQuickPractice = true
+            return
+        }
+        if url.host == "lookup",
+           let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let q = comps.queryItems?.first(where: { $0.name == "q" })?.value,
+           !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            quickLookupQuery = q
+        }
+    }
+
+    private func applyAdaptiveDefaultTab() {
+        guard !defaultTabApplied else { return }
+        defaultTabApplied = true
+        if settings.activeProfile.isChild {
+            selectedTab = .learn
+            return
+        }
+        let favCount = (try? modelContext.fetchCount(FetchDescriptor<FavoriteItem>())) ?? 0
+        let cardCount = (try? modelContext.fetchCount(FetchDescriptor<FlashcardProgress>())) ?? 0
+        if !settings.learnerGoalTag.isEmpty || (favCount + cardCount) >= 3 {
+            selectedTab = .today
+        } else {
+            selectedTab = .dictionary
         }
     }
 

@@ -50,4 +50,8 @@ enum AdConfig {
     static let roundsBetweenInterstitials = 3
     /// …and never more often than this.
     static let minSecondsBetweenInterstitials: TimeInterval = 180
+    /// Honest new-user grace period & daily cap.
+    static let newUserGraceDays = 3
+    static let newUserGraceRounds = 5
+    static let maxInterstitialsPerDay = 4
 }

@@ -1,0 +1,217 @@
+import Foundation
+
+enum FsrsRating: Int, Sendable {
+    case again = 1
+    case hard = 2
+    case good = 3
+    case easy = 4
+}
+
+enum VocabState: String, Codable, Sendable {
+    case new = "NEW"
+    case learning = "LEARNING"
+    case review = "REVIEW"
+    case relearning = "RELEARNING"
+    case known = "KNOWN"
+    case suspended = "SUSPENDED"
+}
+
+enum LearningSkill: String, Sendable {
+    case recognition
+    case meaningRecall
+    case context
+    case production
+    case listening
+}
+
+struct FsrsState: Equatable, Sendable {
+    var stabilityDays: Double = 0.0
+    var difficulty: Double = 5.0
+    var reps: Int = 0
+    var lapses: Int = 0
+    var vocabState: VocabState = .new
+    var recognitionReps: Int = 0
+    var productionReps: Int = 0
+    var contextReps: Int = 0
+    var listeningReps: Int = 0
+}
+
+struct FsrsReviewResult: Equatable, Sendable {
+    let state: FsrsState
+    let intervalDays: Int
+    let nextReviewAt: Date
+}
+
+/// Deterministic FSRS v4.5 scheduler matching Android `FsrsScheduler.kt` and `shared/spec/fsrs_vectors.json`.
+enum FsrsScheduler {
+    static let version = "fsrs-4.5"
+    static let daySeconds: TimeInterval = 86_400
+    static let defaultRequestRetention = 0.9
+    private static let factor = 19.0 / 81.0
+    private static let decay = -0.5
+
+    static let weights: [Double] = [
+        0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975, 0.031,
+        1.6474, 0.1367, 1.0461, 2.1072, 0.0793, 0.3246, 1.587, 0.2272, 2.8755,
+    ]
+
+    private static func clamp(_ x: Double, _ lo: Double, _ hi: Double) -> Double {
+        max(lo, min(hi, x))
+    }
+
+    static func initStability(_ rating: FsrsRating) -> Double {
+        max(0.1, weights[rating.rawValue - 1])
+    }
+
+    static func initDifficulty(_ rating: FsrsRating) -> Double {
+        clamp(weights[4] - exp(weights[5] * Double(rating.rawValue - 1)) + 1.0, 1.0, 10.0)
+    }
+
+    static func retrievability(stabilityDays: Double, elapsedDays: Double) -> Double {
+        if stabilityDays <= 0.0 { return 0.0 }
+        if elapsedDays <= 0.0 { return 1.0 }
+        return pow(1.0 + factor * elapsedDays / stabilityDays, decay)
+    }
+
+    static func nextInterval(_ stabilityDays: Double, requestRetention: Double = defaultRequestRetention) -> Int {
+        let ivl = (stabilityDays / factor) * (pow(requestRetention, 1.0 / decay) - 1.0)
+        return max(1, Int(ivl.rounded()))
+    }
+
+    private static func nextDifficulty(_ d: Double, rating: FsrsRating) -> Double {
+        let nextD = d - weights[6] * Double(rating.rawValue - 3)
+        let d4 = initDifficulty(.easy)
+        return clamp(weights[7] * d4 + (1.0 - weights[7]) * nextD, 1.0, 10.0)
+    }
+
+    private static func nextRecallStability(d: Double, s: Double, r: Double, rating: FsrsRating) -> Double {
+        let hardPenalty = rating == .hard ? weights[15] : 1.0
+        let easyBonus = rating == .easy ? weights[16] : 1.0
+        return max(
+            0.1,
+            s * (
+                exp(weights[8]) *
+                (11.0 - d) *
+                pow(s, -weights[9]) *
+                (exp((1.0 - r) * weights[10]) - 1.0) *
+                hardPenalty *
+                easyBonus + 1.0
+            )
+        )
+    }
+
+    private static func nextForgetStability(d: Double, s: Double, r: Double) -> Double {
+        max(
+            0.1,
+            weights[11] *
+            pow(d, -weights[12]) *
+            (pow(s + 1.0, weights[13]) - 1.0) *
+            exp((1.0 - r) * weights[14])
+        )
+    }
+
+    static func review(
+        current: FsrsState,
+        rating: FsrsRating,
+        elapsedDays: Double,
+        now: Date = .now,
+        skill: LearningSkill = .recognition,
+        requestRetention: Double = defaultRequestRetention
+    ) -> FsrsReviewResult {
+        let s: Double
+        let d: Double
+        let reps: Int
+        let lapses: Int
+        let intervalDays: Int
+
+        if current.reps == 0 {
+            s = initStability(rating)
+            d = initDifficulty(rating)
+            reps = rating == .again ? 0 : 1
+            lapses = rating == .again ? 1 : 0
+            intervalDays = rating == .again ? 0 : nextInterval(s, requestRetention: requestRetention)
+        } else {
+            let r = retrievability(stabilityDays: current.stabilityDays, elapsedDays: elapsedDays)
+            d = nextDifficulty(current.difficulty, rating: rating)
+            if rating == .again {
+                s = nextForgetStability(d: current.difficulty, s: current.stabilityDays, r: r)
+                reps = current.reps
+                lapses = current.lapses + 1
+                intervalDays = 0
+            } else {
+                s = nextRecallStability(d: current.difficulty, s: current.stabilityDays, r: r, rating: rating)
+                reps = current.reps + 1
+                lapses = current.lapses
+                intervalDays = nextInterval(s, requestRetention: requestRetention)
+            }
+        }
+
+        let recReps = current.recognitionReps + (rating != .again && (skill == .recognition || skill == .meaningRecall) ? 1 : 0)
+        let prodReps = current.productionReps + (rating != .again && skill == .production ? 1 : 0)
+        let ctxReps = current.contextReps + (rating != .again && skill == .context ? 1 : 0)
+        let lstReps = current.listeningReps + (rating != .again && skill == .listening ? 1 : 0)
+
+        let nextVocabState: VocabState
+        if current.vocabState == .suspended {
+            nextVocabState = .suspended
+        } else if rating == .again {
+            nextVocabState = current.reps > 0 ? .relearning : .learning
+        } else if s >= 21.0 && (prodReps >= 1 || ctxReps >= 1) {
+            nextVocabState = .known
+        } else if s >= 4.0 && reps >= 2 {
+            nextVocabState = .review
+        } else {
+            nextVocabState = .learning
+        }
+
+        let nextDate = intervalDays == 0
+            ? now.addingTimeInterval(10 * 60)
+            : now.addingTimeInterval(Double(intervalDays) * daySeconds)
+
+        return FsrsReviewResult(
+            state: FsrsState(
+                stabilityDays: s,
+                difficulty: d,
+                reps: reps,
+                lapses: lapses,
+                vocabState: nextVocabState,
+                recognitionReps: recReps,
+                productionReps: prodReps,
+                contextReps: ctxReps,
+                listeningReps: lstReps
+            ),
+            intervalDays: intervalDays,
+            nextReviewAt: nextDate
+        )
+    }
+
+    static func fromLegacySm2(
+        repetitions: Int,
+        intervalDays: Int,
+        easeFactor: Double,
+        lapses: Int,
+        stabilityDays: Double = 0.0
+    ) -> FsrsState {
+        let effStability: Double
+        if stabilityDays > 0 { effStability = stabilityDays }
+        else if intervalDays > 0 { effStability = Double(intervalDays) }
+        else if repetitions > 0 { effStability = 1.5 }
+        else { effStability = 0.0 }
+
+        let mappedDiff = clamp(10.0 - ((easeFactor - 1.3) / (2.8 - 1.3)) * 8.0, 1.0, 10.0)
+        let vocabState: VocabState
+        if repetitions == 0 && lapses == 0 { vocabState = .new }
+        else if lapses > 0 && effStability < 4.0 { vocabState = .relearning }
+        else if effStability >= 4.0 { vocabState = .review }
+        else { vocabState = .learning }
+
+        return FsrsState(
+            stabilityDays: effStability,
+            difficulty: mappedDiff,
+            reps: repetitions,
+            lapses: lapses,
+            vocabState: vocabState,
+            recognitionReps: repetitions
+        )
+    }
+}

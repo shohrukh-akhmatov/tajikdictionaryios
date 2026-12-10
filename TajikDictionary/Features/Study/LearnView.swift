@@ -20,6 +20,8 @@ struct LearnView: View {
     @State private var showProfileSwitcher = false
     @State private var showAddProfileSheet = false
     @State private var whoIsLearningChecked = false
+    @State private var showListening = false
+    @State private var showReader = false
 
     private var weakWordsCount: Int {
         progress.filter {
@@ -48,6 +50,58 @@ struct LearnView: View {
                     }
 
                     wordTrainerCard
+
+                    AppCard {
+                        VStack(spacing: 0) {
+                            Button {
+                                showListening = true
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "headphones")
+                                        .foregroundStyle(AppTheme.accent)
+                                        .frame(width: 28, height: 28)
+                                        .background(AppTheme.accentSoft, in: Circle())
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(AppLanguage.localized("Hands-free Listening"))
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                        Text(AppLanguage.localized("Spaced audio review while walking or commuting"))
+                                            .font(.caption)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .padding(14)
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().padding(.horizontal, 14)
+
+                            Button {
+                                showReader = true
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "book")
+                                        .foregroundStyle(AppTheme.secondary)
+                                        .frame(width: 28, height: 28)
+                                        .background(AppTheme.secondary.opacity(0.14), in: Circle())
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(AppLanguage.localized("Contextual Reader"))
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                        Text(AppLanguage.localized("Paste any text, tap words to save & learn"))
+                                            .font(.caption)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .padding(14)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
 
                     FamilyLearnersCard(
                         profiles: settings.profiles,
@@ -118,6 +172,12 @@ struct LearnView: View {
             }
             .fullScreenCover(isPresented: $showPlacementTest) {
                 PlacementTestView()
+            }
+            .fullScreenCover(isPresented: $showListening) {
+                ListeningSessionView()
+            }
+            .fullScreenCover(isPresented: $showReader) {
+                ReaderView()
             }
             .alert(AppLanguage.localized("Do you already know some Tajik?"), isPresented: $showTrainingPlacementPrompt) {
                 Button(AppLanguage.localized("Check my level")) {

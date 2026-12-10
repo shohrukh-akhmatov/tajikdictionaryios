@@ -9,9 +9,10 @@ enum TextNormalizer {
         "қ": "к",
         "ҳ": "х",
         "ҷ": "ч",
+        "ў": "у",
     ]
     private static let apostropheScalars: Set<UnicodeScalar> = [
-        "'", "\u{2018}", "\u{2019}", "\u{02BC}", "`",
+        "'", "\u{2018}", "\u{2019}", "\u{02BB}", "\u{02BC}", "`",
     ]
 
     /// Normalizes a query or headword: `"Ҳафта" -> "хафта"`, `"хӯрдан" -> "хурдан"`, `"Don't" -> "dont"`.
@@ -27,7 +28,7 @@ enum TextNormalizer {
             }
         }
 
-        let composed = String(filtered).precomposedStringWithCanonicalMapping
+        let composed = String(filtered).precomposedStringWithCanonicalMapping.replacingOccurrences(of: "ў", with: "у")
         var cleaned = String.UnicodeScalarView()
         cleaned.reserveCapacity(composed.unicodeScalars.count)
 

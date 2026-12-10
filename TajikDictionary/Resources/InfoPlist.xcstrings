@@ -1,52 +1,64 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "CFBundleDisplayName" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ZABONOMUZ"
+  "sourceLanguage": "en",
+  "strings": {
+    "CFBundleDisplayName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZABONOMUZ"
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ЗАБОНОМУЗ"
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ЗАБОНОМУЗ"
           }
         },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ЗАБОНОМУЗ"
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ЗАБОНОМУЗ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZABONOMUZ"
           }
         }
       }
     },
-    "CFBundleName" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ZABONOMUZ"
+    "CFBundleName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZABONOMUZ"
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ЗАБОНОМУЗ"
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ЗАБОНОМУЗ"
           }
         },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ЗАБОНОМУЗ"
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ЗАБОНОМУЗ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZABONOMUZ"
           }
         }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

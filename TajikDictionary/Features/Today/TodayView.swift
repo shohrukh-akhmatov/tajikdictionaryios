@@ -1,0 +1,239 @@
+import SwiftData
+import SwiftUI
+
+struct TodayView: View {
+    let onContinuePractice: (Int, Bool) -> Void
+    let onOpenSearch: () -> Void
+    let onOpenListening: () -> Void
+    let onOpenReader: () -> Void
+
+    @Environment(SettingsStore.self) private var settings
+    @Query private var flashcards: [FlashcardProgress]
+    @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var history: [HistoryItem]
+    @Query private var dailyLogs: [DailyStudyLog]
+    @Query private var coinRecords: [CoinTransactionRecord]
+
+    @State private var selectedCards = 5
+    @State private var showWallet = false
+
+    private var coinBalance: Int {
+        coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
+    }
+
+    private var habit: WeeklyHabitProgress {
+        ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
+    }
+
+    private var comebackPlan: ComebackPlan? {
+        ZeroWillpowerEngine.buildComebackPlan(cards: flashcards.map(\.snapshot), logs: dailyLogs.map(\.snapshot))
+    }
+
+    private var cappedDue: [WordProgressSnapshot] {
+        ZeroWillpowerEngine.capVisibleDueQueue(cards: flashcards.map(\.snapshot))
+    }
+
+    private var autoCaptureIds: [Int64] {
+        let counts = Dictionary(uniqueKeysWithValues: history.map { ($0.entryId, $0.lookupCount) })
+        let existingIds = Set(flashcards.map(\.entryId))
+        return ZeroWillpowerEngine.autoCaptureCandidateIds(
+            lookupCountsByEntryId: counts,
+            existingFlashcardIds: existingIds,
+            autoLearnAll: settings.autoLearnAllLookups
+        )
+    }
+
+    private var knownCount: Int {
+        flashcards.filter { $0.isKnownSkipped || $0.vocabState == VocabState.known.rawValue || $0.masteryStage >= 4 }.count
+    }
+
+    private var nextMilestone: RealWorldMilestone {
+        let list = ZeroWillpowerEngine.realWorldMilestones(estimatedKnownWords: knownCount)
+        return list.first(where: { !$0.unlocked }) ?? list.last!
+    }
+
+    private var approxMinutes: Int {
+        selectedCards == 10 ? 3 : 1
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Button(action: onOpenSearch) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(AppTheme.accent)
+                            Text(AppLanguage.localized("Search any word…"))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Spacer()
+                        }
+                        .padding(14)
+                        .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.border.opacity(0.7), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    if let comeback = comebackPlan {
+                        AppCard(backgroundColor: AppTheme.success.opacity(0.12), borderColor: AppTheme.success.opacity(0.3)) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(AppLanguage.localized("Welcome back! Nothing was lost."))
+                                    .font(.headline)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Text("You still know ~\(comeback.retainedPercentEstimate)% of your words. Let's start with 5 easy wins.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                Button(AppLanguage.localized("Continue")) {
+                                    onContinuePractice(5, false)
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                            .padding(16)
+                        }
+                    }
+
+                    AppCard(borderColor: AppTheme.accent.opacity(0.35)) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(anchorTitle(settings.routineAnchor))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.accent)
+
+                            Picker("Session", selection: $selectedCards) {
+                                Text(AppLanguage.localized("30 sec (1 card)")).tag(1)
+                                Text(AppLanguage.localized("1 min (5 cards)")).tag(5)
+                                Text(AppLanguage.localized("3 min (10 cards)")).tag(10)
+                            }
+                            .pickerStyle(.segmented)
+
+                            Button {
+                                onContinuePractice(selectedCards, flashcards.isEmpty)
+                            } label: {
+                                Label("\(AppLanguage.localized("Continue")) · ~\(approxMinutes) min · \(selectedCards) cards", systemImage: "play.fill")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .padding(16)
+                    }
+
+                    AppCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(AppLanguage.localized("Weekly Goal"))
+                                    .font(.headline)
+                                Spacer()
+                                Text("Weekly streak: \(habit.weeklyStreakWeeks) wk")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.accent)
+                            }
+                            Text("\(habit.completedDaysThisWeek) of \(habit.goalDays) learning days this week")
+                                .font(.subheadline)
+                                .foregroundStyle(AppTheme.textSecondary)
+                            ProgressView(value: habit.fraction)
+                                .tint(AppTheme.accent)
+                            if habit.isPausedThisWeek {
+                                Text(AppLanguage.localized("Paused safely — pick up anytime"))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.success)
+                            }
+                        }
+                        .padding(16)
+                    }
+
+                    if !autoCaptureIds.isEmpty || !cappedDue.isEmpty {
+                        Button {
+                            onContinuePractice(selectedCards, false)
+                        } label: {
+                            AppCard(backgroundColor: AppTheme.cardSubtle) {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "sparkles")
+                                        .foregroundStyle(AppTheme.secondary)
+                                    Text(
+                                        !autoCaptureIds.isEmpty
+                                            ? "Suggested because you looked up \(autoCaptureIds.count) words recently"
+                                            : "Suggested because \(cappedDue.count) words are ready for a quick refresh"
+                                    )
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    Spacer()
+                                }
+                                .padding(14)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button(action: onOpenListening) {
+                            Label(AppLanguage.localized("Hands-free Listening"), systemImage: "headphones")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button(action: onOpenReader) {
+                            Label(AppLanguage.localized("Contextual Reader"), systemImage: "book")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    AppCard {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(AppLanguage.localized("Real-world progress"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.accent)
+                            Text(milestoneLabel(nextMilestone.id))
+                                .font(.subheadline.weight(.semibold))
+                            ProgressView(value: nextMilestone.progress)
+                                .tint(AppTheme.accent)
+                            Text("\(min(nextMilestone.currentKnownWords, nextMilestone.targetKnownWords)) / \(nextMilestone.targetKnownWords)")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        .padding(16)
+                    }
+                }
+                .padding(16)
+            }
+            .background(AppTheme.background)
+            .navigationTitle(AppLanguage.localized("Today"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showWallet = true
+                    } label: {
+                        Label("\(coinBalance)", systemImage: "dollarsign.circle.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(AppTheme.accentAmber)
+                    }
+                }
+            }
+            .sheet(isPresented: $showWallet) {
+                WalletSheetView()
+            }
+        }
+    }
+
+    private func anchorTitle(_ anchor: RoutineAnchor) -> String {
+        switch anchor {
+        case .morningTea: return AppLanguage.localized("After morning tea")
+        case .commute: return AppLanguage.localized("On the commute")
+        case .lunch: return AppLanguage.localized("Lunch break")
+        case .evening: return AppLanguage.localized("Before sleep")
+        }
+    }
+
+    private func milestoneLabel(_ id: String) -> String {
+        switch id {
+        case "greetings": return AppLanguage.localized("Everyday greetings & signs")
+        case "cafe": return AppLanguage.localized("Café, menu & shopping")
+        case "travel": return AppLanguage.localized("Travel & city directions")
+        case "work": return AppLanguage.localized("Workplace & daily tasks")
+        default: return AppLanguage.localized("News, articles & films")
+        }
+    }
+}

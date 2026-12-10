@@ -24,6 +24,8 @@ struct StickyBannerAd: View {
         VStack(spacing: 0) {
             if isActive,
                ads.canShowAds,
+               !ads.isAdsSuppressed,
+               !(settings?.adsRemoved ?? false),
                !(settings?.activeProfile.isChild ?? false),
                AdsAvailability.shared.isOnline,
                AdsAvailability.shared.shouldTryAds {
@@ -67,25 +69,38 @@ private struct WaterfallBannerSlot: View {
     private static let minWidth = 32
 
     var body: some View {
-        ZStack(alignment: .top) {
-            if width >= Self.minWidth, waterfall.provider != .exhausted {
-                BannerHost(
-                    provider: waterfall.provider,
-                    slot: slot,
-                    width: CGFloat(width),
-                    attemptId: waterfall.attemptId,
-                    onEvent: handle,
-                    onHeight: { loadedHeight = $0 }
-                )
-                // A new provider view for every leg and every width.
-                .id(LegKey(provider: waterfall.provider, attemptId: waterfall.attemptId, width: width))
+        VStack(spacing: 0) {
+            if !isHidden && waterfall.loaded {
+                Divider()
+                HStack {
+                    Text(AppLanguage.localized("Ad"))
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 2)
+                    Spacer()
+                }
             }
+            ZStack(alignment: .top) {
+                if width >= Self.minWidth, waterfall.provider != .exhausted {
+                    BannerHost(
+                        provider: waterfall.provider,
+                        slot: slot,
+                        width: CGFloat(width),
+                        attemptId: waterfall.attemptId,
+                        onEvent: handle,
+                        onHeight: { loadedHeight = $0 }
+                    )
+                    // A new provider view for every leg and every width.
+                    .id(LegKey(provider: waterfall.provider, attemptId: waterfall.attemptId, width: width))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: (!isHidden && waterfall.loaded) ? loadedHeight : 0, alignment: .top)
+            .clipped()
+            .opacity(isHidden ? 0 : 1)
+            .allowsHitTesting(!isHidden)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: (!isHidden && waterfall.loaded) ? loadedHeight : 0, alignment: .top)
-        .clipped()
-        .opacity(isHidden ? 0 : 1)
-        .allowsHitTesting(!isHidden)
         .background(AppTheme.background)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(AppLanguage.localized( "Advertisement"))

@@ -17,10 +17,10 @@ actor DictionaryRepository {
     ///   `fixedPartner` always uses the bound language.
     /// - Translations with the same spelling (homograph targets like two "ташаккур" entries)
     ///   are collapsed so previews never read "ташаккур, раҳмат, ташаккур".
-    static func previewColumn(entry alias: String, limit: Int, fixedPartner: Bool = false) -> String {
+    static func previewColumn(entry alias: String, limit: Int, fixedPartner: Bool = false, baseCode: String = "tg") -> String {
         let langCondition = fixedPartner
             ? "?"
-            : "CASE WHEN \(alias).lang = 'tg' THEN ? ELSE 'tg' END"
+            : "CASE WHEN \(alias).lang = '\(baseCode)' THEN ? ELSE '\(baseCode)' END"
         return """
         (SELECT group_concat(h, ', ') FROM (
             SELECT pe.headword AS h, MIN(pt.position) AS p, MIN(pt.id) AS first_id
@@ -36,9 +36,19 @@ actor DictionaryRepository {
         let key = TextNormalizer.searchKey(rawQuery)
         if key.isEmpty { return .empty }
 
-        let candidates = LanguageDetector.candidates(for: rawQuery)
+        let rawCandidates = LanguageDetector.candidates(for: rawQuery)
+        let candidates: Set<Language> = rawCandidates.contains(.english) ? rawCandidates.union([.uzbek]) : rawCandidates
         let languages = candidates.intersection(mode.languages)
         if languages.isEmpty {
+            if mode.languages.contains(.uzbek), UzbekTransliterator.looksCyrillic(rawQuery) {
+                let uzLatin = TextNormalizer.searchKey(UzbekTransliterator.toLatin(rawQuery))
+                if !uzLatin.isEmpty {
+                    let direct = try prefixSearch(key: uzLatin, languages: [.uzbek], mode: mode, limit: limit)
+                    if !direct.isEmpty {
+                        return SearchOutcome(query: rawQuery, results: direct, searchedLanguages: [.uzbek], suggestedMode: nil, matchType: .direct)
+                    }
+                }
+            }
             let suggestion = DictionaryMode.allCases.first { !candidates.intersection($0.languages).isEmpty }
             return SearchOutcome(query: rawQuery, results: [], searchedLanguages: [], suggestedMode: suggestion)
         }
@@ -186,7 +196,7 @@ actor DictionaryRepository {
 
         let sql = """
         SELECT e.id, e.lang, e.headword, e.pos,
-               \(Self.previewColumn(entry: "e", limit: 4)) AS preview
+               \(Self.previewColumn(entry: "e", limit: 4, baseCode: mode.base.rawValue)) AS preview
         FROM (\(intersectSelects.joined(separator: " INTERSECT "))) m
         JOIN entries e ON e.id = m.entry_id
         WHERE e.lang IN (\(langPlaceholders))
@@ -219,7 +229,7 @@ actor DictionaryRepository {
         let excludeClause = excludingId == nil ? "" : "AND e.id != ?"
         let sql = """
         SELECT e.id, e.lang, e.headword, e.pos,
-               \(Self.previewColumn(entry: "e", limit: 4)) AS preview
+               \(Self.previewColumn(entry: "e", limit: 4, baseCode: mode.base.rawValue)) AS preview
         FROM phrase_tokens pt
         JOIN entries e ON e.id = pt.entry_id
         WHERE pt.token = ?
@@ -284,7 +294,7 @@ actor DictionaryRepository {
         let keyPlaceholders = keys.map { _ in "?" }.joined(separator: ",")
         let sql = """
         SELECT e.id, e.lang, e.headword, e.pos,
-               \(Self.previewColumn(entry: "e", limit: 4)) AS preview
+               \(Self.previewColumn(entry: "e", limit: 4, baseCode: mode.base.rawValue)) AS preview
         FROM entries e
         WHERE e.lang IN (\(langPlaceholders))
           AND e.search_key IN (\(keyPlaceholders))
@@ -317,7 +327,7 @@ actor DictionaryRepository {
         let placeholders = orderedLangs.map { _ in "?" }.joined(separator: ",")
         let sql = """
         SELECT e.id, e.lang, e.headword, e.pos,
-               \(Self.previewColumn(entry: "e", limit: 4)) AS preview
+               \(Self.previewColumn(entry: "e", limit: 4, baseCode: mode.base.rawValue)) AS preview
         FROM entries e
         WHERE e.lang IN (\(placeholders))
           AND e.search_key >= ?
@@ -433,7 +443,7 @@ actor DictionaryRepository {
 
     func entry(id: Int64) throws -> Entry? {
         let rows = try db.query(
-            "SELECT id, lang, headword, pos, frequency, topic FROM entries WHERE id = ?",
+            "SELECT id, lang, headword, pos, frequency, topic, stressed_headword, cefr_level FROM entries WHERE id = ?",
             bindings: [.int64(id)]
         ) { row in
             Entry(
@@ -442,7 +452,9 @@ actor DictionaryRepository {
                 headword: row.string(2),
                 pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
                 frequency: row.int(4),
-                topic: row.stringOrNil(5)
+                topic: row.stringOrNil(5),
+                stressedHeadword: row.stringOrNil(6),
+                cefrLevel: row.stringOrNil(7)
             )
         }
         return rows.first
@@ -470,26 +482,26 @@ actor DictionaryRepository {
 
         var index = 0
         var examples = try db.query(
-            "SELECT tg, ru, en FROM examples WHERE entry_id = ?",
+            "SELECT tg, ru, en, uz FROM examples WHERE entry_id = ?",
             bindings: [.int64(id)]
         ) { row in
             defer { index += 1 }
-            return Example(id: index, tg: row.string(0), ru: row.stringOrNil(1), en: row.stringOrNil(2))
+            return Example(id: index, tg: row.string(0), ru: row.stringOrNil(1), en: row.stringOrNil(2), uz: row.stringOrNil(3))
         }
 
         if examples.isEmpty, entry.language != .tajik,
            let primaryTgId = translations.first(where: { $0.language == .tajik })?.entryId {
             examples = try db.query(
-                "SELECT tg, ru, en FROM examples WHERE entry_id = ? LIMIT 3",
+                "SELECT tg, ru, en, uz FROM examples WHERE entry_id = ? LIMIT 3",
                 bindings: [.int64(primaryTgId)]
             ) { row in
                 defer { index += 1 }
-                return Example(id: index, tg: row.string(0), ru: row.stringOrNil(1), en: row.stringOrNil(2))
+                return Example(id: index, tg: row.string(0), ru: row.stringOrNil(1), en: row.stringOrNil(2), uz: row.stringOrNil(3))
             }
         }
 
         let entryKey = TextNormalizer.searchKey(entry.headword)
-        let previewPartner = entry.language == .tajik ? mode.partner.rawValue : Language.tajik.rawValue
+        let previewPartner = mode.translationTarget(for: entry.language).rawValue
 
         let homographs: [SearchResult] = entryKey.isEmpty ? [] : try db.query(
             """
@@ -850,7 +862,11 @@ actor DictionaryRepository {
     }
 
     private static func learnRankColumn(for mode: DictionaryMode) -> String {
-        mode.partner == .russian ? "learn_rank_ru" : "learn_rank_en"
+        switch mode.partner {
+        case .russian: return "learn_rank_ru"
+        case .uzbek: return "learn_rank_uz"
+        default: return "learn_rank_en"
+        }
     }
 
     private static func splitAcceptedList(_ raw: String?) -> [String] {

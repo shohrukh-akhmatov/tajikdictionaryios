@@ -1,0 +1,192 @@
+import SwiftData
+import SwiftUI
+
+private let readerSamplePassages: [(String, String)] = [
+    ("A1 Café", "Salom! Men bugun choy va non istayman. Rahmat, bu juda mazali. Good morning, can I have tea and fresh bread please?"),
+    ("A2 Travel", "Imrӯz man ba bozor va ba istgoh meravam. Kitob dar xona ast. Today I take the bus to the station and meet my friend."),
+    ("B1 News", "Сегодня утром в городе открылась новая библиотека и современный центр обучения языкам для всех возрастов."),
+]
+
+struct ReaderView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dictionaryRepository) private var repository
+    @Environment(\.modelContext) private var modelContext
+    @Environment(SettingsStore.self) private var settings
+
+    @Query private var flashcards: [FlashcardProgress]
+    @State private var selectedPreset = 0
+    @State private var text = readerSamplePassages[0].1
+    @State private var tappedDetail: EntryDetail?
+    @State private var showLookupSheet = false
+    @State private var showGame = false
+
+    private var knownKeys: Set<String> {
+        Set(
+            flashcards
+                .filter { $0.isKnownSkipped || $0.masteryStage >= 2 || $0.repetitions >= 1 }
+                .map { TextNormalizer.searchKey($0.headword) }
+        )
+    }
+
+    private var tokens: [String] {
+        text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    }
+
+    private var knownPercent: Int {
+        guard !tokens.isEmpty else { return 0 }
+        let known = tokens.filter { tok in
+            let k = TextNormalizer.searchKey(tok)
+            return k.count <= 2 || knownKeys.contains(k)
+        }.count
+        return min(100, max(0, Int((Double(known) / Double(tokens.count) * 100.0).rounded())))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Picker("Sample", selection: $selectedPreset) {
+                        ForEach(Array(readerSamplePassages.enumerated()), id: \.offset) { idx, item in
+                            Text(item.0).tag(idx)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: selectedPreset) { _, idx in
+                        text = readerSamplePassages[idx].1
+                    }
+
+                    AppCard(backgroundColor: AppTheme.success.opacity(0.12)) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("You know \(knownPercent)% of words in this text")
+                                .font(.headline)
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Text(AppLanguage.localized("Paste any text, tap words to save & learn"))
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        .padding(14)
+                    }
+
+                    AppCard {
+                        FlowLayout(spacing: 6) {
+                            ForEach(Array(tokens.enumerated()), id: \.offset) { _, tok in
+                                let clean = TextNormalizer.searchKey(tok)
+                                let isKnown = clean.count <= 2 || knownKeys.contains(clean)
+                                Button {
+                                    let q = tok.trimmingCharacters(in: .punctuationCharacters)
+                                    Task { await lookupWord(q) }
+                                } label: {
+                                    Text(tok)
+                                        .font(.body.weight(isKnown ? .regular : .semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(
+                                            isKnown ? Color.clear : AppTheme.accentAmber.opacity(0.22),
+                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(16)
+                    }
+
+                    TextEditor(text: $text)
+                        .frame(minHeight: 90)
+                        .padding(8)
+                        .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AppTheme.border))
+
+                    Button {
+                        showGame = true
+                    } label: {
+                        Label(AppLanguage.localized("Practice unknown words"), systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(16)
+            }
+            .background(AppTheme.background)
+            .navigationTitle(AppLanguage.localized("Contextual Reader"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(AppLanguage.localized("Done")) { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showLookupSheet) {
+                if let detail = tappedDetail {
+                    readerLookupSheet(detail)
+                }
+            }
+            .fullScreenCover(isPresented: $showGame) {
+                WordGameView(source: .smartMix, roundSize: 5)
+            }
+        }
+    }
+
+    @MainActor
+    private func lookupWord(_ query: String) async {
+        guard !query.isEmpty,
+              let outcome = try? await repository.search(query: query, mode: settings.mode, limit: 3),
+              let first = outcome.results.first,
+              let detail = try? await repository.detail(id: first.id, mode: settings.mode) else {
+            return
+        }
+        tappedDetail = detail
+        showLookupSheet = true
+    }
+
+    @ViewBuilder
+    private func readerLookupSheet(_ detail: EntryDetail) -> some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    LanguageTag(language: detail.entry.language)
+                    Text(detail.entry.headword).font(.title2.bold())
+                    Spacer()
+                    if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
+                        Button {
+                            SpeechSpeaker.shared.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)
+                        } label: {
+                            Image(systemName: "speaker.wave.2.fill").foregroundStyle(AppTheme.accent)
+                        }
+                    }
+                }
+                let preview = detail.translations.values.flatMap { $0 }.map(\.headword).prefix(4).joined(separator: ", ")
+                Text(preview).font(.headline).foregroundStyle(AppTheme.textSecondary)
+                Spacer()
+                Button {
+                    saveWord(detail, preview: preview)
+                    showLookupSheet = false
+                } label: {
+                    Label(AppLanguage.localized("Save & Learn"), systemImage: "bookmark.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(20)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(AppLanguage.localized("Done")) { showLookupSheet = false }
+                }
+            }
+        }
+        .presentationDetents([.fraction(0.35)])
+    }
+
+    private func saveWord(_ detail: EntryDetail, preview: String) {
+        let id = detail.entry.id
+        let favDesc = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+        if (try? modelContext.fetch(favDesc).first) == nil {
+            modelContext.insert(FavoriteItem(entryId: id, lang: detail.entry.language.rawValue, headword: detail.entry.headword, preview: preview))
+        }
+        let cardDesc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
+        if (try? modelContext.fetch(cardDesc).first) == nil {
+            modelContext.insert(FlashcardProgress(entryId: id, lang: detail.entry.language.rawValue, headword: detail.entry.headword, preview: preview))
+        }
+        try? modelContext.save()
+    }
+}

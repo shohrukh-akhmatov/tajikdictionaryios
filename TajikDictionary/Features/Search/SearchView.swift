@@ -30,9 +30,7 @@ struct SearchView: View {
                             .font(.body.weight(.medium))
                             .foregroundStyle(AppTheme.accent)
                         TextField(
-                            settings.mode == .tjRu
-                                ? AppLanguage.localized( "Search Tajik or Russian…")
-                                : AppLanguage.localized( "Search Tajik or English…"),
+                            settings.mode.title,
                             text: $query
                         )
                         .foregroundStyle(AppTheme.textPrimary)
@@ -62,7 +60,11 @@ struct SearchView: View {
                             )
                     )
 
-                    TajikLettersBar { letter in
+                    SpecialCharKeyboardBar(
+                        targetLanguage: settings.mode.languages.contains(.tajik)
+                            ? .tajik
+                            : (settings.mode.languages.contains(.uzbek) ? .uzbek : .russian)
+                    ) { letter in
                         query += letter
                     }
                 }

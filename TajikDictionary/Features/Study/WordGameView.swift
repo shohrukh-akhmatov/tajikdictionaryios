@@ -43,6 +43,7 @@ struct WordGameView: View {
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
     @Query private var progress: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
+    @Query private var coinRecords: [CoinTransactionRecord]
 
     @State private var queue: [GameRoundItem] = []
     @State private var initialCount: Int = 0
@@ -61,6 +62,9 @@ struct WordGameView: View {
     @State private var lastAttemptWasNearMiss: Bool = false
     @State private var wrongAttemptCountOnCard: Int = 0
     @State private var feedbackBanner: (text: String, isPositive: Bool)?
+    @State private var progressiveHintText: String? = nil
+    @State private var appealSent: Bool = false
+    @State private var coinsEarnedInRound: Int = 0
     /// Lingvist-style inline answer field focus.
     @FocusState private var answerFocused: Bool
 
@@ -516,12 +520,98 @@ struct WordGameView: View {
                         .fill(answerFocused ? Color.accentColor : Color.secondary.opacity(0.35))
                         .frame(height: 2)
                         .animation(.easeInOut(duration: 0.15), value: answerFocused)
+
+                    SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) { tok in
+                        typedAnswer += tok
+                    }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { answerFocused = true }
                 .task(id: item.id) {
                     try? await Task.sleep(for: .milliseconds(120))
                     answerFocused = true
+                }
+
+                if let progressiveHintText {
+                    Text(progressiveHintText)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppTheme.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+
+                if cardPhase == .answering {
+                    let balance = coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
+                    HStack(spacing: 6) {
+                        Button(AppLanguage.localized("Free hint (Category)")) {
+                            progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
+                                tier: .category,
+                                posLabel: item.card.pos?.label,
+                                topic: item.card.topic,
+                                contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
+                                targetAnswer: item.buildTarget
+                            )
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .buttonStyle(.bordered)
+
+                        Button(AppLanguage.localized("Context clue (5 coins)")) {
+                            if settings.spendCoins(amount: 5, kind: "spend_hint_2", reason: "Context hint", context: modelContext) {
+                                progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
+                                    tier: .collocation,
+                                    posLabel: item.card.pos?.label,
+                                    topic: item.card.topic,
+                                    contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
+                                    targetAnswer: item.buildTarget
+                                )
+                            }
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .disabled(balance < 5)
+
+                        Button(AppLanguage.localized("First letter (5 coins)")) {
+                            if settings.spendCoins(amount: 5, kind: "spend_hint_3", reason: "Letter hint", context: modelContext) {
+                                progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
+                                    tier: .form,
+                                    posLabel: item.card.pos?.label,
+                                    topic: item.card.topic,
+                                    contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
+                                    targetAnswer: item.buildTarget
+                                )
+                            }
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .buttonStyle(.bordered)
+                        .disabled(balance < 5)
+                    }
+                }
+
+                if !lastAttempt.isEmpty && cardPhase != .answering && !appealSent {
+                    Button(AppLanguage.localized("I was right")) {
+                        appealSent = true
+                        let typed = lastAttempt
+                        _ = persistEvaluation(
+                            card: item.card,
+                            isCorrect: true,
+                            usedHintOrNearMiss: false,
+                            responseMs: 2000,
+                            wasRetriedInRound: false,
+                            skill: skillForItem(item)
+                        )
+                        Task {
+                            _ = await SupabaseSyncClient.shared.submitContentFeedback(
+                                installId: settings.installId,
+                                entryId: item.card.entryId,
+                                headword: item.card.headword,
+                                feedbackType: "answer_appeal",
+                                payload: ["typed": typed, "expected": item.buildTarget]
+                            )
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
                 }
 
                 let canHint = cardPhase == .answering && WordGameEngine.canUseHint(
@@ -654,6 +744,10 @@ struct WordGameView: View {
                     .font(.largeTitle.bold())
                     .multilineTextAlignment(.center)
 
+                Text(AppLanguage.localized("What improved today"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.accent)
+
                 Text(
                     isStillWarmUp
                         ? AppLanguage.localized( "Great start! Try \(nextSize) cards next to lock in your habit.")
@@ -662,6 +756,11 @@ struct WordGameView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+
+                let weeklyHabit = ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
+                Text("\(weeklyHabit.completedDaysThisWeek) of \(weeklyHabit.goalDays) learning days this week" + (coinsEarnedInRound > 0 ? " · +\(coinsEarnedInRound) coins" : ""))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.success)
 
                 HStack(spacing: 12) {
                     statPill(value: "+\(sessionXp)", label: "XP", color: .blue)
@@ -787,6 +886,7 @@ struct WordGameView: View {
         firstTryCorrectCount = 0
         totalAttempts = 0
         newlyLearnedInRound = 0
+        coinsEarnedInRound = 0
         resetCardInputs()
 
         lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
@@ -941,7 +1041,8 @@ struct WordGameView: View {
                 isCorrect: true,
                 usedHintOrNearMiss: usedHint || wrongAttemptCountOnCard > 0,
                 responseMs: elapsedMs(),
-                wasRetriedInRound: item.hadMistakeInRound
+                wasRetriedInRound: item.hadMistakeInRound,
+                skill: skillForItem(item)
             )
             sessionXp += xp
             totalAttempts += 1
@@ -1086,7 +1187,8 @@ struct WordGameView: View {
             isCorrect: isCorrect,
             usedHintOrNearMiss: usedHintOrNearMiss,
             responseMs: elapsedMs(),
-            wasRetriedInRound: item.hadMistakeInRound
+            wasRetriedInRound: item.hadMistakeInRound,
+            skill: skillForItem(item)
         )
         sessionXp += xp
 
@@ -1149,13 +1251,20 @@ struct WordGameView: View {
         }
     }
 
+    private func skillForItem(_ item: GameRoundItem) -> LearningSkill {
+        if item.clozePrompt != nil && item.challengeKind == .typing { return .context }
+        if item.challengeKind == .typing || item.challengeKind == .wordBuilder { return .production }
+        return .recognition
+    }
+
     @discardableResult
     private func persistEvaluation(
         card: WordCardCandidate,
         isCorrect: Bool,
         usedHintOrNearMiss: Bool,
         responseMs: Int64,
-        wasRetriedInRound: Bool
+        wasRetriedInRound: Bool,
+        skill: LearningSkill = .recognition
     ) -> Int {
         let now = Date.now
         let existing = progress.first { $0.entryId == card.entryId }
@@ -1168,15 +1277,37 @@ struct WordGameView: View {
             wasRetriedInRound: wasRetriedInRound,
             now: now
         )
+        let currentFsrs = existing.map {
+            FsrsState(
+                stabilityDays: $0.stabilityDays,
+                difficulty: $0.difficulty,
+                reps: $0.repetitions,
+                lapses: $0.lapses,
+                vocabState: VocabState(rawValue: $0.vocabState) ?? .learning,
+                recognitionReps: $0.recognitionReps,
+                productionReps: $0.productionReps,
+                contextReps: $0.contextReps,
+                listeningReps: $0.listeningReps
+            )
+        } ?? FsrsState()
+        let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
+        let fsrsRating: FsrsRating = !isCorrect ? .again : ((usedHintOrNearMiss || wasRetriedInRound) ? .hard : (responseMs < 2500 ? .easy : .good))
+        let fsrsRes = FsrsScheduler.review(current: currentFsrs, rating: fsrsRating, elapsedDays: elapsedDays, now: now, skill: skill)
 
         if let existing {
             existing.masteryStage = updated.masteryStage
-            existing.stabilityDays = updated.stabilityDays
-            existing.repetitions = updated.repetitions
-            existing.lapses = updated.lapses
-            existing.lastReviewedAt = updated.lastReviewedAt
-            existing.nextReviewAt = updated.nextReviewAt
-            existing.intervalDays = max(1, Int(updated.stabilityDays.rounded()))
+            existing.stabilityDays = fsrsRes.state.stabilityDays
+            existing.repetitions = fsrsRes.state.reps
+            existing.lapses = fsrsRes.state.lapses
+            existing.lastReviewedAt = now
+            existing.nextReviewAt = fsrsRes.nextReviewAt
+            existing.intervalDays = max(1, fsrsRes.intervalDays)
+            existing.difficulty = fsrsRes.state.difficulty
+            existing.vocabState = fsrsRes.state.vocabState.rawValue
+            existing.recognitionReps = fsrsRes.state.recognitionReps
+            existing.productionReps = fsrsRes.state.productionReps
+            existing.contextReps = fsrsRes.state.contextReps
+            existing.listeningReps = fsrsRes.state.listeningReps
             existing.preview = card.preview
         } else {
             modelContext.insert(FlashcardProgress(
@@ -1184,15 +1315,21 @@ struct WordGameView: View {
                 lang: card.language.rawValue,
                 headword: card.headword,
                 preview: card.preview,
-                repetitions: updated.repetitions,
-                intervalDays: max(1, Int(updated.stabilityDays.rounded())),
+                repetitions: fsrsRes.state.reps,
+                intervalDays: max(1, fsrsRes.intervalDays),
                 easeFactor: 2.5,
-                nextReviewAt: updated.nextReviewAt,
+                nextReviewAt: fsrsRes.nextReviewAt,
                 masteryStage: updated.masteryStage,
-                stabilityDays: updated.stabilityDays,
-                lapses: updated.lapses,
-                lastReviewedAt: updated.lastReviewedAt,
-                isKnownSkipped: false
+                stabilityDays: fsrsRes.state.stabilityDays,
+                lapses: fsrsRes.state.lapses,
+                lastReviewedAt: now,
+                isKnownSkipped: false,
+                difficulty: fsrsRes.state.difficulty,
+                vocabState: fsrsRes.state.vocabState.rawValue,
+                recognitionReps: fsrsRes.state.recognitionReps,
+                productionReps: fsrsRes.state.productionReps,
+                contextReps: fsrsRes.state.contextReps,
+                listeningReps: fsrsRes.state.listeningReps
             ))
         }
 
@@ -1241,6 +1378,20 @@ struct WordGameView: View {
             ))
         }
         try? modelContext.save()
+        let keyEarned = "round_\(key)_\(Int(Date().timeIntervalSince1970 / 15))"
+        if settings.grantLearningCoins(amount: 5, kind: "earn_learning_round", reason: "Completed practice round", idempotencyKey: keyEarned, context: modelContext) {
+            coinsEarnedInRound += 5
+        }
+        settings.referralPromptCount += max(1, initialCount)
+        let refCode = settings.referredByCode
+        if settings.referralPromptCount >= 5 && !refCode.isEmpty {
+            let inst = settings.installId
+            Task {
+                if await SupabaseSyncClient.shared.activateQualifiedReferral(inviteeInstallId: inst, code: refCode, promptsCompleted: settings.referralPromptCount) {
+                    _ = settings.grantLearningCoins(amount: 30, kind: "earn_referral", reason: "Referral welcome bonus", idempotencyKey: "ref_\(refCode)", context: modelContext)
+                }
+            }
+        }
         if !settings.activeProfile.isChild {
             AdsManager.shared.recordFinishedRound()
         }
@@ -1256,6 +1407,8 @@ struct WordGameView: View {
         lastAttemptWasNearMiss = false
         wrongAttemptCountOnCard = 0
         feedbackBanner = nil
+        progressiveHintText = nil
+        appealSent = false
     }
 
     private func elapsedMs() -> Int64 {

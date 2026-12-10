@@ -95,6 +95,224 @@ final class SettingsStore {
         static func senderTag(for profileId: String) -> String { "sender_tag_\(profileId)" }
         static func showNameOnShareCards(for profileId: String) -> String { "show_name_on_share_cards_\(profileId)" }
         static func streakShieldsAvailable(for profileId: String) -> String { "streak_shields_available_\(profileId)" }
+
+        // ZABONOMUZ v2 keys
+        static let installId = "install_id_v2"
+        static let installTimestampEpoch = "install_timestamp_epoch_v2"
+        static let weeklyGoalDays = "weekly_goal_days_v2"
+        static let routineAnchor = "routine_anchor_v2"
+        static let notificationsEnabled = "notifications_enabled_v2"
+        static let notificationCadence = "notification_cadence_v2"
+        static let ignoredNotifCount = "ignored_notif_count_v2"
+        static let lockScreenPrivate = "lock_screen_private_v2"
+        static let autoLearnAllLookups = "auto_learn_all_lookups_v2"
+        static let aiMemoryEnabled = "ai_memory_enabled_v2"
+        static let learnerGoalTag = "learner_goal_tag_v2"
+        static let plusActive = "plus_active_v2"
+        static let adsRemoved = "ads_removed_v2"
+        static let referralCode = "referral_code_v2"
+        static let referredByCode = "referred_by_code_v2"
+        static let referralPromptCount = "referral_prompt_count_v2"
+        static let syncCode = "sync_code_v2"
+    }
+
+    // MARK: - ZABONOMUZ v2 Settings & Zero-Willpower State
+
+    var installId: String {
+        if let existing = defaults.string(forKey: Keys.installId), !existing.isEmpty {
+            return existing
+        }
+        let fresh = UUID().uuidString
+        defaults.set(fresh, forKey: Keys.installId)
+        if defaults.double(forKey: Keys.installTimestampEpoch) == 0 {
+            defaults.set(Date().timeIntervalSince1970, forKey: Keys.installTimestampEpoch)
+        }
+        return fresh
+    }
+
+    var installTimestampEpoch: TimeInterval {
+        let v = defaults.double(forKey: Keys.installTimestampEpoch)
+        if v > 0 { return v }
+        let now = Date().timeIntervalSince1970
+        defaults.set(now, forKey: Keys.installTimestampEpoch)
+        return now
+    }
+
+    var weeklyGoalDays: Int {
+        get {
+            let v = defaults.integer(forKey: Keys.weeklyGoalDays)
+            return v > 0 ? min(7, v) : ZeroWillpowerEngine.defaultWeeklyGoalDays
+        }
+        set { defaults.set(max(1, min(7, newValue)), forKey: Keys.weeklyGoalDays) }
+    }
+
+    var routineAnchor: RoutineAnchor {
+        get { RoutineAnchor(rawValue: defaults.string(forKey: Keys.routineAnchor) ?? "") ?? .evening }
+        set { defaults.set(newValue.rawValue, forKey: Keys.routineAnchor) }
+    }
+
+    var notificationsEnabled: Bool {
+        get { defaults.bool(forKey: Keys.notificationsEnabled) }
+        set { defaults.set(newValue, forKey: Keys.notificationsEnabled) }
+    }
+
+    var notificationCadence: NotificationCadence {
+        get { NotificationCadence(rawValue: defaults.string(forKey: Keys.notificationCadence) ?? "") ?? .daily }
+        set { defaults.set(newValue.rawValue, forKey: Keys.notificationCadence) }
+    }
+
+    var ignoredNotificationCount: Int {
+        get { defaults.integer(forKey: Keys.ignoredNotifCount) }
+        set { defaults.set(max(0, newValue), forKey: Keys.ignoredNotifCount) }
+    }
+
+    var lockScreenPrivate: Bool {
+        get { defaults.object(forKey: Keys.lockScreenPrivate) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.lockScreenPrivate) }
+    }
+
+    var autoLearnAllLookups: Bool {
+        get { defaults.bool(forKey: Keys.autoLearnAllLookups) }
+        set { defaults.set(newValue, forKey: Keys.autoLearnAllLookups) }
+    }
+
+    var aiMemoryEnabled: Bool {
+        get { defaults.object(forKey: Keys.aiMemoryEnabled) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Keys.aiMemoryEnabled) }
+    }
+
+    var learnerGoalTag: String {
+        get { defaults.string(forKey: Keys.learnerGoalTag) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.learnerGoalTag) }
+    }
+
+    var plusActive: Bool {
+        get { defaults.bool(forKey: Keys.plusActive) }
+        set { defaults.set(newValue, forKey: Keys.plusActive) }
+    }
+
+    var adsRemoved: Bool {
+        get { defaults.bool(forKey: Keys.adsRemoved) || plusActive }
+        set { defaults.set(newValue, forKey: Keys.adsRemoved) }
+    }
+
+    var referralCode: String {
+        get { defaults.string(forKey: Keys.referralCode) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.referralCode) }
+    }
+
+    var referredByCode: String {
+        get { defaults.string(forKey: Keys.referredByCode) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.referredByCode) }
+    }
+
+    var referralPromptCount: Int {
+        get { defaults.integer(forKey: Keys.referralPromptCount) }
+        set { defaults.set(max(0, newValue), forKey: Keys.referralPromptCount) }
+    }
+
+    var syncCode: String {
+        get { defaults.string(forKey: Keys.syncCode) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.syncCode) }
+    }
+
+    @discardableResult
+    func grantLearningCoins(
+        amount: Int,
+        kind: String,
+        reason: String,
+        idempotencyKey: String,
+        context: ModelContext
+    ) -> Bool {
+        guard amount > 0 else { return false }
+        let existing = (try? context.fetch(FetchDescriptor<CoinTransactionRecord>(predicate: #Predicate { $0.id == idempotencyKey })))?.first
+        if existing != nil { return false }
+        context.insert(CoinTransactionRecord(id: idempotencyKey, amount: amount, kind: kind, reason: reason))
+        try? context.save()
+        return true
+    }
+
+    @discardableResult
+    func spendCoins(amount: Int, kind: String, reason: String, context: ModelContext) -> Bool {
+        guard amount > 0 else { return false }
+        let all = (try? context.fetch(FetchDescriptor<CoinTransactionRecord>())) ?? []
+        let balance = all.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
+        guard balance >= amount else { return false }
+        let id = "spend_\(Int(Date().timeIntervalSince1970 * 1000))_\(kind)"
+        context.insert(CoinTransactionRecord(id: id, amount: -amount, kind: kind, reason: reason))
+        try? context.save()
+        return true
+    }
+
+    func recordAmbientReview(
+        entryId: Int64,
+        lang: String,
+        headword: String,
+        preview: String,
+        knewIt: Bool,
+        context: ModelContext
+    ) {
+        let now = Date()
+        let existing = (try? context.fetch(FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == entryId })))?.first
+        let currentFsrs = existing.map {
+            FsrsState(
+                stabilityDays: $0.stabilityDays,
+                difficulty: $0.difficulty,
+                reps: $0.repetitions,
+                lapses: $0.lapses,
+                vocabState: VocabState(rawValue: $0.vocabState) ?? .learning,
+                recognitionReps: $0.recognitionReps,
+                productionReps: $0.productionReps,
+                contextReps: $0.contextReps,
+                listeningReps: $0.listeningReps
+            )
+        } ?? FsrsState()
+        let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
+        let res = FsrsScheduler.review(
+            current: currentFsrs,
+            rating: knewIt ? .good : .again,
+            elapsedDays: elapsedDays,
+            now: now,
+            skill: .recognition
+        )
+        if let existing {
+            existing.repetitions = res.state.reps
+            existing.intervalDays = res.intervalDays
+            existing.nextReviewAt = res.nextReviewAt
+            existing.stabilityDays = res.state.stabilityDays
+            existing.lapses = res.state.lapses
+            existing.lastReviewedAt = now
+            existing.difficulty = res.state.difficulty
+            existing.vocabState = res.state.vocabState.rawValue
+            existing.recognitionReps = res.state.recognitionReps
+        } else {
+            context.insert(FlashcardProgress(
+                entryId: entryId,
+                lang: lang,
+                headword: headword,
+                preview: preview,
+                repetitions: res.state.reps,
+                intervalDays: res.intervalDays,
+                nextReviewAt: res.nextReviewAt,
+                masteryStage: knewIt ? 1 : 0,
+                stabilityDays: res.state.stabilityDays,
+                lapses: res.state.lapses,
+                lastReviewedAt: now,
+                difficulty: res.state.difficulty,
+                vocabState: res.state.vocabState.rawValue,
+                recognitionReps: res.state.recognitionReps
+            ))
+        }
+        let dk = WordGameEngine.dateKey(now)
+        if let log = (try? context.fetch(FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == dk })))?.first {
+            log.wordsReviewed += 1
+            log.xpEarned += knewIt ? 8 : 3
+            log.studySeconds += 3
+            if knewIt { log.correctReviews += 1 }
+        } else {
+            context.insert(DailyStudyLog(dateKey: dk, wordsReviewed: 1, wordsLearned: 0, xpEarned: knewIt ? 8 : 3, roundsCompleted: 0, studySeconds: 3, correctReviews: knewIt ? 1 : 0))
+        }
+        try? context.save()
     }
 
     // MARK: - Multi-user profiles
@@ -653,6 +871,8 @@ final class SettingsStore {
             DailyStudyLog.self,
             WeeklyChallengeRecord.self,
             LeaderboardPeerEntry.self,
+            CoinTransactionRecord.self,
+            WeeklyHabitRecord.self,
         ])
         let container: ModelContainer
         if profileId == LearnerProfile.defaultProfileId {

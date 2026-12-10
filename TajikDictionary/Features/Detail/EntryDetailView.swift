@@ -13,6 +13,10 @@ struct EntryDetailView: View {
     @State private var detail: EntryDetail?
     @State private var isLoading = true
     @State private var copied = false
+    @State private var showAiSheet = false
+    @State private var showSuggestAlert = false
+    @State private var suggestedExample = ""
+    @State private var exampleSubmitted = false
 
     init(entryId: Int64) {
         self.entryId = entryId
@@ -67,6 +71,77 @@ struct EntryDetailView: View {
                 recordHistory(loaded)
             }
         }
+        .sheet(isPresented: $showAiSheet) {
+            if let detail {
+                AiExplainSheet(detail: detail, preferredLanguage: settings.mode.translationTarget(for: detail.entry.language))
+            }
+        }
+        .alert(AppLanguage.localized("Suggest an example"), isPresented: $showSuggestAlert) {
+            TextField(AppLanguage.localized("Write a short natural sentence using this word"), text: $suggestedExample)
+            Button(AppLanguage.localized("Submit")) {
+                guard let detail, !suggestedExample.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                let sentence = suggestedExample.trimmingCharacters(in: .whitespaces)
+                suggestedExample = ""
+                exampleSubmitted = true
+                Task {
+                    _ = await SupabaseSyncClient.shared.submitContentFeedback(
+                        installId: settings.installId,
+                        entryId: detail.entry.id,
+                        headword: detail.entry.headword,
+                        feedbackType: "example_suggestion",
+                        payload: ["sentence": sentence]
+                    )
+                }
+            }
+            Button(AppLanguage.localized("Cancel"), role: .cancel) { }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let detail {
+                VStack(spacing: 0) {
+                    Divider()
+                    HStack(spacing: 8) {
+                        Button {
+                            if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
+                                SpeechSpeaker.shared.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)
+                            }
+                        } label: {
+                            Label(AppLanguage.localized("Listen"), systemImage: "speaker.wave.2.fill")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            toggleFavorite(detail)
+                        } label: {
+                            Label(AppLanguage.localized("Save"), systemImage: isFavorite ? "star.fill" : "star")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+
+                        Button {
+                            queueForPractice(detail)
+                        } label: {
+                            Label(AppLanguage.localized("Study"), systemImage: "graduationcap")
+                                .font(.caption.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        ShareLink(item: shareText(for: detail)) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.caption.weight(.semibold))
+                                .padding(8)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial)
+                }
+            }
+        }
     }
 
     private struct SenseGroup: Identifiable {
@@ -99,6 +174,9 @@ struct EntryDetailView: View {
                             if let pos = detail.entry.pos {
                                 PosBadge(label: pos.label)
                             }
+                            if let cefr = detail.entry.cefrLevel, !cefr.isEmpty {
+                                PosBadge(label: cefr)
+                            }
                             if let topic = detail.entry.topic {
                                 NavigationLink {
                                     TopicEntriesView(topic: topic)
@@ -114,7 +192,7 @@ struct EntryDetailView: View {
                             }
                         }
 
-                        Text(detail.entry.headword)
+                        Text(detail.entry.stressedHeadword ?? detail.entry.headword)
                             .font(.system(size: 34 * settings.fontScale.multiplier, weight: .bold))
                             .foregroundStyle(AppTheme.textPrimary)
                             .textSelection(.enabled)
@@ -141,7 +219,31 @@ struct EntryDetailView: View {
                                         .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
+
+                                Button {
+                                    SpeechSpeaker.shared.speakSlow(detail.entry.headword, language: detail.entry.language)
+                                } label: {
+                                    Label(AppLanguage.localized("Slow 0.65×"), systemImage: "tortoise.fill")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
                             }
+
+                            Button {
+                                showAiSheet = true
+                            } label: {
+                                Label(AppLanguage.localized("Explain with AI"), systemImage: "sparkles")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.secondary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(AppTheme.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
 
                             Button {
                                 UIPasteboard.general.string = shareText(for: detail)
@@ -158,16 +260,12 @@ struct EntryDetailView: View {
                                 .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
+                        }
 
-                            ShareLink(item: shareText(for: detail)) {
-                                Label(AppLanguage.localized( "Share"), systemImage: "square.and.arrow.up")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 13)
-                                    .padding(.vertical, 8)
-                                    .background(AppTheme.accent, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
+                        if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
+                            Text(AppLanguage.localized("Synthetic speech"))
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textSecondary)
                         }
                     }
                     .padding(18)
@@ -339,10 +437,25 @@ struct EntryDetailView: View {
                                 if let en = ex.en {
                                     exampleLine(language: .english, text: en)
                                 }
+                                if let uz = ex.uz {
+                                    exampleLine(language: .uzbek, text: uz)
+                                }
                             }
                             .padding(16)
                         }
                     }
+                } else {
+                    Button {
+                        showSuggestAlert = true
+                    } label: {
+                        Label(
+                            exampleSubmitted ? AppLanguage.localized("Accepted! Sent for dictionary review.") : AppLanguage.localized("Suggest an example"),
+                            systemImage: "square.and.pencil"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(exampleSubmitted)
                 }
 
                 // Common phrases

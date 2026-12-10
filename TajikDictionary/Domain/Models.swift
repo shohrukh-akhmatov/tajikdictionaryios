@@ -56,6 +56,8 @@ struct Entry: Identifiable, Hashable, Sendable {
     let pos: PartOfSpeech?
     let frequency: Int
     let topic: String?
+    var stressedHeadword: String? = nil
+    var cefrLevel: String? = nil
 }
 
 struct Translation: Identifiable, Hashable, Sendable {
@@ -73,6 +75,7 @@ struct Example: Identifiable, Hashable, Sendable {
     let tg: String
     let ru: String?
     let en: String?
+    var uz: String? = nil
 }
 
 struct EntryDetail: Sendable {

@@ -3,40 +3,60 @@ import SwiftUI
 
 enum AppTheme {
     static let background = Color(
-        light: Color(red: 0.980, green: 0.973, blue: 0.988), // #FAF8FC
-        dark: Color(red: 0.071, green: 0.067, blue: 0.086)   // #121116
+        light: Color(red: 0.980, green: 0.973, blue: 0.961), // #FAF8F5
+        dark: Color(red: 0.071, green: 0.075, blue: 0.086)   // #121316
     )
     static let card = Color(
         light: .white,
-        dark: Color(red: 0.110, green: 0.102, blue: 0.137)   // #1C1A23
+        dark: Color(red: 0.110, green: 0.114, blue: 0.129)   // #1C1D21
     )
     static let cardSubtle = Color(
-        light: Color(red: 0.957, green: 0.945, blue: 0.973), // #F4F1F8
-        dark: Color(red: 0.141, green: 0.129, blue: 0.173)   // #24212C
+        light: Color(red: 0.953, green: 0.941, blue: 0.918), // #F3F0EA
+        dark: Color(red: 0.137, green: 0.145, blue: 0.169)   // #23252B
     )
     static let textPrimary = Color(
-        light: Color(red: 0.141, green: 0.129, blue: 0.165), // #24212A
-        dark: Color(red: 0.949, green: 0.937, blue: 0.969)   // #F2EFF7
+        light: Color(red: 0.133, green: 0.141, blue: 0.165), // #22242A
+        dark: Color(red: 0.945, green: 0.945, blue: 0.957)   // #F1F1F4
     )
     static let textSecondary = Color(
-        light: Color(red: 0.384, green: 0.365, blue: 0.420), // #625D6B
-        dark: Color(red: 0.718, green: 0.694, blue: 0.761)   // #B7B1C2
+        light: Color(red: 0.373, green: 0.388, blue: 0.439), // #5F6370
+        dark: Color(red: 0.710, green: 0.722, blue: 0.761)   // #B5B8C2
     )
     static let border = Color(
-        light: Color(red: 0.875, green: 0.855, blue: 0.902), // #DFDAE6
-        dark: Color(red: 0.212, green: 0.196, blue: 0.259)   // #363242
+        light: Color(red: 0.847, green: 0.863, blue: 0.890), // #D8DCE3
+        dark: Color(red: 0.204, green: 0.216, blue: 0.255)   // #343741
     )
     static let accent = Color(
-        light: Color(red: 0.031, green: 0.463, blue: 0.325), // #087653
-        dark: Color(red: 0.435, green: 0.847, blue: 0.675)   // #6FD8AC
+        light: Color(red: 0.067, green: 0.412, blue: 0.557), // #11698E
+        dark: Color(red: 0.486, green: 0.784, blue: 0.910)   // #7CC8E8
     )
     static let accentSoft = Color(
-        light: Color(red: 0.831, green: 0.953, blue: 0.898), // #D4F3E5
-        dark: Color(red: 0.016, green: 0.322, blue: 0.224)   // #045239
+        light: Color(red: 0.831, green: 0.933, blue: 0.976), // #D4EEF9
+        dark: Color(red: 0.039, green: 0.282, blue: 0.384)   // #0A4862
     )
     static let onAccentSoft = Color(
-        light: Color(red: 0.0, green: 0.129, blue: 0.086),   // #002116
-        dark: Color(red: 0.780, green: 0.949, blue: 0.875)   // #C7F2DF
+        light: Color(red: 0.024, green: 0.169, blue: 0.235), // #062B3C
+        dark: Color(red: 0.796, green: 0.922, blue: 0.984)   // #CBEBFB
+    )
+    static let secondary = Color(
+        light: Color(red: 0.420, green: 0.361, blue: 0.647), // #6B5CA5
+        dark: Color(red: 0.788, green: 0.749, blue: 1.000)   // #C9BFFF
+    )
+    static let accentAmber = Color(
+        light: Color(red: 0.910, green: 0.639, blue: 0.239), // #E8A33D
+        dark: Color(red: 1.000, green: 0.784, blue: 0.463)   // #FFC876
+    )
+    static let success = Color(
+        light: Color(red: 0.118, green: 0.557, blue: 0.243), // #1E8E3E
+        dark: Color(red: 0.427, green: 0.835, blue: 0.549)   // #6DD58C
+    )
+    static let error = Color(
+        light: Color(red: 0.773, green: 0.133, blue: 0.122), // #C5221F
+        dark: Color(red: 1.000, green: 0.541, blue: 0.502)   // #FF8A80
+    )
+    static let warning = Color(
+        light: Color(red: 0.604, green: 0.357, blue: 0.000), // #9A5B00
+        dark: Color(red: 1.000, green: 0.725, blue: 0.361)   // #FFB95C
     )
 }
 
@@ -118,31 +138,32 @@ struct ModeSwitcher: View {
     @Binding var mode: DictionaryMode
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(DictionaryMode.allCases) { item in
-                let selected = mode == item
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        mode = item
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(DictionaryMode.allCases) { item in
+                    let selected = mode == item
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            mode = item
+                        }
+                    } label: {
+                        Text(item.title)
+                            .font(.subheadline.weight(selected ? .bold : .medium))
+                            .lineLimit(1)
+                            .foregroundStyle(selected ? .white : AppTheme.textSecondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 36)
+                            .background(
+                                selected ? AppTheme.accent : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
                     }
-                } label: {
-                    Text(item.title)
-                        .font(.subheadline.weight(selected ? .bold : .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .foregroundStyle(selected ? .white : AppTheme.textSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(
-                            selected ? AppTheme.accent : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
+            .padding(4)
         }
-        .padding(4)
         .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -174,28 +195,95 @@ struct TajikLettersBar: View {
     let onTap: (String) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Self.letters, id: \.self) { letter in
-                    Button {
-                        onTap(letter)
-                    } label: {
-                        Text(letter)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(AppTheme.textPrimary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .frame(minWidth: 44, minHeight: 36)
-                            .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(AppTheme.border.opacity(0.7), lineWidth: 1)
-                            )
+        SpecialCharKeyboardBar(targetLanguage: .tajik, onInsert: onTap)
+    }
+}
+
+struct SpecialCharKeyboardBar: View {
+    let targetLanguage: Language
+    let onInsert: (String) -> Void
+
+    private var tokens: [String] {
+        switch targetLanguage {
+        case .tajik: return ["ғ", "ӣ", "қ", "ӯ", "ҳ", "ҷ"]
+        case .uzbek: return ["oʻ", "gʻ", "ʼ", "sh", "ch"]
+        case .russian: return ["ё", "ъ", "ь"]
+        case .english: return []
+        }
+    }
+
+    var body: some View {
+        if !tokens.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(tokens, id: \.self) { token in
+                        Button {
+                            onInsert(token)
+                        } label: {
+                            Text(token)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .frame(minWidth: 44, minHeight: 36)
+                                .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(AppTheme.border.opacity(0.7), lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
+    }
+}
+
+struct ParentGateSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let onSuccess: () -> Void
+    @State private var a = Int.random(in: 3...9)
+    @State private var b = Int.random(in: 4...9)
+    @State private var answer = ""
+    @State private var wrong = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Text(AppLanguage.localized("Parent Check"))
+                    .font(.title3.bold())
+                Text("To continue, solve: \(a) + \(b) = ?")
+                    .font(.body)
+                    .foregroundStyle(AppTheme.textSecondary)
+                TextField("?", text: $answer)
+                    .keyboardType(.numberPad)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 160)
+                    .multilineTextAlignment(.center)
+                if wrong {
+                    Text("Try again")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.error)
+                }
+                Button(AppLanguage.localized("Continue")) {
+                    if Int(answer.trimmingCharacters(in: .whitespaces)) == a + b {
+                        dismiss()
+                        onSuccess()
+                    } else {
+                        wrong = true
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(24)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(AppLanguage.localized("Cancel")) { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
 
@@ -311,7 +399,13 @@ final class SpeechSpeaker {
             return true
         case .tajik:
             return AVSpeechSynthesisVoice(language: "tg-TJ") != nil
+        case .uzbek:
+            return AVSpeechSynthesisVoice(language: "uz-UZ") != nil || AVSpeechSynthesisVoice(language: "tr-TR") != nil
         }
+    }
+
+    func speakSlow(_ text: String, language: Language) {
+        speak(text, language: language, rate: 0.35)
     }
 
     func speak(_ text: String, language: Language, rate: Float = AVSpeechUtteranceDefaultSpeechRate) {
@@ -324,6 +418,14 @@ final class SpeechSpeaker {
             localeId = "ru-RU"
         case .english:
             localeId = "en-US"
+        case .uzbek:
+            if AVSpeechSynthesisVoice(language: "uz-UZ") != nil {
+                localeId = "uz-UZ"
+            } else if AVSpeechSynthesisVoice(language: "tr-TR") != nil {
+                localeId = "tr-TR"
+            } else {
+                localeId = "en-US"
+            }
         }
         speak(text, localeIdentifier: localeId, rate: rate)
     }
