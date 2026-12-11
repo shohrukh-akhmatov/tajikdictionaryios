@@ -1,395 +1,541 @@
-# Tajik Dictionary (iOS)
+# ZABONOMUZ — iOS (Tajik / Uzbek / Russian / English)
 
-**Repo:** `shohrukh-akhmatov/tajikdictionaryios` · **Local folder:** `dictionaryios` · **Primary language:** Swift 6 · **Status:** active
+**Repo:** `shohrukh-akhmatov/tajikdictionaryios` · **Local folder:** `dictionaryios` · **Primary language:** Swift · **Status:** active
 
-> An offline-first Tajik ⇄ Russian / Tajik ⇄ English dictionary and learning app for iPhone and iPad.
-> One bundled read-only `dictionary.sqlite` (63,663 entries, schema v3) powers instant mixed-language
-> search; SwiftData keeps saved words, history, flashcards and per-learner profiles separate from the lexicon.
-> The trainer teaches the most-used English/Russian words first, uses Lingvist-style recall (choice on first
-> exposure, typing afterwards) and ships with a widget, CoreSpotlight lookup, JSON backup and a
-> Yandex-first/AdMob-fallback ad waterfall.
+> Offline-first Tajik/Uzbek/Russian/English dictionary and FSRS trainer for iPhone and iPad, built with Swift 6,
+> SwiftUI, SwiftData and SQLite3. It ships the same read-only lexicon bytes as Android from the shared
+> `tajikdictionary-data` submodule, keeps learner state in per-profile SwiftData stores, and adds an interactive
+> WidgetKit card, CoreSpotlight indexing, App Intents, StoreKit 2, ads, and the zero-PII Supabase layer.
+> 57 commits; HEAD `473b431` (`2026-12-11`).
 
 ## At a glance
 
 | | |
 |---|---|
-| Type | iOS app (iPhone + iPad) with a WidgetKit extension and an XCTest bundle |
-| Stack | Swift 6 (strict concurrency), SwiftUI, `@Observable`, SQLite3 C API (read-only), SwiftData, WidgetKit, CoreSpotlight, AVSpeechSynthesizer, SPM (Yandex ads, AdMob, UMP) |
-| Min platform | iOS 17.0 (`IPHONEOS_DEPLOYMENT_TARGET = 17.0` in every target) |
-| Package / bundle id | `tj.tajikdictionary` (app) · `tj.tajikdictionary.widget` (extension) · `tj.tajikdictionary.tests` |
-| Build system | Xcode project `objectVersion = 77` (Xcode 16+) with file-system synchronized groups + 3 SPM packages, versions pinned by a committed `Package.resolved` |
-| Entry point | `TajikDictionary/App/TajikDictionaryApp.swift:257` (`@main`), root UI at `TajikDictionary/App/TajikDictionaryApp.swift:26` |
-| Tests | `TajikDictionaryTests/` — XCTest host-app tests: `DictionaryTests.swift` (15 tests), `AdsLogicTests.swift` (28 tests); one trainer expectation is stale (§9) |
-| CI | none — no `.github/` directory exists in this repo |
-| Docs here | `README.md`, `docs/DATA_AND_SEARCH.md`, `docs/FEATURES_AND_UI.md`, `docs/ROADMAP.md`, `docs/FAMILY_PROFILES_ROADMAP.md`, `docs/APP_ANALYSIS.md`, `docs/DATABASE_ANALYSIS.md`, `docs/AUDIT_REPORT_2026-11.md`, `docs/ENTRY_ID_MIGRATION_2026-11.md`, three `docs/MULTI_AGENT_*` playbooks |
-| Size | 45 Swift files / 12,023 lines, 1 Python tool (509 lines), 73 files / ~14.5 MB (11.56 MB of that is `dictionary.sqlite`); last code/data commit `7b5e375` on 2026-11-30, docs commit on top |
+| Type | iOS/iPadOS app + WidgetKit extension + XCTest target |
+| Stack | Swift 6.0, SwiftUI, SwiftData, SQLite3 (C API), StoreKit 2, WidgetKit, AppIntents, CoreSpotlight, AVSpeechSynthesizer, SFSpeechRecognizer, MediaPlayer |
+| Min platform | iOS 17.0 (built with the iOS 26 SDK) |
+| Bundle ids | `tj.tajikdictionary` (app), `tj.tajikdictionary.widget`, `tj.tajikdictionary.tests` |
+| Version | `MARKETING_VERSION 1.0`, `CURRENT_PROJECT_VERSION 1`; display name **ЗАБОНОМУЗ** |
+| Build system | `TajikDictionary.xcodeproj` + Swift Package Manager (no CocoaPods), scheme `TajikDictionary` |
+| Entry point | `TajikDictionary/App/TajikDictionaryApp.swift:380` (`@main`) → `RootView` (`:26`) |
+| Tests | `TajikDictionaryTests/` — 5 XCTest classes, including shared-vector/DB parity tests |
+| CI | none — no `.github/`, no Fastlane |
+| Docs here | `README.md`, `docs/` (12 files incl. audit reports + `spec/WEEKLY_CHALLENGES.md`) |
+| Size | 71 Swift files / ~23,524 LOC; 376 WebP word illustrations; DB 17.9 MB at the pinned submodule commit |
 
 ## 1. What it does
 
-**Lookup**
-- Two bidirectional modes — `TJK ⇄ RUS` (default) and `TJK ⇄ ENG` — in one search field; every result carries a `[TJ]`/`[RU]`/`[EN]` badge, so there is no direction switch.
-- Tajik keyboard folding: typing `хурдан` on a Russian keyboard finds `хӯрдан` (`ғ→г`, `қ→к`, `ҳ→х`, `ҷ→ч`, `ӣ→и`, `ӯ→у`, `й` preserved).
-- Quick-insert letter bar `ғ ӣ қ ӯ ҳ ҷ`; cross-mode hint ("Looks like English — switch to TJK ⇄ ENG?"); 150 ms debounced prefix search ranked exact → frequency → shorter headword.
-- Fallback chain: prefix → morphological stems (`ме-`, `на-`, `би-`, `-ҳо`, `-он`, `-ам/-ат/-аш`) → bounded edit-distance typo match → word-by-word phrase lookup.
-- Browsable topics (25 in the data: `adjectives` 15,425 rows, `verbs` 9,315, `food` 886, …), recent searches (last 15 shown), deterministic offline Word of the Day. Glosses were aligned to Farhangi 2006 / Muller 2007 in a 6,183-row audit (`docs/AUDIT_REPORT_2026-11.md`).
+**Dictionary and search**
+- Five modes over four languages: `TJ ⇄ RU`, `TJ ⇄ EN`, `UZ ⇄ RU`, `UZ ⇄ EN`, `RU ⇄ EN`
+  (`Domain/Language.swift:51`). `TJ ⇄ UZ` is intentionally omitted.
+- Offline exact/prefix search with 150 ms debounce, Tajik keyboard folding (`хурдан → хӯрдан`), an on-screen
+  `ғ ӣ қ ӯ ҳ ҷ` bar, topics, recent history, and a deterministic illustrated Word of the Day.
+- Fallback chain: all-token phrase match (`phrase_tokens`) → stem hints → bounded edit distance → Latin-to-Cyrillic
+  Tajik transliteration / Cyrillic-to-Latin Uzbek → word-by-word phrase lookup.
+- Entry detail: translations by language with notes, quadrilingual examples, homographs, synonyms, related words,
+  containing phrases, IPA, Russian stress, CEFR, exam badge, copy/share/favorite, queue-for-practice,
+  mark-as-known, AVSpeech TTS, pronunciation practice, and curated illustration for 376 everyday words.
+- **Picture Cards** deck: illustrated words ordered by curriculum rank (`Features/Study/StudyView.swift:23`,`:324`).
+- Voice search via `SFSpeechRecognizer` (`Core/Speech/VoiceRecognizer.swift:11`).
 
-**Entry detail**
-- Translations grouped by language with usage notes, trilingual examples, homographs, synonyms, related words; every translation is tappable.
-- Copy, Share (`ShareLink`), favourite star, offline TTS for Russian/English (`AVSpeechSynthesizer` at `0.75×` or `1.0×`), adjustable word font size, "already know this" / queue-for-practice actions.
+**Trainer (FSRS v4.5)**
+- Today tab: streak, weekly goal/streak with automatic rest weeks, comeback plan after 3+ idle days, milestones,
+  Listen/Reader shortcuts, coin balance, and illustrated Word of the Day.
+- Learn tab: Smart Mix / Due / Weak / Saved / Topic / Exam Packs (IELTS, TOEFL, TORFL-Work), optional exam
+  “Sprinter” deadline plan, 12-question placement test, CEFR, seven-day chart, badges and XP levels.
+- Recognition first, typing/cloze later; two correct answers to graduate a missed card; 3-tier hints (tier 1 free,
+  2–3 cost coins); mistake diagnosis + AI explanation; session summary and share card.
+- FSRS scheduler (`Domain/FsrsScheduler.swift`) matches `shared/spec/fsrs_vectors.json`; skill-separated counters
+  (recognition / production / context / listening) gate `KNOWN`.
 
-**Study (Learn tab)**
-- Today's goal, streak, XP, CEFR level, text-coverage estimate, achievements; separate Progress screen with analytics and a vocabulary list.
-- Rounds built from Saved words, a topic, "due" cards or weak cards. New words are ordered by the **usage rank of the English/Russian word they teach** (most-used first), then dictionary frequency, then id (`WordGameEngine.trainerOrder`).
-- Lingvist-style recall: first exposure and the first retry are multiple choice, everything after that is typed; a wrong answer is shown as a character diff. The old letter-tile "word builder" UI is gone.
-- Placement (level) test producing a CEFR level; offline 4-step onboarding on first launch; share cards (1080×1350 PNG) for results, level, streak and achievements.
-- Up to **3 local learner profiles** per phone, "Who's learning?" picker (skipped within 10 minutes), Family & Learners board, avatar/colour editor, and **kid mode**: 6-word rounds, goal 5, no "skip as known", ads disabled (the tile UI is gone — see §9).
+**Learner state**
+- Up to 3 local profiles, each with its own SwiftData store, goal, study language, placement level, streak and XP;
+  child profiles get 6-card rounds, multiple choice only, goal 5 and no ads.
+- My Words filters Saved / Learning / Known / Looked up with CSV/Anki export.
+- Reader: paste or choose a passage, see known-word coverage, tap words to look up/save, TTS.
+- Listening: hands-free TTS deck with lock-screen/Control Center now-playing info and remote commands.
+- Ambient 3-second notification micro-lessons aligned to a routine anchor, with quiet hours and lock-screen privacy.
+- Family board / profile switcher / editor, parent gate, per-profile stats.
 
-**OS integration & monetization**
-- Home-screen Word-of-the-Day widget (`systemSmall`/`systemMedium`) that opens `tajikdictionary://entry/<id>`; CoreSpotlight indexing of the top 250 entries; deep links `tajikdictionary://entry/<id>`.
-- Google UMP (GDPR/TCF) consent after onboarding, a "Privacy settings" row when required, pin-bottom banners on Dictionary/Learn/Saved/History, a separate banner on entry detail, interstitials at most every 3 rounds **and** 3 minutes, and no ads inside rounds, flashcards, onboarding or the placement test.
-- UI localized in English, Russian and Tajik (`en`, `ru`, `tg`; 335 keys in the string catalog); Light/Dark/System; fully offline, no accounts, no analytics SDKs.
+**Accounts, sync, monetization**
+- Accountless: random `install_id`, no login. Optional 12-character sync code uploads/downloads a full
+  `ProfileBackup v1` JSON snapshot to Supabase; local file export/import and automatic local/iCloud snapshot exist.
+- StoreKit 2: Plus monthly/yearly/family and one-time Remove Ads; a 24-hour ad-free pass can be bought with coins.
+  Entitlements are local (`StoreKitManager.applyEntitlement`), with restore support; no server receipt validation.
+- Ads: Google UMP consent, then a Yandex → Google waterfall for banner / entry banner / interstitial, with an
+  availability circuit breaker and pacing; suppressed for child profiles and Plus/Remove Ads.
+- Referrals and 1-on-1 study buddies through Supabase RPCs; anonymous funnel telemetry opt-in (off by default).
+
+**OS integration**
+- WidgetKit: illustrated Word of the Day + interactive flip/next card, weekly progress in the widget.
+- CoreSpotlight indexing of top entries; App Intents / Siri shortcuts (“Search a word”, “Start 1-minute practice”).
+- Deep links `tajikdictionary://` and `zabonomuz://` for lookup/search, practice, entry, referral and challenge codes.
+- Quick Lookup sheet from shared links; share cards (image + QR + challenge code); background audio for listening.
 
 ## 2. Repository layout
 
 ```
 .
-├── TajikDictionary.xcodeproj/          Xcode project (objectVersion 77), shared scheme,
-│   └── project.xcworkspace/…/swiftpm/Package.resolved   pinned SPM versions (6 pins)
-├── TajikDictionary/                    app target — auto-included via a synchronized root group
-│   ├── App/                            TajikDictionaryApp.swift (RootView, tabs, deep links, relink)
-│   ├── Features/                       one folder per screen: Search, Detail, Study, Favorites,
-│   │                                   History, Settings, Onboarding, Share
-│   ├── Data/                           DictionaryRepository, SettingsStore, SpotlightIndexer,
-│   │                                   User/ (SwiftData models + backup formats)
-│   ├── Domain/                         Models, Language, FlashcardScheduler, WordGameEngine
-│   │                                   (trainer ordering, queues, placement, summaries)
+├── TajikDictionary/
+│   ├── App/TajikDictionaryApp.swift          @main, RootView, TabView, deep links, re-link, backups trigger
+│   ├── Components/SharedComponents.swift     AppTheme, cards, LanguageTag, PosBadge, ModeSwitcher
+│   ├── Components/WordIllustrationView.swift illustrated word card
 │   ├── Core/
-│   │   ├── Database/                   SQLiteDatabase.swift (thin read-only SQLite3 wrapper)
-│   │   ├── Text/                       TextNormalizer, LanguageDetector, WordStemmer, TajikTransliterator
-│   │   └── Ads/                        AdConfig, AdsManager, ConsentManager, StickyBannerAd, pacing
-│   ├── Components/SharedComponents.swift  AppTheme, ModeSwitcher, TajikLettersBar, SpeechSpeaker, …
-│   └── Resources/                      dictionary.sqlite (11.56 MB, generated), Localizable.xcstrings,
-│                                       Assets.xcassets (AppIcon slot empty — no artwork yet)
-├── TajikDictionaryTests/               XCTest target files (synchronized root group)
-├── TajikDictionaryWidget/              WidgetKit extension: Info.plist + WordOfTheDayWidget.swift
-├── Config/TajikDictionary-Info.plist   app Info.plist: URL scheme, AdMob app ID, 228 SKAdNetwork IDs
-├── data/source/                        dictionary.csv (2.2 MB, source of truth), partner_ranks.csv
-│                                       (21,588 EN/RU usage ranks), header-only supplement
-├── tools/build_dictionary.py           CSV → SQLite builder, linter, rank loader, normalizer (shared)
-└── docs/                               shared specs, audit reports, migration notes, cross-check playbooks
+│   │   ├── Ads/                              AdConfig, AdsManager, UMP consent, waterfall, pacing, sticky banner
+│   │   ├── Ambient/                          notification micro-lessons
+│   │   ├── Billing/                          StoreKit 2 manager + Plus catalog
+│   │   ├── Cloud/                            zero-PII Supabase HTTP actor
+│   │   ├── Database/                         SQLite3 C-API wrapper
+│   │   ├── Shortcuts/                        App Intents / AppShortcutsProvider
+│   │   ├── Speech/                           voice recognition
+│   │   ├── Text/                             normalization, language detection, stemming, transliteration
+│   │   ├── BrandConfig.swift                 Zabonomuz name + deep-link schemes
+│   │   └── SupportDiagnostics.swift          support email + feedback sheet
+│   ├── Data/
+│   │   ├── DictionaryRepository.swift        actor over bundled SQLite (search, detail, curriculum, cards)
+│   │   ├── SettingsStore.swift               @Observable settings + profile registry + per-profile containers
+│   │   ├── SpotlightIndexer.swift            CoreSpotlight index
+│   │   ├── WordImageCatalog.swift            bundled illustration manifest + image cache
+│   │   └── User/                             SwiftData @Models, backups, weekly challenge store
+│   ├── Domain/                               models, FSRS, SM-2 legacy, game/weekly/zero-willpower engines
+│   ├── Features/                             Today, Search, Detail, Study, MyWords, You, Reader, Listening,
+│   │                                         Wallet, AI, Onboarding, QuickLookup, Share, Settings, Favorites, History
+│   ├── Resources/                            Localizable.xcstrings (521 keys × 4 locales), InfoPlist.xcstrings,
+│   │                                         Assets.xcassets, word_images/ (376 WebP + JSON manifest)
+│   └── Config/TajikDictionary-Info.plist     URL schemes, mic/speech strings, background audio, AdMob app id
+├── TajikDictionaryWidget/                    WidgetKit extension (Word of the Day + interactive card)
+├── TajikDictionaryTests/                     5 XCTest classes (DB, FSRS, weekly, parity, ads)
+├── TajikDictionary.xcodeproj/                project + shared scheme
+├── shared/                                   git submodule → tajikdictionary-data (pinned 680f7b2)
+│   ├── dist/dictionary.sqlite                the shipped lexicon (referenced by the Xcode project)
+│   └── spec/*.json, learn_order_*.txt        shared contracts used by tests
+├── docs/                                     design/audit docs + weekly-challenge spec + landing page
+├── tools/bump_data.sh                        submodule bump helper
+├── README.md
+└── build/, DerivedData/                      GENERATED, ignore
 ```
 
-`TajikDictionary/` and `TajikDictionaryTests/` are *file-system synchronized* groups, so new files in those
-trees join the target automatically. The widget is a classic group and must be added by hand
-(`project.pbxproj:107-116`). `dictionary.sqlite` is referenced both from the root group
-(`project.pbxproj:56`) and by the widget's Resources phase (`project.pbxproj:291`), so the 11.56 MB file is
-copied into the app **and** into the `.appex`.
+**What lives where.** `Data/DictionaryRepository` owns every SQL read; `SettingsStore` owns all persisted user
+settings and the per-profile SwiftData containers; `Domain` is UI-free and unit-tested; `Core` contains the
+network/ad/billing/OS services; `Features` contains one folder per screen area.
 
 ## 3. Architecture
 
-**Layers**
-- `Features/` — SwiftUI screens only; they read `@Environment(SettingsStore.self)`, `@Environment(\.dictionaryRepository)` and SwiftData via `@Query`/`modelContext`.
-- `Data/DictionaryRepository.swift:4` — an `actor` over `SQLiteDatabase`; every dictionary read (and the post-update re-link lookups) goes through it, so all SQL lives in one file.
-- `Data/SettingsStore.swift:56` — the single `@Observable` app-state object: profile registry, device-wide and per-profile settings, the per-profile `ModelContainer`, and backup export/import.
-- `Domain/` — pure value types and logic (no SwiftUI, no SQLite): models, SM-2 scheduler, `WordGameEngine` (trainer ordering, queues, challenges, placement, summaries).
-- `Core/` + `Components/` — infrastructure (SQLite wrapper, text pipeline, ad stack) and the shared visual vocabulary + `SpeechSpeaker`.
+**App shell.** `@main TajikDictionaryApp` creates one `SettingsStore` (`@State`) and one `DictionaryRepository`
+(`try!`), injects them through `.environment(...)` / a custom `EnvironmentKey`, and attaches
+`.modelContainer(settings.activeModelContainer)`. `RootView` is a `TabView` with five tabs
+(`Today`, `Dictionary`, `Learn`, `My Words`, `You`); child profiles hide Today and You. There is no global
+`NavigationStack` coordinator: tabs own their `NavigationLink`s, and cross-cutting screens are sheets/full-screen
+covers (onboarding, placement, quick practice, listening, reader, quick lookup, referral).
 
-**State, navigation, concurrency**
-- `@Observable` (not `ObservableObject`) + `.environment(settings)`; `@MainActor` UI; `DictionaryRepository` is an actor, and every target builds with `SWIFT_STRICT_CONCURRENCY = complete` and `SWIFT_VERSION = 6.0`.
-- Navigation: one `TabView` with five tabs (`Dictionary`, `Learn`, `Saved`, `History`, `Settings`), each tab a `NavigationStack` with value destinations — `Int64` (entry id) and `TopicCount` (`TajikDictionaryApp.swift:37-76`, `SearchView.swift:82-87`). Onboarding and the placement test are `fullScreenCover`s; every tab except Settings gets `.stickyBannerAd()`.
-- Each tab is `.id(settings.activeProfileId)`, so switching a learner rebuilds the tab tree and re-points it at that profile's store.
+**State.** `SettingsStore` is `@MainActor @Observable`, backed by `UserDefaults` for scalar settings and JSON blobs
+for the profile registry/stats, plus a cache of `ModelContainer`s keyed by profile id. Views use `@Environment`,
+`@Query` for SwiftData rows, and small `@State` view models. `SearchViewModel` is the only `@MainActor @Observable`
+view model; most screens query repositories directly in `.task`/`Task`.
 
-**Data flow (search path)**
+**Concurrency.** Swift 6 strict concurrency. UI/settings are `@MainActor`; `DictionaryRepository`, `SupabaseSyncClient`
+and the SQLite wrapper are actors/`@unchecked Sendable`; domain structs are `Sendable`. Long SQL runs off the main
+actor via the repository actor; SwiftData writes happen on the main context.
 
-```mermaid
-flowchart LR
-    Q["SearchView text field\n150 ms debounce"] --> VM["SearchViewModel.scheduleSearch"]
-    VM --> R["DictionaryRepository.search(query:mode:)"]
-    R --> D["LanguageDetector.candidates"]
-    R --> N["TextNormalizer.searchKey"]
-    R --> SQL["prefixSearch → idx_entries_lang_key"]
-    R --> F["stem / fuzzy / word-by-word fallbacks"]
-    R --> O["SearchOutcome"]
-    O --> UI["result rows + badge + cross-mode hint"]
-```
+**Persistence stack.**
+- **Read-only lexicon:** `shared/dist/dictionary.sqlite`, opened with the SQLite3 C API (`Core/Database/SQLiteDatabase.swift`).
+  The Xcode project references the file directly at `shared/dist/dictionary.sqlite`.
+- **User data:** SwiftData. The default profile uses the default app container; named profiles use
+  `Application Support/TajikDictionary/learning/learning_<id>.store` (`-wal`/`-shm` deleted on profile delete).
+  Eight `@Model` types: favorites, history, flashcards, daily logs, weekly challenges, leaderboard peers, coin
+  transactions, weekly habit.
+- **Settings:** `UserDefaults` keys in `SettingsStore.Keys`.
+- **Backups:** `ProfileBackup v1` JSON, written to `Application Support/TajikDictionary/Backups/` and, when an
+  iCloud ubiquity container is available, to its `Documents/` folder.
 
-```mermaid
-flowchart TB
-    Views["SwiftUI views (Features/)"] --> Store["SettingsStore (@Observable)"]
-    Views --> Repo["DictionaryRepository (actor)"]
-    Repo --> DB["SQLiteDatabase (SQLITE_OPEN_READONLY)"] --> File[("Resources/dictionary.sqlite")]
-    Store --> Defaults["UserDefaults (settings, profiles JSON v1)"]
-    Store --> Container["ModelContainer per profile"]
-    Container --> SD[("default store / Learning/learning_*.store")]
-    Views --> Ads["AdsManager (@MainActor)"]
-    Ads --> Y["YandexMobileAds 8.7.x (completion API)"]
-    Ads --> G["GoogleMobileAds 13.13 + UMP 3.1"]
-```
+**Search pipeline** (`DictionaryRepository.search`:57): normalize → detect candidates → intersect with mode →
+prefix/exact (`prefixSearch`:342 / `exactMatches`:308) → all-token phrase (`:184`) → stems → fuzzy (`:378`) →
+word-by-word (`:279`); Tajik Latin input is transliterated, Uzbek Cyrillic input is romanized. The same
+`SearchMatchType` contract as Android drives hint chips.
 
-**External services:** no backend, no accounts, no sync. The only network SDKs are the ad stack — Yandex first, Google AdMob as the waterfall fallback, UMP for GDPR/TCF consent. Everything else (dictionary, study data, backups, widget) is local.
+**Trainer pipeline.** `WordGameView.startNewRound` (`:946`) loads candidates, calls
+`WordGameEngine.buildRoundQueue/buildDueRoundQueue/buildWeakRoundQueue`, then `makeRoundItems` to build
+multiple-choice/typing/cloze items. Answers go through `checkTypedAnswer` → `persistEvaluation` (`:1379`) →
+`WordGameEngine.evaluateAnswer` + `FsrsScheduler.review` → SwiftData flashcard + daily log. Round completion writes XP,
+coins and referral prompts.
+
+**External services.** Ads (Yandex, Google), StoreKit 2, and Supabase (`https://ieefeasxkdnvbjdhqbzz.supabase.co`,
+public anon key hard-coded in `Core/Cloud/SupabaseSyncClient.swift:45-50`). No Firebase, analytics SDK, auth, or
+third-party networking library. All remote failures degrade offline.
 
 ## 4. Dependencies
 
-Direct SPM dependencies. Declared ranges live in `project.pbxproj:668-711`; the **resolved** versions are pinned in `TajikDictionary.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`:
+### Swift Package Manager (pinned in `Package.resolved`)
 
-| Name | Declared | Resolved (pinned) | Purpose |
+| Package | Version | Purpose | Notes |
 |---|---|---|---|
-| `yandexmobile/yandex-ads-sdk-ios` → `YandexMobileAds` | `upToNextMajor` from `8.7.0` | **8.7.1** (`Package.resolved:50-57`) | primary ad SDK (banner + interstitial legs) |
-| `googleads/swift-package-manager-google-mobile-ads` → `GoogleMobileAds` | `upToNextMajor` from `13.13.0` | **13.13.0** (`:23-30`) | fallback ad SDK |
-| `googleads/swift-package-manager-google-user-messaging-platform` → product `GoogleUserMessagingPlatform`, module `UserMessagingPlatform` | `upToNextMinor` from `3.1.0` | **3.1.0** (`:32-39`) | GDPR/TCF consent form |
+| `swift-package-manager-google-mobile-ads` | 13.13.0 | AdMob banner/interstitial | UMP + ads SDK |
+| `swift-package-manager-google-user-messaging-platform` | 3.1.0 | GDPR/TCF consent | |
+| `yandex-ads-sdk-ios` | 8.7.1 | waterfall leg 1 | pulls AppMetrica |
+| `appmetrica-sdk-ios` (transitive) | 7.0.0 | Yandex analytics dependency | not called directly |
+| `KSCrash` (transitive) | 2.5.1 | Yandex crash dependency | not configured directly |
+| `swift-protobuf` (transitive) | 1.41.0 | Yandex dependency | |
 
-Transitive pins carried by those SDKs: `appmetrica-sdk-ios` 7.0.0 (`:5-12`), `KSCrash` 2.5.1 (`:14-21`), `swift-protobuf` 1.41.0 (`:41-48`). Apple frameworks used directly: `SwiftUI`, `SwiftData`, `WidgetKit`, `SQLite3`, `CoreSpotlight`, `UniformTypeIdentifiers`, `AVFoundation`, `UIKit` (banner hosting), `XCTest`. Dev tooling: **Xcode 16+** (`objectVersion = 77`, `LastUpgradeCheck = 2600`) and **Python 3.9+** for `tools/build_dictionary.py` (standard library only).
+### System frameworks / SDK
 
-## 5. Data model & storage
-
-### 5.1 Lexicon — bundled SQLite, read-only, schema v3
-
-`TajikDictionary/Resources/dictionary.sqlite` is generated; the app opens it with
-`SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX` (`SQLiteDatabase.swift:26`) and never writes to it.
-
-```sql
-metadata     (key TEXT PK, value TEXT)                      -- schema_version, data_version, built_at, source, stats
-entries      (id INTEGER PK, lang TEXT, headword TEXT, search_key TEXT,
-              pos TEXT, frequency INTEGER, topic TEXT,
-              rank INTEGER)                                 -- EN/RU only: usage rank, 1 = most used
-translations (id INTEGER PK, from_id INTEGER, to_id INTEGER, position INTEGER, note TEXT)
-examples     (id INTEGER PK, entry_id INTEGER, tg TEXT NOT NULL, ru TEXT, en TEXT)
--- idx_entries_lang_key(entries.lang, search_key), idx_translations_from(translations.from_id, position)
-```
-
-Actual contents of the checked-in file (queried read-only):
-
-| Fact | Value |
+| Framework | Purpose |
 |---|---|
-| `PRAGMA user_version` / `metadata.schema_version` | `3` / `3` |
-| `metadata.data_version` | `sha256:2aa22392a0e797db` (content-addressed, first 16 hex of the CSV hash) |
-| `metadata.built_at` | `2026-11-30T15:47:12+00:00` |
-| Entries | 63,663 total — `tg` 18,487 · `ru` 24,061 · `en` 21,115 |
-| Translation links / examples / topics | 207,968 / 136 / 25 distinct topics |
-| Ranked words | 21,588 (`en` 13,210 · `ru` 8,378) from `data/source/partner_ranks.csv` |
-| Homograph groups | 189 `(lang, headword)` keys with more than one entry |
+| SwiftUI, Foundation | UI and app lifecycle |
+| SwiftData | per-profile user stores |
+| SQLite3 | read-only lexicon |
+| WidgetKit + AppIntents | Word of the Day / interactive card widget + Siri shortcuts |
+| StoreKit 2 | Plus and Remove Ads |
+| CoreSpotlight | index top dictionary entries |
+| AVFoundation / MediaPlayer | TTS, listening session, now-playing/lock screen |
+| Speech | voice search |
+| CoreImage | QR generation on share cards |
+| UserNotifications | ambient micro-lessons |
 
-The CSV has 18,487 data rows, i.e. one row per Tajik entry; Russian and English entries are generated and
-deduplicated by headword. `search_key` is the normalized form from §5.3. `rank` never changes a translation —
-it only orders training (`docs/DATA_AND_SEARCH.md:171`).
+No CocoaPods, Carthage, Supabase SDK, Alamofire, or analytics SDK. `Package.resolved` is committed.
 
-### 5.2 User data — SwiftData, one store per profile
+## 5. Data model and storage
 
-Four models (`Data/User/UserModels.swift`), all keyed by dictionary entry id and duplicated `lang`/`headword`
-so records can be re-linked after a dictionary rebuild:
+### 5.1 Bundled dictionary — schema v4 (read-only)
 
-| Model | Key fields | Purpose |
+Same artifact as Android: `metadata`, `entries`, `translations`, `examples`, `phrase_tokens`, `cloze_cards`.
+
+| Table | Key columns | Notes |
 |---|---|---|
-| `FavoriteItem` (`:5`) | `@Attribute(.unique) entryId`, `lang`, `headword`, `preview`, `addedAt` | saved words |
-| `HistoryItem` (`:26`) | same + `viewedAt`; `maxItems = 200` (`:43`) | recent lookups, trimmed in `EntryDetailView.recordHistory` (`:522-527`) |
-| `FlashcardProgress` (`:48`) | `entryId`, `repetitions`, `intervalDays`, `easeFactor`, `nextReviewAt`, `masteryStage`, `stabilityDays`, `lapses`, `lastReviewedAt`, `isKnownSkipped` | SM-2 / retention state per word |
-| `DailyStudyLog` (`:109`) | `@Attribute(.unique) dateKey` + reviewed/learned/XP/rounds/seconds/correct counts | streak, goal, analytics |
+| `metadata` | `key`, `value` | schema 4, data version, build time, stats JSON |
+| `entries` | `id`, `lang` (`tg/ru/en/uz`), `headword`, `search_key`, `pos`, `frequency`, `topic`, `rank`, `word_count`, `learn_rank_en/ru/uz`, `stressed_headword`, `cefr_level`, `ipa`, `exam_tag` | `rank` EN/RU only |
+| `translations` | `from_id`, `to_id`, `position`, `note` | both directions, position 0 = primary |
+| `examples` | `entry_id`, `tg`, `ru`, `en`, `uz` | quadrilingual |
+| `phrase_tokens` | `entry_id`, `token` | multi-word search |
+| `cloze_cards` | `entry_id`, `en_cloze`, `ru_cloze`, `tg_sentence`, `hint_*`, `accepted_*`, `difficulty`, `uz_cloze`, … | 295 cards at the pinned commit |
 
-Storage locations (`SettingsStore.swift:499-545`): the default profile (`id == "default"`, name "Me") uses SwiftData's default `Application Support/default.store`; additional profiles use `Application Support/TajikDictionary/learning/learning_<safeId>.store` with one cached `ModelContainer` each (`:503`). Deleting a profile removes those files plus `-wal`/`-shm` (`:538-545`) and its scoped `UserDefaults` keys (`:488-495`).
+Pinned-commit DB: 66,375 entries (18,649 tg / 24,229 ru / 21,290 en / 2,207 uz), 248,488 links, 697 examples,
+31,220 phrase tokens, 295 cloze cards, 21,588 ranked words; `data_version sha256:ccb9ef0f42b94079`.
+The submodule working tree can carry a newer uncommitted rebuild; the app reads whatever
+`shared/dist/dictionary.sqlite` contains at build time.
 
-Settings live in plain `UserDefaults` (`SettingsStore.swift:61-90`): device-wide `dictionary_mode`, `appearance_theme`, `speech_rate`, `font_scale`, `has_completed_onboarding`, `active_profile_id`, `profiles_json_v1`, `profile_stats_json_v1`; per-profile values use suffixed keys such as `daily_goal_<profileId>`, `study_mode_<profileId>`, `placement_level_<profileId>`.
+### 5.2 SwiftData models (per profile)
 
-Migration story: there is **no** `VersionedSchema`/`SchemaMigrationPlan`. The SwiftData schema is additive, opening a per-profile container falls back to the default store on failure (`SettingsStore.swift:519-520`), and dictionary evolution is handled out-of-band by regenerating `dictionary.sqlite` and bumping `metadata.data_version` (which triggers §5.5).
+All in `Data/User/UserModels.swift`:
 
-### 5.3 Text normalization contract
+| Model | Unique key | Fields |
+|---|---|---|
+| `FavoriteItem` | `entryId` | `lang`, `headword`, `preview`, `addedAt` |
+| `HistoryItem` | `entryId` | `lang`, `headword`, `preview`, `viewedAt`, `lookupCount`; capped at 200 |
+| `FlashcardProgress` | `entryId` | SM-2 legacy fields + `masteryStage`, `stabilityDays`, `lapses`, `lastReviewedAt`, `isKnownSkipped`, `difficulty`, `vocabState`, `recognitionReps`, `productionReps`, `contextReps`, `listeningReps`, `isSuspended` |
+| `DailyStudyLog` | `dateKey` | `wordsReviewed`, `wordsLearned`, `xpEarned`, `roundsCompleted`, `studySeconds`, `correctReviews` |
+| `WeeklyChallengeRecord` | `weekKey` | best score/accuracy/streak/XP, attempts, four claim flags |
+| `LeaderboardPeerEntry` | `senderTag` | name, avatar, week, score, accuracy, platform; never exported |
+| `CoinTransactionRecord` | `id` | `amount`, `kind`, `reason`, `status`, `createdAt`, `synced` |
+| `WeeklyHabitRecord` | `weekKey` | `goalDays`, `completedDays`, `pausedRestUsed` |
 
-`Core/Text/TextNormalizer.swift:18` must match `tools/build_dictionary.py::normalize` (`:94`) and Android's
-`TextNormalizer.kt`: lowercase → NFD → drop combining marks except U+0306 (breve, keeps `й`) → NFC →
-fold `ғ→г, қ→к, ҳ→х, ҷ→ч` → strip apostrophes/backticks → non-word → space → collapse spaces.
-`searchKey` (`:56`) additionally drops a leading `"to "`. Fourteen test vectors are asserted in
-`TajikDictionaryTests/DictionaryTests.swift:7`.
+Default profile → default SwiftData container; other profiles → `learning_<id>.store` under Application Support.
+There is **no** explicit `VersionedSchema`/migration plan; SwiftData lightweight migration is relied on, and a failed
+named-store open falls back to the default container (`SettingsStore:1084-1085`).
 
-### 5.4 Backup formats
+### 5.3 Settings keys (`SettingsStore.Keys`)
 
-`Data/User/FavoritesBackup.swift` implements three generations: `v1` favourites-only and `v2` full
-single-profile backup (`Payload`, `version` 1/2) are still readable; **`ProfileBackup v1`**
-(`MultiProfilePayload`, `format: "tajikdictionary.profile-backup"`, `:150-217`) holds all profiles with
-`settings`, `favorites`, `progress`, `dailyLogs`, `app{platform,version}` and is the cross-platform format
-shared with Android; `FavoritesBackupDocument: FileDocument` (`:338`) drives the SwiftUI
-`fileExporter`/`fileImporter`.
+`dictionary_mode`, `study_mode`, `app_language`, `appearance_theme`, `speech_rate`, `font_scale`, `daily_goal`,
+placement keys (device + per profile + per profile+mode), `has_completed_placement`, `has_completed_onboarding`,
+`profiles_json_v1`, `active_profile_id`, `profile_stats_json_v1`, `ask_who_is_learning`,
+`last_profile_switch_epoch`, plus ZABONOMUZ v2 keys: `install_id_v2`, `install_timestamp_epoch_v2`,
+`weekly_goal_days_v2`, `routine_anchor_v2`, notification keys, `lock_screen_private_v2`,
+`auto_learn_all_lookups_v2`, `ai_memory_enabled_v2`, `learner_goal_tag_v2`, `plus_active_v2`, `ads_removed_v2`,
+`ad_free_until_epoch_v2`, referral keys, `sync_code_v2`, sprinter keys, `analytics_opt_in_v2`,
+`trial_start_epoch_v2`, `if_then_plan_v2`, `recurring_mistakes_v2`, per-profile `deleted_fav_ids_<id>`,
+`sender_tag_<id>`, `show_name_on_share_cards_<id>`, `streak_shields_available_<id>`.
+See `Data/SettingsStore.swift:61-125`.
 
-Merge rules on import (`SettingsStore.importProfilesBackup` `:611`, `importRecords` `:675`): per flashcard keep the later `lastReviewedAt`/higher `masteryStage`, per daily log keep the maximum of each counter; entries are matched by `(lang, headword)` first and `entryId` second.
+### 5.4 Backup and sync
 
-### 5.5 Re-linking after a data update (homograph-safe)
+- `ProfileBackup v1` multi-profile JSON produced by `SettingsStore.exportAllProfilesData` (`:1114`), parsed by
+  `importProfilesBackup` (`:1201`); legacy single-profile v1/v2 still imports. Excludes leaderboard peers (other
+  people's data) but includes weekly challenge state and deletion tombstones.
+- Local snapshot path: `Application Support/TajikDictionary/Backups/tajik-dictionary-profiles.json`; optional iCloud
+  Documents copy when `url(forUbiquityContainerIdentifier:)` is available.
+- Sync code: 12-character user-held code; `SupabaseSyncClient.push/pullSyncSnapshot` stores/pulls the JSON keyed by
+  SHA-256 of the code. Anyone with the code can read that snapshot.
 
-`DictionaryRepository.info()` (`:513`) returns `data_version`. `RootView.relinkUserDataIfNeeded`
-(`TajikDictionaryApp.swift:142`) compares it to `UserDefaults` key `relinked_data_version_<profileId>` and,
-when it changes, re-resolves every favourite/history/card and saves once.
+### 5.5 Supabase contract
 
-Because ids are positional in the CSV, the 2026-11 audit renumbered **61,624** `(lang, search_key)` ids and
-removed 551 headword keys (`docs/ENTRY_ID_MIGRATION_2026-11.md`). Two mechanisms make that safe:
-
-- **Preview disambiguation for the 189 Tajik homographs.** `resolveEntryId(lang:headword:preview:)` (`:529`) first asks `chooseByPreview` (`:560`) to score every entry with the same `LOWER(headword)` by token overlap between the stored `preview` and that candidate's translation headwords; ties keep the old order (higher frequency, lower id). `RootView` passes `preview` for favourites (`:159`), history (`:190`) and flashcards (`:221`).
-- **Content-addressed `data_version`.** The build writes `sha256:<first 16 hex of dictionary.csv>` (`tools/build_dictionary.py:434`), so a rebuild that changes nothing cannot re-trigger the migration, while any real data change does.
-
-Known limitation: a saved word whose headword no longer exists is skipped (stale id kept), not deleted
-(`docs/ENTRY_ID_MIGRATION_2026-11.md:77-82`).
-
-### 5.6 iCloud / local snapshots
-
-Every export also writes `Application Support/TajikDictionary/Backups/tajik-dictionary-profiles.json` and
-copies it into `FileManager.url(forUbiquityContainerIdentifier: nil)/Documents` when that URL exists
-(`SettingsStore.swift:767-781`). There is **no `.entitlements` file**, so the ubiquity container is normally
-unavailable and only the local snapshot is written (§9).
+Same project/tables/RPCs as Android: `remote_config`, `coin_accounts`, `coin_transactions`, `referral_codes`,
+`referral_events`, `referral_attributions`, `content_feedback`, `sync_snapshots`, `study_buddy_profiles`,
+`study_buddy_links`, `anonymous_funnel_events`, `economy_rules`, plus `ai-assistant`.
+Methods: `fetchRemoteConfig`, `getOrCreateReferralCode`, `trackReferralEvent`, `activateQualifiedReferral`,
+`recordCoinTransaction(Detailed)`, `submitContentFeedback`, `push/pullSyncSnapshot`, `askAiAssistant`,
+`upsertStudyBuddyProfile`, `linkStudyBuddy`, `sendBuddyNudge`, `logAnonymousFunnelEvent`; offline grounded fallback
+when the Edge Function is unreachable.
 
 ## 6. Build, run, test
 
-Coding can happen on the Windows machine, but every build step below requires macOS with Xcode.
-
-**Prerequisites**
-1. macOS with Xcode 16 or newer (project `objectVersion = 77`, `LastUpgradeCheck 2600`) and command-line tools: `xcode-select --install`. Python 3.9+ is needed only to regenerate the dictionary (`python3 --version`).
-2. Apple ID / team for a device build — the project uses `CODE_SIGN_STYLE = Automatic` and
-   `DEVELOPMENT_TEAM = QFQ4Y77UM9` (`project.pbxproj:343`, `:494`, `:605`). Either join that team or replace it in Xcode → target → Signing & Capabilities.
-
-**Clone and open**
+Prerequisites: macOS with Xcode 26 (project generates against the iOS 26 SDK; deployment target 17.0), an Apple
+developer team, and the `shared/` submodule present.
 
 ```bash
-git clone https://github.com/shohrukh-akhmatov/tajikdictionaryios.git
-cd tajikdictionaryios
+# 0. Clone with the data submodule
+git clone --recurse-submodules https://github.com/shohrukh-akhmatov/tajikdictionaryios.git
+git submodule update --init --recursive
+
+# 1. Open, select your team (Signing & Capabilities), run the TajikDictionary scheme
 open TajikDictionary.xcodeproj
-```
 
-Xcode resolves the three SPM packages to the versions in `Package.resolved` on first open (File → Packages → Resolve Package Versions re-resolves only if that file is deleted or edited).
-
-**Build / run**
-
-```bash
-# from the repo root, list simulators first if "iPhone 17 Pro" is missing
-xcrun simctl list devices available
-
+# 2. Command-line build/test
 xcodebuild -project TajikDictionary.xcodeproj -scheme TajikDictionary \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
-
-# or just press Run in Xcode with the TajikDictionary scheme
-```
-
-The shared scheme `TajikDictionary` builds `TajikDictionary.app` (Debug), includes the widget as a
-dependency, and embeds `TajikDictionaryWidget.appex` via an "Embed Foundation Extensions" phase.
-
-**Tests** (the command documented in `README.md:35-36`)
-
-```bash
 xcodebuild -project TajikDictionary.xcodeproj -scheme TajikDictionary \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+
+# 3. Update the lexicon after tajikdictionary-data changes
+bash tools/bump_data.sh
+# or: git -C shared pull --ff-only && git add shared
+
+# 4. Data rebuild (from the shared repo, not here)
+python3 shared/tools/build_dictionary.py --self-test
+python3 shared/tools/build_dictionary.py --check
+python3 shared/tools/build_dictionary.py
 ```
 
-These are host-app unit tests (`TEST_HOST` → `TajikDictionary.app`, `BUNDLE_LOADER` set,
-`project.pbxproj:564-576`), so they need the app to build and they read the bundled `dictionary.sqlite`
-directly (e.g. `DictionaryTests.swift:37`). There is no UI-test target and no CI. One trainer assertion is
-known-stale (§9) — expect a red test until it is updated.
+`Package.resolved` pins ad SDKs; Xcode resolves them on first open. There is no CocoaPods step, no `.storekit`
+configuration file, and no CI. StoreKit products (`zabonomuz_plus_monthly`, `_yearly`, `_family`,
+`zabonomuz_remove_ads`) and the AdMob app id must exist/be replaced in App Store Connect and
+`Config/TajikDictionary-Info.plist` before release.
 
-**Regenerate the dictionary** (after any CSV edit)
+## 7. Function dependency map — “which function depends where”
 
-```bash
-python3 tools/build_dictionary.py --self-test   # 14 normalization vectors
-python3 tools/build_dictionary.py --check      # lint CSV (0 warnings required), print stats, write nothing
-python3 tools/build_dictionary.py              # builds dictionary.sqlite and copies it into
-                                               # every iOS/Android checkout it finds
-python3 tools/build_dictionary.py --ranks ''   # optional: build without EN/RU usage ranks
+### 7.1 Launch and navigation
+
+```
+TajikDictionaryApp @main :380
+├─ SettingsStore() (settings) + DictionaryRepository() (repository)
+├─ WindowGroup → RootView :26
+│   ├─ TabView :46 → TodayView | SearchView | LearnView | MyWordsView | YouView
+│   ├─ .task(id: activeProfileId) :106
+│   │   ├─ AmbientNotificationManager.registerCategoryAndDelegate
+│   │   ├─ StoreKitManager.startTransactionUpdatesListener :49
+│   │   ├─ AdsManager isChild/isSuppressed/installTimestamp
+│   │   ├─ relinkUserDataIfNeeded :266 → repository.info + resolveEntryId → SwiftData
+│   │   ├─ settings.refreshStats :1255
+│   │   ├─ checkOnboarding :251
+│   │   ├─ applyAdaptiveDefaultTab :233
+│   │   ├─ SupabaseSyncClient.fetchRemoteConfig :60
+│   │   └─ AdsManager.start :93
+│   ├─ .onOpenURL / .onContinueUserActivity → handleIncomingURL :203
+│   │   ├─ SpotlightIndexer.entryId → Dictionary tab + entry id
+│   │   ├─ host "practice" → WordGameView
+│   │   ├─ host "c/<code>" → referral tracking + ReferralSheetView
+│   │   └─ host "lookup?q=" → QuickLookupSheetView
+│   └─ covers: OnboardingView, PlacementTestView, WordGameView, ListeningSessionView, ReaderView
+└─ .modelContainer(settings.activeModelContainer) :391
 ```
 
-`--ranks` defaults to `data/source/partner_ranks.csv` (`tools/build_dictionary.py:59`, `:454`); the build
-copies one file byte-for-byte to every sibling checkout (`:502`). To inspect the result:
-`sqlite3 TajikDictionary/Resources/dictionary.sqlite 'select * from metadata;'`.
+| Type | Depends on | Why |
+|---|---|---|
+| `RootView` | `SettingsStore`, `DictionaryRepository`, `AdsManager`, `AmbientNotificationManager`, `StoreKitManager`, `SupabaseSyncClient` | shell, gating, sync, navigation |
+| `SettingsStore` | UserDefaults, SwiftData `ModelContainer`, `FavoritesBackup` | settings + profile stores |
+| `DictionaryRepository` | `SQLiteDatabase`, `TextNormalizer`, transliterators | all lexicon reads |
+| `WordGameView` | repository, settings, modelContext, `WordGameEngine`, `FsrsScheduler`, `SupabaseSyncClient` | round lifecycle |
+| `StoreKitManager` | StoreKit 2, `SettingsStore` | entitlements |
+| `AdsManager` | `ConsentManager`, Yandex, Google, `AdsAvailability`, `InterstitialPacing` | ads |
+| `SupabaseSyncClient` | `URLSession`, `CryptoKit` | all remote calls |
 
-**Release checklist visible in the code** — set real IDs before shipping:
-`Core/Ads/AdConfig.swift:19-23` (production slots are empty, so Release keeps ads off), and
-`Config/TajikDictionary-Info.plist:19-20` (`GADApplicationIdentifier` is still Google's test app id
-`ca-app-pub-3940256099942544~1458002511`). Bundle versions: `MARKETING_VERSION = 1.0`,
-`CURRENT_PROJECT_VERSION = 1` in all targets.
+### 7.2 Search (query → SQL → UI)
 
-## 7. Feature map — "where do I find X?"
+```
+SearchView :4
+├─ VoiceRecognizer (mic) / Tajik letter bar
+└─ SearchViewModel :6
+   ├─ searchTask (150 ms debounce) :62-71
+   └─ DictionaryRepository.search :57
+      ├─ TextNormalizer.searchKey / LanguageDetector.candidates
+      ├─ prefixSearch :342
+      ├─ exactMatches :308
+      ├─ allTokensPhraseSearch :184
+      ├─ WordStemmer.candidateStems → exactMatches
+      ├─ fuzzySearch :378
+      └─ wordByWordSearch :279
+   → SearchOutcome → result rows / suggestion chip / phrases
+```
+
+### 7.3 Entry detail
+
+```
+EntryDetailView :4
+├─ .task :67 → repository.detail(id, mode) :488
+│   └─ translations/examples/homographs/synonyms/related/phrases + illustration key
+├─ toggleFavorite :659 → modelContext insert/delete FavoriteItem
+├─ queueForPractice :725 → FlashcardProgress + preview
+├─ mark known / pronunciation practice → FlashcardProgress + DailyStudyLog
+└─ AiExplainSheet / ShareCardView
+```
+
+### 7.4 Trainer round (deck → FSRS → XP/coins)
+
+```
+LearnView :4 / TodayView :4
+└─ WordGameView :35
+   ├─ startNewRound :946
+   │   ├─ repository.learningCandidates :978/:1274 | examPackCandidates :1361 | illustratedCandidates :692
+   │   ├─ WordGameEngine.buildRoundQueue :383 | buildDueRoundQueue :528 | buildWeakRoundQueue :575
+   │   └─ makeRoundItems :822
+   ├─ handleMultipleChoice :1108 / submitTextAnswer :1131 → checkTypedAnswer :1010
+   ├─ persistEvaluation :1379
+   │   ├─ evaluateAnswer :1117
+   │   ├─ FsrsScheduler.ratingForGameOutcome :70
+   │   ├─ FsrsScheduler.review :125
+   │   ├─ modelContext.insert/update FlashcardProgress
+   │   └─ insertDailyLog (DailyStudyLog)
+   ├─ revealAnswer :1207 / completeAnswerImmediate :1276 / markAlreadyKnown :1330
+   └─ markRoundCompleted :1488
+       ├─ settings.grantLearningCoins :389
+       ├─ settings.spendCoins :433 (hints)
+       ├─ settings.syncPendingCoinTransactions :406 → Supabase record_coin_transaction
+       └─ settings.refreshStats :1255
+```
+
+### 7.5 Picture Cards / Word of the Day
+
+```
+TodayView :4
+└─ .task :302 → repository.illustratedWordOfTheDay :654
+   ├─ WordImageCatalog.shared.dailyPool (Resources/word_images/word_images.json)
+   └─ SQL lookup by headword → TodayWordOfTheDay
+      └─ WordIllustrationView :4 → WordImageCatalog.image(forKey:) → WebP
+
+StudyView :28
+└─ selectedDeck == .illustrated :23/:70
+   ├─ repository.illustratedCandidates :692
+   └─ WordIllustrationView in the card :117
+```
+
+### 7.6 Cloud, billing, ads, widget
+
+| Flow | Call chain |
+|---|---|
+| Sync backup | `YouView` Backup → `settings.exportAllProfilesData` :1114 → `saveCloudAndLocalSnapshot` :1447 → `SupabaseSyncClient.pushSyncSnapshot` :169/:177 → RPC |
+| Sync restore | `YouView` Restore → `pullSyncSnapshot` :184 → `settings.importProfilesBackup` :1201 (per-profile merge) |
+| Plus purchase | `PlusPaywallSheetView` → `StoreKitManager.purchase` :73 → `applyEntitlement` :142 → `SettingsStore.plusActive/adsRemoved` → `AdsManager.isAdsSuppressed` |
+| Coin sync | `settings.grantLearningCoins` :389 → `CoinTransactionRecord(synced:false)` → `syncPendingCoinTransactions` :406 → `recordCoinTransactionDetailed` :126 |
+| Ads | `AdsManager.start` :93 → `ConsentManager.gatherConsent` → SDK init → `StickyBannerAd` / interstitial waterfall |
+| Widget | Widget timeline → `WidgetDictionaryLoader.wordOfTheDay` :69 (direct SQLite) → `WordOfTheDayWidget`; `FlipWidgetCardIntent` / `NextWidgetCardIntent` update shared defaults |
+| Spotlight | `RootView.task` :157 → `repository.spotlightEntries` :662 → `SpotlightIndexer.indexEntries` |
+| Profile switch | `SettingsStore.switchProfile` :921 → `activeModelContainer` :1060 → RootView re-render / `.id(activeProfileId)` |
+
+## 8. Feature map — “where do I find X?”
 
 | Feature / responsibility | Where | Notes |
 |---|---|---|
-| App shell, 5 tabs, profile-scoped `.id` | `TajikDictionary/App/TajikDictionaryApp.swift:26` | tab enum at `:18` |
-| Environment injection (`SettingsStore`, repository, container) | `TajikDictionary/App/TajikDictionaryApp.swift:257-268` | `ModelContainer` from `settings.activeModelContainer` |
-| First-launch onboarding gate | `TajikDictionaryApp.swift:127` (`checkOnboarding`), `:85` cover | skipped if user data already exists |
-| Deep links + Spotlight activation | `TajikDictionaryApp.swift:111-122`, `Data/SpotlightIndexer.swift:28-43` | `CSSearchableItemActionType`, `tajikdictionary://entry/<id>` |
-| Re-link after a lexicon rebuild | `TajikDictionaryApp.swift:142` | preview-aware calls at `:159`, `:190`, `:221` |
-| Search entry point + language detection | `Data/DictionaryRepository.swift:35`; `Core/Text/LanguageDetector.swift:9` | mode ∩ detected languages; Latin→en, `ғ ӣ қ ӯ ҳ ҷ`→tg, `ц щ ы ь`→ru |
-| Prefix SQL and ranking | `DictionaryRepository.swift:187` (`prefixSearch`) | `search_key >= key AND < key+char(65535)`, exact → frequency → length |
-| Fallbacks: stems / typos / phrases | `DictionaryRepository.swift:223` (`fuzzySearch`), `:124` (`wordByWordSearch`), `Core/Text/WordStemmer.swift:34` | stem affixes + edit distance ≤2 (`WordStemmer.swift:94`) |
-| Keyboard folding / normalization | `Core/Text/TextNormalizer.swift:18`, `:56` | shared contract with `tools/build_dictionary.py:94` and Android |
-| Latin ⇄ Cyrillic transliteration | `Core/Text/TajikTransliterator.swift:9` (`toLatin`), `:85` (`fromLatin`), `:108` (`looksLatin`) | `fromLatin` is the inverse used by answer checking |
-| Search screen, mode switcher, letter bar | `Features/Search/SearchView.swift:4`, `:26`, `:64` | `ModeSwitcher` at `Components/SharedComponents.swift:117`, letter bar `:169` |
-| Debounce (150 ms), cancellation, cross-mode hint | `Features/Search/SearchViewModel.swift:57`, `SearchView.swift:357-370`, `:123-132` | hint uses `SearchOutcome.suggestedMode` |
-| Home content: Word of the Day, topics, recent | `SearchView.swift:194`, `:198`, `:232`, card `:277` | WOTD in `DictionaryRepository.swift:458` (`frequency >= 50`, `daysSinceEpoch % count`) |
-| Topics list / topic screen | `DictionaryRepository.swift:278`, `Features/Search/TopicEntriesView.swift:3` | practice button syncs study mode at `:48` |
-| Entry detail: sections, links, examples | `Features/Detail/EntryDetailView.swift:4`, `:80`, `:270`, `:441`, `:461` | loads via `DictionaryRepository.detail(id:mode:)` `:328` |
-| Copy / Share / favourite / history / mark known | `EntryDetailView.swift:148`, `:163`, `:493`, `:507`, `:577` | share text built at `:530` |
-| Offline TTS (RU/EN) + speech speed | `Components/SharedComponents.swift:273` (`SpeechSpeaker`), `:276`, `:285`; `SettingsStore.swift:219` | `Language.speechLocaleIdentifier` (`Domain/Language.swift:25`); no Tajik locale |
-| Font size setting | `SettingsStore.swift:161`, applied at `EntryDetailView.swift:119` | Small/Medium/Large multipliers |
-| SM-2 scheduler + flashcard quiz | `Domain/FlashcardScheduler.swift:16`, `:19`; `Features/Study/StudyView.swift:12`, grade `:298` | `again=1`, `good=4`, `easy=5`; 1/6 days then `interval × EF` |
-| Trainer ordering + usage ranks | `Domain/WordGameEngine.swift:283` (`trainerOrder`), `DictionaryRepository.swift:713-733`; `data/source/partner_ranks.csv` | `partnerRank` asc → `frequency` desc → id; ranks loaded by `tools/build_dictionary.py:231` into `entries.rank` |
-| Round queues / challenges / cloze | `Domain/WordGameEngine.swift:298`, `:398`, `:445`, `:530`, `:575`, `:667`, `:684` | `challengeKind` at `:526`: choice ≤ stage 1, typing after |
-| Lingvist recall UI + Latin input | `Features/Study/WordGameView.swift:307` (`typingAnswerArea`), `:368` (`answerDiff`), `:51`; `WordGameEngine.swift:721-722` | no letter counts; `looksLatin`+`fromLatin` accept "salom" |
-| Game round orchestration | `Features/Study/WordGameView.swift:22`, `:592` (`startNewRound`), `:784` (`completeAnswer`) | persistence `:870`, completion `:944` |
-| Round summary, streak, XP, share | `WordGameView.swift:480-540`, `WordGameEngine.swift:950` (`computeSummary`) | "Round complete, <name>!" at `:480` |
-| Learn tab + progress screen + vocabulary | `Features/Study/LearnView.swift:4`, `:49`, `:81`, `:195`; `LearnProgressView.swift:5`; `VocabularyListView.swift:24` | placement `:113`, progress link `:252`, vocab round `:140` |
-| Placement test | `Features/Study/PlacementTestView.swift:4`, `WordGameEngine.swift:851`, `:888` | result view `:131`, saved via `SettingsStore.applyPlacement` `:308` |
-| Profiles: registry, add/switch/delete, UI | `Data/SettingsStore.swift:94-128`, `:318`, `:371`, `:383`; `ProfileSwitcherViews.swift:26`, `:45`, `:95`, `:297`, `:451` | types `Domain/Models.swift:105-199`, `MAX_PROFILES = 3`, editor `:530` |
-| "Who's learning?" picker | `Features/Study/LearnView.swift:93-103`, `SettingsStore.swift:122-128` | 10-minute cooldown `Models.swift:184`; toggle `SettingsView.swift:74` |
-| Kid mode behaviour | `Domain/Models.swift:105-123`, `WordGameView.swift:699`, `:291`, `:546`, `Core/Ads/StickyBannerAd.swift:24` | 6-word rounds, goal 5, no skip-as-known, banners off; tile UI removed (§9) |
-| Per-profile SwiftData containers | `Data/SettingsStore.swift:499-545` | default store vs `learning_<id>.store` |
-| Export / import / iCloud snapshot | `SettingsStore.swift:549`, `:611`, `:767`; `Data/User/FavoritesBackup.swift:7` | UI `SettingsView.swift:110-208`, `fileExporter` `:180`, `fileImporter` `:193` |
-| Learning language vs dictionary mode | `Features/Settings/SettingsView.swift:28-29`; `FavoritesView.swift:64`, `TopicEntriesView.swift:48` | separate per-profile `studyMode`, synced when practising |
-| Onboarding flow (4 steps) | `Features/Onboarding/OnboardingView.swift:5` | finish callback from `TajikDictionaryApp.swift:95` |
-| Grammar / alphabet reference | `Features/Settings/GrammarGuideView.swift:3` | opened from Settings `:99` |
-| Share cards (render + share sheet) | `Features/Share/ShareCard.swift:7` (`AppLinks`), `:105`, `:106`, `:229`, `:249`, `:274` | 360×450 pt rendered at ×3 = 1080×1350 |
-| Ads config, waterfall, consent, pacing, banner | `Core/Ads/AdConfig.swift:13`, `AdsManager.swift:61`, `:135`, `:142`, `:186`, `ConsentManager.swift:1`, `StickyBannerAd.swift:17`, `:24`, `:201` | Yandex 8.x completion API; UMP module `UserMessagingPlatform`; `adContentSize()` |
-| Word-of-the-Day widget | `TajikDictionaryWidget/WordOfTheDayWidget.swift:14`, `:94`, `:162`, `:157` | reads its own bundled sqlite; families `:172` |
-| Data build, lint, ranks, data_version | `tools/build_dictionary.py:54`, `:231`, `:332-347`, `:434` | `--check` must stay at 0 warnings |
-| Dark/light palette and badges | `Components/SharedComponents.swift:4` (`AppTheme`), `Domain/Language.swift:34` | colours in `docs/FEATURES_AND_UI.md` |
+| App entry, tabs, deep links, re-link | `App/TajikDictionaryApp.swift:380`,`:26`,`:203`,`:266` | 5 tabs; child hides Today/You |
+| Settings store, profile registry, containers | `Data/SettingsStore.swift:56`,`:867`,`:921`,`:1064` | 3-profile limit, per-profile stores |
+| Search screen / state | `Features/Search/SearchView.swift:4`, `SearchViewModel.swift:6` | 150 ms debounce |
+| Search SQL / fallbacks | `Data/DictionaryRepository.swift:57`,`:184`,`:279`,`:308`,`:342`,`:378` | same order as Android |
+| Language detection | `Core/Text/LanguageDetector.swift:5` | Latin→en, Tajik letters→tg |
+| Normalization contract | `Core/Text/TextNormalizer.swift:5` | must match Python/Kotlin |
+| Stemming / edit distance | `Core/Text/WordStemmer.swift:5` | |
+| Tajik Latin / Uzbek Cyrillic transliteration | `Core/Text/TajikTransliterator.swift:4`, `UzbekTransliterator.swift:4` | |
+| Entry detail / save / queue | `Features/Detail/EntryDetailView.swift:4`,`:659`,`:725` | AI, share, illustration |
+| Word of the Day (text/illustrated) | `DictionaryRepository.swift:629`,`:654` | freq ≥ 50 |
+| Picture Cards deck | `Features/Study/StudyView.swift:23`,`:324`, `WordImageCatalog.swift`, `WordIllustrationView.swift` | 376 WebP |
+| Today dashboard | `Features/Today/TodayView.swift:4` | goal, comeback, milestones |
+| Learn tab / exam packs / sprinter | `Features/Study/LearnView.swift:4` | `GameDeckSource` |
+| Word game | `Features/Study/WordGameView.swift:35` | start :946, persist :1379 |
+| FSRS scheduler | `Domain/FsrsScheduler.swift:46`,`:125` | v4.5, shared vectors |
+| Placement test | `Features/Study/PlacementTestView.swift:4`, `WordGameEngine.swift:1212` | 12 questions |
+| Progress / CEFR / badges | `Features/Study/LearnProgressView.swift:5` | share card |
+| My Words / CSV | `Features/MyWords/MyWordsView.swift:27` | Saved/Learning/Known/Looked up |
+| Reader | `Features/Reader/ReaderView.swift:10` | known %, tap-to-save |
+| Listening / lock screen | `Features/Study/ListeningSessionView.swift:6` | `MPNowPlayingInfoCenter` |
+| Ambient notifications | `Core/Ambient/AmbientNotificationManager.swift:7` | quiet hours/privacy |
+| Grammar guide | `Features/Settings/GrammarGuideView.swift:3` | static |
+| Profiles / family board | `Features/Study/ProfileSwitcherViews.swift:45`,`:95`,`:297` | parent gate |
+| Backup export/import | `Data/SettingsStore.swift:1114`,`:1201`, `Data/User/FavoritesBackup.swift` | cross-platform v1 |
+| Settings (language/theme/TTS/backup/privacy) | `Features/Settings/SettingsView.swift:5` | 4 locales |
+| Wallet / referral / Plus | `Features/Wallet/WalletAndReferralViews.swift:4`,`:82`,`:157` | coin balance, StoreKit |
+| You (sync/buddy/If-Then/AI memory) | `Features/You/YouView.swift:4` | sync code, buddy |
+| AI explain/compare/role-play | `Features/AI/AiExplainSheet.swift:3` | grounded prompt + fallback |
+| Billing | `Core/Billing/StoreKitManager.swift:39`,`:73`,`:142` | StoreKit 2 |
+| Ads consent/waterfall | `Core/Ads/AdsManager.swift:13`,`:93`, `ConsentManager.swift`, `StickyBannerAd.swift` | child/Plus suppression |
+| Share cards / challenge code | `Features/Share/ShareCard.swift:7`,`:113` | QR, image |
+| Widget (WOTD + interactive) | `TajikDictionaryWidget/WordOfTheDayWidget.swift:7`,`:45`,`:69` | 2 kinds |
+| Spotlight / App Intents | `Data/SpotlightIndexer.swift:6`, `Core/Shortcuts/ZabonomuzShortcuts.swift:4` | Siri shortcuts |
+| Voice search | `Core/Speech/VoiceRecognizer.swift:11` | mic + speech permissions |
+| Theme / brand | `Components/SharedComponents.swift:4`, `Core/BrandConfig.swift:5` | Zabonomuz |
+| Support diagnostics | `Core/SupportDiagnostics.swift:13`,`:116` | email/feedback |
+| Localization | `Resources/Localizable.xcstrings` | 521 keys × en/ru/tg/uz |
 
-**Common tasks**
+### Common tasks
 
-- **Add a screen** → create `Features/<Area>/<Name>View.swift` under `TajikDictionary/` (the synchronized group picks it up; no `project.pbxproj` edit). Reach it from a tab in `TajikDictionaryApp.swift:37`, or add a `.navigationDestination(for:)` in `SearchView.swift:82`. Add strings to `Resources/Localizable.xcstrings` for `en`/`ru`/`tg` (source language `en`); UI literals use `String(localized:)`.
-- **Add or change a dictionary query** → add a method to the `DictionaryRepository` actor (bind text/int only — `SQLiteValue` has two cases; read nullable ints with `SQLiteRow.intOrNil`), expose value types from `Domain/Models.swift`, call it from a view model or `.task`. Keep semantics documented in `docs/DATA_AND_SEARCH.md`.
-- **Change search ranking or fallback order** → `DictionaryRepository.search` (`:35`) plus helpers at `:153/:187/:223`; mirror in the Android repo and update `docs/DATA_AND_SEARCH.md`.
-- **Change trainer ordering** → edit the build-time curriculum in `shared/tools/build_dictionary.py` (which pre-computes `entries.learn_rank_en` and `entries.learn_rank_ru` from `shared/data/source/usage_freq.csv`), rebuild `shared/dist/dictionary.sqlite`, and bump the submodule (`./tools/bump_data.sh`). Both apps simply read `ORDER BY learn_rank_*` (`shared/spec/DATA_AND_SEARCH.md`).
-- **Change the re-link** → `resolveEntryId(lang:headword:preview:)` (`:529`) + `chooseByPreview` (`:560`); always pass the stored `preview`, then run the checklist in `docs/ENTRY_ID_MIGRATION_2026-11.md`.
-- **Add a word / collocation / fix a translation** → edit `data/source/dictionary_supplement.csv` (or `dictionary.csv` for in-place fixes) inside the `tajikdictionary-data` repo, run `python3 tools/build_dictionary.py --write-golden && python3 tools/verify.py`, commit `tajikdictionary-data`, then run `./tools/bump_data.sh` in both app repos. Append new rows only — ids are positional and stored in favourites/history/flashcards.
-- **Add a per-profile setting** → add a `for profileId` key (`SettingsStore.swift:84-89`), load it in `reloadActiveProfileSettings` (`:273`), add it to `ProfileSettingsBackup` (`FavoritesBackup.swift:68`) for export/import, and cover it in `DictionaryTests.testMultiLearnerProfilesLimitAndSettingsIsolation` (`:410`).
-- **Change ad placements or IDs** → `Core/Ads/AdConfig.swift` (slots + pacing), call sites `WordGameView.swift:546`, `.stickyBannerAd()`; keep `GADApplicationIdentifier` in sync in `Config/TajikDictionary-Info.plist`.
-- **Add a widget family or a second widget** → `TajikDictionaryWidget/WordOfTheDayWidget.swift`, then add the file manually to the widget target (classic group, `project.pbxproj:107`).
+- **Add a string** → `Localizable.xcstrings` (4 locales); use `AppLanguage.localized("…")`.
+- **Add a screen** → new `Features/<Area>/…View.swift`, add it to the Xcode target, present it from a tab/sheet;
+  no central route table exists.
+- **Change search ranking** → `DictionaryRepository` SQL + `previewColumn`; mirror Android and
+  `shared/spec/search_golden.json`.
+- **Change curriculum order** → `WordGameEngine` + `learn_rank_*` SQL + `shared/spec/learn_order_*.txt`; keep parity tests green.
+- **Add a dictionary field** → CSV/schema in `shared`, rebuild, update `Entry`/SQL and the Android twin.
+- **Add an exam pack** → `ipa_and_exams.csv`, `DictionaryRepository.examPackCandidates`, `GameDeckSource` labels.
+- **Add a product** → `PlusProductId` + App Store Connect + `StoreKitManager.applyEntitlement`.
+- **Add an ad slot** → `AdConfig.Slot`, `AdsManager`, `StickyBannerAd`/interstitial path, Info.plist AdMob id.
+- **Add a word illustration** → WebP in `Resources/word_images/` + manifest entry; no code change.
 
-## 8. Conventions & gotchas
+## 9. Conventions and gotchas
 
-- **Swift 6 strict concurrency everywhere** (`SWIFT_STRICT_CONCURRENCY = complete`, `SWIFT_VERSION = 6.0` in all targets). Cross-actor work must be `Sendable`; the repository is an `actor`, so all dictionary reads are `await`. SDK ObjC types are bridged explicitly — e.g. `extension GoogleMobileAds.InterstitialAd: @retroactive @unchecked Sendable` at the end of `AdsManager.swift`.
-- **State is `@Observable`**, not `ObservableObject`/`@Published`. Inject with `.environment(settings)`, read with `@Environment(SettingsStore.self)`; mutating settings from a view needs `@Bindable`.
-- **Two storage systems, never mixed:** dictionary data is read-only SQLite; all user data is SwiftData. Do not add user tables to `dictionary.sqlite` and do not copy dictionary rows into SwiftData beyond id/lang/headword/preview snapshots.
-- **`dictionary.sqlite` is generated** — never hand-edit it. Ids are positional, so reordering or deleting CSV rows silently corrupts favourites; the `data_version` re-link pass is the safety net, not a licence to reorder (the whole 2026-11 audit obeyed "no row deleted, no row reordered").
-- **Single build-time trainer order.** `entries.learn_rank_en` / `learn_rank_ru` are computed once at build time in `shared/tools/build_dictionary.py` from unified written+spoken Zipf data (`usage_freq.csv`), with collocation gating (phrases after their component words) and golden verification (`shared/spec/learn_order_{en,ru}.txt`). Usage ranks order training only — never search ranking or translations.
-- **Data-hygiene linter is load-bearing.** `--check` enforces no bracket literals, no duplicate items inside a row, no leading dictionary abbreviations and no comma-joined glosses (`tools/build_dictionary.py:332-347`); the 2026-11-29 audit regressions all came from rows that broke these rules. Keep it at 0 warnings.
-- **`resolveEntryId` must be called with `preview`** when re-linking. The two-argument overload (`:520`) exists but cannot tell the 189 Tajik homographs apart, so it may pin a saved word to the wrong sense.
-- **The `.sqlite` ships twice** (app + widget appex) because the widget opens its own bundle copy (`WordOfTheDayWidget.swift:23`). Expect ~23 MB of bundled lexicons; changing this means sharing a container/app group (no entitlements file exists today).
-- **File-system synchronized groups**: files under `TajikDictionary/` and `TajikDictionaryTests/` are picked up automatically; files under `TajikDictionaryWidget/` are not.
-- **`try!` on startup**: `DictionaryRepository()` is force-tried in an `EnvironmentKey` default and in `@main` (`TajikDictionaryApp.swift:5-9`, `:259`), and the default `ModelContainer` is force-tried (`SettingsStore.swift:515`). A missing/corrupt bundle resource crashes at launch rather than degrading.
-- **`docs/` is shared with Android** — `DATA_AND_SEARCH.md`, `FEATURES_AND_UI.md`, `ROADMAP.md`, `FAMILY_PROFILES_ROADMAP.md` say they must stay identical; the audit/analysis docs cover both platforms. Edit both or none. Note `docs/FAMILY_PROFILES_ROADMAP.md:42` still claims per-profile settings use `UserDefaults(suiteName: "profile.<id>")`; the code uses key suffixes (`SettingsStore.swift:84-89`).
-- **Debug vs Release ads**: Debug always uses demo/test units and `AdConfig.isEnabled == true`; Release computes `isEnabled` from all production slots being non-empty (`AdConfig.swift:31-47`), so empty IDs silently disable ads.
-- **Windows workstation**: editing, grepping and the Python pipeline work here, but `xcodebuild`, the simulator and XCTest do not; verify compiler/SwiftUI changes on a Mac. On this machine `python3` is not on `PATH` (use `py`).
-- **Localization is a String Catalog** (`Resources/Localizable.xcstrings`, 335 keys, `sourceLanguage: en`), not `.strings` files; `LOCALIZATION_PREFERS_STRING_CATALOGS = YES`.
-- Tests are host-app tests and hit the real bundled database, so a broken `dictionary.sqlite` fails tests, not just the app.
+- **The lexicon comes from the submodule.** `shared/` must be initialized; tests read `shared/dist/dictionary.sqlite`
+  and `shared/spec/*`. The Xcode project references the DB at `shared/dist/dictionary.sqlite`, not a local copy.
+- **Untracked `Resources/dictionary.sqlite` currently exists.** It is not referenced by `project.pbxproj` (which points
+  at `shared/dist/`); it is a build-script copy. Delete it or add it to `.gitignore` to avoid confusion.
+- **Entry IDs are positional.** `relinkUserDataIfNeeded` repairs favorites/history/flashcards by
+  `(lang, headword, preview)` when `data_version` changes. Never reorder/delete CSV rows.
+- **SwiftData migration is implicit.** No `VersionedSchema`; the named-store open falls back to a default container on
+  failure. Export/import backups before changing models, and add a migration test when models change.
+- **App Group is referenced but not entitled.** `WidgetCardState` uses
+  `UserDefaults(suiteName: "group.com.shohlabs.langlearn")`, but no `.entitlements` file or
+  `com.apple.security.application-groups` capability is checked in. Shared widget weekly state will not work until the
+  capability is added on both the app and widget targets.
+- **iCloud backup is opportunistic.** `saveCloudAndLocalSnapshot` writes to the ubiquity container if one exists, but
+  there is no iCloud entitlement; until enabled, only the local Application Support snapshot is guaranteed.
+- **Two deep-link schemes, two constants.** `BrandConfig.deepLinkScheme = "zabonomuz"` while
+  `AppLinks.challengeDeepLink` builds `tajikdictionary://c/...`; both schemes are registered in Info.plist and handled
+  by `handleIncomingURL`, but keep them aligned for share links.
+- **Ad IDs are empty in release.** `AdConfig.production` slots are blank → `isEnabled` is false unless a slot is
+  filled. Debug always uses test/demo units. `GADApplicationIdentifier` in `Config/TajikDictionary-Info.plist` is
+  Google's test app id.
+- **StoreKit is client-side only.** `applyEntitlement` trusts the verified transaction locally; there is no server
+  receipt validation or cross-device entitlement reconciliation. Restore uses `AppStore.sync()`.
+- **Weekly Challenges are dormant UI-wise.** Engine, SwiftData model, backup round-trip and tests exist, but no
+  dedicated screen/route surfaces them; only challenge-code encode/decode helpers exist.
+- **Child profiles:** Today and You tabs disappear, rounds are 6 cards with multiple choice, goal 5, no ads.
+- **TTS:** AVSpeechSynthesizer supports Russian/English; Tajik only if a `tg` voice exists.
+- **No privacy manifest.** No `PrivacyInfo.xcprivacy` is bundled; App Store submission requires one for the ad SDKs
+  and required-reason APIs.
+- **Docs are behind the code.** `README.md`, `docs/*`, `docs/FEATURES_AND_UI.md` and the `FlashcardProgress` comment
+  still describe the pre-ZABONOMUZ two-mode/SM-2 app. Trust this doc + code.
+- **Localization is four-locale.** `Localizable.xcstrings` has 521 keys with en/ru/tg/uz; missing keys fall back to the
+  source language. `verify_ios_integrity.py` in the data repo checks locale presence and delimiter balance.
 
-## 9. Known issues / TODO / roadmap
+## 10. Known issues / TODO / roadmap
 
-- **A trainer test is stale.** `DictionaryTests.swift:395` still asserts `goItem.challengeKind == .wordBuilder`, but `WordGameEngine.challengeKind` (`:526`) now returns only `.multipleChoice` (stage ≤ 1) or `.typing`. That assertion cannot pass; update it when the suite is next run on macOS.
-- **Kid mode lost its tile UI.** `WordGameView` maps child items' `.typing` to `.wordBuilder` (`:699-707`), but the builder branch was deleted — `.wordBuilder` now renders the same typing field as `.typing` (`WordGameView.swift:275`). So kid mode currently asks children to type, exactly what the tile UI existed to avoid; `GameRoundItem.tiles` and `makeTiles` (`WordGameEngine.swift:206`, `:647`) are dead code.
-- **Docs drift after the audit:** `docs/DATA_AND_SEARCH.md:24` still says `user_version = 1` and omits `entries.rank` (actual 3); `docs/ENTRY_ID_MIGRATION_2026-11.md:67` checks `user_version == 2` (rank later bumped it to 3); `docs/DATABASE_ANALYSIS.md:14-18` snapshots 63,984 entries / 209,230 translations / 11,509,760 bytes (actual 63,663 / 207,968 / 11,558,912); `docs/APP_ANALYSIS.md:29-34` still lists missing `looksLatin`/`fromLatin` as a P0 blocker (now implemented at `TajikTransliterator.swift:85`, `:108`) and `:21` still describes kid mode as Multiple Choice & Word Builder.
-- **Tooling referenced by the audit report is not in this repo.** `docs/AUDIT_REPORT_2026-11.md:3` cites `scripts/write_audit_report.py` and `extracted/`; they live in `D:\My Projects\tajik-dictionary-books` with `build_partner_ranks.py` and the OpenSubtitles lists. That repo is the second half of the data pipeline.
-- **Removed headwords stay in user data** (551 keys dropped by the audit): the re-link skips them and the UI treats the stale id as a missing entry (`docs/ENTRY_ID_MIGRATION_2026-11.md:77-82`).
-- **Only 136 of 18,487 Tajik entries have examples**, and evidence coverage in the audit was 98.4% (296 rows had no book evidence); cloze exercises inherit that sparseness.
-- **No Tajik TTS**: `Language.speechLocaleIdentifier` is `nil` for Tajik (`Domain/Language.swift:25`) and `SpeechSpeaker.canSpeak` needs a `tg-TJ` voice (`SharedComponents.swift:276`), so Tajik entries are silent.
-- **No app icon artwork**: `AppIcon.appiconset/Contents.json` declares one 1024×1024 slot with no image; **iCloud backup is best-effort** because no `.entitlements` exists, so `url(forUbiquityContainerIdentifier: nil)` (`SettingsStore.swift:775`) normally returns `nil` and only the local snapshot is written.
-- **No CI and no data-parity gate**: nothing builds or tests on push; the iOS↔Android CSV/SQLite hash comparison is a manual audit step (`docs/ROADMAP.md:37` still lists CI as missing).
-- **Release blockers**: production ad slots empty (`AdConfig.swift:19-23`), AdMob app id still the Google sample (`Config/TajikDictionary-Info.plist:19-20`), no privacy policy/landing page (`docs/FAMILY_PROFILES_ROADMAP.md:176-179`).
-- **Roadmap `[ ]` items** in `docs/FAMILY_PROFILES_ROADMAP.md`: parent PIN (`:82`), per-child reminder/time limit (`:83`), picture topics (`:84`), parent overview (`:88`), family streak (`:89`), daily reminder on iOS (`:182`); in `docs/ROADMAP.md`: OTA updates (`:48`), community submissions (`:49`), camera OCR (`:30`).
-- **Stale counts elsewhere**: `docs/ROADMAP.md:18` still says "8,041 Tajik / 29,893 total entries" vs 18,487 / 63,663 today; `data/source/dictionary_supplement.csv` remains header-only.
+**Current working tree / release blockers**
+- `TajikDictionary/Resources/dictionary.sqlite` is untracked; decide whether to ignore or delete it. The submodule
+  currently points at the older lexicon while a newer rebuild exists in `tajikdictionary-data`.
+- No App Group / iCloud entitlements; widget shared state and iCloud backup need capability setup.
+- AdMob app id is the test id; all production Yandex/AdMob slots in `AdConfig` are empty.
+- StoreKit products must be created in App Store Connect; no `.storekit` test configuration exists.
+- No privacy manifest, no CI, no Fastlane; archive/export is manual.
+- `MARKETING_VERSION 1.0` while the product is still pre-launch; README/store copy is stale.
 
-## 10. Related projects
+**Product gaps**
+- Weekly Challenges has no UI despite a complete engine/model/test suite.
+- Only 376 illustrated words; Picture Cards is a curated deck.
+- 697 examples for 18,649 Tajik entries at the pinned commit; 295 cloze cards.
+- Tajik TTS depends on an installed voice; no bundled audio pack.
+- AI assistant needs the deployed Edge Function + provider key; offline fallback is deterministic.
+- Parent PIN / child time limits / parent overview are not implemented.
 
-- `D:\My Projects\dictionaryandroid` — the Android twin (`tajikdictionaryandroid`). It shares `data/source/dictionary.csv`, `partner_ranks.csv`, `dictionary_supplement.csv`, `tools/build_dictionary.py` and all shared `docs/`; both apps must behave identically. **Evidence:** the bundled SQLite files are byte-identical (SHA-256 `f7f9ec14…080cb7`, 11,558,912 bytes each), `tools/build_dictionary.py:64-75` copies one built database into every sibling checkout, and the audit reports CSV and SQLite parity (`docs/AUDIT_REPORT_2026-11.md:83-94`).
-- `D:\My Projects\tajik-dictionary-books` — the data/tooling repo: `scripts/build_partner_ranks.py` (→ `partner_ranks.csv`), audit tools (`deterministic_audit.py`, `merge_qa.py`, `write_audit_report.py`), `datasets/frequency/` (OpenSubtitles lists) and `extracted/` (Muller 2007, Farhangi 2006 artefacts). The docs call it `booksofdictionary` and write `D:\Projects\booksofdictionary`; neither name exists locally — this folder is the real one.
-- `D:\My Projects\books` — PDF source dictionaries (`novyj-russko-tadzhikskij-slovar.pdf`, two English–Russian dictionaries) that feed extraction; the repo counterpart is `tajik-dictionary-books`.
-- `D:\My Projects\.doc-template.md` — the documentation standard this file follows.
+## 11. Related projects
+
+| Project | Where | Why it matters |
+|---|---|---|
+| Shared data/backend `tajikdictionary-data` | `D:\My Projects\tajikdictionary-data` | `shared/` submodule: CSV source, schema-v4 SQLite, specs/vectors, Supabase migrations + Edge Function |
+| Android twin `tajikdictionaryandroid` | `D:\My Projects\dictionaryandroid` | Kotlin/Compose counterpart; same lexicon bytes, same Supabase contract, parity tests |
+| Book corpus / extractors | `D:\My Projects\tajik-dictionary-books` | Farhangi 2006 / Muller 2007 sources, frequency lists, rank builder, audit scripts |
+| Source PDFs | `D:\My Projects\books` | raw dictionaries behind the CSV |
+| Landing/legal | `D:\My Projects\shohrukh-akhmatov.github.io` | `tajikdictionary/` page, privacy policy, `app-ads.txt` referenced by share cards and ads |
