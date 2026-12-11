@@ -100,9 +100,12 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         XCTAssertEqual(uzRu.count, 150)
         XCTAssertTrue(uzRu.allSatisfy { $0.language == .uzbek && !$0.preview.isEmpty })
 
-        let tjUz = try await repo.learningCandidates(topic: nil, mode: .tjUz, limit: 100)
-        XCTAssertEqual(tjUz.count, 100)
-        XCTAssertTrue(tjUz.allSatisfy { $0.language == .tajik && !$0.preview.isEmpty })
+        let tjEn = try await repo.learningCandidates(topic: nil, mode: .tjEn, limit: 100)
+        XCTAssertEqual(tjEn.count, 100)
+        XCTAssertTrue(tjEn.allSatisfy { $0.language == .tajik && !$0.preview.isEmpty })
+
+        XCTAssertEqual(DictionaryMode.allCases, [.tjRu, .tjEn, .uzRu, .uzEn, .ruEn])
+        XCTAssertNil(DictionaryMode(rawValue: "tjUz"))
 
         let uzSearch = try await repo.search(query: "salom", mode: .uzEn)
         XCTAssertFalse(uzSearch.results.isEmpty)

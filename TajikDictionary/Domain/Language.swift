@@ -47,22 +47,21 @@ enum Language: String, CaseIterable, Codable, Hashable, Sendable {
     }
 }
 
-/// Bidirectional dictionary and learning modes across Tajik, Russian, Uzbek, and English.
+/// Bidirectional dictionary and learning modes across Tajik, Uzbek, Russian, and English (`TJ ⇄ UZ` omitted).
 enum DictionaryMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case tjRu
     case tjEn
-    case ruEn
-    case uzEn
     case uzRu
-    case tjUz
+    case uzEn
+    case ruEn
 
     var id: String { rawValue }
 
     var base: Language {
         switch self {
-        case .tjRu, .tjEn, .tjUz: return .tajik
-        case .ruEn: return .russian
+        case .tjRu, .tjEn: return .tajik
         case .uzEn, .uzRu: return .uzbek
+        case .ruEn: return .russian
         }
     }
 
@@ -70,7 +69,6 @@ enum DictionaryMode: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .tjRu, .uzRu: return .russian
         case .tjEn, .ruEn, .uzEn: return .english
-        case .tjUz: return .uzbek
         }
     }
 
@@ -80,12 +78,11 @@ enum DictionaryMode: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var title: String {
         switch self {
-        case .tjRu: return "TJK ⇄ RUS"
-        case .tjEn: return "TJK ⇄ ENG"
-        case .ruEn: return "RUS ⇄ ENG"
-        case .uzEn: return "UZB ⇄ ENG"
-        case .uzRu: return "UZB ⇄ RUS"
-        case .tjUz: return "TJK ⇄ UZB"
+        case .tjRu: return "TJ ⇄ RU"
+        case .tjEn: return "TJ ⇄ EN"
+        case .uzRu: return "UZ ⇄ RU"
+        case .uzEn: return "UZ ⇄ EN"
+        case .ruEn: return "RU ⇄ EN"
         }
     }
 

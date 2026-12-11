@@ -32,8 +32,6 @@ struct SearchView: View {
         NavigationStack(path: $navigationPath) {
             VStack(spacing: 0) {
                 VStack(spacing: 10) {
-                    ModeSwitcher(mode: $settings.mode)
-
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
                             .font(.body.weight(.medium))
@@ -110,6 +108,11 @@ struct SearchView: View {
             .background(AppTheme.background)
             .navigationTitle(AppLanguage.localized( "Dictionary"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ModeSwitcher(mode: $settings.mode)
+                }
+            }
             .navigationDestination(for: Int64.self) { entryId in
                 EntryDetailView(entryId: entryId)
             }

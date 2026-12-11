@@ -95,10 +95,19 @@ struct OnboardingView: View {
             Text(AppLanguage.localized("When could you spare 1 minute?"))
                 .font(.title2.bold())
                 .multilineTextAlignment(.center)
-            HStack(spacing: 8) {
-                Button("TJ ⇄ EN") { settings.mode = .tjEn; settings.studyMode = .tjEn }.buttonStyle(.bordered)
-                Button("UZ ⇄ EN") { settings.appLanguage = .uzbek; settings.mode = .uzEn; settings.studyMode = .uzEn }.buttonStyle(.bordered)
-                Button("RU ⇄ EN") { settings.mode = .ruEn; settings.studyMode = .ruEn }.buttonStyle(.bordered)
+            FlowLayout(spacing: 8) {
+                ForEach(DictionaryMode.allCases) { option in
+                    let isSelected = settings.mode == option
+                    Button(option.title) {
+                        if option.base == .uzbek {
+                            settings.appLanguage = .uzbek
+                        }
+                        settings.mode = option
+                        settings.studyMode = option
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isSelected ? AppTheme.accent : AppTheme.textSecondary)
+                }
             }
             ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
                 Button {

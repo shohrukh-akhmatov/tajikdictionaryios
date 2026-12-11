@@ -1,9 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "": {
-      "localizations": {}
-    },
     "%@ %lld": {
       "localizations": {
         "en": {
@@ -464,7 +461,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld h %lld m"
+            "value": "%lld soat %lld daq"
           }
         }
       }
@@ -492,7 +489,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld min"
+            "value": "%lld daq"
           }
         }
       }
@@ -549,7 +546,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld s"
+            "value": "%lld son"
           }
         }
       }
@@ -578,7 +575,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld words a day"
+            "value": "%lld ta soʻz kuniga"
           }
         }
       }
@@ -607,7 +604,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld-day streak!"
+            "value": "%lld kunlik seriya!"
           }
         }
       }
@@ -663,7 +660,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lldd"
+            "value": "%lld kun"
           }
         }
       }
@@ -839,7 +836,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "1-minute test"
+            "value": "1 daqiqalik test"
           }
         }
       }
@@ -923,7 +920,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "10 Words"
+            "value": "10 ta soʻz"
           }
         }
       }
@@ -951,7 +948,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "10-word rounds · choice & typing"
+            "value": "10 soʻzli davralar · tanlov va yozish"
           }
         }
       }
@@ -1008,7 +1005,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "3-Day Streak"
+            "value": "3 kunlik seriya"
           }
         }
       }
@@ -1065,7 +1062,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "6-word rounds · multiple choice · no ads"
+            "value": "6 soʻzli davralar · variantli tanlov · reklamasiz"
           }
         }
       }
@@ -1094,7 +1091,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "A 1-minute test lets the game skip words you already know."
+            "value": "1 daqiqalik test oʻyin bilan bilgan soʻzlaringizni oʻtkazib yuborishga yordam beradi."
           }
         }
       }
@@ -1123,7 +1120,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "A few words every day works better than many once a week."
+            "value": "Har kuni bir necha soʻz oʻrganish haftada bir marta koʻp soʻzdan yaxshiroq."
           }
         }
       }
@@ -1209,7 +1206,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "About"
+            "value": "Dastur haqida"
           }
         }
       }
@@ -1237,7 +1234,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abstract"
+            "value": "Mavhum tushunchalar"
           }
         }
       }
@@ -1324,7 +1321,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Accuracy"
+            "value": "Aniqlik"
           }
         }
       }
@@ -1353,7 +1350,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Achievement unlocked"
+            "value": "Yangi yutuq ochildi"
           }
         }
       }
@@ -1370,6 +1367,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Дастовардҳо"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Achievements"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yutuqlar"
           }
         }
       }
@@ -1397,7 +1406,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Active"
+            "value": "Faol"
           }
         }
       }
@@ -1414,6 +1423,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Рӯзҳои фаъол"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active days"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faol kunlar"
           }
         }
       }
@@ -1470,7 +1491,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add learner"
+            "value": "Oʻquvchi qoʻshish"
           }
         }
       }
@@ -1499,7 +1520,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add to Learning Queue"
+            "value": "Oʻrganish navbatiga qoʻshish"
           }
         }
       }
@@ -1527,7 +1548,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add up to %lld local profiles on this phone — each with their own streak, level & saved words."
+            "value": "Bu telefonda %lld tagacha profil qoʻshing — har birining oʻz seriyasi, darajasi va saqlangan soʻzlari boʻladi."
           }
         }
       }
@@ -1555,7 +1576,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Adjectives"
+            "value": "Sifatlar"
           }
         }
       }
@@ -1584,7 +1605,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Advanced"
+            "value": "Ilgʻor"
           }
         }
       }
@@ -1613,7 +1634,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Advanced (40–69)"
+            "value": "Ilgʻor (40–69)"
           }
         }
       }
@@ -1642,7 +1663,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Advertisement"
+            "value": "Reklama"
           }
         }
       }
@@ -1701,7 +1722,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Again"
+            "value": "Yana"
           }
         }
       }
@@ -1730,7 +1751,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "All"
+            "value": "Hammasi"
           }
         }
       }
@@ -1758,7 +1779,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Almost at full sessions · Keep going!"
+            "value": "Toʻliq mashgʻulotga juda yaqin · Davom eting!"
           }
         }
       }
@@ -1786,7 +1807,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Almost! Check the spelling"
+            "value": "Deyarli toʻgʻri! Imloni tekshiring"
           }
         }
       }
@@ -1815,7 +1836,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Almost! Check the spelling: %@"
+            "value": "Deyarli toʻgʻri! Imloni tekshiring: %@"
           }
         }
       }
@@ -1832,6 +1853,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Аллакай медонам"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already know"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allaqachon bilaman"
           }
         }
       }
@@ -1887,7 +1920,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Animals"
+            "value": "Hayvonlar"
           }
         }
       }
@@ -1943,7 +1976,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Answer: %@"
+            "value": "Javob: %@"
           }
         }
       }
@@ -1971,7 +2004,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "App"
+            "value": "Dastur"
           }
         }
       }
@@ -1999,7 +2032,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "App language"
+            "value": "Dastur tili"
           }
         }
       }
@@ -2027,7 +2060,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Appearance"
+            "value": "Koʻrinish"
           }
         }
       }
@@ -2083,7 +2116,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ask “Who's learning?” on Learn tab"
+            "value": "Oʻrganish boʻlimida “Kim oʻrganmoqda?” deb soʻrash"
           }
         }
       }
@@ -2140,7 +2173,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Back"
+            "value": "Orqaga"
           }
         }
       }
@@ -2197,7 +2230,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Backup & Transfer"
+            "value": "Zaxira va koʻchirish"
           }
         }
       }
@@ -2225,7 +2258,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Basics"
+            "value": "Asosiy soʻzlar"
           }
         }
       }
@@ -2283,7 +2316,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Best"
+            "value": "Eng yaxshi"
           }
         }
       }
@@ -2312,7 +2345,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Best streak"
+            "value": "Eng uzoq seriya"
           }
         }
       }
@@ -2340,7 +2373,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Body"
+            "value": "Tana"
           }
         }
       }
@@ -2368,7 +2401,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bookmark favorites, review search history, build daily streaks, and share word cards."
+            "value": "Sevimli soʻzlarni saqlang, qidiruv tarixini koʻring, kunlik seriya yarating va soʻz kartalarini ulashing."
           }
         }
       }
@@ -2396,7 +2429,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bronze"
+            "value": "Bronza"
           }
         }
       }
@@ -2510,7 +2543,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Casual"
+            "value": "Yengil"
           }
         }
       }
@@ -2538,7 +2571,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check"
+            "value": "Tekshirish"
           }
         }
       }
@@ -2555,6 +2588,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Санҷиши сатҳи дониш (1 дақ.)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check Your Level (1-min Test)"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darajangizni aniqlang (1 daqiqalik test)"
           }
         }
       }
@@ -2583,7 +2628,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check my level"
+            "value": "Darajamni aniqlash"
           }
         }
       }
@@ -2640,7 +2685,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check the spelling or try a different word."
+            "value": "Imloni tekshiring yoki boshqa soʻzni sinab koʻring."
           }
         }
       }
@@ -2669,7 +2714,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose the matching meaning"
+            "value": "Mos maʼnoni tanlang"
           }
         }
       }
@@ -2687,6 +2732,18 @@
             "state": "translated",
             "value": "Кортҳои оддӣ"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Classic Flip Flashcards"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klassik aylanma kartalar"
+          }
         }
       }
     },
@@ -2702,6 +2759,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Пок кардан"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tozalash"
           }
         }
       }
@@ -2760,7 +2829,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear history?"
+            "value": "Tarix tozalansinmi?"
           }
         }
       }
@@ -2790,7 +2859,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Close"
+            "value": "Yopish"
           }
         }
       }
@@ -2847,7 +2916,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Collocation"
+            "value": "Soʻz birikmasi"
           }
         }
       }
@@ -2875,7 +2944,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Color"
+            "value": "Rang"
           }
         }
       }
@@ -2903,7 +2972,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Colors"
+            "value": "Ranglar"
           }
         }
       }
@@ -2933,7 +3002,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Common grammar patterns"
+            "value": "Asosiy grammatik qoliplar"
           }
         }
       }
@@ -2961,7 +3030,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Common phrases"
+            "value": "Keng tarqalgan iboralar"
           }
         }
       }
@@ -3018,7 +3087,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Complete 100 word reviews"
+            "value": "100 ta soʻz takrorini bajaring"
           }
         }
       }
@@ -3046,7 +3115,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Complete sentences · Type the missing word"
+            "value": "Gaplarni toʻldiring · Yetishmayotgan soʻzni yozing"
           }
         }
       }
@@ -3162,7 +3231,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Continue →"
+            "value": "Davom etish →"
           }
         }
       }
@@ -3191,7 +3260,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Conversational (70–79)"
+            "value": "Suhbatlashish (70–79)"
           }
         }
       }
@@ -3221,7 +3290,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copied"
+            "value": "Nusxalandi"
           }
         }
       }
@@ -3249,7 +3318,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy"
+            "value": "Nusxalash"
           }
         }
       }
@@ -3278,7 +3347,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Core"
+            "value": "Asosiy"
           }
         }
       }
@@ -3307,7 +3376,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Core Survival (90–100)"
+            "value": "Kundalik asos (90–100)"
           }
         }
       }
@@ -3337,7 +3406,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Correct!"
+            "value": "Toʻgʻri!"
           }
         }
       }
@@ -3365,7 +3434,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not read backup file"
+            "value": "Zaxira faylini oʻqib boʻlmadi"
           }
         }
       }
@@ -3393,7 +3462,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not save backup file"
+            "value": "Zaxira faylini saqlab boʻlmadi"
           }
         }
       }
@@ -3421,7 +3490,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Daily Word Training"
+            "value": "Kundalik soʻz mashqi"
           }
         }
       }
@@ -3450,7 +3519,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Daily goal met"
+            "value": "Kunlik maqsad bajarildi"
           }
         }
       }
@@ -3467,6 +3536,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ҳадафи рӯзона"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily word goal"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunlik soʻz maqsadi"
           }
         }
       }
@@ -3524,7 +3605,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dedicated"
+            "value": "Qatʼiyatli"
           }
         }
       }
@@ -3552,7 +3633,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete %@?"
+            "value": "%@ oʻchirilsinmi?"
           }
         }
       }
@@ -3580,7 +3661,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete profile"
+            "value": "Profilni oʻchirish"
           }
         }
       }
@@ -3608,7 +3689,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Diamond"
+            "value": "Olmos"
           }
         }
       }
@@ -3631,6 +3712,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lugʻat"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictionary"
           }
         }
       }
@@ -3660,7 +3747,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dictionary mode"
+            "value": "Lugʻat rejimi"
           }
         }
       }
@@ -3688,7 +3775,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dictionary version"
+            "value": "Lugʻat versiyasi"
           }
         }
       }
@@ -3718,7 +3805,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Different language detected"
+            "value": "Boshqa til aniqlandi"
           }
         }
       }
@@ -3747,7 +3834,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Do you already know some Tajik?"
+            "value": "Tojik tilini biroz bilasizmi?"
           }
         }
       }
@@ -3805,7 +3892,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drill Weak"
+            "value": "Qiyin soʻzlarni mashq qilish"
           }
         }
       }
@@ -3834,7 +3921,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Due"
+            "value": "Vaqti kelgan"
           }
         }
       }
@@ -3863,7 +3950,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Due Reviews"
+            "value": "Takrorlash vaqti"
           }
         }
       }
@@ -3892,7 +3979,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Due now"
+            "value": "Hozir takrorlash"
           }
         }
       }
@@ -3951,7 +4038,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Easy"
+            "value": "Oson"
           }
         }
       }
@@ -3979,7 +4066,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Edit profile"
+            "value": "Profilni tahrirlash"
           }
         }
       }
@@ -4007,7 +4094,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Education"
+            "value": "Taʼlim"
           }
         }
       }
@@ -4036,7 +4123,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Elementary"
+            "value": "Boshlangʻich"
           }
         }
       }
@@ -4150,7 +4237,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "English j in 'jam': ҷавоб, куҷо"
+            "value": "Ingliz tilidagi 'jam' soʻzidagi j: ҷавоб, куҷо"
           }
         }
       }
@@ -4179,7 +4266,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Every word in this round was practiced until learned."
+            "value": "Bu davradagi har bir soʻz oʻrganilgunga qadar mashq qilindi."
           }
         }
       }
@@ -4208,7 +4295,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Everyday"
+            "value": "Kundalik"
           }
         }
       }
@@ -4237,7 +4324,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Everyday (80–89)"
+            "value": "Kundalik (80–89)"
           }
         }
       }
@@ -4254,6 +4341,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Фаҳмиши матни тоҷикӣ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everyday Tajik recognized"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kundalik tojik tili tanildi"
           }
         }
       }
@@ -4398,7 +4497,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Explorer"
+            "value": "Kashfiyotchi"
           }
         }
       }
@@ -4455,7 +4554,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export all profiles (iCloud Drive / JSON)"
+            "value": "Barcha profillarni eksport qilish (iCloud Drive / JSON)"
           }
         }
       }
@@ -4484,7 +4583,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export learning & saved words (JSON)"
+            "value": "Oʻrganish va saqlangan soʻzlarni eksport qilish (JSON)"
           }
         }
       }
@@ -4512,7 +4611,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Exported %lld saved words"
+            "value": "%lld ta saqlangan soʻz eksport qilindi"
           }
         }
       }
@@ -4540,7 +4639,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ezafe: -и"
+            "value": "Ezofa: -и"
           }
         }
       }
@@ -4568,7 +4667,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Family"
+            "value": "Oila"
           }
         }
       }
@@ -4596,7 +4695,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Family & Learners"
+            "value": "Oila va oʻquvchilar"
           }
         }
       }
@@ -4626,7 +4725,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Favorite"
+            "value": "Sevimli"
           }
         }
       }
@@ -4654,7 +4753,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Feelings"
+            "value": "His-tuygʻular"
           }
         }
       }
@@ -4683,7 +4782,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter"
+            "value": "Filtr"
           }
         }
       }
@@ -4712,7 +4811,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter vocabulary"
+            "value": "Lugʻatni filtrlash"
           }
         }
       }
@@ -4740,7 +4839,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "First Step"
+            "value": "Birinchi qadam"
           }
         }
       }
@@ -4797,7 +4896,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Flashcards"
+            "value": "Kartalar"
           }
         }
       }
@@ -4825,7 +4924,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Food"
+            "value": "Ovqat"
           }
         }
       }
@@ -4882,7 +4981,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Frequency data: Leipzig Corpora Collection (CC BY 4.0) & OpenSubtitles 2018"
+            "value": "Chastota maʼlumotlari: Leipzig Corpora Collection (CC BY 4.0) va OpenSubtitles 2018"
           }
         }
       }
@@ -4911,7 +5010,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Frequency-ordered new words + smart reviews"
+            "value": "Chastota boʻyicha yangi soʻzlar + aqlli takrorlash"
           }
         }
       }
@@ -4968,7 +5067,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Get started"
+            "value": "Boshlash"
           }
         }
       }
@@ -4996,7 +5095,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gold"
+            "value": "Oltin"
           }
         }
       }
@@ -5026,7 +5125,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Good"
+            "value": "Yaxshi"
           }
         }
       }
@@ -5043,6 +5142,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Фаҳмидам, боз машқ мекунам"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Got it, practice again"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tushundim, yana mashq qilish"
           }
         }
       }
@@ -5070,7 +5181,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Grammar"
+            "value": "Grammatika"
           }
         }
       }
@@ -5098,7 +5209,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Great start! Try %lld cards next to lock in your habit."
+            "value": "Ajoyib boshlanish! Odatni mustahkamlash uchun keyingi %lld ta kartani sinab koʻring."
           }
         }
       }
@@ -5126,7 +5237,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Greetings"
+            "value": "Salomlashish"
           }
         }
       }
@@ -5212,7 +5323,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Health"
+            "value": "Salomatlik"
           }
         }
       }
@@ -5240,7 +5351,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hint"
+            "value": "Ishora"
           }
         }
       }
@@ -5263,6 +5374,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tarix"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "History"
           }
         }
       }
@@ -5290,7 +5407,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Home"
+            "value": "Uy"
           }
         }
       }
@@ -5307,6 +5424,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Намедонам"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I don't know"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bilmayman"
           }
         }
       }
@@ -5421,7 +5550,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "I'm a beginner"
+            "value": "Men boshlovchiman"
           }
         }
       }
@@ -5450,7 +5579,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Import backup (JSON)"
+            "value": "Zaxirani import qilish (JSON)"
           }
         }
       }
@@ -5507,7 +5636,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Imported %lld saved words"
+            "value": "%lld ta saqlangan soʻz import qilindi"
           }
         }
       }
@@ -5536,7 +5665,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Intense"
+            "value": "Jadal"
           }
         }
       }
@@ -5565,7 +5694,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Intermediate"
+            "value": "Oʻrta"
           }
         }
       }
@@ -5622,7 +5751,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kid mode"
+            "value": "Bolalar rejimi"
           }
         }
       }
@@ -5680,7 +5809,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Known words"
+            "value": "Biladigan soʻzlar"
           }
         }
       }
@@ -5708,7 +5837,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Language"
+            "value": "Til"
           }
         }
       }
@@ -5756,6 +5885,18 @@
             "state": "translated",
             "value": "7 рӯзи охир"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last 7 days"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oxirgi 7 kun"
+          }
         }
       }
     },
@@ -5777,6 +5918,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Oʻrganish"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Learn"
           }
         }
       }
@@ -5805,7 +5952,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learn Tajik for free, even offline"
+            "value": "Tojik tilini bepul oʻrganing, hatto oflayn ham"
           }
         }
       }
@@ -5833,7 +5980,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learn new words with quick daily rounds, audio pronunciation, and smart flashcards."
+            "value": "Qisqa kundalik davralar, ovozli talaffuz va aqlli kartalar bilan yangi soʻzlarni oʻrganing."
           }
         }
       }
@@ -5861,7 +6008,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learn the word"
+            "value": "Soʻzni oʻrganish"
           }
         }
       }
@@ -5892,7 +6039,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learn this word"
+            "value": "Bu soʻzni oʻrganish"
           }
         }
       }
@@ -5921,7 +6068,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learn words with a short daily game"
+            "value": "Qisqa kundalik oʻyin bilan soʻz oʻrganing"
           }
         }
       }
@@ -5949,7 +6096,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learn your first word"
+            "value": "Birinchi soʻzingizni oʻrganing"
           }
         }
       }
@@ -5977,7 +6124,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learner"
+            "value": "Oʻquvchi"
           }
         }
       }
@@ -6005,7 +6152,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learner name"
+            "value": "Oʻquvchi ismi"
           }
         }
       }
@@ -6063,7 +6210,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learning Progress"
+            "value": "Oʻrganish natijalari"
           }
         }
       }
@@ -6092,7 +6239,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learning language"
+            "value": "Oʻrganish tili"
           }
         }
       }
@@ -6120,7 +6267,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Learning with family?"
+            "value": "Oila bilan oʻrganasizmi?"
           }
         }
       }
@@ -6149,7 +6296,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Level"
+            "value": "Daraja"
           }
         }
       }
@@ -6178,7 +6325,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Level %lld · %@"
+            "value": "Daraja %lld · %@"
           }
         }
       }
@@ -6195,6 +6342,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Санҷиши сатҳ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Level Test"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daraja testi"
           }
         }
       }
@@ -6224,7 +6383,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Level progress"
+            "value": "Daraja natijasi"
           }
         }
       }
@@ -6282,7 +6441,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Limit of %lld profiles per phone reached."
+            "value": "Telefonda %lld ta profil chegarasiga yetildi."
           }
         }
       }
@@ -6368,7 +6527,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Local profiles are automatically backed up with iCloud and can be exported anytime."
+            "value": "Mahalliy profillar iCloud bilan avtomatik zaxiralanadi va istalgan vaqtda eksport qilinadi."
           }
         }
       }
@@ -6456,7 +6615,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lv. %lld · %@"
+            "value": "Dar. %lld · %@"
           }
         }
       }
@@ -6485,7 +6644,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mark as Known"
+            "value": "Bilaman deb belgilash"
           }
         }
       }
@@ -6513,7 +6672,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Master"
+            "value": "Ustoz"
           }
         }
       }
@@ -6541,7 +6700,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Master 25 Tajik words"
+            "value": "25 ta tojik soʻzini oʻzlashtiring"
           }
         }
       }
@@ -6570,7 +6729,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mastered"
+            "value": "Oʻzlashtirilgan"
           }
         }
       }
@@ -6599,7 +6758,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mastered / Known"
+            "value": "Oʻzlashtirilgan / Bilaman"
           }
         }
       }
@@ -6627,7 +6786,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Me"
+            "value": "Men"
           }
         }
       }
@@ -6685,7 +6844,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Most Common"
+            "value": "Eng koʻp uchraydigan"
           }
         }
       }
@@ -6714,7 +6873,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "My Tajik level: %@"
+            "value": "Tojik tili darajam: %@"
           }
         }
       }
@@ -6743,7 +6902,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "My Tajik progress"
+            "value": "Tojik tili natijalarim"
           }
         }
       }
@@ -6772,7 +6931,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "My Vocabulary"
+            "value": "Mening lugʻatim"
           }
         }
       }
@@ -6829,7 +6988,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nature"
+            "value": "Tabiat"
           }
         }
       }
@@ -6857,7 +7016,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "New"
+            "value": "Yangi"
           }
         }
       }
@@ -6888,7 +7047,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "New word"
+            "value": "Yangi soʻz"
           }
         }
       }
@@ -6917,7 +7076,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "New words"
+            "value": "Yangi soʻzlar"
           }
         }
       }
@@ -6947,7 +7106,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "New words started: %lld · Periodic reviews scheduled automatically."
+            "value": "Yangi soʻzlar boshlandi: %lld · Davriy takrorlash avtomatik rejalashtirildi."
           }
         }
       }
@@ -7004,7 +7163,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Next"
+            "value": "Keyingi"
           }
         }
       }
@@ -7032,7 +7191,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "No Results for \"%@\""
+            "value": "“%@” uchun natija topilmadi"
           }
         }
       }
@@ -7062,7 +7221,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "No history yet"
+            "value": "Tarix hali yoʻq"
           }
         }
       }
@@ -7120,7 +7279,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "No medal"
+            "value": "Medalsiz"
           }
         }
       }
@@ -7150,7 +7309,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "No saved words"
+            "value": "Saqlangan soʻzlar yoʻq"
           }
         }
       }
@@ -7179,7 +7338,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "No words match"
+            "value": "Mos soʻzlar topilmadi"
           }
         }
       }
@@ -7207,7 +7366,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not quite — fix the spelling or tap Hint"
+            "value": "Hali toʻgʻri emas — imloni tuzating yoki Ishorani bosing"
           }
         }
       }
@@ -7236,7 +7395,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not studied yet"
+            "value": "Hali oʻrganilmagan"
           }
         }
       }
@@ -7265,7 +7424,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not taken"
+            "value": "Topshirilmagan"
           }
         }
       }
@@ -7295,7 +7454,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing to practice yet"
+            "value": "Hali mashq qiladigan narsa yoʻq"
           }
         }
       }
@@ -7325,7 +7484,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing to study yet"
+            "value": "Hali oʻrganadigan narsa yoʻq"
           }
         }
       }
@@ -7353,7 +7512,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Novice"
+            "value": "Yangi boshlovchi"
           }
         }
       }
@@ -7409,7 +7568,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Numbers"
+            "value": "Raqamlar"
           }
         }
       }
@@ -7437,7 +7596,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Object marker: -ро"
+            "value": "Toʻldiruvchi belgisi: -ро"
           }
         }
       }
@@ -7465,7 +7624,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Offline Tajik Dictionary"
+            "value": "Oflayn tojik lugʻati"
           }
         }
       }
@@ -7493,7 +7652,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Offline word counts"
+            "value": "Oflayn soʻzlar soni"
           }
         }
       }
@@ -7637,7 +7796,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Other meanings & parts of speech"
+            "value": "Boshqa maʼnolar va soʻz turkumlari"
           }
         }
       }
@@ -7781,7 +7940,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "People"
+            "value": "Odamlar"
           }
         }
       }
@@ -7810,7 +7969,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phrase not found — showing each word separately"
+            "value": "Iborat topilmadi — har bir soʻz alohida koʻrsatilmoqda"
           }
         }
       }
@@ -7838,7 +7997,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phrases with “%@”"
+            "value": "“%@” bilan iboralar"
           }
         }
       }
@@ -7866,7 +8025,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Places"
+            "value": "Joylar"
           }
         }
       }
@@ -7883,6 +8042,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Боз як давр бозӣ кардан"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play Another Round"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yana bir davra oʻynash"
           }
         }
       }
@@ -7910,7 +8081,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Plural: -ҳо / -он"
+            "value": "Koʻplik: -ҳо / -он"
           }
         }
       }
@@ -7927,6 +8098,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Машқ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Practice"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mashq"
           }
         }
       }
@@ -7954,7 +8137,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Practice 10 different words"
+            "value": "10 xil soʻzni mashq qiling"
           }
         }
       }
@@ -7983,7 +8166,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Practice Again"
+            "value": "Yana mashq qilish"
           }
         }
       }
@@ -8012,7 +8195,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Practice in Trainer"
+            "value": "Trenajyorda mashq qilish"
           }
         }
       }
@@ -8040,7 +8223,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Practice sentences"
+            "value": "Mashq gaplari"
           }
         }
       }
@@ -8097,7 +8280,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Practised today"
+            "value": "Bugun mashq qilindi"
           }
         }
       }
@@ -8126,7 +8309,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pre-Intermediate"
+            "value": "Oʻrta boshlangʻich"
           }
         }
       }
@@ -8154,7 +8337,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Present tense: ме- + stem + ending"
+            "value": "Hozirgi zamon: ме- + oʻzak + qoʻshimcha"
           }
         }
       }
@@ -8182,7 +8365,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Privacy Policy"
+            "value": "Maxfiylik siyosati"
           }
         }
       }
@@ -8211,7 +8394,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Privacy settings"
+            "value": "Maxfiylik sozlamalari"
           }
         }
       }
@@ -8239,7 +8422,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Profile type"
+            "value": "Profil turi"
           }
         }
       }
@@ -8268,7 +8451,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Progress"
+            "value": "Natija"
           }
         }
       }
@@ -8297,7 +8480,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Progress & achievements"
+            "value": "Natijalar va yutuqlar"
           }
         }
       }
@@ -8325,7 +8508,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pronouns"
+            "value": "Olmoshlar"
           }
         }
       }
@@ -8353,7 +8536,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pronunciation"
+            "value": "Talaffuz"
           }
         }
       }
@@ -8381,7 +8564,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Questions"
+            "value": "Savollar"
           }
         }
       }
@@ -8409,7 +8592,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quick 2-min practice to build the habit"
+            "value": "Odat yaratish uchun 2 daqiqalik tezkor mashq"
           }
         }
       }
@@ -8456,6 +8639,18 @@
             "state": "translated",
             "value": "Ҷустуҷӯҳои охир"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent searches"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soʻnggi qidiruvlar"
+          }
         }
       }
     },
@@ -8483,7 +8678,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Regular"
+            "value": "Muntazam"
           }
         }
       }
@@ -8512,7 +8707,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Related words"
+            "value": "Bogʻlanishli soʻzlar"
           }
         }
       }
@@ -8542,7 +8737,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove"
+            "value": "Olib tashlash"
           }
         }
       }
@@ -8570,7 +8765,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Report a mistake / Suggest a word"
+            "value": "Xatolik haqida xabar berish / Soʻz taklif qilish"
           }
         }
       }
@@ -8598,7 +8793,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Report missing word"
+            "value": "Yetishmayotgan soʻzni xabar qilish"
           }
         }
       }
@@ -8626,7 +8821,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restore profiles from backup (JSON)"
+            "value": "Profillarni zaxiradan tiklash (JSON)"
           }
         }
       }
@@ -8673,6 +8868,18 @@
             "state": "translated",
             "value": "Аз нав супоридани санҷиш"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retake Level Placement Test"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daraja testini qayta topshirish"
+          }
         }
       }
     },
@@ -8700,7 +8907,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Retake Test"
+            "value": "Testni qayta topshirish"
           }
         }
       }
@@ -8730,7 +8937,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Review"
+            "value": "Takrorlash"
           }
         }
       }
@@ -8747,6 +8954,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Давр анҷом ёфт!"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Round complete!"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Davra tugadi!"
           }
         }
       }
@@ -8774,7 +8993,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Round complete, %@!"
+            "value": "Davra tugadi, %@!"
           }
         }
       }
@@ -8890,7 +9109,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save & Track Progress"
+            "value": "Saqlang va natijani kuzating"
           }
         }
       }
@@ -8920,7 +9139,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save a few words or choose Smart Mix to start learning."
+            "value": "Bir necha soʻzni saqlang yoki oʻrganishni boshlash uchun Smart Mix ni tanlang."
           }
         }
       }
@@ -8950,7 +9169,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save a few words with the star icon or pick a topic above."
+            "value": "Yulduzcha belgisi bilan bir necha soʻzni saqlang yoki yuqoridan mavzu tanlang."
           }
         }
       }
@@ -8979,7 +9198,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save words and track your progress"
+            "value": "Soʻzlarni saqlang va natijangizni kuzating"
           }
         }
       }
@@ -9036,7 +9255,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scholar"
+            "value": "Bilimdon"
           }
         }
       }
@@ -9065,7 +9284,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Score"
+            "value": "Ball"
           }
         }
       }
@@ -9093,7 +9312,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search 16,000+ words in Tajik, Russian, and English — even without internet, with Latin-to-Cyrillic support."
+            "value": "Tojik, rus va ingliz tillarida 16 000+ soʻzni qidiring — internetsiz ham, lotin-to-kirill yordamida."
           }
         }
       }
@@ -9122,7 +9341,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search 16,000+ words, even offline"
+            "value": "16 000+ soʻzni qidiring, hatto oflayn ham"
           }
         }
       }
@@ -9140,6 +9359,18 @@
             "state": "translated",
             "value": "Ҷустуҷӯ ба тоҷикӣ ё англисӣ…"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Tajik or English…"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tojikcha yoki inglizcha qidiring…"
+          }
         }
       }
     },
@@ -9155,6 +9386,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ҷустуҷӯ ба тоҷикӣ ё русӣ…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search Tajik or Russian…"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tojikcha yoki ruscha qidiring…"
           }
         }
       }
@@ -9212,7 +9455,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seen"
+            "value": "Koʻrilgan"
           }
         }
       }
@@ -9241,7 +9484,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sense"
+            "value": "Maʼno"
           }
         }
       }
@@ -9270,7 +9513,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Serious"
+            "value": "Jiddiy"
           }
         }
       }
@@ -9298,7 +9541,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Session"
+            "value": "Mashgʻulot"
           }
         }
       }
@@ -9328,7 +9571,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Session complete!"
+            "value": "Mashgʻulot tugadi!"
           }
         }
       }
@@ -9357,7 +9600,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Set a daily goal"
+            "value": "Kunlik maqsad belgilang"
           }
         }
       }
@@ -9380,6 +9623,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sozlamalar"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings"
           }
         }
       }
@@ -9438,7 +9687,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Share result"
+            "value": "Natijani ulashish"
           }
         }
       }
@@ -9496,7 +9745,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show Answer"
+            "value": "Javobni koʻrsatish"
           }
         }
       }
@@ -9524,7 +9773,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show answer"
+            "value": "Javobni koʻrsatish"
           }
         }
       }
@@ -9581,7 +9830,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Showing base forms for “%@”"
+            "value": "“%@” uchun asosiy shakllar koʻrsatilmoqda"
           }
         }
       }
@@ -9611,7 +9860,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Showing closest spelling matches"
+            "value": "Eng yaqin imlo mosliklari koʻrsatilmoqda"
           }
         }
       }
@@ -9639,7 +9888,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Silver"
+            "value": "Kumush"
           }
         }
       }
@@ -9668,7 +9917,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skip"
+            "value": "Oʻtkazib yuborish"
           }
         }
       }
@@ -9696,7 +9945,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skip & practice later"
+            "value": "Oʻtkazib yuborish va keyin mashq qilish"
           }
         }
       }
@@ -9753,7 +10002,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slow speech (0.75×)"
+            "value": "Sekin nutq (0.75×)"
           }
         }
       }
@@ -9800,6 +10049,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Омехтаи ҳушманд"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart Mix"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart Mix"
           }
         }
       }
@@ -9856,7 +10117,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker"
+            "value": "Soʻzlovchi"
           }
         }
       }
@@ -9884,7 +10145,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spelling practiced — we'll ask again soon."
+            "value": "Imlo mashq qilindi — tez orada yana soʻraymiz."
           }
         }
       }
@@ -9913,7 +10174,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stage"
+            "value": "Bosqich"
           }
         }
       }
@@ -9941,7 +10202,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Standard"
+            "value": "Standart"
           }
         }
       }
@@ -9969,7 +10230,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start %lld-Card Practice"
+            "value": "%lld kartali mashqni boshlash"
           }
         }
       }
@@ -9997,7 +10258,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start %lld-Card Quick Warm-Up"
+            "value": "%lld kartali tezkor qizishni boshlash"
           }
         }
       }
@@ -10025,7 +10286,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start %lld-Card Round →"
+            "value": "%lld kartali davrani boshlash →"
           }
         }
       }
@@ -10053,7 +10314,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start %lld-Card Warm-Up"
+            "value": "%lld kartali qizishni boshlash"
           }
         }
       }
@@ -10081,7 +10342,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start %lld-Word Round"
+            "value": "%lld soʻzli davrani boshlash"
           }
         }
       }
@@ -10100,6 +10361,18 @@
             "state": "translated",
             "value": "Оғози даври 10-калимагӣ"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start 10-Word Round"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10 soʻzli davrani boshlash"
+          }
         }
       }
     },
@@ -10115,6 +10388,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Оғози омӯзиш аз сатҳи ман"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Learning at My Level"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oʻz darajamda oʻrganishni boshlash"
           }
         }
       }
@@ -10142,7 +10427,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start from the beginning"
+            "value": "Boshidan boshlash"
           }
         }
       }
@@ -10171,7 +10456,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start with the most common words"
+            "value": "Eng koʻp uchraydigan soʻzlardan boshlang"
           }
         }
       }
@@ -10200,7 +10485,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Starter"
+            "value": "Boshlangʻich"
           }
         }
       }
@@ -10229,7 +10514,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Streak"
+            "value": "Seriya"
           }
         }
       }
@@ -10257,7 +10542,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Study 3 days in a row"
+            "value": "3 kun ketma-ket oʻrganing"
           }
         }
       }
@@ -10285,7 +10570,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Study 7 days in a row"
+            "value": "7 kun ketma-ket oʻrganing"
           }
         }
       }
@@ -10315,7 +10600,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Study Again"
+            "value": "Yana oʻrganish"
           }
         }
       }
@@ -10332,6 +10617,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Омори омӯзиш"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study Analytics"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oʻrganish statistikasi"
           }
         }
       }
@@ -10359,7 +10656,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Study: %@"
+            "value": "Oʻrganish: %@"
           }
         }
       }
@@ -10503,7 +10800,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Support"
+            "value": "Yordam"
           }
         }
       }
@@ -10532,7 +10829,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Swipe right if you know it, left to repeat"
+            "value": "Bilsangiz oʻngga, takrorlash uchun chapga suring"
           }
         }
       }
@@ -10560,7 +10857,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Switch learner"
+            "value": "Oʻquvchini almashtirish"
           }
         }
       }
@@ -10590,7 +10887,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Switch to %@"
+            "value": "%@ ga oʻtish"
           }
         }
       }
@@ -10619,7 +10916,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Synonyms"
+            "value": "Sinonimlar"
           }
         }
       }
@@ -10738,7 +11035,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tajik Alphabet & Grammar"
+            "value": "Tojik alifbosi va grammatikasi"
           }
         }
       }
@@ -10766,7 +11063,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tajik Dictionary"
+            "value": "Tojik lugʻati"
           }
         }
       }
@@ -10796,7 +11093,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tajik-specific letters"
+            "value": "Tojik tiliga xos harflar"
           }
         }
       }
@@ -10824,7 +11121,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Takes ~1 min · Fill in the missing word"
+            "value": "~1 daqiqa · Yetishmayotgan soʻzni toʻldiring"
           }
         }
       }
@@ -10852,7 +11149,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tap a profile to switch streaks, progress and saved words."
+            "value": "Seriya, natija va saqlangan soʻzlarni almashtirish uchun profilni bosing."
           }
         }
       }
@@ -10880,7 +11177,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tap any learner to switch in one tap"
+            "value": "Bir bosishda almashtirish uchun istalgan oʻquvchini bosing"
           }
         }
       }
@@ -10910,7 +11207,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tap card to reveal translation"
+            "value": "Tarjimani koʻrish uchun kartani bosing"
           }
         }
       }
@@ -10939,7 +11236,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tap letters below to build the word"
+            "value": "Soʻzni yasash uchun pastdagi harflarni bosing"
           }
         }
       }
@@ -10969,7 +11266,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tap the star on any word to save it here for quick offline review."
+            "value": "Tez oflayn takrorlash uchun istalgan soʻzdagi yulduzchani bosing."
           }
         }
       }
@@ -10997,7 +11294,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terms of Use"
+            "value": "Foydalanish shartlari"
           }
         }
       }
@@ -11026,7 +11323,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Text recognized"
+            "value": "Matn tushunildi"
           }
         }
       }
@@ -11055,7 +11352,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "The game will skip words you already know."
+            "value": "Oʻyin siz bilgan soʻzlarni oʻtkazib yuboradi."
           }
         }
       }
@@ -11083,7 +11380,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Theme"
+            "value": "Mavzu"
           }
         }
       }
@@ -11111,7 +11408,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "This removes all learning progress and saved words for %@ on this device."
+            "value": "Bu qurilmada %@ ning barcha oʻrganish natijalari va saqlangan soʻzlari oʻchiriladi."
           }
         }
       }
@@ -11139,7 +11436,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Time"
+            "value": "Vaqt"
           }
         }
       }
@@ -11156,6 +11453,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Вақти омӯзиш"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time studied"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oʻqishga sarflangan vaqt"
           }
         }
       }
@@ -11231,6 +11540,18 @@
             "state": "translated",
             "value": "Ҳадафи имрӯз"
           }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's goal"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bugungi maqsad"
+          }
         }
       }
     },
@@ -11259,7 +11580,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Topics"
+            "value": "Mavzular"
           }
         }
       }
@@ -11287,7 +11608,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Translations"
+            "value": "Tarjimalar"
           }
         }
       }
@@ -11316,7 +11637,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Translations and the learning game will use it. You can change it anytime."
+            "value": "Tarjimalar va oʻquv oʻyini shu tildan foydalanadi. Istalgan vaqtda oʻzgartirishingiz mumkin."
           }
         }
       }
@@ -11344,7 +11665,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Travel"
+            "value": "Sayohat"
           }
         }
       }
@@ -11430,7 +11751,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Type Tajik word…"
+            "value": "Tojikcha soʻz yozing…"
           }
         }
       }
@@ -11458,7 +11779,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Type the missing phrase"
+            "value": "Yetishmayotgan iborani yozing"
           }
         }
       }
@@ -11486,7 +11807,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Type the missing word"
+            "value": "Yetishmayotgan soʻzni yozing"
           }
         }
       }
@@ -11514,7 +11835,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Type the missing word to test your level"
+            "value": "Darajangizni sinash uchun yetishmayotgan soʻzni yozing"
           }
         }
       }
@@ -11542,7 +11863,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Type the missing word — tap Hint for a letter"
+            "value": "Yetishmayotgan soʻzni yozing — harf uchun Ishora ni bosing"
           }
         }
       }
@@ -11571,7 +11892,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Type the translation"
+            "value": "Tarjimani yozing"
           }
         }
       }
@@ -11599,7 +11920,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Type “%@” to practice spelling"
+            "value": "Imloni mashq qilish uchun “%@” yozing"
           }
         }
       }
@@ -11627,7 +11948,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Up to %lld local profiles are backed up automatically & can be exported to iCloud Drive"
+            "value": "%lld tagacha mahalliy profil avtomatik zaxiralanadi va iCloud Drive ga eksport qilinadi"
           }
         }
       }
@@ -11656,7 +11977,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Upper-Intermediate"
+            "value": "Oʻrtadan yuqori"
           }
         }
       }
@@ -11687,7 +12008,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use “%@” & Continue"
+            "value": "“%@” dan foydalanib davom eting"
           }
         }
       }
@@ -11744,7 +12065,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verbs"
+            "value": "Feʼllar"
           }
         }
       }
@@ -11761,6 +12082,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Пешрафти луғат"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vocabulary Progress"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lugʻat natijasi"
           }
         }
       }
@@ -11789,7 +12122,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "We'll bring this word back in a few cards so you remember it."
+            "value": "Esda qolishi uchun bu soʻzni bir necha kartadan keyin qaytaramiz."
           }
         }
       }
@@ -11818,7 +12151,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Weak"
+            "value": "Qiyin"
           }
         }
       }
@@ -11847,7 +12180,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Weak Words"
+            "value": "Qiyin soʻzlar"
           }
         }
       }
@@ -11875,7 +12208,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Website"
+            "value": "Veb-sayt"
           }
         }
       }
@@ -11932,7 +12265,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Weekly Habit"
+            "value": "Haftalik odat"
           }
         }
       }
@@ -12019,7 +12352,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Welcome to Tajik Dictionary"
+            "value": "Tojik lugʻatiga xush kelibsiz"
           }
         }
       }
@@ -12106,7 +12439,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Which language do you know?"
+            "value": "Qaysi tilni bilasiz?"
           }
         }
       }
@@ -12134,7 +12467,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Who's learning?"
+            "value": "Kim oʻrganmoqda?"
           }
         }
       }
@@ -12190,7 +12523,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Word Master"
+            "value": "Soʻz ustasi"
           }
         }
       }
@@ -12207,6 +12540,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Бозии калимаомӯзӣ"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word Trainer"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soʻz trenajyori"
           }
         }
       }
@@ -12236,7 +12581,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Word not found"
+            "value": "Soʻz topilmadi"
           }
         }
       }
@@ -12253,6 +12598,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Калимаи рӯз"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word of the day"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kun soʻzi"
           }
         }
       }
@@ -12280,7 +12637,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Word size"
+            "value": "Soʻz oʻlchami"
           }
         }
       }
@@ -12297,6 +12654,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "Калимаҳои ошно"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Words known"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Biladigan soʻzlar"
           }
         }
       }
@@ -12326,7 +12695,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Words you open will appear here."
+            "value": "Ochgan soʻzlaringiz shu yerda koʻrinadi."
           }
         }
       }
@@ -12355,7 +12724,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Words you study in Word Trainer or Flashcards appear here."
+            "value": "Soʻz trenajyori yoki kartalarda oʻrgangan soʻzlaringiz shu yerda koʻrinadi."
           }
         }
       }
@@ -12383,7 +12752,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Work"
+            "value": "Ish"
           }
         }
       }
@@ -12614,7 +12983,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "You reviewed %lld cards."
+            "value": "%lld ta kartani takrorladingiz."
           }
         }
       }
@@ -12672,7 +13041,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Smart Mix will now prioritize vocabulary tailored to your level."
+            "value": "Smart Mix endi darajangizga mos soʻzlarni birinchi oʻringa qoʻyadi."
           }
         }
       }
@@ -12701,7 +13070,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your answer"
+            "value": "Sizning javobingiz"
           }
         }
       }
@@ -12815,7 +13184,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "adj."
+            "value": "sifat"
           }
         }
       }
@@ -12843,7 +13212,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "adv."
+            "value": "ravish"
           }
         }
       }
@@ -12871,7 +13240,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "conj."
+            "value": "bogʻlovchi"
           }
         }
       }
@@ -12901,7 +13270,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "correct"
+            "value": "toʻgʻri"
           }
         }
       }
@@ -12918,6 +13287,18 @@
           "stringUnit": {
             "state": "translated",
             "value": "рӯз пайдарпай"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "day streak"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kunlik seriya"
           }
         }
       }
@@ -12945,7 +13326,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "deep uvular k from back of throat: қалам, вақт"
+            "value": "tomokning orqasidan aytiladigan chuqur q tovushi: қалам, вақт"
           }
         }
       }
@@ -12973,7 +13354,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "e.g. Zarina"
+            "value": "mas. Zarina"
           }
         }
       }
@@ -13001,7 +13382,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "iCloud Auto Backup"
+            "value": "iCloud avtomatik zaxira"
           }
         }
       }
@@ -13031,7 +13412,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "in queue"
+            "value": "navbatda"
           }
         }
       }
@@ -13059,7 +13440,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "interj."
+            "value": "undov"
           }
         }
       }
@@ -13089,7 +13470,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "learned"
+            "value": "oʻrganildi"
           }
         }
       }
@@ -13117,7 +13498,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "noun"
+            "value": "ot"
           }
         }
       }
@@ -13145,7 +13526,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "num."
+            "value": "son"
           }
         }
       }
@@ -13173,7 +13554,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "part."
+            "value": "yuklama"
           }
         }
       }
@@ -13201,7 +13582,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "phrase"
+            "value": "ibora"
           }
         }
       }
@@ -13229,7 +13610,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "prep."
+            "value": "predlog"
           }
         }
       }
@@ -13257,7 +13638,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "pron."
+            "value": "olmosh"
           }
         }
       }
@@ -13286,7 +13667,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "reviews"
+            "value": "takror"
           }
         }
       }
@@ -13314,7 +13695,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "rounded mid vowel: хӯрдан, кӯҳ, дӯст"
+            "value": "lablangan oʻrta unli: хӯрдан, кӯҳ, дӯст"
           }
         }
       }
@@ -13342,7 +13723,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "soft breathy h: ҳафта, шаҳр"
+            "value": "yumshoq nafasli h: ҳафта, шаҳр"
           }
         }
       }
@@ -13370,7 +13751,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "stressed long i at word ends: бинӣ, зиндагӣ"
+            "value": "soʻz oxiridagi urgʻuli uzun i: бинӣ, зиндагӣ"
           }
         }
       }
@@ -13398,7 +13779,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "verb"
+            "value": "feʼl"
           }
         }
       }
@@ -13426,7 +13807,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "voiced uvular fricative: ғамгин"
+            "value": "jarangli chuqur gʻ tovushi: ғамгин"
           }
         }
       }
@@ -13456,7 +13837,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "words"
+            "value": "soʻz"
           }
         }
       }
@@ -13485,7 +13866,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "words due for periodic review"
+            "value": "takrorlash vaqti kelgan soʻzlar"
           }
         }
       }
@@ -13572,7 +13953,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Дарро пӯшед. (Close the door.)"
+            "value": "Дарро пӯшед. (Eshikni yoping.)"
           }
         }
       }
@@ -13600,7 +13981,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "китоб → китобҳо (books), дӯст → дӯстон (friends)"
+            "value": "китоб → китобҳо (kitoblar), дӯст → дӯстон (doʻstlar)"
           }
         }
       }
@@ -13628,7 +14009,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "рафтан → меравам (I go / am going)"
+            "value": "рафтан → меравам (men boraman)"
           }
         }
       }
@@ -13656,7 +14037,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "хонаи калон (big house), китоби ман (my book)"
+            "value": "хонаи калон (katta uy), китоби ман (mening kitobim)"
           }
         }
       }
@@ -13744,6 +14125,35 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kechki ovqatdan keyin 5 ta soʻz takrorlayman"
+          }
+        }
+      }
+    },
+    "Dictionary language": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictionary language"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Язык словаря"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Забони луғат"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lugʻat tili"
           }
         }
       }

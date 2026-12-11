@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// Two-step "[Tajik | Russian | Uzbek] ⇄ partner" switch for the Learn screen's word trainer card.
+/// Two-step "[Tajik | Uzbek | Russian] ⇄ partner" switch for the Learn screen's word trainer card.
 /// Drives `SettingsStore.studyMode` (game, flashcards, placement test), never the dictionary mode.
-/// Covers all six learning pairs: TJ⇄EN, TJ⇄RU, TJ⇄UZ, RU⇄EN, UZ⇄EN, UZ⇄RU.
+/// Covers all five learning pairs: TJ⇄RU, TJ⇄EN, UZ⇄RU, UZ⇄EN, RU⇄EN.
 struct StudyLanguagePicker: View {
     @Environment(SettingsStore.self) private var settings
 
-    private static let bases: [Language] = [.tajik, .russian, .uzbek]
+    private static let bases: [Language] = [.tajik, .uzbek, .russian]
 
     private func partners(for base: Language) -> [DictionaryMode] {
         // English first so it stays the leading/default choice where available.

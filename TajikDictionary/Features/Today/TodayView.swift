@@ -56,6 +56,7 @@ struct TodayView: View {
     }
 
     var body: some View {
+        @Bindable var settings = settings
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -66,6 +67,9 @@ struct TodayView: View {
                             Text(AppLanguage.localized("Search any word…"))
                                 .foregroundStyle(AppTheme.textSecondary)
                             Spacer()
+                            Text(verbatim: settings.mode.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.accent)
                         }
                         .padding(14)
                         .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -223,7 +227,8 @@ struct TodayView: View {
             .navigationTitle(AppLanguage.localized("Today"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    ModeSwitcher(mode: $settings.mode)
                     Button {
                         showWallet = true
                     } label: {

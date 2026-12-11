@@ -153,7 +153,14 @@ struct EntryDetailView: View {
     @ViewBuilder
     private func detailScrollView(_ detail: EntryDetail) -> some View {
         let preferred = settings.mode.translationTarget(for: detail.entry.language)
-        let allTranslations = detail.translations.values.flatMap { $0 }
+        let excludedLanguage: Language? = switch detail.entry.language {
+        case .tajik: .uzbek
+        case .uzbek: .tajik
+        default: nil
+        }
+        let allTranslations = detail.translations.values
+            .flatMap { $0 }
+            .filter { excludedLanguage == nil || $0.language != excludedLanguage }
         let groupedByPos = Dictionary(grouping: allTranslations, by: \.position)
         let senseGroups: [SenseGroup] = groupedByPos.keys.sorted().enumerated().map { idx, posKey in
             let ordered = (groupedByPos[posKey] ?? []).sorted { lhs, rhs in
@@ -412,26 +419,32 @@ struct EntryDetailView: View {
 
                 // Examples
                 if !detail.examples.isEmpty {
+                    let leadWithUzbek = detail.entry.language == .uzbek || settings.mode.base == .uzbek
                     SectionHeader(title: AppLanguage.localized( "Examples"))
                     ForEach(detail.examples) { ex in
+                        let useUzbekLead = leadWithUzbek && !(ex.uz ?? "").isEmpty
+                        let leadText = useUzbekLead ? (ex.uz ?? ex.tg) : ex.tg
+                        let leadLang: Language = useUzbekLead ? .uzbek : .tajik
                         AppCard {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(alignment: .top) {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(ex.tg)
+                                        Text(leadText)
                                             .font(.body.weight(.semibold))
                                             .foregroundStyle(AppTheme.textPrimary)
-                                        let exLatin = TajikTransliterator.toLatin(ex.tg)
-                                        if !exLatin.isEmpty {
-                                            Text("/\(exLatin)/")
-                                                .font(.caption.italic())
-                                                .foregroundStyle(AppTheme.accent)
+                                        if leadLang == .tajik {
+                                            let exLatin = TajikTransliterator.toLatin(leadText)
+                                            if !exLatin.isEmpty {
+                                                Text("/\(exLatin)/")
+                                                    .font(.caption.italic())
+                                                    .foregroundStyle(AppTheme.accent)
+                                            }
                                         }
                                     }
                                     Spacer(minLength: 0)
-                                    if SpeechSpeaker.shared.canSpeak(.tajik) {
+                                    if SpeechSpeaker.shared.canSpeak(leadLang) {
                                         Button {
-                                            SpeechSpeaker.shared.speak(ex.tg, language: .tajik, rate: settings.avSpeechRate)
+                                            SpeechSpeaker.shared.speak(leadText, language: leadLang, rate: settings.avSpeechRate)
                                         } label: {
                                             Image(systemName: "speaker.wave.2.fill")
                                                 .font(.caption)
@@ -447,7 +460,7 @@ struct EntryDetailView: View {
                                 if let en = ex.en {
                                     exampleLine(language: .english, text: en)
                                 }
-                                if let uz = ex.uz {
+                                if !useUzbekLead, detail.entry.language != .tajik, leadWithUzbek, let uz = ex.uz {
                                     exampleLine(language: .uzbek, text: uz)
                                 }
                             }

@@ -134,41 +134,62 @@ struct SectionHeader: View {
     }
 }
 
+/// Compact modern capsule menu for picking the active dictionary pair (intrinsic width, never full-screen).
 struct ModeSwitcher: View {
     @Binding var mode: DictionaryMode
 
+    private var groupedModes: [(Language, [DictionaryMode])] {
+        let order: [Language] = [.tajik, .uzbek, .russian]
+        return order.compactMap { base in
+            let items = DictionaryMode.allCases.filter { $0.base == base }
+            return items.isEmpty ? nil : (base, items)
+        }
+    }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(DictionaryMode.allCases) { item in
-                    let selected = mode == item
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            mode = item
+        Menu {
+            ForEach(groupedModes, id: \.0) { _, items in
+                Section {
+                    ForEach(items) { item in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                mode = item
+                            }
+                        } label: {
+                            HStack {
+                                Text(verbatim: "\(item.title) · \(item.base.displayName) ⇄ \(item.partner.displayName)")
+                                if item == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
                         }
-                    } label: {
-                        Text(item.title)
-                            .font(.subheadline.weight(selected ? .bold : .medium))
-                            .lineLimit(1)
-                            .foregroundStyle(selected ? .white : AppTheme.textSecondary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .frame(minHeight: 36)
-                            .background(
-                                selected ? AppTheme.accent : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            )
                     }
-                    .buttonStyle(.plain)
                 }
             }
-            .padding(4)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "globe")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.accent)
+                Text(verbatim: mode.title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(AppTheme.cardSubtle, in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(AppTheme.border.opacity(0.65), lineWidth: 1)
+            )
+            .fixedSize()
         }
-        .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(AppTheme.border.opacity(0.6), lineWidth: 1)
-        )
+        .accessibilityLabel(AppLanguage.localized("Dictionary language"))
+        .accessibilityValue(mode.title)
     }
 }
 
