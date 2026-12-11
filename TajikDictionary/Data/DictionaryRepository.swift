@@ -651,6 +651,78 @@ actor DictionaryRepository {
         return rows.first
     }
 
+    func illustratedWordOfTheDay(
+        imageCatalog: WordImageCatalog = .shared,
+        date: Date = .now
+    ) throws -> Entry? {
+        let pool = imageCatalog.dailyPool
+        if !pool.isEmpty {
+            let calendar = Calendar(identifier: .gregorian)
+            let startOfDay = calendar.startOfDay(for: date)
+            let daysSinceEpoch = Int(floor(startOfDay.timeIntervalSince1970 / 86_400))
+            let start = ((daysSinceEpoch % pool.count) + pool.count) % pool.count
+            for step in 0..<min(pool.count, 8) {
+                let headword = pool[(start + step) % pool.count]
+                let rows = try db.query(
+                    """
+                    SELECT id, lang, headword, pos, frequency, topic FROM entries
+                    WHERE lang = 'tg' AND lower(headword) = lower(?)
+                    ORDER BY (pos = 'n') DESC, frequency DESC, id ASC
+                    LIMIT 1
+                    """,
+                    bindings: [.text(headword)]
+                ) { row in
+                    Entry(
+                        id: row.int64(0),
+                        language: Language(rawValue: row.string(1)) ?? .tajik,
+                        headword: row.string(2),
+                        pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
+                        frequency: row.int(4),
+                        topic: row.stringOrNil(5)
+                    )
+                }
+                if let entry = rows.first {
+                    return entry
+                }
+            }
+        }
+        return try wordOfTheDay(date: date)
+    }
+
+    func illustratedCandidates(
+        mode: DictionaryMode,
+        imageCatalog: WordImageCatalog = .shared,
+        limit: Int = 380
+    ) throws -> [WordCardCandidate] {
+        let headwords = Array(Set(imageCatalog.headwords(for: mode.base).map { $0.lowercased() }))
+        guard !headwords.isEmpty else { return [] }
+
+        var bestIdByHeadword: [String: Int64] = [:]
+        for start in stride(from: 0, to: headwords.count, by: Self.detailChunkSize) {
+            let chunk = Array(headwords[start..<min(start + Self.detailChunkSize, headwords.count)])
+            let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+            var bindings: [SQLiteValue] = [.text(mode.base.rawValue)]
+            bindings.append(contentsOf: chunk.map { .text($0) })
+            let rows = try db.query(
+                """
+                SELECT id, lower(headword) FROM entries
+                WHERE lang = ? AND lower(headword) IN (\(placeholders))
+                ORDER BY (pos = 'n') DESC, frequency DESC, id ASC
+                """,
+                bindings: bindings
+            ) { row in
+                (row.int64(0), row.string(1))
+            }
+            for (id, hw) in rows where bestIdByHeadword[hw] == nil {
+                bestIdByHeadword[hw] = id
+            }
+        }
+
+        let ids = Array(bestIdByHeadword.values)
+        guard !ids.isEmpty else { return [] }
+        return Array(try learningCandidates(forEntryIds: ids, mode: mode).prefix(limit))
+    }
+
     func preview(id: Int64, mode: DictionaryMode) throws -> String {
         let rows = try db.query(
             "SELECT \(Self.previewColumn(entry: "e", limit: 4)) FROM entries e WHERE e.id = ?",

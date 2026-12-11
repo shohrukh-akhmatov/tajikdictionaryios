@@ -338,10 +338,17 @@ struct WordGameView: View {
             Divider()
 
             // Bilingual translations (Tajik + Russian in EN mode; Tajik only in RU mode)
-            VStack(alignment: .leading, spacing: 8) {
-                tajikTranslationRow(item: item)
-                if settings.studyMode == .tjEn {
-                    russianTranslationRow(item: item)
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    tajikTranslationRow(item: item)
+                    if settings.studyMode == .tjEn {
+                        russianTranslationRow(item: item)
+                    }
+                }
+                Spacer(minLength: 0)
+                if cardPhase == .revealed || cardPhase.isFinished,
+                   let imageKey = WordImageCatalog.shared.imageKey(for: item.card.language, headword: item.card.headword) {
+                    WordIllustrationView(imageKey: imageKey, size: 72, cornerRadius: 12)
                 }
             }
         }

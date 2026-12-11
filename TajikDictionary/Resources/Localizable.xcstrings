@@ -6849,6 +6849,34 @@
         }
       }
     },
+    "Picture Cards": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picture Cards"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "С картинками"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бо расмҳо"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rasmli soʻzlar"
+          }
+        }
+      }
+    },
     "My Tajik level: %@": {
       "comment": "Share card headline after the placement test; %@ is a CEFR level.",
       "localizations": {

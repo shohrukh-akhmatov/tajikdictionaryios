@@ -2,12 +2,19 @@ import SwiftData
 import SwiftUI
 
 struct TodayView: View {
+    private struct TodayWordOfTheDay {
+        let entry: Entry
+        let preview: String
+        let imageKey: String?
+    }
+
     let onContinuePractice: (Int, Bool) -> Void
     var onStartComeback: ([Int64]) -> Void = { _ in }
     let onOpenSearch: () -> Void
     let onOpenListening: () -> Void
     let onOpenReader: () -> Void
 
+    @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
     @Query private var flashcards: [FlashcardProgress]
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var history: [HistoryItem]
@@ -16,6 +23,7 @@ struct TodayView: View {
 
     @State private var selectedCards = 5
     @State private var showWallet = false
+    @State private var wordOfTheDay: TodayWordOfTheDay?
 
     private var coinBalance: Int {
         coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
@@ -77,6 +85,47 @@ struct TodayView: View {
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.border.opacity(0.7), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
+
+                    if let wotd = wordOfTheDay {
+                        NavigationLink {
+                            EntryDetailView(entryId: wotd.entry.id)
+                        } label: {
+                            AppCard {
+                                HStack(spacing: 14) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(AppLanguage.localized("Word of the day").uppercased())
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(AppTheme.accent)
+                                        Text(wotd.entry.headword)
+                                            .font(.title3.weight(.bold))
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                            .lineLimit(1)
+                                        if wotd.entry.language == .tajik {
+                                            let latin = TajikTransliterator.toLatin(wotd.entry.headword)
+                                            if !latin.isEmpty {
+                                                Text("/\(latin)/")
+                                                    .font(.caption.italic())
+                                                    .foregroundStyle(AppTheme.accent)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        if !wotd.preview.isEmpty {
+                                            Text(wotd.preview)
+                                                .font(.subheadline)
+                                                .foregroundStyle(AppTheme.textSecondary)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
+                                    if let imageKey = wotd.imageKey {
+                                        WordIllustrationView(imageKey: imageKey, size: 84, cornerRadius: 14)
+                                    }
+                                }
+                                .padding(14)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
 
                     if let comeback = comebackPlan {
                         AppCard(backgroundColor: AppTheme.success.opacity(0.12), borderColor: AppTheme.success.opacity(0.3)) {
@@ -248,6 +297,13 @@ struct TodayView: View {
             }
             .task(id: "\(habit.completedDaysThisWeek)-\(habit.goalDays)") {
                 settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
+            }
+            .task(id: settings.mode) {
+                if let entry = try? await repository.illustratedWordOfTheDay() {
+                    let preview = (try? await repository.preview(id: entry.id, mode: settings.mode)) ?? ""
+                    let imageKey = WordImageCatalog.shared.imageKey(for: entry.language, headword: entry.headword)
+                    wordOfTheDay = TodayWordOfTheDay(entry: entry, preview: preview, imageKey: imageKey)
+                }
             }
         }
     }

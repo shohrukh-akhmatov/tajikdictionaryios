@@ -874,4 +874,35 @@ final class DictionaryTests: XCTestCase {
         XCTAssertTrue(formattedStats?.languagesLine.contains("18") ?? false)
         XCTAssertTrue(formattedStats?.extrasLine?.contains("638") ?? false)
     }
+
+    func testWordImageCatalogAndIllustratedWordOfTheDay() async throws {
+        let dir = Self.repoRootURL.appendingPathComponent("TajikDictionary/Resources/word_images")
+        let manifestData = try Data(contentsOf: dir.appendingPathComponent("word_images.json"))
+        let catalog = try WordImageCatalog(data: manifestData)
+
+        XCTAssertGreaterThanOrEqual(catalog.dailyPool.count, 365)
+        XCTAssertEqual(Set(catalog.dailyPool).count, catalog.dailyPool.count)
+        XCTAssertEqual(catalog.imageKey(for: .tajik, headword: " Нон "), "bread_non")
+        XCTAssertEqual(catalog.imageKey(for: .tajik, headword: "чой"), "tea_piyola")
+        XCTAssertEqual(catalog.imageKey(for: .english, headword: "Apple"), "apple")
+        XCTAssertEqual(catalog.imageKey(for: .russian, headword: "яблоко"), "apple")
+
+        for lang in Language.allCases {
+            for hw in catalog.headwords(for: lang) {
+                if let key = catalog.imageKey(for: lang, headword: hw) {
+                    let fileURL = dir.appendingPathComponent("\(key).webp")
+                    XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path), "Missing \(key).webp")
+                }
+            }
+        }
+
+        let repo = try DictionaryRepository()
+        let entry = try await repo.illustratedWordOfTheDay(imageCatalog: catalog)
+        let unwrapped = try XCTUnwrap(entry)
+        XCTAssertNotNil(catalog.imageKey(for: unwrapped.language, headword: unwrapped.headword))
+
+        let cards = try await repo.illustratedCandidates(mode: .tjEn, imageCatalog: catalog, limit: 50)
+        XCTAssertFalse(cards.isEmpty)
+        XCTAssertTrue(cards.allSatisfy { catalog.imageKey(for: $0.language, headword: $0.headword) != nil })
+    }
 }

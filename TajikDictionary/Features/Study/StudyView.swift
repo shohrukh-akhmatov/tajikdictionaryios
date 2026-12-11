@@ -7,10 +7,20 @@ struct StudyCard: Identifiable {
     let language: Language
     let headword: String
     let preview: String
+    let imageKey: String?
+
+    init(entryId: Int64, language: Language, headword: String, preview: String, imageKey: String? = nil) {
+        self.entryId = entryId
+        self.language = language
+        self.headword = headword
+        self.preview = preview
+        self.imageKey = imageKey
+    }
 }
 
 private enum StudyDeck: Hashable {
     case frequency
+    case illustrated
     case saved
     case topic(String)
 }
@@ -56,6 +66,11 @@ struct StudyView: View {
                     deckPill(title: AppLanguage.localized( "Most Common"), active: selectedDeck == .frequency) {
                         selectedDeck = .frequency
                     }
+                    if !WordImageCatalog.shared.dailyPool.isEmpty {
+                        deckPill(title: AppLanguage.localized( "Picture Cards"), active: selectedDeck == .illustrated) {
+                            selectedDeck = .illustrated
+                        }
+                    }
                     deckPill(title: AppLanguage.localized( "Saved"), active: selectedDeck == .saved) {
                         selectedDeck = .saved
                     }
@@ -98,6 +113,13 @@ struct StudyView: View {
                 Spacer()
 
                 VStack(spacing: 14) {
+                    if let imageKey = card.imageKey, selectedDeck == .illustrated || flipped {
+                        WordIllustrationView(
+                            imageKey: imageKey,
+                            size: selectedDeck == .illustrated ? 148 : 120,
+                            cornerRadius: 18
+                        )
+                    }
                     LanguageTag(language: card.language)
                     Text(card.headword)
                         .font(.system(size: 34 * settings.fontScale.multiplier, weight: .bold))
@@ -290,14 +312,47 @@ struct StudyView: View {
                 startOffset: startOffset,
                 limit: 100
             )) ?? []
-            raw = rows.map { StudyCard(entryId: $0.entryId, language: $0.language, headword: $0.headword, preview: $0.preview) }
+            raw = rows.map {
+                StudyCard(
+                    entryId: $0.entryId,
+                    language: $0.language,
+                    headword: $0.headword,
+                    preview: $0.preview,
+                    imageKey: WordImageCatalog.shared.imageKey(for: $0.language, headword: $0.headword)
+                )
+            }
+        case .illustrated:
+            let rows = (try? await repository.illustratedCandidates(
+                mode: settings.studyMode,
+                limit: 200
+            )) ?? []
+            raw = rows.compactMap { cand in
+                guard let key = WordImageCatalog.shared.imageKey(for: cand.language, headword: cand.headword) else {
+                    return nil
+                }
+                return StudyCard(
+                    entryId: cand.entryId,
+                    language: cand.language,
+                    headword: cand.headword,
+                    preview: cand.preview,
+                    imageKey: key
+                )
+            }
         case .topic(let topic):
             let rows = (try? await repository.learningCandidates(
                 topic: topic,
                 mode: settings.studyMode,
                 limit: 200
             )) ?? []
-            raw = rows.map { StudyCard(entryId: $0.entryId, language: $0.language, headword: $0.headword, preview: $0.preview) }
+            raw = rows.map {
+                StudyCard(
+                    entryId: $0.entryId,
+                    language: $0.language,
+                    headword: $0.headword,
+                    preview: $0.preview,
+                    imageKey: WordImageCatalog.shared.imageKey(for: $0.language, headword: $0.headword)
+                )
+            }
         case .saved:
             let resolved = (try? await repository.learningCandidates(
                 forEntryIds: favorites.map(\.entryId),
@@ -308,13 +363,29 @@ struct StudyView: View {
             var list: [StudyCard] = []
             var seen = Set<Int64>()
             for cand in resolved where seen.insert(cand.entryId).inserted {
-                list.append(StudyCard(entryId: cand.entryId, language: cand.language, headword: cand.headword, preview: cand.preview))
+                list.append(
+                    StudyCard(
+                        entryId: cand.entryId,
+                        language: cand.language,
+                        headword: cand.headword,
+                        preview: cand.preview,
+                        imageKey: WordImageCatalog.shared.imageKey(for: cand.language, headword: cand.headword)
+                    )
+                )
             }
             for fav in favorites where !seen.contains(fav.entryId) && resolvedById[fav.entryId] == nil {
                 let fresh = (try? await repository.preview(id: fav.entryId, mode: settings.studyMode)) ?? ""
                 let p = fresh.isEmpty ? fav.preview : fresh
                 if !p.isEmpty, seen.insert(fav.entryId).inserted {
-                    list.append(StudyCard(entryId: fav.entryId, language: fav.language, headword: fav.headword, preview: p))
+                    list.append(
+                        StudyCard(
+                            entryId: fav.entryId,
+                            language: fav.language,
+                            headword: fav.headword,
+                            preview: p,
+                            imageKey: WordImageCatalog.shared.imageKey(for: fav.language, headword: fav.headword)
+                        )
+                    )
                 }
             }
             raw = list
