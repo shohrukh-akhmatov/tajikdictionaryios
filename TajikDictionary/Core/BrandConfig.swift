@@ -6,4 +6,5 @@ enum BrandConfig {
     static let appDisplayName = "Zabonomuz"
     static let deepLinkScheme = "zabonomuz"
     static let legacyScheme = "tajikdictionary"
+    static let appShareURL = "https://zabonomuz.app"
 }

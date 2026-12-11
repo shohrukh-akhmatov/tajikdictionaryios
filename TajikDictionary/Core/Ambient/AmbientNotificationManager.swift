@@ -11,6 +11,7 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
     static let knowActionId = "KNOW_WORD"
     static let revealActionId = "REVEAL_MEANING"
     private static let requestId = "zabonomuz_daily_micro_lesson"
+    private static let trialReminderRequestId = "zabonomuz_trial_end_reminder"
 
     private override init() {
         super.init()
@@ -82,6 +83,27 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
 
         let trigger = UNCalendarNotificationTrigger(dateMatching: dateComponents, repeats: true)
         let request = UNNotificationRequest(identifier: Self.requestId, content: content, trigger: trigger)
+        try? await center.add(request)
+    }
+
+    nonisolated static func trialReminderDelaySeconds(trialDays: Int = 7, leadDays: Int = 2) -> TimeInterval {
+        TimeInterval(max(1, trialDays - leadDays)) * 86_400
+    }
+
+    /// Schedules a local reminder 2 days before a 7-day trial converts (honest monetization policy).
+    func scheduleTrialReminder(afterSeconds delay: TimeInterval = trialReminderDelaySeconds()) async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.trialReminderRequestId])
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        guard granted else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = "\(BrandConfig.appDisplayName) Plus"
+        content.body = AppLanguage.localized("Your free trial renews in 2 days — manage anytime in App Store subscriptions.")
+        content.sound = .default
+
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(60, delay), repeats: false)
+        let request = UNNotificationRequest(identifier: Self.trialReminderRequestId, content: content, trigger: trigger)
         try? await center.add(request)
     }
 

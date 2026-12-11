@@ -31,6 +31,79 @@ enum FavoritesBackup {
         let lapses: Int
         let lastReviewedAt: Int64?
         let isKnownSkipped: Bool
+        var difficulty: Double = 5.0
+        var vocabState: String = "LEARNING"
+        var recognitionReps: Int = 0
+        var productionReps: Int = 0
+        var contextReps: Int = 0
+        var listeningReps: Int = 0
+
+        init(
+            entryId: Int64,
+            lang: String,
+            headword: String,
+            preview: String,
+            repetitions: Int,
+            intervalDays: Int,
+            easeFactor: Double,
+            nextReviewAt: Int64,
+            masteryStage: Int,
+            stabilityDays: Double,
+            lapses: Int,
+            lastReviewedAt: Int64?,
+            isKnownSkipped: Bool,
+            difficulty: Double = 5.0,
+            vocabState: String = "LEARNING",
+            recognitionReps: Int = 0,
+            productionReps: Int = 0,
+            contextReps: Int = 0,
+            listeningReps: Int = 0
+        ) {
+            self.entryId = entryId
+            self.lang = lang
+            self.headword = headword
+            self.preview = preview
+            self.repetitions = repetitions
+            self.intervalDays = intervalDays
+            self.easeFactor = easeFactor
+            self.nextReviewAt = nextReviewAt
+            self.masteryStage = masteryStage
+            self.stabilityDays = stabilityDays
+            self.lapses = lapses
+            self.lastReviewedAt = lastReviewedAt
+            self.isKnownSkipped = isKnownSkipped
+            self.difficulty = difficulty
+            self.vocabState = vocabState
+            self.recognitionReps = recognitionReps
+            self.productionReps = productionReps
+            self.contextReps = contextReps
+            self.listeningReps = listeningReps
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(
+                entryId: try c.decode(Int64.self, forKey: .entryId),
+                lang: try c.decode(String.self, forKey: .lang),
+                headword: try c.decode(String.self, forKey: .headword),
+                preview: (try? c.decodeIfPresent(String.self, forKey: .preview)) ?? "",
+                repetitions: (try? c.decodeIfPresent(Int.self, forKey: .repetitions)) ?? 0,
+                intervalDays: (try? c.decodeIfPresent(Int.self, forKey: .intervalDays)) ?? 0,
+                easeFactor: (try? c.decodeIfPresent(Double.self, forKey: .easeFactor)) ?? 2.5,
+                nextReviewAt: (try? c.decodeIfPresent(Int64.self, forKey: .nextReviewAt)) ?? 0,
+                masteryStage: (try? c.decodeIfPresent(Int.self, forKey: .masteryStage)) ?? 0,
+                stabilityDays: (try? c.decodeIfPresent(Double.self, forKey: .stabilityDays)) ?? 0.0,
+                lapses: (try? c.decodeIfPresent(Int.self, forKey: .lapses)) ?? 0,
+                lastReviewedAt: try? c.decodeIfPresent(Int64.self, forKey: .lastReviewedAt),
+                isKnownSkipped: (try? c.decodeIfPresent(Bool.self, forKey: .isKnownSkipped)) ?? false,
+                difficulty: (try? c.decodeIfPresent(Double.self, forKey: .difficulty)) ?? 5.0,
+                vocabState: (try? c.decodeIfPresent(String.self, forKey: .vocabState)) ?? "LEARNING",
+                recognitionReps: (try? c.decodeIfPresent(Int.self, forKey: .recognitionReps)) ?? 0,
+                productionReps: (try? c.decodeIfPresent(Int.self, forKey: .productionReps)) ?? 0,
+                contextReps: (try? c.decodeIfPresent(Int.self, forKey: .contextReps)) ?? 0,
+                listeningReps: (try? c.decodeIfPresent(Int.self, forKey: .listeningReps)) ?? 0
+            )
+        }
     }
 
     struct DailyLogRecord: Codable, Equatable, Sendable {

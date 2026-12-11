@@ -144,6 +144,13 @@ actor SupabaseSyncClient {
         return await post(path: "/rest/v1/rpc/push_sync_snapshot", body: body) != nil
     }
 
+    func pushSyncSnapshot(syncCode: String, payloadData: Data) async -> Bool {
+        guard let payloadJson = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
+            return false
+        }
+        return await pushSyncSnapshot(syncCode: syncCode, payloadJson: payloadJson)
+    }
+
     func pullSyncSnapshot(syncCode: String) async -> Data? {
         let body: [String: Any] = ["p_sync_code_hash": Self.sha256Hex(syncCode)]
         guard let data = await post(path: "/rest/v1/rpc/pull_sync_snapshot", body: body),
@@ -269,7 +276,7 @@ actor SupabaseSyncClient {
     }
 
     /// Opt-in, aggregate-only funnel event (hashed install id, no PII).
-    func logAnonymousFunnelEvent(installId: String, eventName: String, props: [String: Any] = [:]) async -> Bool {
+    func logAnonymousFunnelEvent(installId: String, eventName: String, props: [String: String] = [:]) async -> Bool {
         let body: [String: Any] = [
             "install_hash": String(Self.sha256Hex(installId).prefix(24)),
             "event_name": eventName,
@@ -297,7 +304,21 @@ actor SupabaseSyncClient {
         if action == "roleplay" {
             let promptLine = targetLang == "ru" ? "Здравствуйте! Как я могу вам помочь?" : "Hello! How can I help you today?"
             let praise = (userInput?.isEmpty == false) ? "✓ Good line: \"\(userInput!)\".\n\n" : ""
-            text = "\(praise)🎭 \(scenario.uppercased())\nPartner: \"\(promptLine)\"\n💡 Try answering with 1 short sentence using \"\(headword)\"."
+            text = "\(praise)✍️ WRITTEN ROLE-PLAY — \(scenario.uppercased())\nPartner: \"\(promptLine)\"\n💡 Try answering with 1 short written sentence using \"\(headword)\"."
+        } else if action == "explain_mistake" {
+            let expected = (compareWith?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? compareWith! : nil)
+                ?? translations.first
+                ?? headword
+            let attempt = userInput?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let exLine = (example?.isEmpty == false) ? "\nVerified example: \(example!)" : ""
+            if !attempt.isEmpty,
+               abs(attempt.count - expected.count) <= 2,
+               attempt.lowercased().prefix(2) == expected.lowercased().prefix(2) {
+                text = "You wrote \"\(attempt)\" — very close to \"\(expected)\" for \"\(headword)\". Check the exact spelling.\(exLine)"
+            } else {
+                let shownAttempt = attempt.isEmpty ? "—" : attempt
+                text = "For \"\(headword)\" (\(pos ?? "word"): \(meanings)), this prompt expects \"\(expected)\" rather than \"\(shownAttempt)\".\(exLine)"
+            }
         } else if action == "compare", let compareWith, !compareWith.isEmpty {
             text = "\"\(headword)\" (\(pos ?? "word"): \(meanings)) vs \"\(compareWith)\" — focus on the verified primary meaning \"\(translations.first ?? "")\" for \(learnerGoal)."
         } else if action == "correct", let userInput, !userInput.isEmpty {
@@ -318,7 +339,11 @@ actor SupabaseSyncClient {
             let exLine = (example?.isEmpty == false) ? "\nExample: \(example!)" : ""
             text = "\"\(headword)\" (\(pos ?? "word"), ~\(learnerLevel)): verified meanings are \(meanings).\(exLine)\nTip: recall it once in a short phrase today."
         }
-        return AiAssistantResponse(source: "offline_grounded", label: "AI Assistant (Offline Verified)", text: text)
+        return AiAssistantResponse(
+            source: "offline_grounded",
+            label: action == "roleplay" ? "Written Role-Play Coach" : "AI Assistant (Offline Verified)",
+            text: text
+        )
     }
 
     private func get(path: String) async -> Data? {

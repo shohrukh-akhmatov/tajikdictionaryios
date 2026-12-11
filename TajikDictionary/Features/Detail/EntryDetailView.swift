@@ -17,8 +17,6 @@ struct EntryDetailView: View {
     @State private var showSuggestAlert = false
     @State private var suggestedExample = ""
     @State private var exampleSubmitted = false
-    @State private var voice = VoiceRecognizer()
-    @State private var pronunciationMessage: String?
 
     init(entryId: Int64) {
         self.entryId = entryId
@@ -243,31 +241,6 @@ struct EntryDetailView: View {
                                         .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
-                            }
-
-                            if let locale = detail.entry.language.speechLocaleIdentifier {
-                                Button {
-                                    togglePronunciationCheck(detail, locale: locale)
-                                } label: {
-                                    Label(
-                                        voice.isListening ? AppLanguage.localized("Listening…") : AppLanguage.localized("Speak"),
-                                        systemImage: voice.isListening ? "waveform" : "mic.fill"
-                                    )
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(AppLanguage.localized("Check my pronunciation"))
-
-                                if let message = pronunciationMessage {
-                                    Text(message)
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                        .padding(.vertical, 8)
-                                }
                             }
 
                             Button {
@@ -729,38 +702,6 @@ struct EntryDetailView: View {
         case "toefl": return "TOEFL"
         case "torfl_patent": return "TORFL"
         default: return tag.uppercased()
-        }
-    }
-
-    /// Optional spoken pronunciation check: logs a *production* review for the word.
-    private func togglePronunciationCheck(_ detail: EntryDetail, locale: String) {
-        if voice.isListening {
-            voice.stop()
-            return
-        }
-        pronunciationMessage = nil
-        let entry = detail.entry
-        let preview = previewString(for: detail, mode: settings.studyMode)
-        Task {
-            await voice.start(localeIdentifier: locale) { spoken in
-                let score = VoiceRecognizer.similarity(spoken: spoken, target: entry.headword)
-                let passed = score >= 0.7
-                settings.recordAmbientReview(
-                    entryId: entry.id,
-                    lang: entry.language.rawValue,
-                    headword: entry.headword,
-                    preview: preview,
-                    knewIt: passed,
-                    skill: .production,
-                    context: modelContext
-                )
-                pronunciationMessage = passed
-                    ? "✓ \(spoken)"
-                    : "\(spoken) — \(AppLanguage.localized("try again"))"
-            }
-            if case .unavailable(let reason) = voice.state {
-                pronunciationMessage = reason
-            }
         }
     }
 

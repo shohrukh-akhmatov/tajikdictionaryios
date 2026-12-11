@@ -67,6 +67,18 @@ enum FsrsScheduler {
         clamp(weights[4] - exp(weights[5] * Double(rating.rawValue - 1)) + 1.0, 1.0, 10.0)
     }
 
+    static func ratingForGameOutcome(
+        isCorrect: Bool,
+        usedHintOrNearMiss: Bool,
+        wasRetriedInRound: Bool,
+        explicitOverride: FsrsRating? = nil
+    ) -> FsrsRating {
+        if let explicitOverride { return explicitOverride }
+        if !isCorrect { return .again }
+        if usedHintOrNearMiss || wasRetriedInRound { return .hard }
+        return .good
+    }
+
     static func retrievability(stabilityDays: Double, elapsedDays: Double) -> Double {
         if stabilityDays <= 0.0 { return 0.0 }
         if elapsedDays <= 0.0 { return 1.0 }

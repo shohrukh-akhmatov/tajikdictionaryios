@@ -11,6 +11,10 @@ enum PlusProductId: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var isSubscription: Bool {
+        self != .removeAds
+    }
+
     var fallbackTitle: String {
         switch self {
         case .monthly: return "ZABONOMUZ Plus Monthly"
@@ -60,6 +64,7 @@ final class StoreKitManager {
                     if case .verified(let tx) = verification {
                         await tx.finish()
                         applyEntitlement(id: productId.rawValue, settings: settings)
+                        _ = await recordSubscriptionAndScheduleTrialReminderIfNeeded(productId: productId, settings: settings)
                         statusMessage = "Thank you! Unlocked."
                     }
                 case .userCancelled:
@@ -100,6 +105,21 @@ final class StoreKitManager {
         let ok = settings.spendCoins(amount: 40, kind: "spend_ad_free_24h", reason: "24h Ad-Free Pass", context: context)
         if ok { settings.adsRemoved = true }
         return ok
+    }
+
+    @discardableResult
+    func recordSubscriptionAndScheduleTrialReminderIfNeeded(
+        productId: PlusProductId,
+        settings: SettingsStore,
+        now: Date = .now,
+        scheduleNotification: Bool = true
+    ) async -> Bool {
+        guard productId.isSubscription, settings.trialStartEpoch == 0 else { return false }
+        settings.trialStartEpoch = now.timeIntervalSince1970
+        if scheduleNotification {
+            await AmbientNotificationManager.shared.scheduleTrialReminder()
+        }
+        return true
     }
 
     private func applyEntitlement(id: String, settings: SettingsStore) {

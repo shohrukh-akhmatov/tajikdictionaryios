@@ -35,7 +35,9 @@ enum SpotlightIndexer {
     }
 
     static func entryId(from url: URL) -> Int64? {
-        guard url.scheme == "tajikdictionary", url.host == "entry",
+        guard let scheme = url.scheme,
+              scheme == BrandConfig.deepLinkScheme || scheme == BrandConfig.legacyScheme,
+              url.host == "entry",
               let last = url.pathComponents.last else {
             return nil
         }

@@ -8,6 +8,12 @@ final class ZabonomuzV2ParityTests: XCTestCase {
             .deletingLastPathComponent()
     }
 
+    private func openRepository() throws -> DictionaryRepository {
+        let url = Bundle.main.url(forResource: "dictionary", withExtension: "sqlite")
+            ?? Self.repoRootURL.appendingPathComponent("shared/dist/dictionary.sqlite")
+        return try DictionaryRepository(databaseURL: url)
+    }
+
     func testFsrsMatchesSharedGoldenVectorsAndSkillGating() throws {
         let url = Self.repoRootURL.appendingPathComponent("shared/spec/fsrs_vectors.json")
         let data = try Data(contentsOf: url)
@@ -68,5 +74,242 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         XCTAssertFalse(InterstitialPacing.isDue(roundsSinceLast: rounds, lastShownAt: nil, now: 1000, interstitialsShownToday: AdConfig.maxInterstitialsPerDay))
         XCTAssertFalse(InterstitialPacing.isDue(roundsSinceLast: rounds, lastShownAt: nil, now: 1000, adsSuppressed: true))
         XCTAssertTrue(InterstitialPacing.isDue(roundsSinceLast: rounds, lastShownAt: nil, now: 1000))
+    }
+
+    func testBrandConfigAndDeepLinkSchemes() {
+        XCTAssertEqual(BrandConfig.appDisplayName, "Zabonomuz")
+        XCTAssertEqual(BrandConfig.deepLinkScheme, "zabonomuz")
+        XCTAssertEqual(BrandConfig.legacyScheme, "tajikdictionary")
+        XCTAssertEqual(BrandConfig.appShareURL, "https://zabonomuz.app")
+        XCTAssertEqual(SpotlightIndexer.entryId(from: URL(string: "zabonomuz://entry/42")!), 42)
+        XCTAssertEqual(SpotlightIndexer.entryId(from: URL(string: "tajikdictionary://entry/42")!), 42)
+    }
+
+    func testMultiPairCurriculumAndUzbekRepository() async throws {
+        let repo = try openRepository()
+
+        let ruEn = try await repo.learningCandidates(topic: nil, mode: .ruEn, limit: 250)
+        XCTAssertEqual(ruEn.count, 250)
+        XCTAssertTrue(ruEn.allSatisfy { $0.language == .russian && !$0.preview.isEmpty })
+
+        let uzEn = try await repo.learningCandidates(topic: nil, mode: .uzEn, limit: 150)
+        XCTAssertEqual(uzEn.count, 150)
+        XCTAssertTrue(uzEn.allSatisfy { $0.language == .uzbek && !$0.preview.isEmpty })
+
+        let uzRu = try await repo.learningCandidates(topic: nil, mode: .uzRu, limit: 150)
+        XCTAssertEqual(uzRu.count, 150)
+        XCTAssertTrue(uzRu.allSatisfy { $0.language == .uzbek && !$0.preview.isEmpty })
+
+        let tjUz = try await repo.learningCandidates(topic: nil, mode: .tjUz, limit: 100)
+        XCTAssertEqual(tjUz.count, 100)
+        XCTAssertTrue(tjUz.allSatisfy { $0.language == .tajik && !$0.preview.isEmpty })
+
+        let uzSearch = try await repo.search(query: "salom", mode: .uzEn)
+        XCTAssertFalse(uzSearch.results.isEmpty)
+        XCTAssertTrue(uzSearch.results.contains { $0.language == .uzbek })
+    }
+
+    func testIpaAndExamPacksInBundledDatabase() async throws {
+        let repo = try openRepository()
+
+        let ielts = try await repo.examPackCandidates(examTag: "ielts", mode: .tjEn, limit: 120)
+        XCTAssertGreaterThanOrEqual(ielts.count, 50)
+
+        let toefl = try await repo.examPackCandidates(examTag: "toefl", mode: .tjEn, limit: 120)
+        XCTAssertGreaterThanOrEqual(toefl.count, 50)
+
+        let torfl = try await repo.examPackCandidates(examTag: "torfl_patent", mode: .tjRu, limit: 120)
+        XCTAssertGreaterThanOrEqual(torfl.count, 50)
+
+        let hello = try await repo.entry(id: 19)
+        XCTAssertEqual(hello?.ipa, "/həˈloʊ/")
+
+        let adult = try await repo.entry(id: 148)
+        XCTAssertEqual(adult?.examTag, "ielts")
+    }
+
+    @MainActor
+    func testTrialReminderAndStudyBuddyHelpers() async {
+        XCTAssertEqual(AmbientNotificationManager.trialReminderDelaySeconds(), 5 * 86_400)
+        XCTAssertTrue(PlusProductId.monthly.isSubscription)
+        XCTAssertTrue(PlusProductId.yearly.isSubscription)
+        XCTAssertTrue(PlusProductId.family.isSubscription)
+        XCTAssertFalse(PlusProductId.removeAds.isSubscription)
+
+        let suiteName = "tj.tajikdictionary.tests.v2parity.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(defaults: defaults)
+        let skippedRemoveAds = await StoreKitManager.shared.recordSubscriptionAndScheduleTrialReminderIfNeeded(
+            productId: .removeAds,
+            settings: store,
+            scheduleNotification: false
+        )
+        XCTAssertFalse(skippedRemoveAds)
+        XCTAssertEqual(store.trialStartEpoch, 0)
+
+        let trialDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let firstSub = await StoreKitManager.shared.recordSubscriptionAndScheduleTrialReminderIfNeeded(
+            productId: .yearly,
+            settings: store,
+            now: trialDate,
+            scheduleNotification: false
+        )
+        XCTAssertTrue(firstSub)
+        XCTAssertEqual(store.trialStartEpoch, 1_700_000_000)
+
+        let secondSub = await StoreKitManager.shared.recordSubscriptionAndScheduleTrialReminderIfNeeded(
+            productId: .yearly,
+            settings: store,
+            now: trialDate.addingTimeInterval(3600),
+            scheduleNotification: false
+        )
+        XCTAssertFalse(secondSub)
+        XCTAssertEqual(store.trialStartEpoch, 1_700_000_000)
+
+        XCTAssertEqual(SettingsStore.buddyCode(for: "abcdef12-3456-7890"), "BD-ABCDEF")
+    }
+
+    func testGameRatingNoSpeedInflationAndMistakeDiagnosis() {
+        XCTAssertEqual(
+            FsrsScheduler.ratingForGameOutcome(isCorrect: true, usedHintOrNearMiss: false, wasRetriedInRound: false),
+            .good
+        )
+        XCTAssertEqual(
+            FsrsScheduler.ratingForGameOutcome(isCorrect: true, usedHintOrNearMiss: true, wasRetriedInRound: false),
+            .hard
+        )
+        XCTAssertEqual(
+            FsrsScheduler.ratingForGameOutcome(isCorrect: false, usedHintOrNearMiss: false, wasRetriedInRound: false),
+            .again
+        )
+        XCTAssertEqual(
+            FsrsScheduler.ratingForGameOutcome(
+                isCorrect: true,
+                usedHintOrNearMiss: false,
+                wasRetriedInRound: false,
+                explicitOverride: .hard
+            ),
+            .hard
+        )
+
+        let spelling = WordGameEngine.diagnoseMistake(
+            attempt: "hause",
+            target: "house",
+            headword: "хона",
+            preview: "house, home"
+        )
+        XCTAssertTrue(spelling.contains("Close spelling"))
+
+        let form = WordGameEngine.diagnoseMistake(
+            attempt: "go",
+            target: "to go",
+            headword: "рафтан",
+            preview: "to go"
+        )
+        XCTAssertTrue(form.contains("Form check"))
+
+        let contrast = WordGameEngine.diagnoseMistake(
+            attempt: "book",
+            target: "water",
+            headword: "об",
+            preview: "water"
+        )
+        XCTAssertTrue(contrast.contains("You answered \"book\""))
+    }
+
+    @MainActor
+    func testTwoDeviceBackupMergePreservesFsrsSkills() throws {
+        let suiteName = "tj.tajikdictionary.tests.syncmerge.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(defaults: defaults)
+        let profileId = "p_sync_\(UUID().uuidString.prefix(8))"
+        let profile = LearnerProfile(id: profileId, name: "SyncTester", avatar: "🦊", colorHex: "#087653", kind: .adult, createdAtMs: 1_700_000_000_000)
+        defer { _ = store.deleteProfile(id: profileId) }
+
+        let devACard = FavoritesBackup.FlashcardRecord(
+            entryId: 10,
+            lang: "tg",
+            headword: "китоб",
+            preview: "book",
+            repetitions: 3,
+            intervalDays: 10,
+            easeFactor: 2.5,
+            nextReviewAt: 1_700_864_000_000,
+            masteryStage: 2,
+            stabilityDays: 10.0,
+            lapses: 0,
+            lastReviewedAt: 1_700_000_000_000,
+            isKnownSkipped: false,
+            difficulty: 4.2,
+            vocabState: "REVIEW",
+            recognitionReps: 2,
+            productionReps: 2,
+            contextReps: 0,
+            listeningReps: 1
+        )
+        let devBCard = FavoritesBackup.FlashcardRecord(
+            entryId: 10,
+            lang: "tg",
+            headword: "китоб",
+            preview: "book",
+            repetitions: 4,
+            intervalDays: 24,
+            easeFactor: 2.5,
+            nextReviewAt: 1_702_000_000_000,
+            masteryStage: 3,
+            stabilityDays: 24.0,
+            lapses: 1,
+            lastReviewedAt: 1_700_500_000_000,
+            isKnownSkipped: false,
+            difficulty: 3.9,
+            vocabState: "REVIEW",
+            recognitionReps: 1,
+            productionReps: 0,
+            contextReps: 1,
+            listeningReps: 0
+        )
+
+        let payloadA = try FavoritesBackup.encodeProfiles(
+            profiles: [
+                FavoritesBackup.ProfileEntryBackup(
+                    profile: profile,
+                    settings: FavoritesBackup.ProfileSettingsBackup(studyMode: DictionaryMode.tjEn.rawValue),
+                    favorites: [],
+                    flashcards: [devACard],
+                    dailyLogs: []
+                )
+            ],
+            activeProfileId: profileId
+        )
+        let payloadB = try FavoritesBackup.encodeProfiles(
+            profiles: [
+                FavoritesBackup.ProfileEntryBackup(
+                    profile: profile,
+                    settings: FavoritesBackup.ProfileSettingsBackup(studyMode: DictionaryMode.tjEn.rawValue),
+                    favorites: [FavoritesBackup.Record(entryId: 20, lang: "tg", headword: "об", preview: "water", addedAt: 1_700_500_000_000)],
+                    flashcards: [devBCard],
+                    dailyLogs: []
+                )
+            ],
+            activeProfileId: profileId
+        )
+
+        try store.importProfilesBackup(from: payloadA)
+        try store.importProfilesBackup(from: payloadB)
+
+        let exported = try store.exportAllProfilesData()
+        let decoded = try FavoritesBackup.decodeProfiles(from: exported)
+        let mergedEntry = try XCTUnwrap(decoded.profiles.first { $0.profile.id == profileId })
+        XCTAssertEqual(mergedEntry.favorites.count, 1)
+        let mergedCard = try XCTUnwrap(mergedEntry.flashcards.first { $0.entryId == 10 })
+        XCTAssertEqual(mergedCard.stabilityDays, 24.0, accuracy: 1e-6)
+        XCTAssertEqual(mergedCard.productionReps, 2)
+        XCTAssertEqual(mergedCard.contextReps, 1)
+        XCTAssertEqual(mergedCard.listeningReps, 1)
+        XCTAssertEqual(mergedCard.vocabState, VocabState.known.rawValue)
     }
 }

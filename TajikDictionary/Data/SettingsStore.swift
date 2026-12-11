@@ -210,6 +210,11 @@ final class SettingsStore {
         return min(30, max(5, (120 + d - 1) / d))
     }
 
+    nonisolated static func buddyCode(for installId: String) -> String {
+        let clean = installId.replacingOccurrences(of: "-", with: "")
+        return "BD-" + String(clean.prefix(6)).uppercased()
+    }
+
     func setSprinterPlan(examTag: String, targetEpochDay: Int) {
         sprinterExamTag = examTag
         sprinterTargetEpochDay = targetEpochDay
@@ -995,7 +1000,13 @@ final class SettingsStore {
                     stabilityDays: item.stabilityDays,
                     lapses: item.lapses,
                     lastReviewedAt: item.lastReviewedAt.map { Int64($0.timeIntervalSince1970 * 1000) },
-                    isKnownSkipped: item.isKnownSkipped
+                    isKnownSkipped: item.isKnownSkipped,
+                    difficulty: item.difficulty,
+                    vocabState: item.vocabState,
+                    recognitionReps: item.recognitionReps,
+                    productionReps: item.productionReps,
+                    contextReps: item.contextReps,
+                    listeningReps: item.listeningReps
                 )
             }
             let logRecords = logs.map { item in
@@ -1139,17 +1150,21 @@ final class SettingsStore {
             let existing = (try? modelContext.fetch(
                 FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == targetId })
             ))?.first
+            let incomingDate = Date(timeIntervalSince1970: Double(record.addedAt) / 1000.0)
             if let existing {
                 existing.lang = record.lang
                 existing.headword = record.headword
                 existing.preview = record.preview
+                if incomingDate < existing.addedAt {
+                    existing.addedAt = incomingDate
+                }
             } else {
                 modelContext.insert(FavoriteItem(
                     entryId: record.entryId,
                     lang: record.lang,
                     headword: record.headword,
                     preview: record.preview,
-                    addedAt: Date(timeIntervalSince1970: Double(record.addedAt) / 1000.0)
+                    addedAt: incomingDate
                 ))
             }
         }
@@ -1163,16 +1178,29 @@ final class SettingsStore {
             if let existing {
                 let incomingLast = card.lastReviewedAt ?? 0
                 let existingLast = existing.lastReviewedAt.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0
-                if incomingLast >= existingLast || card.masteryStage >= existing.masteryStage {
-                    existing.repetitions = max(existing.repetitions, card.repetitions)
-                    existing.intervalDays = max(existing.intervalDays, card.intervalDays)
+                let incomingWinsTemporal = incomingLast > existingLast
+                    || (incomingLast == existingLast && (card.masteryStage > existing.masteryStage || card.stabilityDays > existing.stabilityDays))
+                if incomingWinsTemporal {
+                    existing.stabilityDays = card.stabilityDays
+                    existing.difficulty = card.difficulty
+                    existing.intervalDays = card.intervalDays
                     existing.easeFactor = card.easeFactor
                     existing.nextReviewAt = nextDate
-                    existing.masteryStage = max(existing.masteryStage, card.masteryStage)
-                    existing.stabilityDays = max(existing.stabilityDays, card.stabilityDays)
-                    existing.lapses = max(existing.lapses, card.lapses)
                     existing.lastReviewedAt = lastDate ?? existing.lastReviewedAt
-                    existing.isKnownSkipped = existing.isKnownSkipped || card.isKnownSkipped
+                    existing.vocabState = card.vocabState
+                }
+                existing.repetitions = max(existing.repetitions, card.repetitions)
+                existing.masteryStage = max(existing.masteryStage, card.masteryStage)
+                existing.lapses = max(existing.lapses, card.lapses)
+                existing.recognitionReps = max(existing.recognitionReps, card.recognitionReps)
+                existing.productionReps = max(existing.productionReps, card.productionReps)
+                existing.contextReps = max(existing.contextReps, card.contextReps)
+                existing.listeningReps = max(existing.listeningReps, card.listeningReps)
+                existing.isKnownSkipped = existing.isKnownSkipped || card.isKnownSkipped
+                if existing.vocabState != VocabState.suspended.rawValue &&
+                    existing.stabilityDays >= 21.0 &&
+                    (existing.productionReps >= 1 || existing.contextReps >= 1) {
+                    existing.vocabState = VocabState.known.rawValue
                 }
             } else {
                 modelContext.insert(FlashcardProgress(
@@ -1188,7 +1216,13 @@ final class SettingsStore {
                     stabilityDays: card.stabilityDays,
                     lapses: card.lapses,
                     lastReviewedAt: lastDate,
-                    isKnownSkipped: card.isKnownSkipped
+                    isKnownSkipped: card.isKnownSkipped,
+                    difficulty: card.difficulty,
+                    vocabState: card.vocabState,
+                    recognitionReps: card.recognitionReps,
+                    productionReps: card.productionReps,
+                    contextReps: card.contextReps,
+                    listeningReps: card.listeningReps
                 ))
             }
         }

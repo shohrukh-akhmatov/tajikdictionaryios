@@ -15,9 +15,11 @@ struct SearchView: View {
     @State private var supportPayload: SupportEmailPayload?
     @State private var voice = VoiceRecognizer()
 
-    /// Apple has no Tajik speech model, so voice search listens in the pair's other language.
+    /// Apple has no Tajik speech model, so voice search is shown only when a supported pair locale is available.
     private var voiceLocale: String? {
-        [settings.mode.partner, settings.mode.base].compactMap(\.speechLocaleIdentifier).first
+        [settings.mode.partner, settings.mode.base]
+            .compactMap(\.speechLocaleIdentifier)
+            .first { VoiceRecognizer.isLocaleSupported($0) }
     }
 
     init(deepLinkEntryId: Binding<Int64?> = .constant(nil)) {

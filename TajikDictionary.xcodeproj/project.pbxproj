@@ -250,6 +250,7 @@
 				Base,
 				ru,
 				tg,
+				uz,
 			);
 			mainGroup = 7D0A00000000000000000002;
 			minimizedProjectReferenceProxies = 1;

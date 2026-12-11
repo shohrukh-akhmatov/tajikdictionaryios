@@ -55,7 +55,7 @@ struct AiExplainSheet: View {
                         Text(AppLanguage.localized("Explain simply")).tag("explain")
                         Text(AppLanguage.localized("Compare words")).tag("compare")
                         Text(AppLanguage.localized("Check my sentence")).tag("correct")
-                        Text(AppLanguage.localized("Role-play")).tag("roleplay")
+                        Text(AppLanguage.localized("Written Role-play")).tag("roleplay")
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: selectedAction) { _, next in
@@ -70,6 +70,9 @@ struct AiExplainSheet: View {
 
                     if selectedAction == "roleplay" {
                         VStack(alignment: .leading, spacing: 8) {
+                            Text(AppLanguage.localized("Written contextual production practice"))
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textSecondary)
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
                                     ForEach(Self.scenarios, id: \.id) { item in

@@ -1073,6 +1073,40 @@ enum WordGameEngine {
         return edits + (l.count - j) + (s.count - i) <= 1
     }
 
+    /// Offline deterministic explanation for why a typed or selected answer missed the prompt.
+    static func diagnoseMistake(
+        attempt: String,
+        target: String,
+        headword: String,
+        preview: String,
+        posLabel: String? = nil,
+        hintTag: String? = nil,
+        example: String? = nil
+    ) -> String {
+        let cleanAttempt = attempt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        let posPart = (posLabel?.isEmpty == false) ? " (\(posLabel!))" : ""
+        let hintPart = (hintTag?.isEmpty == false) ? " [\(hintTag!)]" : ""
+        let exPart = (example?.isEmpty == false) ? "\nExample: \(example!)" : ""
+        if cleanAttempt.isEmpty {
+            return "\"\(headword)\"\(posPart) maps to \"\(cleanTarget)\"\(hintPart) (\(preview)).\(exPart)"
+        }
+        if cleanAttempt.caseInsensitiveCompare(cleanTarget) != .orderedSame,
+           stripInfinitivePrefix(cleanAttempt).caseInsensitiveCompare(stripInfinitivePrefix(cleanTarget)) == .orderedSame {
+            return "Form check: \"\(cleanAttempt)\" shares the root, but this prompt expects \"\(cleanTarget)\"\(hintPart).\(exPart)"
+        }
+        let normAttempt = TextNormalizer.searchKey(cleanAttempt)
+        let normTarget = TextNormalizer.searchKey(cleanTarget)
+        if !normAttempt.isEmpty, normAttempt == normTarget || withinOneEdit(normAttempt, normTarget) {
+            return "Close spelling: you wrote \"\(cleanAttempt)\", expected \"\(cleanTarget)\" for \"\(headword)\"\(posPart).\(exPart)"
+        }
+        let otherSenses = acceptedTargetAnswers(preview)
+        if otherSenses.contains(where: { $0.caseInsensitiveCompare(cleanAttempt) == .orderedSame }) {
+            return "Context match: \"\(cleanAttempt)\" is a related meaning of \"\(headword)\", while this sentence uses \"\(cleanTarget)\"\(hintPart).\(exPart)"
+        }
+        return "You answered \"\(cleanAttempt)\". \"\(headword)\"\(posPart) means \"\(preview)\" — here the target is \"\(cleanTarget)\"\(hintPart).\(exPart)"
+    }
+
     static func evaluateAnswer(
         existing: WordProgressSnapshot?,
         entryId: Int64,

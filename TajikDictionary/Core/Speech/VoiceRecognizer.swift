@@ -26,6 +26,14 @@ final class VoiceRecognizer {
 
     var isListening: Bool { state == .listening }
 
+    nonisolated static func isLocaleSupported(_ localeIdentifier: String?) -> Bool {
+        guard let id = localeIdentifier, !id.isEmpty else { return false }
+        let normalized = id.replacingOccurrences(of: "_", with: "-").lowercased()
+        return SFSpeechRecognizer.supportedLocales().contains {
+            $0.identifier.replacingOccurrences(of: "_", with: "-").lowercased() == normalized
+        }
+    }
+
     /// Starts listening. `localeIdentifier` of nil falls back to the device locale (Tajik has no
     /// Apple speech model, so callers pass `ru-RU` / `en-US` / `uz-UZ` where supported).
     func start(localeIdentifier: String?, onFinish: @escaping (String) -> Void) async {

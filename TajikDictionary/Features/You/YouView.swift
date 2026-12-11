@@ -22,6 +22,11 @@ struct YouView: View {
     @State private var restoreCodeInput = ""
     @State private var syncStatus: String?
     @State private var syncBusy = false
+    @State private var myBuddyCode = ""
+    @State private var buddyCodeInput = ""
+    @State private var buddyStatus: StudyBuddyStatus?
+    @State private var buddyFeedback: String?
+    @State private var buddyBusy = false
 
     private var habit: WeeklyHabitProgress {
         ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
@@ -185,7 +190,106 @@ struct YouView: View {
                     }
                 }
 
+                Section(AppLanguage.localized("1-on-1 Study Buddy")) {
+                    Text(AppLanguage.localized("Share your weekly goal days with 1 trusted friend and send 1 encouraging nudge per day."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    HStack {
+                        Text(myBuddyCode.isEmpty ? SettingsStore.buddyCode(for: settings.installId) : myBuddyCode)
+                            .font(.system(.subheadline, design: .monospaced).bold())
+                        Spacer()
+                        Button(AppLanguage.localized("Copy")) {
+                            let code = myBuddyCode.isEmpty ? SettingsStore.buddyCode(for: settings.installId) : myBuddyCode
+                            UIPasteboard.general.string = code
+                            buddyFeedback = AppLanguage.localized("Copied")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    if let b = buddyStatus, !b.partnerInstallId.isEmpty {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(b.partnerAlias) (\(b.partnerCode))")
+                                    .font(.subheadline.weight(.semibold))
+                                Text("\(b.partnerActiveDays) / \(b.partnerGoalDays) days this week")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.success)
+                                if !b.lastNudgeNote.isEmpty {
+                                    Text(b.lastNudgeNote)
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                            }
+                            Spacer()
+                            Button(AppLanguage.localized("Nudge 1/day")) {
+                                runGuarded {
+                                    Task {
+                                        buddyBusy = true
+                                        defer { buddyBusy = false }
+                                        let ok = await SupabaseSyncClient.shared.sendBuddyNudge(
+                                            fromInstallId: settings.installId,
+                                            toInstallId: b.partnerInstallId
+                                        )
+                                        if ok {
+                                            buddyStatus?.canNudgeToday = false
+                                        }
+                                        buddyFeedback = ok
+                                            ? AppLanguage.localized("Encouraging nudge sent!")
+                                            : AppLanguage.localized("Already nudged today.")
+                                    }
+                                }
+                            }
+                            .disabled(!b.canNudgeToday || buddyBusy)
+                        }
+                    } else {
+                        TextField(AppLanguage.localized("Friend's BD-XXXXXX code"), text: $buddyCodeInput)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                        Button(AppLanguage.localized("Link Study Buddy")) {
+                            let cleanCode = buddyCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                            guard cleanCode.count >= 5 else { return }
+                            runGuarded {
+                                Task {
+                                    buddyBusy = true
+                                    defer { buddyBusy = false }
+                                    let linked = await SupabaseSyncClient.shared.linkStudyBuddy(
+                                        myInstallId: settings.installId,
+                                        partnerBuddyCode: cleanCode
+                                    )
+                                    buddyStatus = linked
+                                    buddyFeedback = linked != nil
+                                        ? "Linked with \(linked!.partnerAlias)!"
+                                        : AppLanguage.localized("Buddy code not found yet.")
+                                }
+                            }
+                        }
+                        .disabled(buddyCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).count < 5 || buddyBusy)
+                    }
+                    if let buddyFeedback {
+                        Text(buddyFeedback)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.accent)
+                    }
+                }
+
                 Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(AppLanguage.localized("Anonymous Progress Metrics"), isOn: $settings.analyticsOptIn)
+                            .onChange(of: settings.analyticsOptIn) { _, enabled in
+                                if enabled {
+                                    let inst = settings.installId
+                                    Task {
+                                        _ = await SupabaseSyncClient.shared.logAnonymousFunnelEvent(
+                                            installId: inst,
+                                            eventName: "analytics_opt_in_enabled",
+                                            props: ["platform": "ios"]
+                                        )
+                                    }
+                                }
+                            }
+                        Text(AppLanguage.localized("Optional zero-PII study funnel telemetry"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
                     NavigationLink {
                         LearnProgressView(summary: summary, vocabularyCount: flashcards.count)
                     } label: {
@@ -207,6 +311,22 @@ struct YouView: View {
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
+            }
+            .task(id: "\(habit.completedDaysThisWeek)-\(settings.weeklyGoalDays)-\(settings.activeProfile.name)") {
+                let inst = settings.installId
+                let code = SettingsStore.buddyCode(for: inst)
+                myBuddyCode = code
+                let rawAlias = settings.activeProfile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let alias = rawAlias.isEmpty ? "Learner" : rawAlias
+                let latestDay = dailyLogs.map(\.dateKey).max()
+                _ = await SupabaseSyncClient.shared.upsertStudyBuddyProfile(
+                    installId: inst,
+                    buddyCode: code,
+                    displayAlias: alias,
+                    weeklyActiveDays: habit.completedDaysThisWeek,
+                    weeklyGoalDays: habit.goalDays,
+                    lastActiveDay: latestDay
+                )
             }
             .sheet(isPresented: $showProfileSwitcher) { ProfileSwitcherSheet() }
             .sheet(isPresented: $showWallet) { WalletSheetView() }
@@ -264,6 +384,7 @@ struct YouView: View {
     private func performCloudBackup() async {
         syncBusy = true
         defer { syncBusy = false }
+        let hadExistingCode = !settings.syncCode.isEmpty
         let code: String
         if settings.syncCode.isEmpty {
             let chars = Array("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
@@ -277,12 +398,14 @@ struct YouView: View {
         } else {
             code = settings.syncCode
         }
-        guard let data = try? settings.exportProfilesBackup(),
-              let jsonObj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        if hadExistingCode, let remoteData = await SupabaseSyncClient.shared.pullSyncSnapshot(syncCode: code) {
+            _ = try? settings.importProfilesBackup(from: remoteData)
+        }
+        guard let data = try? settings.exportAllProfilesData() else {
             syncStatus = "Could not serialize backup"
             return
         }
-        let ok = await SupabaseSyncClient.shared.pushSyncSnapshot(syncCode: code, payloadJson: jsonObj)
+        let ok = await SupabaseSyncClient.shared.pushSyncSnapshot(syncCode: code, payloadData: data)
         syncStatus = ok ? "Backed up anonymously" : "Offline — try again online"
     }
 

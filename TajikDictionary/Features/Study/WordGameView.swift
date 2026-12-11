@@ -67,6 +67,10 @@ struct WordGameView: View {
     @State private var progressiveHintText: String? = nil
     @State private var appealSent: Bool = false
     @State private var coinsEarnedInRound: Int = 0
+    @State private var consecutiveMisses: Int = 0
+    @State private var mistakeExplanation: String? = nil
+    @State private var mistakeAiLoading: Bool = false
+    @State private var pendingMcGuessWindow: Bool = false
     /// Lingvist-style inline answer field focus.
     @FocusState private var answerFocused: Bool
 
@@ -184,14 +188,61 @@ struct WordGameView: View {
                     .background(AppTheme.accentSoft.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
+                if consecutiveMisses >= 3 && cardPhase == .answering {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(AppLanguage.localized("Tricky stretch — want a gentler step?"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        HStack(spacing: 12) {
+                            if item.challengeKind != .multipleChoice {
+                                Button(AppLanguage.localized("Multiple choice")) {
+                                    if !queue.isEmpty {
+                                        queue[0].challengeKind = .multipleChoice
+                                    }
+                                    consecutiveMisses = 0
+                                }
+                                .font(.caption.weight(.semibold))
+                            }
+                            Button(AppLanguage.localized("End round & save")) {
+                                consecutiveMisses = 0
+                                markRoundCompleted()
+                                settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
+                                roundFinished = true
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppTheme.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
                 lingvistPromptCard(item: item)
 
                 if let feedbackBanner {
-                    Text(feedbackBanner.text)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(feedbackBanner.isPositive ? .green : .orange)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
+                    HStack {
+                        Text(feedbackBanner.text)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(feedbackBanner.isPositive ? .green : .orange)
+                        Spacer()
+                        if pendingMcGuessWindow && !settings.activeProfile.isChild {
+                            Button(AppLanguage.localized("I guessed")) {
+                                pendingMcGuessWindow = false
+                                consecutiveMisses = 0
+                                self.feedbackBanner = nil
+                                completeAnswerImmediate(
+                                    isCorrect: true,
+                                    usedHintOrNearMiss: true,
+                                    ratingOverride: .hard
+                                )
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
                 }
 
                 challengeArea(item: item)
@@ -410,6 +461,7 @@ struct WordGameView: View {
             }
 
             if cardPhase == .revealed {
+                mistakeDiagnosisSection(item: item, attempt: selectedChoice ?? "")
                 Button {
                     requeueAfterReveal(item: item)
                 } label: {
@@ -588,6 +640,10 @@ struct WordGameView: View {
                         .buttonStyle(.bordered)
                         .disabled(balance < 5)
                     }
+                }
+
+                if cardPhase == .revealed {
+                    mistakeDiagnosisSection(item: item, attempt: lastAttempt)
                 }
 
                 if !lastAttempt.isEmpty && cardPhase != .answering && !appealSent {
@@ -884,6 +940,7 @@ struct WordGameView: View {
         roundFinished = false
         graduatedCount = 0
         comboCount = 0
+        consecutiveMisses = 0
         sessionXp = 0
         firstTryCorrectCount = 0
         totalAttempts = 0
@@ -1033,9 +1090,14 @@ struct WordGameView: View {
             speakSentence(for: item)
             let gen = roundGeneration
             let expectedId = item.id
+            let allowGuessWindow = !settings.activeProfile.isChild
+            if allowGuessWindow { pendingMcGuessWindow = true }
             Task {
-                try? await Task.sleep(for: .milliseconds(320))
-                guard roundGeneration == gen, currentItem?.id == expectedId else { return }
+                try? await Task.sleep(for: .milliseconds(allowGuessWindow ? 850 : 320))
+                guard roundGeneration == gen,
+                      currentItem?.id == expectedId,
+                      (!allowGuessWindow || pendingMcGuessWindow) else { return }
+                pendingMcGuessWindow = false
                 completeAnswerImmediate(isCorrect: true, usedHintOrNearMiss: false)
             }
         } else {
@@ -1061,6 +1123,9 @@ struct WordGameView: View {
             totalAttempts += 1
             if !item.hadMistakeInRound && wrongAttemptCountOnCard == 0 {
                 firstTryCorrectCount += 1
+            }
+            if !usedHint && wrongAttemptCountOnCard == 0 && !item.hadMistakeInRound {
+                consecutiveMisses = 0
             }
             comboCount += 1
             lastAttempt = ""
@@ -1122,6 +1187,7 @@ struct WordGameView: View {
             totalAttempts += 1
             comboCount = 0
         }
+        consecutiveMisses += 1
         cardPhase = .revealed
         feedbackBanner = nil
         speakSentence(for: item)
@@ -1181,7 +1247,11 @@ struct WordGameView: View {
         cardPresentedAt = .now
     }
 
-    private func completeAnswerImmediate(isCorrect: Bool, usedHintOrNearMiss: Bool) {
+    private func completeAnswerImmediate(
+        isCorrect: Bool,
+        usedHintOrNearMiss: Bool,
+        ratingOverride: FsrsRating? = nil
+    ) {
         guard !queue.isEmpty else { return }
         var item = queue.removeFirst()
         totalAttempts += 1
@@ -1190,7 +1260,15 @@ struct WordGameView: View {
         }
         if isCorrect {
             comboCount += 1
-            item.correctInRound += 1
+            if !usedHintOrNearMiss {
+                consecutiveMisses = 0
+            }
+            if ratingOverride == .hard {
+                item.hadMistakeInRound = true
+                item.requiredCorrectInRound = max(2, item.requiredCorrectInRound)
+            } else {
+                item.correctInRound += 1
+            }
         } else {
             comboCount = 0
         }
@@ -1201,7 +1279,8 @@ struct WordGameView: View {
             usedHintOrNearMiss: usedHintOrNearMiss,
             responseMs: elapsedMs(),
             wasRetriedInRound: item.hadMistakeInRound,
-            skill: skillForItem(item)
+            skill: skillForItem(item),
+            ratingOverride: ratingOverride
         )
         sessionXp += xp
 
@@ -1277,7 +1356,8 @@ struct WordGameView: View {
         usedHintOrNearMiss: Bool,
         responseMs: Int64,
         wasRetriedInRound: Bool,
-        skill: LearningSkill = .recognition
+        skill: LearningSkill = .recognition,
+        ratingOverride: FsrsRating? = nil
     ) -> Int {
         let now = Date.now
         let existing = progress.first { $0.entryId == card.entryId }
@@ -1304,7 +1384,12 @@ struct WordGameView: View {
             )
         } ?? FsrsState()
         let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
-        let fsrsRating: FsrsRating = !isCorrect ? .again : ((usedHintOrNearMiss || wasRetriedInRound) ? .hard : (responseMs < 2500 ? .easy : .good))
+        let fsrsRating = FsrsScheduler.ratingForGameOutcome(
+            isCorrect: isCorrect,
+            usedHintOrNearMiss: usedHintOrNearMiss,
+            wasRetriedInRound: wasRetriedInRound,
+            explicitOverride: ratingOverride
+        )
         let fsrsRes = FsrsScheduler.review(current: currentFsrs, rating: fsrsRating, elapsedDays: elapsedDays, now: now, skill: skill)
 
         if let existing {
@@ -1422,6 +1507,67 @@ struct WordGameView: View {
         feedbackBanner = nil
         progressiveHintText = nil
         appealSent = false
+        mistakeExplanation = nil
+        mistakeAiLoading = false
+        pendingMcGuessWindow = false
+    }
+
+    @ViewBuilder
+    private func mistakeDiagnosisSection(item: GameRoundItem, attempt: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(AppLanguage.localized("Why was this wrong?")) {
+                mistakeExplanation = WordGameEngine.diagnoseMistake(
+                    attempt: attempt,
+                    target: item.buildTarget,
+                    headword: item.card.headword,
+                    preview: item.card.preview,
+                    posLabel: item.card.pos?.label,
+                    hintTag: item.clozePrompt?.hintTag,
+                    example: item.clozePrompt?.fullSentence ?? item.card.examplePartner
+                )
+            }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.borderless)
+
+            if let mistakeExplanation {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(mistakeExplanation)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Button(mistakeAiLoading ? "..." : AppLanguage.localized("Ask AI for deeper contrast")) {
+                        mistakeAiLoading = true
+                        let example = item.clozePrompt?.fullSentence ?? item.card.examplePartner
+                        let targetLang = settings.studyMode.partner.rawValue
+                        let baseLang = settings.appLanguage.rawValue
+                        let level = settings.placementLevel?.code ?? "A2"
+                        Task {
+                            let resp = await SupabaseSyncClient.shared.askAiAssistant(
+                                action: "explain_mistake",
+                                headword: item.card.headword,
+                                targetLang: targetLang,
+                                baseLang: baseLang,
+                                pos: item.card.pos?.label,
+                                translations: [item.card.preview],
+                                example: example,
+                                learnerLevel: level,
+                                learnerGoal: "everyday",
+                                userInput: attempt,
+                                compareWith: item.buildTarget
+                            )
+                            self.mistakeExplanation = resp.text
+                            self.mistakeAiLoading = false
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .disabled(mistakeAiLoading)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppTheme.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func elapsedMs() -> Int64 {
