@@ -3,12 +3,34 @@ import Foundation
 /// Thread-safe read-only repository over the bundled `dictionary.sqlite`.
 actor DictionaryRepository {
     private let db: SQLiteDatabase
+    /// True when the bundled database carries the v2 `ipa` / `exam_tag` columns.
+    private let hasIpaExamCols: Bool
 
     init(databaseURL: URL? = Bundle.main.url(forResource: "dictionary", withExtension: "sqlite")) throws {
         guard let url = databaseURL else {
             throw SQLiteError.openFailed("dictionary.sqlite missing from app bundle")
         }
-        self.db = try SQLiteDatabase(path: url.path)
+        let database = try SQLiteDatabase(path: url.path)
+        self.db = database
+        let columns = (try? database.query("PRAGMA table_info(entries)") { $0.string(1) }) ?? []
+        self.hasIpaExamCols = columns.contains("ipa") && columns.contains("exam_tag")
+    }
+
+    /// Correlated expression resolving a non-Tajik entry alias `e` to its primary Tajik concept entry
+    /// (falls back to `e.id`), so quadrilingual examples and cloze cards are shared across language pairs.
+    private static func conceptBridge(base: Language) -> String {
+        base == .tajik
+            ? "e.id"
+            : "COALESCE((SELECT t.to_id FROM translations t JOIN entries pe ON pe.id = t.to_id WHERE t.from_id = e.id AND pe.lang = 'tg' ORDER BY t.position ASC LIMIT 1), e.id)"
+    }
+
+    private static func exampleColumn(for language: Language) -> String {
+        switch language {
+        case .russian: return "ex.ru"
+        case .uzbek: return "ex.uz"
+        case .english: return "ex.en"
+        case .tajik: return "ex.tg"
+        }
     }
 
     /// Correlated subquery yielding a short `", "`-joined translation preview for `entry`.
@@ -408,11 +430,11 @@ actor DictionaryRepository {
         return Array(rows.prefix(limit).map(\.result))
     }
 
-    func topics() throws -> [TopicCount] {
+    func topics(mode: DictionaryMode = .tjEn) throws -> [TopicCount] {
         try db.query(
             """
             SELECT topic, COUNT(*) AS cnt FROM entries
-            WHERE lang = 'tg' AND topic IS NOT NULL AND topic != ''
+            WHERE lang = '\(mode.base.rawValue)' AND topic IS NOT NULL AND topic != ''
             GROUP BY topic ORDER BY cnt DESC, topic ASC
             """
         ) { row in
@@ -426,7 +448,7 @@ actor DictionaryRepository {
             SELECT e.id, e.lang, e.headword, e.pos,
                    \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview
             FROM entries e
-            WHERE e.lang = 'tg' AND e.topic = ?
+            WHERE e.lang = '\(mode.base.rawValue)' AND e.topic = ?
             ORDER BY e.frequency DESC, e.headword ASC
             """,
             bindings: [.text(mode.partner.rawValue), .text(topic)]
@@ -442,10 +464,11 @@ actor DictionaryRepository {
     }
 
     func entry(id: Int64) throws -> Entry? {
-        let rows = try db.query(
-            "SELECT id, lang, headword, pos, frequency, topic, stressed_headword, cefr_level FROM entries WHERE id = ?",
-            bindings: [.int64(id)]
-        ) { row in
+        let sql = hasIpaExamCols
+            ? "SELECT id, lang, headword, pos, frequency, topic, stressed_headword, cefr_level, ipa, exam_tag FROM entries WHERE id = ?"
+            : "SELECT id, lang, headword, pos, frequency, topic, stressed_headword, cefr_level FROM entries WHERE id = ?"
+        let withExtras = hasIpaExamCols
+        let rows = try db.query(sql, bindings: [.int64(id)]) { row in
             Entry(
                 id: row.int64(0),
                 language: Language(rawValue: row.string(1)) ?? .tajik,
@@ -454,7 +477,9 @@ actor DictionaryRepository {
                 frequency: row.int(4),
                 topic: row.stringOrNil(5),
                 stressedHeadword: row.stringOrNil(6),
-                cefrLevel: row.stringOrNil(7)
+                cefrLevel: row.stringOrNil(7),
+                ipa: withExtras ? row.stringOrNil(8) : nil,
+                examTag: withExtras ? row.stringOrNil(9) : nil
             )
         }
         return rows.first
@@ -889,15 +914,17 @@ actor DictionaryRepository {
     ) throws -> [WordCardCandidate] {
         guard limit > 0 else { return [] }
         let rankCol = Self.learnRankColumn(for: mode)
+        let baseLang = mode.base.rawValue
+        let bridge = Self.conceptBridge(base: mode.base)
         let topicClause = topic == nil ? "" : "AND e.topic = ?"
         let freqClause = maxFrequency < 100 ? "AND e.frequency <= ?" : ""
-        let clozeSelect = "EXISTS (SELECT 1 FROM cloze_cards cc WHERE cc.entry_id = e.id) AS has_cloze"
+        let clozeSelect = "EXISTS (SELECT 1 FROM cloze_cards cc WHERE cc.entry_id = \(bridge)) AS has_cloze"
         let clozeOrder = preferCloze ? "has_cloze DESC, " : ""
 
         let curriculumSQL = """
         SELECT e.id, e.\(rankCol), \(clozeSelect)
         FROM entries e
-        WHERE e.lang = 'tg'
+        WHERE e.lang = '\(baseLang)'
           AND e.\(rankCol) IS NOT NULL
           \(topicClause)
           \(freqClause)
@@ -941,7 +968,8 @@ actor DictionaryRepository {
         }
         guard !selectedMeta.isEmpty else { return [] }
 
-        let partnerCol = mode.partner == .russian ? "ex.ru" : "ex.en"
+        let partnerCol = Self.exampleColumn(for: mode.partner)
+        let baseExCol = Self.exampleColumn(for: mode.base)
         struct FetchedCandidateDetail {
             let entry: Entry
             let preview: String
@@ -965,15 +993,15 @@ actor DictionaryRepository {
             let detailSQL = """
             SELECT e.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
                    \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
-                   (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
-                   (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner,
+                   (SELECT \(baseExCol) FROM examples ex WHERE ex.entry_id = \(bridge) LIMIT 1) AS ex_tg,
+                   (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = \(bridge) LIMIT 1) AS ex_partner,
                    \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
                    cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
                    cc.accepted_en, cc.accepted_ru, cc.difficulty
             FROM entries e
             LEFT JOIN cloze_cards cc ON cc.id = (
                 SELECT cc2.id FROM cloze_cards cc2
-                WHERE cc2.entry_id = e.id
+                WHERE cc2.entry_id = \(bridge)
                 ORDER BY cc2.difficulty ASC, cc2.id ASC
                 LIMIT 1
             )
@@ -1048,13 +1076,14 @@ actor DictionaryRepository {
     /// every other value is the literal `entries.topic` filter.
     func weeklyChallengePool(theme: String?, mode: DictionaryMode) throws -> [WeeklyDeckCandidate] {
         let rankCol = Self.learnRankColumn(for: mode)
+        let baseLang = mode.base.rawValue
         let sql: String
         var bindings: [SQLiteValue] = []
         if let theme {
             sql = """
             SELECT id, \(rankCol) AS rank
             FROM entries
-            WHERE lang = 'tg' AND topic = ? AND \(rankCol) IS NOT NULL
+            WHERE lang = '\(baseLang)' AND topic = ? AND \(rankCol) IS NOT NULL
             ORDER BY id ASC
             """
             bindings.append(.text(theme))
@@ -1062,7 +1091,7 @@ actor DictionaryRepository {
             sql = """
             SELECT id, \(rankCol) AS rank
             FROM entries
-            WHERE lang = 'tg' AND topic IS NULL AND \(rankCol) IS NOT NULL AND \(rankCol) <= 6000
+            WHERE lang = '\(baseLang)' AND topic IS NULL AND \(rankCol) IS NOT NULL AND \(rankCol) <= 6000
             ORDER BY id ASC
             """
         }
@@ -1097,6 +1126,8 @@ actor DictionaryRepository {
     /// Samples stratified cloze-backed Tajik entries across all 4 curriculum frequency bands for the sentence placement test.
     func placementPool(mode: DictionaryMode) throws -> [WordCardCandidate] {
         let rankCol = Self.learnRankColumn(for: mode)
+        let baseLang = mode.base.rawValue
+        let bridge = Self.conceptBridge(base: mode.base)
         let bands: [(Int, Int)] = [(1, 250), (251, 1000), (1001, 3000), (3001, 20000)]
 
         func queryBands(requireCloze: Bool) throws -> [WordCardCandidate] {
@@ -1111,11 +1142,11 @@ actor DictionaryRepository {
             FROM entries e
             \(joinKeyword) cloze_cards cc ON cc.id = (
                 SELECT cc2.id FROM cloze_cards cc2
-                WHERE cc2.entry_id = e.id
+                WHERE cc2.entry_id = \(bridge)
                 ORDER BY cc2.difficulty ASC, cc2.id ASC
                 LIMIT 1
             )
-            WHERE e.lang = 'tg'
+            WHERE e.lang = '\(baseLang)'
               AND e.\(rankCol) BETWEEN ? AND ?
             ORDER BY RANDOM()
             LIMIT 25
@@ -1174,7 +1205,10 @@ actor DictionaryRepository {
         canonicalizeToTajik: Bool = false
     ) throws -> [WordCardCandidate] {
         guard !ids.isEmpty else { return [] }
-        let partnerCol = mode.partner == .russian ? "ex.ru" : "ex.en"
+        let partnerCol = Self.exampleColumn(for: mode.partner)
+        let baseExCol = Self.exampleColumn(for: mode.base)
+        let baseLang = mode.base.rawValue
+        let bridge = Self.conceptBridge(base: mode.base)
         let rankCol = Self.learnRankColumn(for: mode)
         var allRows: [WordCardCandidate] = []
         var seenIds = Set<Int64>()
@@ -1185,8 +1219,8 @@ actor DictionaryRepository {
             let sql = """
             SELECT req.id, e.lang, e.headword, e.pos, e.frequency, e.topic,
                    \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview,
-                   (SELECT ex.tg FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_tg,
-                   (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = e.id LIMIT 1) AS ex_partner,
+                   (SELECT \(baseExCol) FROM examples ex WHERE ex.entry_id = \(bridge) LIMIT 1) AS ex_tg,
+                   (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = \(bridge) LIMIT 1) AS ex_partner,
                    e.\(rankCol) AS learn_rank,
                    e.id AS canonical_tg_id,
                    \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
@@ -1194,17 +1228,17 @@ actor DictionaryRepository {
                    cc.accepted_en, cc.accepted_ru, cc.difficulty
             FROM entries req
             JOIN entries e ON e.id = CASE
-                WHEN req.lang = 'tg' THEN req.id
+                WHEN req.lang = '\(baseLang)' THEN req.id
                 ELSE (
                     SELECT t.to_id FROM translations t
                     JOIN entries pe ON pe.id = t.to_id
-                    WHERE t.from_id = req.id AND pe.lang = 'tg'
+                    WHERE t.from_id = req.id AND pe.lang = '\(baseLang)'
                     ORDER BY t.position ASC LIMIT 1
                 )
             END
             LEFT JOIN cloze_cards cc ON cc.id = (
                 SELECT cc2.id FROM cloze_cards cc2
-                WHERE cc2.entry_id = e.id
+                WHERE cc2.entry_id = \(bridge)
                 ORDER BY cc2.difficulty ASC, cc2.id ASC
                 LIMIT 1
             )
@@ -1249,6 +1283,22 @@ actor DictionaryRepository {
             }
         }
         return allRows.sorted(by: WordGameEngine.trainerOrder)
+    }
+
+    /// Curated exam pack deck (`ielts`, `toefl`, `torfl_patent`) resolved into `mode` cards.
+    func examPackCandidates(examTag: String, mode: DictionaryMode, limit: Int = 150) throws -> [WordCardCandidate] {
+        guard hasIpaExamCols, limit > 0 else { return [] }
+        let ids = try db.query(
+            """
+            SELECT id FROM entries
+            WHERE exam_tag = ?
+            ORDER BY (rank IS NULL) ASC, rank ASC, frequency DESC, id ASC
+            LIMIT ?
+            """,
+            bindings: [.text(examTag), .int64(Int64(limit * 2))]
+        ) { $0.int64(0) }
+        guard !ids.isEmpty else { return [] }
+        return Array(try learningCandidates(forEntryIds: ids, mode: mode).prefix(limit))
     }
 
     func topTajikHeadwords(limit: Int = 50) throws -> [String] {

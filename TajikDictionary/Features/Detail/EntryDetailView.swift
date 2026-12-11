@@ -17,6 +17,8 @@ struct EntryDetailView: View {
     @State private var showSuggestAlert = false
     @State private var suggestedExample = ""
     @State private var exampleSubmitted = false
+    @State private var voice = VoiceRecognizer()
+    @State private var pronunciationMessage: String?
 
     init(entryId: Int64) {
         self.entryId = entryId
@@ -177,6 +179,9 @@ struct EntryDetailView: View {
                             if let cefr = detail.entry.cefrLevel, !cefr.isEmpty {
                                 PosBadge(label: cefr)
                             }
+                            if let tag = detail.entry.examTag, !tag.isEmpty {
+                                PosBadge(label: Self.examBadgeLabel(tag))
+                            }
                             if let topic = detail.entry.topic {
                                 NavigationLink {
                                     TopicEntriesView(topic: topic)
@@ -196,6 +201,13 @@ struct EntryDetailView: View {
                             .font(.system(size: 34 * settings.fontScale.multiplier, weight: .bold))
                             .foregroundStyle(AppTheme.textPrimary)
                             .textSelection(.enabled)
+
+                        if let ipa = detail.entry.ipa, !ipa.isEmpty {
+                            Text(ipa)
+                                .font(.headline)
+                                .foregroundStyle(AppTheme.accent)
+                                .textSelection(.enabled)
+                        }
 
                         if detail.entry.language == .tajik {
                             let latin = TajikTransliterator.toLatin(detail.entry.headword)
@@ -231,6 +243,31 @@ struct EntryDetailView: View {
                                         .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
+                            }
+
+                            if let locale = detail.entry.language.speechLocaleIdentifier {
+                                Button {
+                                    togglePronunciationCheck(detail, locale: locale)
+                                } label: {
+                                    Label(
+                                        voice.isListening ? AppLanguage.localized("Listening…") : AppLanguage.localized("Speak"),
+                                        systemImage: voice.isListening ? "waveform" : "mic.fill"
+                                    )
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(AppLanguage.localized("Check my pronunciation"))
+
+                                if let message = pronunciationMessage {
+                                    Text(message)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                        .padding(.vertical, 8)
+                                }
                             }
 
                             Button {
@@ -684,6 +721,47 @@ struct EntryDetailView: View {
             return AppLanguage.localized( "Mastered / Known")
         }
         return "\(AppLanguage.localized( "Learning")) · \(AppLanguage.localized( "Stage")) \(item.masteryStage)/4"
+    }
+
+    private static func examBadgeLabel(_ tag: String) -> String {
+        switch tag {
+        case "ielts": return "IELTS"
+        case "toefl": return "TOEFL"
+        case "torfl_patent": return "TORFL"
+        default: return tag.uppercased()
+        }
+    }
+
+    /// Optional spoken pronunciation check: logs a *production* review for the word.
+    private func togglePronunciationCheck(_ detail: EntryDetail, locale: String) {
+        if voice.isListening {
+            voice.stop()
+            return
+        }
+        pronunciationMessage = nil
+        let entry = detail.entry
+        let preview = previewString(for: detail, mode: settings.studyMode)
+        Task {
+            await voice.start(localeIdentifier: locale) { spoken in
+                let score = VoiceRecognizer.similarity(spoken: spoken, target: entry.headword)
+                let passed = score >= 0.7
+                settings.recordAmbientReview(
+                    entryId: entry.id,
+                    lang: entry.language.rawValue,
+                    headword: entry.headword,
+                    preview: preview,
+                    knewIt: passed,
+                    skill: .production,
+                    context: modelContext
+                )
+                pronunciationMessage = passed
+                    ? "✓ \(spoken)"
+                    : "\(spoken) — \(AppLanguage.localized("try again"))"
+            }
+            if case .unavailable(let reason) = voice.state {
+                pronunciationMessage = reason
+            }
+        }
     }
 
     private func queueForPractice(_ detail: EntryDetail) {

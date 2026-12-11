@@ -114,6 +114,10 @@ final class SettingsStore {
         static let referredByCode = "referred_by_code_v2"
         static let referralPromptCount = "referral_prompt_count_v2"
         static let syncCode = "sync_code_v2"
+        static let sprinterExamTag = "sprinter_exam_tag_v2"
+        static let sprinterTargetEpochDay = "sprinter_target_epoch_day_v2"
+        static let analyticsOptIn = "analytics_opt_in_v2"
+        static let trialStartEpoch = "trial_start_epoch_v2"
     }
 
     // MARK: - ZABONOMUZ v2 Settings & Zero-Willpower State
@@ -174,6 +178,52 @@ final class SettingsStore {
     var autoLearnAllLookups: Bool {
         get { defaults.bool(forKey: Keys.autoLearnAllLookups) }
         set { defaults.set(newValue, forKey: Keys.autoLearnAllLookups) }
+    }
+
+    /// Active Sprinter exam deadline plan: `ielts`, `toefl`, `torfl_patent` (empty when none).
+    var sprinterExamTag: String {
+        get { defaults.string(forKey: Keys.sprinterExamTag) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.sprinterExamTag) }
+    }
+
+    /// Exam date as days since 1970-01-01 (0 when no plan is active).
+    var sprinterTargetEpochDay: Int {
+        get { defaults.integer(forKey: Keys.sprinterTargetEpochDay) }
+        set { defaults.set(max(0, newValue), forKey: Keys.sprinterTargetEpochDay) }
+    }
+
+    /// Opt-in, anonymous aggregate funnel metrics (no PII). Off by default.
+    var analyticsOptIn: Bool {
+        get { defaults.bool(forKey: Keys.analyticsOptIn) }
+        set { defaults.set(newValue, forKey: Keys.analyticsOptIn) }
+    }
+
+    /// Local-calendar days since 1970-01-01 (matches the Android `LocalDate.toEpochDay()` contract).
+    static func todayEpochDay(now: Date = .now) -> Int {
+        let local = now.timeIntervalSince1970 + TimeInterval(TimeZone.current.secondsFromGMT(for: now))
+        return Int(floor(local / 86_400))
+    }
+
+    /// Cards per day needed to cover a ~120-card exam deck before the exam date.
+    static func sprinterDailyPace(daysLeft: Int) -> Int {
+        let d = max(1, daysLeft)
+        return min(30, max(5, (120 + d - 1) / d))
+    }
+
+    func setSprinterPlan(examTag: String, targetEpochDay: Int) {
+        sprinterExamTag = examTag
+        sprinterTargetEpochDay = targetEpochDay
+    }
+
+    func clearSprinterPlan() {
+        defaults.removeObject(forKey: Keys.sprinterExamTag)
+        defaults.removeObject(forKey: Keys.sprinterTargetEpochDay)
+    }
+
+    /// Epoch seconds when the free trial started (0 when none).
+    var trialStartEpoch: TimeInterval {
+        get { defaults.double(forKey: Keys.trialStartEpoch) }
+        set { defaults.set(newValue, forKey: Keys.trialStartEpoch) }
     }
 
     var aiMemoryEnabled: Bool {
@@ -250,6 +300,7 @@ final class SettingsStore {
         headword: String,
         preview: String,
         knewIt: Bool,
+        skill: LearningSkill = .recognition,
         context: ModelContext
     ) {
         let now = Date()
@@ -273,7 +324,7 @@ final class SettingsStore {
             rating: knewIt ? .good : .again,
             elapsedDays: elapsedDays,
             now: now,
-            skill: .recognition
+            skill: skill
         )
         if let existing {
             existing.repetitions = res.state.reps
@@ -285,6 +336,7 @@ final class SettingsStore {
             existing.difficulty = res.state.difficulty
             existing.vocabState = res.state.vocabState.rawValue
             existing.recognitionReps = res.state.recognitionReps
+            existing.productionReps = res.state.productionReps
         } else {
             context.insert(FlashcardProgress(
                 entryId: entryId,
@@ -300,7 +352,8 @@ final class SettingsStore {
                 lastReviewedAt: now,
                 difficulty: res.state.difficulty,
                 vocabState: res.state.vocabState.rawValue,
-                recognitionReps: res.state.recognitionReps
+                recognitionReps: res.state.recognitionReps,
+                productionReps: res.state.productionReps
             ))
         }
         let dk = WordGameEngine.dateKey(now)

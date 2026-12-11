@@ -7,9 +7,11 @@ enum GameDeckSource: Hashable {
     case weakWords
     case saved
     case topic(String)
+    case examPack(tag: String, label: String)
 
     var title: String {
         switch self {
+        case .examPack(_, let label): return label
         case .smartMix: return AppLanguage.localized( "Smart Mix")
         case .dueReviews: return AppLanguage.localized( "Due Reviews")
         case .weakWords: return AppLanguage.localized( "Weak Words")
@@ -958,6 +960,17 @@ struct WordGameView: View {
             )
         case .topic(let topic):
             pool = (try? await repository.learningCandidates(topic: topic, mode: mode, preferCloze: true, limit: 250)) ?? []
+            selected = WordGameEngine.buildRoundQueue(
+                candidates: pool,
+                progressById: progressById,
+                now: .now,
+                roundSize: resolvedRoundSize,
+                targetMaxFrequency: nil,
+                preferStarterCloze: preferStarter,
+                preferClozeCards: true
+            )
+        case .examPack(let tag, _):
+            pool = (try? await repository.examPackCandidates(examTag: tag, mode: mode, limit: 150)) ?? []
             selected = WordGameEngine.buildRoundQueue(
                 candidates: pool,
                 progressById: progressById,

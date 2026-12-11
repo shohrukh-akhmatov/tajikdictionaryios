@@ -1,19 +1,56 @@
 import SwiftUI
 
-/// Segmented "Tajik ⇄ [Russian | English]" switch for the Learn screen's word trainer card.
+/// Two-step "[Tajik | Russian | Uzbek] ⇄ partner" switch for the Learn screen's word trainer card.
 /// Drives `SettingsStore.studyMode` (game, flashcards, placement test), never the dictionary mode.
+/// Covers all six learning pairs: TJ⇄EN, TJ⇄RU, TJ⇄UZ, RU⇄EN, UZ⇄EN, UZ⇄RU.
 struct StudyLanguagePicker: View {
     @Environment(SettingsStore.self) private var settings
 
+    private static let bases: [Language] = [.tajik, .russian, .uzbek]
+
+    private func partners(for base: Language) -> [DictionaryMode] {
+        // English first so it stays the leading/default choice where available.
+        let modes = DictionaryMode.allCases.filter { $0.base == base }
+        return modes.sorted { lhs, rhs in
+            if lhs.partner == .english { return true }
+            if rhs.partner == .english { return false }
+            return lhs.partner.rawValue < rhs.partner.rawValue
+        }
+    }
+
     var body: some View {
         @Bindable var settings = settings
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: "\(Language.tajik.displayName) ⇄")
+        let currentBase = settings.studyMode.base
+        VStack(alignment: .leading, spacing: 10) {
+            Text(AppLanguage.localized("I speak"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.textSecondary)
+            HStack(spacing: 8) {
+                ForEach(Self.bases, id: \.self) { base in
+                    let selected = currentBase == base
+                    Button {
+                        guard let first = partners(for: base).first else { return }
+                        settings.studyMode = first
+                    } label: {
+                        Text(base.displayName)
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .foregroundStyle(selected ? Color.white : AppTheme.textPrimary)
+                            .background(
+                                selected ? AppTheme.accent : AppTheme.cardSubtle,
+                                in: Capsule()
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            Text(verbatim: "\(currentBase.displayName) ⇄")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AppTheme.textSecondary)
             HStack(spacing: 10) {
-                // English first so it is the leading/default choice.
-                ForEach([DictionaryMode.tjEn, .tjRu]) { mode in
+                ForEach(partners(for: currentBase)) { mode in
                     let selected = settings.studyMode == mode
                     Button {
                         settings.studyMode = mode
@@ -34,7 +71,7 @@ struct StudyLanguagePicker: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(AppLanguage.localized( "Learning language"))
+        .accessibilityLabel(AppLanguage.localized("Learning language"))
     }
 }
 
@@ -47,9 +84,9 @@ struct StudyLanguageMenu: View {
     var body: some View {
         @Bindable var settings = settings
         Menu {
-            Picker(AppLanguage.localized( "Learning language"), selection: $settings.studyMode) {
+            Picker(AppLanguage.localized("Learning language"), selection: $settings.studyMode) {
                 ForEach(DictionaryMode.allCases) { mode in
-                    Text(mode.partner.displayName).tag(mode)
+                    Text(verbatim: "\(mode.base.tag) ⇄ \(mode.partner.displayName)").tag(mode)
                 }
             }
         } label: {
@@ -59,13 +96,13 @@ struct StudyLanguageMenu: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 HStack(spacing: 3) {
-                    Text(verbatim: "TJ ⇄ \(settings.studyMode.partner.tag)")
+                    Text(verbatim: "\(settings.studyMode.base.tag) ⇄ \(settings.studyMode.partner.tag)")
                     Image(systemName: "chevron.down")
                 }
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(AppTheme.accent)
             }
         }
-        .accessibilityLabel(Text(verbatim: "\(title), \(AppLanguage.localized( "Learning language")): \(settings.studyMode.partner.displayName)"))
+        .accessibilityLabel(Text(verbatim: "\(title), \(AppLanguage.localized("Learning language")): \(settings.studyMode.base.displayName) ⇄ \(settings.studyMode.partner.displayName)"))
     }
 }

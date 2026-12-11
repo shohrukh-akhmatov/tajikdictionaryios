@@ -12,6 +12,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>tajikdictionary</string>
+				<string>zabonomuz</string>
 			</array>
 		</dict>
 	</array>
@@ -933,6 +934,14 @@
 			<key>SKAdNetworkIdentifier</key>
 			<string>53nm4hsx3w.skadnetwork</string>
 		</dict>
+	</array>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Used for optional voice search and spoken pronunciation checks.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used for optional voice search and pronunciation practice.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
 	</array>
 </dict>
 </plist>

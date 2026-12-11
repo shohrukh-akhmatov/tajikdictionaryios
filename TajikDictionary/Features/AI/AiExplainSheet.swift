@@ -12,6 +12,17 @@ struct AiExplainSheet: View {
     @State private var response: AiAssistantResponse?
     @State private var isLoading = false
     @State private var reported = false
+    @State private var scenario = "cafe"
+    @State private var turnIndex = 0
+    @State private var roleplayInput = ""
+
+    private static let scenarios: [(id: String, label: String)] = [
+        ("cafe", "Café"),
+        ("airport", "Airport"),
+        ("job_interview", "Job"),
+        ("doctor", "Doctor"),
+        ("housing", "Housing"),
+    ]
 
     private var translations: [String] {
         let list = detail.translations[preferredLanguage] ?? detail.translations.values.flatMap { $0 }
@@ -44,11 +55,56 @@ struct AiExplainSheet: View {
                         Text(AppLanguage.localized("Explain simply")).tag("explain")
                         Text(AppLanguage.localized("Compare words")).tag("compare")
                         Text(AppLanguage.localized("Check my sentence")).tag("correct")
+                        Text(AppLanguage.localized("Role-play")).tag("roleplay")
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: selectedAction) { _, next in
                         if next == "explain" {
                             Task { await runQuery("explain") }
+                        } else if next == "roleplay" {
+                            turnIndex = 0
+                            roleplayInput = ""
+                            Task { await runQuery("roleplay") }
+                        }
+                    }
+
+                    if selectedAction == "roleplay" {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(Self.scenarios, id: \.id) { item in
+                                        let active = scenario == item.id
+                                        Button {
+                                            scenario = item.id
+                                            turnIndex = 0
+                                            roleplayInput = ""
+                                            Task { await runQuery("roleplay") }
+                                        } label: {
+                                            Text(AppLanguage.localized(item.label))
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(active ? AppTheme.onAccentSoft : AppTheme.textPrimary)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 8)
+                                                .background(
+                                                    active ? AppTheme.accentSoft : AppTheme.cardSubtle,
+                                                    in: Capsule()
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            HStack {
+                                TextField(AppLanguage.localized("Your reply…"), text: $roleplayInput, axis: .vertical)
+                                    .textFieldStyle(.roundedBorder)
+                                    .lineLimit(1...3)
+                                Button(AppLanguage.localized("Send")) {
+                                    turnIndex += 1
+                                    Task { await runQuery("roleplay") }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(roleplayInput.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
+                            }
                         }
                     }
 
@@ -138,20 +194,24 @@ struct AiExplainSheet: View {
     @MainActor
     private func runQuery(_ action: String) async {
         isLoading = true
+        let isRoleplay = action == "roleplay"
         let goal = settings.aiMemoryEnabled ? (settings.learnerGoalTag.isEmpty ? "everyday" : settings.learnerGoalTag) : "general"
         response = await SupabaseSyncClient.shared.askAiAssistant(
             action: action,
             headword: detail.entry.headword,
-            targetLang: detail.entry.language.rawValue,
+            targetLang: isRoleplay ? settings.studyMode.partner.rawValue : detail.entry.language.rawValue,
             baseLang: settings.appLanguage.rawValue,
             pos: detail.entry.pos?.label,
             translations: translations,
             example: firstExample,
             learnerLevel: settings.placementLevel?.code ?? "A1",
             learnerGoal: goal,
-            userInput: action == "correct" ? userInput : nil,
-            compareWith: action == "compare" ? compareWith : nil
+            userInput: action == "correct" ? userInput : (isRoleplay && turnIndex > 0 ? roleplayInput : nil),
+            compareWith: action == "compare" ? compareWith : nil,
+            scenario: isRoleplay ? scenario : nil,
+            turnIndex: isRoleplay ? turnIndex : 0
         )
+        if isRoleplay { roleplayInput = "" }
         isLoading = false
     }
 }

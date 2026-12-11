@@ -22,6 +22,8 @@ struct LearnView: View {
     @State private var whoIsLearningChecked = false
     @State private var showListening = false
     @State private var showReader = false
+    @State private var sprinterTag: String = ""
+    @State private var sprinterDay: Int = 0
 
     private var weakWordsCount: Int {
         progress.filter {
@@ -50,6 +52,8 @@ struct LearnView: View {
                     }
 
                     wordTrainerCard
+
+                    examPacksCard
 
                     AppCard {
                         VStack(spacing: 0) {
@@ -143,8 +147,10 @@ struct LearnView: View {
                     }
                 }
             }
-            .task {
-                topics = (try? await repository.topics()) ?? []
+            .task(id: settings.studyMode) {
+                sprinterTag = settings.sprinterExamTag
+                sprinterDay = settings.sprinterTargetEpochDay
+                topics = (try? await repository.topics(mode: settings.studyMode)) ?? []
                 lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
                 syncActiveProfileStats()
                 if !whoIsLearningChecked && settings.profiles.count >= 2 {
@@ -496,6 +502,87 @@ struct LearnView: View {
         }
     }
 
+    private static let examPacks: [(tag: String, label: String, sprint: String)] = [
+        ("ielts", "IELTS Academic", "14d Sprint"),
+        ("toefl", "TOEFL Core", "21d Sprint"),
+        ("torfl_patent", "TORFL / Work RU", "14d Sprint"),
+    ]
+
+    private var examPacksCard: some View {
+        AppCard {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(AppLanguage.localized("Exam Packs & Sprinter"))
+                            .font(.headline)
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer()
+                        if !sprinterTag.isEmpty && sprinterDay > 0 {
+                            Button(AppLanguage.localized("Clear")) {
+                                settings.clearSprinterPlan()
+                                sprinterTag = ""
+                                sprinterDay = 0
+                            }
+                            .font(.caption.weight(.semibold))
+                        }
+                    }
+                    Text(AppLanguage.localized("Curated high-frequency decks for IELTS, TOEFL & Russian TORFL / Work-Patent."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Self.examPacks, id: \.tag) { pack in
+                            Button {
+                                activeGameSource = .examPack(tag: pack.tag, label: pack.label)
+                            } label: {
+                                Text(verbatim: "\(pack.label) · \(pack.sprint)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if !sprinterTag.isEmpty && sprinterDay > 0 {
+                    let daysLeft = max(1, sprinterDay - SettingsStore.todayEpochDay())
+                    let pace = SettingsStore.sprinterDailyPace(daysLeft: daysLeft)
+                    Text(verbatim: "Sprinter active (\(sprinterTag.uppercased())): ~\(pace) cards/day · \(daysLeft) days to exam")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.onAccentSoft)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    HStack(spacing: 8) {
+                        ForEach([14, 30], id: \.self) { days in
+                            Button {
+                                let tag = settings.studyMode.partner == .russian ? "torfl_patent" : "ielts"
+                                let target = SettingsStore.todayEpochDay() + days
+                                settings.setSprinterPlan(examTag: tag, targetEpochDay: target)
+                                sprinterTag = tag
+                                sprinterDay = target
+                            } label: {
+                                Text(verbatim: "\(days)-day Sprint")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(AppTheme.cardSubtle, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
     private func deckChip(title: String, source: GameDeckSource) -> some View {
         let active = selectedSource == source
         return Button {
@@ -524,6 +611,7 @@ extension GameDeckSource: Identifiable {
         case .weakWords: return "weak_words"
         case .saved: return "saved"
         case .topic(let t): return "topic_\(t)"
+        case .examPack(let tag, _): return "exam_\(tag)"
         }
     }
 }

@@ -58,6 +58,8 @@ struct Entry: Identifiable, Hashable, Sendable {
     let topic: String?
     var stressedHeadword: String? = nil
     var cefrLevel: String? = nil
+    var ipa: String? = nil
+    var examTag: String? = nil
 }
 
 struct Translation: Identifiable, Hashable, Sendable {

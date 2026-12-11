@@ -91,6 +91,18 @@ struct TodayView: View {
                         }
                     }
 
+                    if !settings.sprinterExamTag.isEmpty && settings.sprinterTargetEpochDay > 0 {
+                        let daysLeft = max(1, settings.sprinterTargetEpochDay - SettingsStore.todayEpochDay())
+                        let pace = SettingsStore.sprinterDailyPace(daysLeft: daysLeft)
+                        AppCard(backgroundColor: AppTheme.accentSoft, borderColor: AppTheme.accent.opacity(0.3)) {
+                            Text(verbatim: "Sprinter (\(settings.sprinterExamTag.uppercased())): ~\(pace) cards/day · \(daysLeft) days left")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AppTheme.onAccentSoft)
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+
                     AppCard(borderColor: AppTheme.accent.opacity(0.35)) {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(anchorTitle(settings.routineAnchor))

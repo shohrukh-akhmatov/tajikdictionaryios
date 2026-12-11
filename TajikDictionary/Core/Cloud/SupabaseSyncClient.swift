@@ -22,6 +22,20 @@ struct ReferralSummary: Sendable {
     let pendingCount: Int
 }
 
+struct StudyBuddyStatus: Sendable {
+    var buddyCode: String
+    var displayAlias: String = ""
+    var weeklyActiveDays: Int = 0
+    var weeklyGoalDays: Int = 3
+    var partnerInstallId: String = ""
+    var partnerCode: String = ""
+    var partnerAlias: String = ""
+    var partnerActiveDays: Int = 0
+    var partnerGoalDays: Int = 3
+    var lastNudgeNote: String = ""
+    var canNudgeToday: Bool = true
+}
+
 struct AiAssistantResponse: Sendable {
     let source: String
     let label: String
@@ -150,7 +164,9 @@ actor SupabaseSyncClient {
         learnerLevel: String,
         learnerGoal: String,
         userInput: String? = nil,
-        compareWith: String? = nil
+        compareWith: String? = nil,
+        scenario: String? = nil,
+        turnIndex: Int = 0
     ) async -> AiAssistantResponse {
         let body: [String: Any] = [
             "action": action,
@@ -164,6 +180,8 @@ actor SupabaseSyncClient {
             "learnerGoal": learnerGoal,
             "userInput": userInput ?? "",
             "compareWith": compareWith ?? "",
+            "scenario": scenario ?? "cafe",
+            "turnIndex": turnIndex,
         ]
         if let data = await post(path: "/functions/v1/ai-assistant", body: body),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -184,8 +202,80 @@ actor SupabaseSyncClient {
             learnerLevel: learnerLevel,
             learnerGoal: learnerGoal,
             userInput: userInput,
-            compareWith: compareWith
+            compareWith: compareWith,
+            scenario: scenario ?? "cafe",
+            targetLang: targetLang
         )
+    }
+
+    // MARK: - 1-on-1 Study Buddy (anonymous codes, zero PII)
+
+    func upsertStudyBuddyProfile(
+        installId: String,
+        buddyCode: String,
+        displayAlias: String,
+        weeklyActiveDays: Int,
+        weeklyGoalDays: Int,
+        lastActiveDay: String?
+    ) async -> StudyBuddyStatus? {
+        let body: [String: Any] = [
+            "p_install_id": installId,
+            "p_buddy_code": buddyCode,
+            "p_display_alias": displayAlias,
+            "p_weekly_active_days": weeklyActiveDays,
+            "p_weekly_goal_days": weeklyGoalDays,
+            "p_last_active_day": lastActiveDay ?? NSNull(),
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/upsert_study_buddy_profile", body: body),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let o = arr.first else { return nil }
+        return StudyBuddyStatus(
+            buddyCode: (o["buddy_code"] as? String) ?? buddyCode,
+            displayAlias: (o["display_alias"] as? String) ?? displayAlias,
+            weeklyActiveDays: (o["weekly_active_days"] as? Int) ?? weeklyActiveDays,
+            weeklyGoalDays: (o["weekly_goal_days"] as? Int) ?? weeklyGoalDays
+        )
+    }
+
+    func linkStudyBuddy(myInstallId: String, partnerBuddyCode: String) async -> StudyBuddyStatus? {
+        let body: [String: Any] = [
+            "p_my_install_id": myInstallId,
+            "p_partner_buddy_code": partnerBuddyCode,
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/link_study_buddy", body: body),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let o = arr.first else { return nil }
+        return StudyBuddyStatus(
+            buddyCode: partnerBuddyCode,
+            partnerInstallId: (o["partner_install_id"] as? String) ?? "",
+            partnerCode: (o["partner_code"] as? String) ?? "",
+            partnerAlias: (o["partner_alias"] as? String) ?? "Buddy",
+            partnerActiveDays: (o["partner_active_days"] as? Int) ?? 0,
+            partnerGoalDays: (o["partner_goal_days"] as? Int) ?? 3,
+            lastNudgeNote: (o["last_nudge_note"] as? String) ?? "",
+            canNudgeToday: (o["can_nudge_today"] as? Bool) ?? true
+        )
+    }
+
+    func sendBuddyNudge(fromInstallId: String, toInstallId: String, note: String = "Keep going — 1 card today!") async -> Bool {
+        let body: [String: Any] = [
+            "p_from_install_id": fromInstallId,
+            "p_to_install_id": toInstallId,
+            "p_note": note,
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/send_buddy_nudge", body: body),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (obj["sent"] as? Bool) ?? false
+    }
+
+    /// Opt-in, aggregate-only funnel event (hashed install id, no PII).
+    func logAnonymousFunnelEvent(installId: String, eventName: String, props: [String: Any] = [:]) async -> Bool {
+        let body: [String: Any] = [
+            "install_hash": String(Self.sha256Hex(installId).prefix(24)),
+            "event_name": eventName,
+            "props": props,
+        ]
+        return await post(path: "/rest/v1/anonymous_funnel_events", body: body) != nil
     }
 
     static func offlineGroundedFallback(
@@ -198,11 +288,17 @@ actor SupabaseSyncClient {
         learnerLevel: String,
         learnerGoal: String,
         userInput: String?,
-        compareWith: String?
+        compareWith: String?,
+        scenario: String = "cafe",
+        targetLang: String = "en"
     ) -> AiAssistantResponse {
         let meanings = translations.isEmpty ? "—" : translations.joined(separator: ", ")
         let text: String
-        if action == "compare", let compareWith, !compareWith.isEmpty {
+        if action == "roleplay" {
+            let promptLine = targetLang == "ru" ? "Здравствуйте! Как я могу вам помочь?" : "Hello! How can I help you today?"
+            let praise = (userInput?.isEmpty == false) ? "✓ Good line: \"\(userInput!)\".\n\n" : ""
+            text = "\(praise)🎭 \(scenario.uppercased())\nPartner: \"\(promptLine)\"\n💡 Try answering with 1 short sentence using \"\(headword)\"."
+        } else if action == "compare", let compareWith, !compareWith.isEmpty {
             text = "\"\(headword)\" (\(pos ?? "word"): \(meanings)) vs \"\(compareWith)\" — focus on the verified primary meaning \"\(translations.first ?? "")\" for \(learnerGoal)."
         } else if action == "correct", let userInput, !userInput.isEmpty {
             if userInput.localizedCaseInsensitiveContains(headword) {

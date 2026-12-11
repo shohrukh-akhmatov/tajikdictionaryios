@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaPlayer
 import SwiftData
 import SwiftUI
 
@@ -136,9 +137,87 @@ struct ListeningSessionView: View {
                 isPlaying = false
             }
         }
+        .onAppear {
+            configureAudioSession()
+            registerRemoteCommands()
+        }
+        .onChange(of: currentIndex) { _, _ in updateNowPlaying() }
+        .onChange(of: isPlaying) { _, _ in updateNowPlaying() }
+        .onChange(of: showMeaning) { _, _ in updateNowPlaying() }
+        .onChange(of: cards.count) { _, _ in updateNowPlaying() }
         .onDisappear {
             isPlaying = false
             SpeechSpeaker.shared.stop()
+            unregisterRemoteCommands()
         }
+    }
+
+    // MARK: - Lock screen / Bluetooth / headset controls
+
+    private func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? session.setActive(true)
+    }
+
+    private func updateNowPlaying() {
+        guard let card = currentCard else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle: card.headword,
+            MPMediaItemPropertyArtist: showMeaning ? card.preview : BrandConfig.appDisplayName,
+            MPMediaItemPropertyAlbumTitle: "\(BrandConfig.appDisplayName) · Hands-free Listening",
+            MPMediaItemPropertyAlbumTrackNumber: currentIndex + 1,
+            MPMediaItemPropertyAlbumTrackCount: cards.count,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+        ]
+    }
+
+    private func registerRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.isEnabled = true
+        center.pauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.isEnabled = true
+        center.nextTrackCommand.isEnabled = true
+        center.previousTrackCommand.isEnabled = true
+
+        center.playCommand.addTarget { _ in
+            Task { @MainActor in isPlaying = true }
+            return .success
+        }
+        center.pauseCommand.addTarget { _ in
+            Task { @MainActor in isPlaying = false }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { _ in
+            Task { @MainActor in isPlaying.toggle() }
+            return .success
+        }
+        center.nextTrackCommand.addTarget { _ in
+            Task { @MainActor in
+                if currentIndex < cards.count - 1 { currentIndex += 1 }
+            }
+            return .success
+        }
+        center.previousTrackCommand.addTarget { _ in
+            Task { @MainActor in
+                if currentIndex > 0 { currentIndex -= 1 }
+            }
+            return .success
+        }
+        updateNowPlaying()
+    }
+
+    private func unregisterRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.removeTarget(nil)
+        center.pauseCommand.removeTarget(nil)
+        center.togglePlayPauseCommand.removeTarget(nil)
+        center.nextTrackCommand.removeTarget(nil)
+        center.previousTrackCommand.removeTarget(nil)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 }

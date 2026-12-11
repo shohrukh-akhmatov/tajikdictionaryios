@@ -13,6 +13,12 @@ struct SearchView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var navigationPath = NavigationPath()
     @State private var supportPayload: SupportEmailPayload?
+    @State private var voice = VoiceRecognizer()
+
+    /// Apple has no Tajik speech model, so voice search listens in the pair's other language.
+    private var voiceLocale: String? {
+        [settings.mode.partner, settings.mode.base].compactMap(\.speechLocaleIdentifier).first
+    }
 
     init(deepLinkEntryId: Binding<Int64?> = .constant(nil)) {
         _deepLinkEntryId = deepLinkEntryId
@@ -46,6 +52,25 @@ struct SearchView: View {
                                     .foregroundStyle(AppTheme.textSecondary)
                             }
                             .buttonStyle(.plain)
+                        }
+
+                        if let locale = voiceLocale {
+                            Button {
+                                if voice.isListening {
+                                    voice.stop()
+                                } else {
+                                    Task {
+                                        await voice.start(localeIdentifier: locale) { spoken in
+                                            query = spoken
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: voice.isListening ? "waveform.circle.fill" : "mic.fill")
+                                    .foregroundStyle(voice.isListening ? AppTheme.accent : AppTheme.textSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(AppLanguage.localized("Voice search"))
                         }
                     }
                     .padding(.horizontal, 12)

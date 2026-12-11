@@ -1,3 +1,4 @@
+import AppIntents
 import Foundation
 import SQLite3
 import SwiftUI
@@ -10,10 +11,52 @@ struct WordOfTheDayWidgetEntry: TimelineEntry {
     let previewRu: String
     let previewEn: String
     let previewUz: String
+    /// Interactive card only: translation side is showing.
+    var revealed: Bool = false
+}
+
+/// Tiny shared state for the iOS 17 interactive card widget (flip / next buttons).
+/// Intents run inside the widget extension process, so `UserDefaults.standard` is sufficient.
+enum WidgetCardState {
+    static let revealedKey = "widget_card_revealed"
+    static let offsetKey = "widget_card_offset"
+
+    static var revealed: Bool {
+        get { UserDefaults.standard.bool(forKey: revealedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: revealedKey) }
+    }
+
+    static var offset: Int {
+        get { UserDefaults.standard.integer(forKey: offsetKey) }
+        set { UserDefaults.standard.set(newValue, forKey: offsetKey) }
+    }
+}
+
+struct FlipWidgetCardIntent: AppIntent {
+    static let title: LocalizedStringResource = "Flip card"
+    static let description = IntentDescription("Reveal or hide the translation on the word card.")
+
+    func perform() async throws -> some IntentResult {
+        WidgetCardState.revealed.toggle()
+        WidgetCenter.shared.reloadTimelines(ofKind: "InteractiveWordCardWidget")
+        return .result()
+    }
+}
+
+struct NextWidgetCardIntent: AppIntent {
+    static let title: LocalizedStringResource = "Next card"
+    static let description = IntentDescription("Show the next word on the card.")
+
+    func perform() async throws -> some IntentResult {
+        WidgetCardState.offset += 1
+        WidgetCardState.revealed = false
+        WidgetCenter.shared.reloadTimelines(ofKind: "InteractiveWordCardWidget")
+        return .result()
+    }
 }
 
 private enum WidgetDictionaryLoader {
-    static func wordOfTheDay(for date: Date = .now) -> WordOfTheDayWidgetEntry {
+    static func wordOfTheDay(for date: Date = .now, cardOffset: Int = 0) -> WordOfTheDayWidgetEntry {
         let fallback = WordOfTheDayWidgetEntry(
             date: date,
             entryId: 1,
@@ -44,7 +87,7 @@ private enum WidgetDictionaryLoader {
         let calendar = Calendar(identifier: .gregorian)
         let startOfDay = calendar.startOfDay(for: date)
         let daysSinceEpoch = Int(floor(startOfDay.timeIntervalSince1970 / 86_400))
-        let offset = ((daysSinceEpoch % count) + count) % count
+        let offset = (((daysSinceEpoch + cardOffset) % count) + count) % count
 
         var entryId: Int64 = 1
         var headword = "салом"
@@ -108,6 +151,28 @@ struct WordOfTheDayProvider: TimelineProvider {
         let entry = WidgetDictionaryLoader.wordOfTheDay(for: now)
         let nextDay = Calendar.current.startOfDay(for: now.addingTimeInterval(86_400))
         completion(Timeline(entries: [entry], policy: .after(nextDay)))
+    }
+}
+
+struct InteractiveCardProvider: TimelineProvider {
+    func placeholder(in context: Context) -> WordOfTheDayWidgetEntry {
+        WordOfTheDayWidgetEntry(date: .now, entryId: 1, headword: "салом", previewRu: "привет", previewEn: "hello", previewUz: "salom")
+    }
+
+    private func currentEntry(now: Date = .now) -> WordOfTheDayWidgetEntry {
+        var entry = WidgetDictionaryLoader.wordOfTheDay(for: now, cardOffset: WidgetCardState.offset)
+        entry.revealed = WidgetCardState.revealed
+        return entry
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (WordOfTheDayWidgetEntry) -> Void) {
+        completion(currentEntry())
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<WordOfTheDayWidgetEntry>) -> Void) {
+        let now = Date()
+        let nextDay = Calendar.current.startOfDay(for: now.addingTimeInterval(86_400))
+        completion(Timeline(entries: [currentEntry(now: now)], policy: .after(nextDay)))
     }
 }
 
@@ -183,12 +248,28 @@ struct InteractiveWordCardWidgetView: View {
         default:
             VStack(alignment: .leading, spacing: 6) {
                 Text(entry.headword).font(.headline.bold()).lineLimit(1)
-                Text(entry.previewEn.isEmpty ? entry.previewRu : entry.previewEn)
+                Text(entry.revealed ? (entry.previewEn.isEmpty ? entry.previewRu : entry.previewEn) : "• • •")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
+                    Button(intent: FlipWidgetCardIntent()) {
+                        Text(entry.revealed ? "Hide" : "Flip")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.teal.opacity(0.18), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Button(intent: NextWidgetCardIntent()) {
+                        Text("Next")
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.teal.opacity(0.18), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                     Link(destination: URL(string: "zabonomuz://practice")!) {
                         Text("Practice 1m")
                             .font(.caption.weight(.bold))
@@ -222,7 +303,7 @@ struct InteractiveWordCardWidget: Widget {
     let kind = "InteractiveWordCardWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: WordOfTheDayProvider()) { entry in
+        StaticConfiguration(kind: kind, provider: InteractiveCardProvider()) { entry in
             InteractiveWordCardWidgetView(entry: entry)
         }
         .configurationDisplayName("Quick Practice & Goal Ring")

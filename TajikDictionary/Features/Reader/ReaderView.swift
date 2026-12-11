@@ -19,6 +19,8 @@ struct ReaderView: View {
     @State private var tappedDetail: EntryDetail?
     @State private var showLookupSheet = false
     @State private var showGame = false
+    @State private var deckStatus: String?
+    @State private var isBuildingDeck = false
 
     private var knownKeys: Set<String> {
         Set(
@@ -105,6 +107,24 @@ struct ReaderView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
+
+                    Button {
+                        Task { await buildDeckFromUnknownWords() }
+                    } label: {
+                        Label(
+                            isBuildingDeck ? AppLanguage.localized("Building deck…") : AppLanguage.localized("Build Study Deck from Unknown Words"),
+                            systemImage: "rectangle.stack.badge.plus"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isBuildingDeck)
+
+                    if let deckStatus {
+                        Text(deckStatus)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
                 }
                 .padding(16)
             }
@@ -125,6 +145,36 @@ struct ReaderView: View {
                 WordGameView(source: .smartMix, roundSize: 5)
             }
         }
+    }
+
+    /// Resolves every unknown token against the dictionary and queues up to 20 matches as flashcards.
+    @MainActor
+    private func buildDeckFromUnknownWords() async {
+        isBuildingDeck = true
+        defer { isBuildingDeck = false }
+        let known = knownKeys
+        var seenKeys = Set<String>()
+        var unknownTokens: [String] = []
+        for tok in tokens {
+            let clean = tok.trimmingCharacters(in: .punctuationCharacters)
+            let key = TextNormalizer.searchKey(clean)
+            guard key.count > 2, !known.contains(key), seenKeys.insert(key).inserted else { continue }
+            unknownTokens.append(clean)
+        }
+
+        var added = 0
+        var seenIds = Set<Int64>()
+        for tok in unknownTokens.prefix(60) where added < 20 {
+            guard let outcome = try? await repository.search(query: tok, mode: settings.mode, limit: 1),
+                  let hit = outcome.results.first,
+                  seenIds.insert(hit.id).inserted else { continue }
+            insertWord(id: hit.id, lang: hit.language.rawValue, headword: hit.headword, preview: hit.preview)
+            added += 1
+        }
+        try? modelContext.save()
+        deckStatus = added == 0
+            ? AppLanguage.localized("No new dictionary words found in this text.")
+            : "\(added) \(AppLanguage.localized("words added to your study deck."))"
     }
 
     @MainActor
@@ -178,15 +228,18 @@ struct ReaderView: View {
     }
 
     private func saveWord(_ detail: EntryDetail, preview: String) {
-        let id = detail.entry.id
+        insertWord(id: detail.entry.id, lang: detail.entry.language.rawValue, headword: detail.entry.headword, preview: preview)
+        try? modelContext.save()
+    }
+
+    private func insertWord(id: Int64, lang: String, headword: String, preview: String) {
         let favDesc = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
         if (try? modelContext.fetch(favDesc).first) == nil {
-            modelContext.insert(FavoriteItem(entryId: id, lang: detail.entry.language.rawValue, headword: detail.entry.headword, preview: preview))
+            modelContext.insert(FavoriteItem(entryId: id, lang: lang, headword: headword, preview: preview))
         }
         let cardDesc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
         if (try? modelContext.fetch(cardDesc).first) == nil {
-            modelContext.insert(FlashcardProgress(entryId: id, lang: detail.entry.language.rawValue, headword: detail.entry.headword, preview: preview))
+            modelContext.insert(FlashcardProgress(entryId: id, lang: lang, headword: headword, preview: preview))
         }
-        try? modelContext.save()
     }
 }
