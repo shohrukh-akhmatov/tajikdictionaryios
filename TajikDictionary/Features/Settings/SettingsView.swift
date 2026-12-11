@@ -88,6 +88,24 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
 
+                    Picker(AppLanguage.localized("Weekly goal (days/week)"), selection: $settings.weeklyGoalDays) {
+                        ForEach([2, 3, 5, 7], id: \.self) { days in
+                            Text("\(days)").tag(days)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Toggle(AppLanguage.localized("Auto-learn every lookup"), isOn: $settings.autoLearnAllLookups)
+                    Toggle(AppLanguage.localized("Daily 1-card reminder"), isOn: $settings.notificationsEnabled)
+                    if settings.notificationsEnabled {
+                        Picker(AppLanguage.localized("When works best for 1 minute?"), selection: $settings.routineAnchor) {
+                            ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
+                                Text(anchor.rawValue.replacingOccurrences(of: "_", with: " ").capitalized).tag(anchor)
+                            }
+                        }
+                        Toggle(AppLanguage.localized("Hide meaning on lock screen"), isOn: $settings.lockScreenPrivate)
+                    }
+
                     Button {
                         showPlacementTest = true
                     } label: {
@@ -145,7 +163,7 @@ struct SettingsView: View {
                 }
 
                 Section(AppLanguage.localized( "About")) {
-                    LabeledContent(AppLanguage.localized( "App"), value: "\(AppLanguage.localized( "Tajik Dictionary")) 0.3.0")
+                    LabeledContent(AppLanguage.localized( "App"), value: "\(BrandConfig.appDisplayName) 0.3.0")
                     LabeledContent(AppLanguage.localized( "Dictionary version"), value: info?.dataVersion ?? "…")
                     if let formatted = DictionaryStatsFormatter.formatLines(from: info?.stats) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -168,7 +186,7 @@ struct SettingsView: View {
                             ("Ads enabled", AdConfig.isEnabled ? "true" : "false"),
                         ])
                         supportPayload = SupportEmailPayload(
-                            subject: "Tajik Dictionary Feedback",
+                            subject: "\(BrandConfig.appDisplayName) Feedback",
                             initialNote: "",
                             diagnostics: diagnostics
                         )
@@ -215,7 +233,7 @@ struct SettingsView: View {
                 isPresented: $isExporting,
                 document: exportDocument,
                 contentType: .json,
-                defaultFilename: "tajik-dictionary-profiles"
+                defaultFilename: "zabonomuz-profiles"
             ) { result in
                 switch result {
                 case .success:

@@ -42,8 +42,25 @@ final class StoreKitManager {
     private(set) var products: [Product] = []
     private(set) var isPurchasing = false
     private(set) var statusMessage: String?
+    private var updatesTask: Task<Void, Never>?
 
     private init() {}
+
+    func startTransactionUpdatesListener(settings: SettingsStore) {
+        guard updatesTask == nil else { return }
+        updatesTask = Task { [weak self] in
+            for await result in Transaction.updates {
+                if case .verified(let tx) = result {
+                    await tx.finish()
+                    if tx.revocationDate == nil {
+                        self?.applyEntitlement(id: tx.productID, settings: settings)
+                    } else {
+                        await self?.restore(settings: settings)
+                    }
+                }
+            }
+        }
+    }
 
     func loadProducts() async {
         do {
@@ -96,14 +113,14 @@ final class StoreKitManager {
                 }
             }
         }
-        if foundPlus { settings.plusActive = true }
-        if foundAdFree { settings.adsRemoved = true }
+        settings.plusActive = foundPlus
+        settings.adsRemoved = foundAdFree
         statusMessage = (foundPlus || foundAdFree) ? "Purchases restored." : "No prior purchases found."
     }
 
     func redeem24hAdFreeWithCoins(settings: SettingsStore, context: ModelContext) -> Bool {
         let ok = settings.spendCoins(amount: 40, kind: "spend_ad_free_24h", reason: "24h Ad-Free Pass", context: context)
-        if ok { settings.adsRemoved = true }
+        if ok { settings.adFreeUntilEpoch = Date().timeIntervalSince1970 + 86_400 }
         return ok
     }
 

@@ -36,6 +36,7 @@ struct WordGameView: View {
     let source: GameDeckSource
     var roundSize: Int? = nil
     var isStarterRound: Bool = false
+    var priorityCardIds: [Int64] = []
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dictionaryRepository) private var repository
@@ -323,7 +324,7 @@ struct WordGameView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 let partnerTitle = settings.studyMode.partner.title
-                Text("\(Language.tajik.title) → \(partnerTitle)")
+                Text("\(settings.studyMode.base.title) → \(partnerTitle)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
 
@@ -373,8 +374,9 @@ struct WordGameView: View {
 
     @ViewBuilder
     private func tajikTranslationRow(item: GameRoundItem) -> some View {
+        let baseLang = settings.studyMode.base
         HStack(alignment: .center, spacing: 8) {
-            langBadge("TJ", color: Language.tajik.tagColor)
+            langBadge(baseLang.tag, color: baseLang.tagColor)
             Text(item.card.headword)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
@@ -962,9 +964,18 @@ struct WordGameView: View {
         hasStartedInitialRound = true
 
         let progressById = Dictionary(uniqueKeysWithValues: progress.map { ($0.entryId, $0.snapshot) })
+        let focusHeadwords: Set<String> = settings.aiMemoryEnabled
+            ? Set(settings.recurringFocusWords.map { $0.lowercased() })
+            : []
         let pool: [WordCardCandidate]
         let selected: [WordCardCandidate]
         let preferStarter = isStarterRound || completedRoundsCount == 0
+        if !priorityCardIds.isEmpty {
+            pool = (try? await repository.learningCandidates(forEntryIds: priorityCardIds, mode: mode)) ?? []
+            let byId = Dictionary(uniqueKeysWithValues: pool.map { ($0.entryId, $0) })
+            let ordered = priorityCardIds.compactMap { byId[$0] }
+            selected = ordered.isEmpty ? Array(pool.prefix(resolvedRoundSize)) : ordered
+        } else {
         switch source {
         case .smartMix:
             let studiedOrSkippedIds = Set(progress.filter { $0.isKnownSkipped || $0.lastReviewedAt != nil }.map(\.entryId))
@@ -994,7 +1005,8 @@ struct WordGameView: View {
                 roundSize: resolvedRoundSize,
                 targetMaxFrequency: nil,
                 preferStarterCloze: preferStarter,
-                preferClozeCards: true
+                preferClozeCards: true,
+                priorityHeadwords: focusHeadwords
             )
         case .dueReviews:
             let activeIds = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
@@ -1024,7 +1036,8 @@ struct WordGameView: View {
                 roundSize: resolvedRoundSize,
                 targetMaxFrequency: nil,
                 preferStarterCloze: preferStarter,
-                preferClozeCards: true
+                preferClozeCards: true,
+                priorityHeadwords: focusHeadwords
             )
         case .examPack(let tag, _):
             pool = (try? await repository.examPackCandidates(examTag: tag, mode: mode, limit: 150)) ?? []
@@ -1035,7 +1048,8 @@ struct WordGameView: View {
                 roundSize: resolvedRoundSize,
                 targetMaxFrequency: nil,
                 preferStarterCloze: preferStarter,
-                preferClozeCards: true
+                preferClozeCards: true,
+                priorityHeadwords: focusHeadwords
             )
         case .saved:
             let ids = favorites.map(\.entryId)
@@ -1046,8 +1060,10 @@ struct WordGameView: View {
                 now: .now,
                 roundSize: resolvedRoundSize,
                 targetMaxFrequency: nil,
-                preferStarterCloze: preferStarter
+                preferStarterCloze: preferStarter,
+                priorityHeadwords: focusHeadwords
             )
+        }
         }
 
         let distractorPool: [WordCardCandidate]

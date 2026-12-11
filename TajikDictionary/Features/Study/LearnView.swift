@@ -24,6 +24,17 @@ struct LearnView: View {
     @State private var showReader = false
     @State private var sprinterTag: String = ""
     @State private var sprinterDay: Int = 0
+    @State private var showParentGate = false
+    @State private var pendingAdultAction: (() -> Void)?
+
+    private func runGuarded(_ action: @escaping () -> Void) {
+        if settings.activeProfile.isChild {
+            pendingAdultAction = action
+            showParentGate = true
+        } else {
+            action()
+        }
+    }
 
     private var weakWordsCount: Int {
         progress.filter {
@@ -113,16 +124,18 @@ struct LearnView: View {
                         activeSummary: summary,
                         statsByProfile: settings.profileStats,
                         onSelectProfile: { targetId in
-                            settings.switchProfile(to: targetId)
+                            runGuarded { settings.switchProfile(to: targetId) }
                         },
                         onOpenSwitcher: {
-                            showProfileSwitcher = true
+                            runGuarded { showProfileSwitcher = true }
                         },
                         onAddProfile: {
-                            if settings.profiles.count < LearnerProfile.maxProfiles {
-                                showAddProfileSheet = true
-                            } else {
-                                showProfileSwitcher = true
+                            runGuarded {
+                                if settings.profiles.count < LearnerProfile.maxProfiles {
+                                    showAddProfileSheet = true
+                                } else {
+                                    showProfileSwitcher = true
+                                }
                             }
                         }
                     )
@@ -143,7 +156,7 @@ struct LearnView: View {
                         activeProfile: settings.activeProfile,
                         profileCount: settings.profiles.count
                     ) {
-                        showProfileSwitcher = true
+                        runGuarded { showProfileSwitcher = true }
                     }
                 }
             }
@@ -168,6 +181,12 @@ struct LearnView: View {
             }
             .sheet(isPresented: $showAddProfileSheet) {
                 ProfileEditorSheet(initialProfile: nil)
+            }
+            .sheet(isPresented: $showParentGate) {
+                ParentGateSheet {
+                    pendingAdultAction?()
+                    pendingAdultAction = nil
+                }
             }
             .fullScreenCover(item: $activeGameSource) { source in
                 WordGameView(
@@ -454,8 +473,10 @@ struct LearnView: View {
                     }
                 }
                 Spacer()
-                ShareCardButton(content: .progress(summary), title: AppLanguage.localized( "Share"), style: .pill)
-                    .padding(.trailing, 4)
+                if !settings.activeProfile.isChild {
+                    ShareCardButton(content: .progress(summary), title: AppLanguage.localized( "Share"), style: .pill)
+                        .padding(.trailing, 4)
+                }
                 VStack(alignment: .trailing, spacing: 1) {
                     Text("Lv. \(summary.level) · \(summary.levelTitle)")
                         .font(.subheadline.weight(.bold))

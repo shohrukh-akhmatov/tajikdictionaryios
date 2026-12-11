@@ -194,6 +194,24 @@ struct YouView: View {
 
                 Section(AppLanguage.localized("AI learning memory")) {
                     Toggle(AppLanguage.localized("AI learning memory"), isOn: $settings.aiMemoryEnabled)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(["everyday", "travel", "work", "exam", "study"], id: \.self) { tag in
+                                let active = settings.learnerGoalTag.caseInsensitiveCompare(tag) == .orderedSame
+                                Button {
+                                    settings.learnerGoalTag = active ? "" : tag
+                                } label: {
+                                    Text(tag.capitalized)
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(active ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
+                                        .foregroundStyle(active ? AppTheme.onAccentSoft : AppTheme.textPrimary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
                     let focusWords = settings.recurringFocusWords
                     if !focusWords.isEmpty {
                         Text("Focus words: \(focusWords.joined(separator: ", "))")
@@ -333,6 +351,7 @@ struct YouView: View {
                 _ = await settings.syncPendingCoinTransactions(context: modelContext)
             }
             .task(id: "\(habit.completedDaysThisWeek)-\(settings.weeklyGoalDays)-\(settings.activeProfile.name)") {
+                settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
                 let inst = settings.installId
                 let code = SettingsStore.buddyCode(for: inst)
                 myBuddyCode = code

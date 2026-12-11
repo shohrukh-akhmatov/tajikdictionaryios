@@ -346,7 +346,7 @@
 				DEVELOPMENT_TEAM = QFQ4Y77UM9;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TajikDictionaryWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Tajik Word of the Day";
+				INFOPLIST_KEY_CFBundleDisplayName = "Zabonomuz Word of the Day";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -608,7 +608,7 @@
 				DEVELOPMENT_TEAM = QFQ4Y77UM9;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TajikDictionaryWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Tajik Word of the Day";
+				INFOPLIST_KEY_CFBundleDisplayName = "Zabonomuz Word of the Day";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (

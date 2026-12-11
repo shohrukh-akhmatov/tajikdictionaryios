@@ -142,7 +142,11 @@ struct ReaderView: View {
                 }
             }
             .fullScreenCover(isPresented: $showGame) {
-                WordGameView(source: .smartMix, roundSize: 5)
+                WordGameView(
+                    source: builtDeckIds.isEmpty ? .saved : .smartMix,
+                    roundSize: 10,
+                    priorityCardIds: builtDeckIds
+                )
             }
         }
     }
@@ -164,13 +168,16 @@ struct ReaderView: View {
 
         var added = 0
         var seenIds = Set<Int64>()
+        var newlyBuiltIds: [Int64] = []
         for tok in unknownTokens.prefix(60) where added < 20 {
             guard let outcome = try? await repository.search(query: tok, mode: settings.mode, limit: 1),
                   let hit = outcome.results.first,
                   seenIds.insert(hit.id).inserted else { continue }
             insertWord(id: hit.id, lang: hit.language.rawValue, headword: hit.headword, preview: hit.preview)
+            newlyBuiltIds.append(hit.id)
             added += 1
         }
+        builtDeckIds = newlyBuiltIds
         try? modelContext.save()
         deckStatus = added == 0
             ? AppLanguage.localized("No new dictionary words found in this text.")

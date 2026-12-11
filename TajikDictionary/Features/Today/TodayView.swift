@@ -3,6 +3,7 @@ import SwiftUI
 
 struct TodayView: View {
     let onContinuePractice: (Int, Bool) -> Void
+    var onStartComeback: ([Int64]) -> Void = { _ in }
     let onOpenSearch: () -> Void
     let onOpenListening: () -> Void
     let onOpenReader: () -> Void
@@ -87,7 +88,11 @@ struct TodayView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(AppTheme.textSecondary)
                                 Button(AppLanguage.localized("Continue")) {
-                                    onContinuePractice(5, false)
+                                    if !comeback.cardIds.isEmpty {
+                                        onStartComeback(comeback.cardIds)
+                                    } else {
+                                        onContinuePractice(5, false)
+                                    }
                                 }
                                 .buttonStyle(.borderedProminent)
                             }
@@ -240,6 +245,9 @@ struct TodayView: View {
             }
             .sheet(isPresented: $showWallet) {
                 WalletSheetView()
+            }
+            .task(id: "\(habit.completedDaysThisWeek)-\(habit.goalDays)") {
+                settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
             }
         }
     }

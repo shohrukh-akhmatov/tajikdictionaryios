@@ -346,7 +346,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld / %2$lld profiles"
+            "value": "%1$lld / %2$lld profil"
           }
         }
       }
@@ -2144,7 +2144,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Avatar"
+            "value": "Profil rasmi"
           }
         }
       }
@@ -5608,7 +5608,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Imported %1$lld saved & %2$lld studied words"
+            "value": "Import qilindi: %1$lld saqlangan va %2$lld oʻrganilgan soʻz"
           }
         }
       }
@@ -7251,7 +7251,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "No matches in %1$@. Switch to %2$@?"
+            "value": "%1$@ boʻyicha moslik yoʻq. %2$@ ga oʻtilsinmi?"
           }
         }
       }
@@ -10060,7 +10060,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Smart Mix"
+            "value": "Aqlli aralashma"
           }
         }
       }
@@ -14154,6 +14154,760 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lugʻat tili"
+          }
+        }
+      }
+    },
+    "1-minute language card": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1-minute language card"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1-минутная карточка языка"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Корти 1-дақиқагии забон"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 daqiqalik til kartasi"
+          }
+        }
+      }
+    },
+    "Auto-learn every lookup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-learn every lookup"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автодобавление каждого поиска"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Худкори омӯзиши ҳар ҷустуҷӯ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Har bir qidiruvni avtomatik oʻrganish"
+          }
+        }
+      }
+    },
+    "Build Study Deck from Unknown Words": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build Study Deck from Unknown Words"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Собрать колоду из незнакомых слов"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохтани маҷмӯа аз калимаҳои ношинос"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notanish soʻzlardan oʻquv toʻplami tuzish"
+          }
+        }
+      }
+    },
+    "Building deck…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Building deck…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Собираем колоду…"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохтани маҷмӯа…"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toʻplam tuzilmoqda…"
+          }
+        }
+      }
+    },
+    "Curated high-frequency decks for IELTS, TOEFL & Russian TORFL / Work-Patent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Curated high-frequency decks for IELTS, TOEFL & Russian TORFL / Work-Patent."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подборки частых слов для IELTS, TOEFL и ТРКИ / патента."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Маҷмӯаҳои калимаҳои сермасраф барои IELTS, TOEFL ва ТРКИ / патент."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IELTS, TOEFL va ТРКИ / patent uchun saralangan koʻp ishlatiladigan soʻzlar."
+          }
+        }
+      }
+    },
+    "Daily 1-card reminder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily 1-card reminder"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ежедневное напоминание (1 карточка)"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ёдоварии ҳаррӯза (1 корт)"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kundalik 1 kartali eslatma"
+          }
+        }
+      }
+    },
+    "Detailed Progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detailed Progress"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подробный прогресс"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пешрафти муфассал"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Batafsil natijalar"
+          }
+        }
+      }
+    },
+    "Exam Packs & Sprinter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exam Packs & Sprinter"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экзаменационные наборы и Спринтер"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Маҷмӯаҳои имтиҳонӣ ва Спринтер"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Imtihon toʻplamlari va Sprinter"
+          }
+        }
+      }
+    },
+    "Hide meaning on lock screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide meaning on lock screen"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрывать перевод на экране блокировки"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пинҳон кардани тарҷума дар экрани қулф"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qulflangan ekranda maʼnoni yashirish"
+          }
+        }
+      }
+    },
+    "I speak": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I speak"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я знаю"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ман медонам"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Men bilaman"
+          }
+        }
+      }
+    },
+    "Multiple choice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multiple choice"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбор варианта"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Интихоби ҷавоб"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variant tanlash"
+          }
+        }
+      }
+    },
+    "No new dictionary words found in this text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No new dictionary words found in this text."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новых слов из словаря в этом тексте не найдено."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дар ин матн калимаҳои нави луғат ёфт нашуданд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ushbu matnda lugʻatdagi yangi soʻzlar topilmadi."
+          }
+        }
+      }
+    },
+    "No words ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No words ready"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет готовых слов"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Калимаҳои омода нест"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tayyor soʻzlar yoʻq"
+          }
+        }
+      }
+    },
+    "Open Email": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Email"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть почту"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кушодани почта"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pochtani ochish"
+          }
+        }
+      }
+    },
+    "Saved ✓": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved ✓"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранено ✓"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Захира шуд ✓"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saqlandi ✓"
+          }
+        }
+      }
+    },
+    "Send": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправить"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фиристодан"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yuborish"
+          }
+        }
+      }
+    },
+    "Send support email": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send support email"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Написать в поддержку"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фиристодани мактуб ба дастгирӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qoʻllab-quvvatlashga xat yuborish"
+          }
+        }
+      }
+    },
+    "Study": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Учить"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Омӯзиш"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oʻrganish"
+          }
+        }
+      }
+    },
+    "Tap and hold to practice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap and hold to practice"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите и удерживайте для повторения"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои машқ пахш карда нигоҳ доред"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mashq qilish uchun bosib turing"
+          }
+        }
+      }
+    },
+    "Tap the star on any word to save it for quick access and flashcard practice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap the star on any word to save it for quick access and flashcard practice."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите на звёздочку у любого слова, чтобы сохранить его для быстрого доступа и карточек."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои захира ва машқ ба ситорачаи дилхоҳ калима пахш кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tezkor kirish va kartochkalar uchun istalgan soʻzdagi yulduzchani bosing."
+          }
+        }
+      }
+    },
+    "To help diagnose issues (such as network or VPN problems), your email will include the following device and app info:": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To help diagnose issues (such as network or VPN problems), your email will include the following device and app info:"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы быстрее разобраться с проблемой (в том числе с сетью или VPN), в письмо будут добавлены следующие данные об устройстве и приложении:"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои зудтар ҳал кардани мушкил (аз ҷумла шабака ё VPN), ба мактуб маълумоти зерини дастгоҳ ва барнома илова мешавад:"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muammoni (jumladan, tarmoq yoki VPN muammolarini) tezroq aniqlash uchun xatingizga quyidagi qurilma va ilova maʼlumotlari qoʻshiladi:"
+          }
+        }
+      }
+    },
+    "Voice search": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice search"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Голосовой поиск"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҷустуҷӯи овозӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovozli qidiruv"
+          }
+        }
+      }
+    },
+    "Weekly goal (days/week)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weekly goal (days/week)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Недельная цель (дней в неделю)"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳадафи ҳафтаина (рӯз дар ҳафта)"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Haftalik maqsad (haftasiga kun)"
+          }
+        }
+      }
+    },
+    "When works best for 1 minute?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When works best for 1 minute?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Когда удобно уделить 1 минуту?"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кай барои 1 дақиқа вақт доред?"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 daqiqa ajratish uchun qachon qulay?"
+          }
+        }
+      }
+    },
+    "Your reply…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your reply…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваш ответ…"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҷавоби шумо…"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Javobingiz…"
+          }
+        }
+      }
+    },
+    "words added to your study deck.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "words added to your study deck."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "слов добавлено в вашу колоду."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "калима ба маҷмӯаи омӯзишӣ илова шуд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ta soʻz oʻquv toʻplamingizga qoʻshildi."
           }
         }
       }

@@ -110,6 +110,7 @@ final class SettingsStore {
         static let learnerGoalTag = "learner_goal_tag_v2"
         static let plusActive = "plus_active_v2"
         static let adsRemoved = "ads_removed_v2"
+        static let adFreeUntilEpoch = "ad_free_until_epoch_v2"
         static let referralCode = "referral_code_v2"
         static let referredByCode = "referred_by_code_v2"
         static let referralPromptCount = "referral_prompt_count_v2"
@@ -349,6 +350,21 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.adsRemoved) }
     }
 
+    var adFreeUntilEpoch: TimeInterval {
+        get { defaults.double(forKey: Keys.adFreeUntilEpoch) }
+        set { defaults.set(newValue, forKey: Keys.adFreeUntilEpoch) }
+    }
+
+    var adsRemovedEffective: Bool {
+        adsRemoved || Date().timeIntervalSince1970 < adFreeUntilEpoch
+    }
+
+    func syncWidgetWeeklyProgress(completedDays: Int, goalDays: Int) {
+        let shared = UserDefaults(suiteName: "group.com.shohlabs.langlearn") ?? defaults
+        shared.set(max(0, completedDays), forKey: "widget_weekly_completed")
+        shared.set(max(1, goalDays), forKey: "widget_weekly_goal")
+    }
+
     var referralCode: String {
         get { defaults.string(forKey: Keys.referralCode) ?? "" }
         set { defaults.set(newValue, forKey: Keys.referralCode) }
@@ -420,7 +436,7 @@ final class SettingsStore {
         let balance = all.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
         guard balance >= amount else { return false }
         let id = "spend_\(Int(Date().timeIntervalSince1970 * 1000))_\(kind)"
-        context.insert(CoinTransactionRecord(id: id, amount: -amount, kind: kind, reason: reason, status: "credited", synced: true))
+        context.insert(CoinTransactionRecord(id: id, amount: -amount, kind: kind, reason: reason, status: "pending", synced: false))
         try? context.save()
         return true
     }

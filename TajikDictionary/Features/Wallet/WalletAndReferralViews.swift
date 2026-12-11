@@ -39,9 +39,9 @@ struct WalletSheetView: View {
                             passMessage = "Need 40 coins"
                         }
                     } label: {
-                        Label(settings.adsRemoved ? "Ads Removed ✓" : "24h Ad-Free Pass (40 coins)", systemImage: "nosign")
+                        Label(settings.adsRemovedEffective ? "Ad-Free Active ✓" : "24h Ad-Free Pass (40 coins)", systemImage: "nosign")
                     }
-                    .disabled(settings.adsRemoved || balance < 40)
+                    .disabled(settings.adsRemovedEffective || balance < 40)
 
                     if let passMessage {
                         Text(passMessage).font(.caption).foregroundStyle(AppTheme.accent)

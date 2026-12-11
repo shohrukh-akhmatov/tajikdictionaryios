@@ -35,6 +35,8 @@ struct RootView: View {
     @State private var defaultTabApplied = false
     @State private var quickLookupQuery: String? = nil
     @State private var showQuickPractice = false
+    @State private var comebackCardIds: [Int64] = []
+    @State private var showReferralFromLink = false
     @State private var showListening = false
     @State private var showReader = false
 
@@ -44,13 +46,20 @@ struct RootView: View {
         TabView(selection: $selectedTab) {
             if !settings.activeProfile.isChild {
                 TodayView(
-                    onContinuePractice: { _, _ in showQuickPractice = true },
+                    onContinuePractice: { _, _ in
+                        comebackCardIds = []
+                        showQuickPractice = true
+                    },
+                    onStartComeback: { ids in
+                        comebackCardIds = ids
+                        showQuickPractice = true
+                    },
                     onOpenSearch: { selectedTab = .dictionary },
                     onOpenListening: { showListening = true },
                     onOpenReader: { showReader = true }
                 )
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .today && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
+                .stickyBannerAd(isActive: selectedTab == .today && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
                     Label(AppLanguage.localized("Today"), systemImage: "sun.max")
                 }
@@ -59,7 +68,7 @@ struct RootView: View {
 
             SearchView(deepLinkEntryId: $deepLinkEntryId)
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .dictionary && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
+                .stickyBannerAd(isActive: selectedTab == .dictionary && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
                     Label(AppLanguage.localized( "Dictionary"), systemImage: "character.book.closed")
                 }
@@ -67,7 +76,7 @@ struct RootView: View {
 
             LearnView()
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
+                .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
                     Label(AppLanguage.localized( "Learn"), systemImage: "graduationcap")
                 }
@@ -75,7 +84,7 @@ struct RootView: View {
 
             MyWordsView()
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .myWords && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
+                .stickyBannerAd(isActive: selectedTab == .myWords && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
                     Label(AppLanguage.localized("My Words"), systemImage: "bookmark")
                 }
@@ -84,7 +93,7 @@ struct RootView: View {
             if !settings.activeProfile.isChild {
                 YouView()
                     .id(settings.activeProfileId)
-                    .stickyBannerAd(isActive: selectedTab == .you && !showOnboarding && !showPlacementTest && !settings.adsRemoved)
+                    .stickyBannerAd(isActive: selectedTab == .you && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                     .tabItem {
                         Label(AppLanguage.localized("You"), systemImage: "person.crop.circle")
                     }
@@ -96,17 +105,29 @@ struct RootView: View {
         .id(settings.appLanguage)
         .task(id: settings.activeProfileId) {
             AmbientNotificationManager.shared.registerCategoryAndDelegate()
+            StoreKitManager.shared.startTransactionUpdatesListener(settings: settings)
             AdsManager.shared.isChildProfileActive = settings.activeProfile.isChild
-            AdsManager.shared.isAdsSuppressed = settings.adsRemoved || settings.plusActive
+            AdsManager.shared.isAdsSuppressed = settings.adsRemovedEffective || settings.plusActive
             AdsManager.shared.installTimestampEpoch = settings.installTimestampEpoch
             await relinkUserDataIfNeeded()
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
             checkOnboarding()
             applyAdaptiveDefaultTab()
+            _ = await SupabaseSyncClient.shared.fetchRemoteConfig()
             // On first launch the consent form waits until onboarding (and the optional test) is done.
             if !showOnboarding { await AdsManager.shared.start() }
         }
-        .onChange(of: settings.adsRemoved) { _, removed in
+        .task(id: "\(settings.notificationsEnabled)-\(settings.routineAnchor.rawValue)-\(settings.lockScreenPrivate)-\(settings.studyMode.rawValue)") {
+            await AmbientNotificationManager.shared.scheduleDailyLesson(
+                enabled: settings.notificationsEnabled,
+                anchor: settings.routineAnchor,
+                cadence: settings.notificationCadence,
+                lockScreenPrivate: settings.lockScreenPrivate,
+                repository: repository,
+                studyMode: settings.studyMode
+            )
+        }
+        .onChange(of: settings.adsRemovedEffective) { _, removed in
             AdsManager.shared.isAdsSuppressed = removed || settings.plusActive
         }
         .onChange(of: settings.activeProfile.kind) { _, newKind in
@@ -161,8 +182,15 @@ struct RootView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $showQuickPractice) {
-            WordGameView(source: .smartMix, roundSize: 5)
+        .fullScreenCover(isPresented: $showQuickPractice, onDismiss: { comebackCardIds = [] }) {
+            WordGameView(
+                source: .smartMix,
+                roundSize: comebackCardIds.isEmpty ? 5 : comebackCardIds.count,
+                priorityCardIds: comebackCardIds
+            )
+        }
+        .sheet(isPresented: $showReferralFromLink) {
+            ReferralSheetView()
         }
         .fullScreenCover(isPresented: $showListening) {
             ListeningSessionView()
@@ -179,8 +207,20 @@ struct RootView: View {
             return
         }
         if url.host == "practice" {
+            comebackCardIds = []
             showQuickPractice = true
             return
+        }
+        if url.host == "c" {
+            let code = url.pathComponents.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !code.isEmpty {
+                let upper = code.uppercased()
+                settings.referredByCode = upper
+                let inst = settings.installId
+                Task { await SupabaseSyncClient.shared.trackReferralEvent(code: upper, actorInstallId: inst, eventType: "pending_install") }
+                showReferralFromLink = true
+                return
+            }
         }
         if url.host == "lookup",
            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),

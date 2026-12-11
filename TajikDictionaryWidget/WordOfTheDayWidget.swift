@@ -20,15 +20,25 @@ struct WordOfTheDayWidgetEntry: TimelineEntry {
 enum WidgetCardState {
     static let revealedKey = "widget_card_revealed"
     static let offsetKey = "widget_card_offset"
+    static let sharedDefaults = UserDefaults(suiteName: "group.com.shohlabs.langlearn") ?? .standard
 
     static var revealed: Bool {
-        get { UserDefaults.standard.bool(forKey: revealedKey) }
-        set { UserDefaults.standard.set(newValue, forKey: revealedKey) }
+        get { sharedDefaults.bool(forKey: revealedKey) }
+        set { sharedDefaults.set(newValue, forKey: revealedKey) }
     }
 
     static var offset: Int {
-        get { UserDefaults.standard.integer(forKey: offsetKey) }
-        set { UserDefaults.standard.set(newValue, forKey: offsetKey) }
+        get { sharedDefaults.integer(forKey: offsetKey) }
+        set { sharedDefaults.set(newValue, forKey: offsetKey) }
+    }
+
+    static var weeklyCompleted: Int {
+        sharedDefaults.integer(forKey: "widget_weekly_completed")
+    }
+
+    static var weeklyGoal: Int {
+        let g = sharedDefaults.integer(forKey: "widget_weekly_goal")
+        return g > 0 ? g : 3
     }
 }
 
@@ -217,7 +227,7 @@ struct WordOfTheDayWidgetView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .widgetURL(URL(string: "tajikdictionary://entry/\(entry.entryId)"))
+        .widgetURL(URL(string: "zabonomuz://entry/\(entry.entryId)"))
         .containerBackground(.fill.tertiary, for: .widget)
     }
 }
@@ -229,10 +239,12 @@ struct InteractiveWordCardWidgetView: View {
     var body: some View {
         switch family {
         case .accessoryCircular:
-            Gauge(value: 2, in: 0...3) {
+            let completed = min(WidgetCardState.weeklyGoal, WidgetCardState.weeklyCompleted)
+            let goal = WidgetCardState.weeklyGoal
+            Gauge(value: Double(completed), in: 0...Double(goal)) {
                 Text("WK")
             } currentValueLabel: {
-                Text("2/3").font(.caption2.bold())
+                Text("\(completed)/\(goal)").font(.caption2.bold())
             }
             .gaugeStyle(.accessoryCircular)
             .widgetURL(URL(string: "zabonomuz://practice"))
@@ -244,7 +256,7 @@ struct InteractiveWordCardWidgetView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .widgetURL(URL(string: "tajikdictionary://entry/\(entry.entryId)"))
+            .widgetURL(URL(string: "zabonomuz://entry/\(entry.entryId)"))
         default:
             VStack(alignment: .leading, spacing: 6) {
                 Text(entry.headword).font(.headline.bold()).lineLimit(1)

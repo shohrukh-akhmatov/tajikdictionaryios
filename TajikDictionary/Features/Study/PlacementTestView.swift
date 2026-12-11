@@ -141,7 +141,8 @@ struct PlacementTestView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(alignment: .center, spacing: 8) {
-                                langBadge("TJ", color: Language.tajik.tagColor)
+                                let baseLang = settings.studyMode.base
+                                langBadge(baseLang.tag, color: baseLang.tagColor)
                                 Text(q.candidate.headword)
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(.primary)
@@ -216,6 +217,10 @@ struct PlacementTestView: View {
                                 .fill(answerFocused ? Color.accentColor : Color.secondary.opacity(0.35))
                                 .frame(height: 2)
                                 .animation(.easeInOut(duration: 0.15), value: answerFocused)
+
+                            SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) { letter in
+                                typedAnswer += letter
+                            }
                         }
                         .contentShape(Rectangle())
                         .onTapGesture { answerFocused = true }
@@ -260,7 +265,7 @@ struct PlacementTestView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            LanguageTag(language: .tajik)
+                            LanguageTag(language: settings.studyMode.base)
                             if let pos = q.candidate.pos {
                                 Text(pos.label)
                                     .font(.caption)

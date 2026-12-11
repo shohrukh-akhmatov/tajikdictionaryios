@@ -41,9 +41,18 @@ final class AdsManager {
         }
     }
     var installTimestampEpoch: TimeInterval = 0
-    @ObservationIgnored private var lifetimeRoundsCompleted = AdConfig.newUserGraceRounds
-    @ObservationIgnored private var interstitialsShownToday = 0
-    @ObservationIgnored private var lastShownDayIndex = -1
+    @ObservationIgnored private var lifetimeRoundsCompleted: Int {
+        get { UserDefaults.standard.integer(forKey: "ads_lifetime_rounds_v2") }
+        set { UserDefaults.standard.set(max(0, newValue), forKey: "ads_lifetime_rounds_v2") }
+    }
+    @ObservationIgnored private var interstitialsShownToday: Int {
+        get { UserDefaults.standard.integer(forKey: "ads_interstitials_today_v2") }
+        set { UserDefaults.standard.set(max(0, newValue), forKey: "ads_interstitials_today_v2") }
+    }
+    @ObservationIgnored private var lastShownDayIndex: Int {
+        get { UserDefaults.standard.object(forKey: "ads_last_day_index_v2") as? Int ?? -1 }
+        set { UserDefaults.standard.set(newValue, forKey: "ads_last_day_index_v2") }
+    }
 
     private static let sdkInitTimeout: Duration = .seconds(15)
     /// Only hit if the privacy form's callback is genuinely lost (the user may be reading it).

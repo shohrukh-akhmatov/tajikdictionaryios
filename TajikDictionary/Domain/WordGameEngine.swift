@@ -387,7 +387,8 @@ enum WordGameEngine {
         roundSize: Int = defaultRoundSize,
         targetMaxFrequency: Int? = nil,
         preferStarterCloze: Bool = false,
-        preferClozeCards: Bool = false
+        preferClozeCards: Bool = false,
+        priorityHeadwords: Set<String> = []
     ) -> [WordCardCandidate] {
         let usable = candidates.filter { !$0.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !usable.isEmpty, roundSize > 0 else { return [] }
@@ -413,6 +414,9 @@ enum WordGameEngine {
             return (candidate, prob)
         }
         .sorted { lhs, rhs in
+            let lFocus = priorityHeadwords.contains(lhs.0.headword.lowercased())
+            let rFocus = priorityHeadwords.contains(rhs.0.headword.lowercased())
+            if lFocus != rFocus { return lFocus }
             if preferClozeCards && lhs.0.hasClozeCard != rhs.0.hasClozeCard {
                 return lhs.0.hasClozeCard
             }
@@ -428,6 +432,9 @@ enum WordGameEngine {
 
         // Prioritize words starting right at the user's placement ceiling (if any), then fall back.
         func starterOrder(_ lhs: WordCardCandidate, _ rhs: WordCardCandidate) -> Bool {
+            let lFocus = priorityHeadwords.contains(lhs.headword.lowercased())
+            let rFocus = priorityHeadwords.contains(rhs.headword.lowercased())
+            if lFocus != rFocus { return lFocus }
             if preferStarterCloze {
                 let lTier = (lhs.hasClozeCard && lhs.clozeDifficulty == 1) ? 0 : (lhs.hasClozeCard ? 1 : 2)
                 let rTier = (rhs.hasClozeCard && rhs.clozeDifficulty == 1) ? 0 : (rhs.hasClozeCard ? 1 : 2)

@@ -533,7 +533,7 @@ struct EntryDetailView: View {
                 }
 
                 // Integrated Word Trainer Learning Card
-                if detail.entry.language == .tajik {
+                if [Language.tajik, .uzbek, .russian].contains(detail.entry.language) {
                     let isMastered = cardProgress?.isKnownSkipped == true || (cardProgress?.masteryStage ?? 0) >= 4
                     let stage = isMastered ? 4 : min(4, max(0, cardProgress?.masteryStage ?? 0))
 
@@ -679,6 +679,7 @@ struct EntryDetailView: View {
         if let existing = try? modelContext.fetch(descriptor).first {
             existing.viewedAt = .now
             existing.preview = previewString(for: detail)
+            existing.lookupCount += 1
         } else {
             modelContext.insert(HistoryItem(
                 entryId: id,

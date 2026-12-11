@@ -342,45 +342,78 @@ struct StudyView: View {
         let now = Date.now
         let responseMs = Int64(max(0, now.timeIntervalSince(cardPresentedAt) * 1000))
         let existing = progress.first { $0.entryId == card.entryId }
-        let currentState = existing.map {
-            FlashcardState(repetitions: $0.repetitions, intervalDays: $0.intervalDays, easeFactor: $0.easeFactor)
-        } ?? FlashcardState()
-        let (nextState, due) = FlashcardScheduler.next(current: currentState, rating: rating, now: now)
+        let currentFsrs = existing.map {
+            FsrsState(
+                stabilityDays: $0.stabilityDays,
+                difficulty: $0.difficulty,
+                reps: $0.repetitions,
+                lapses: $0.lapses,
+                vocabState: VocabState(rawValue: $0.vocabState) ?? .learning,
+                recognitionReps: $0.recognitionReps,
+                productionReps: $0.productionReps,
+                contextReps: $0.contextReps,
+                listeningReps: $0.listeningReps
+            )
+        } ?? FsrsState()
+        let fsrsRating: FsrsRating = switch rating {
+        case .again: .again
+        case .good: .good
+        case .easy: .easy
+        }
+        let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
+        let fsrsResult = FsrsScheduler.review(
+            current: currentFsrs,
+            rating: fsrsRating,
+            elapsedDays: elapsedDays,
+            now: now,
+            skill: .recognition
+        )
         let eval = WordGameEngine.evaluateClassicFlashcard(
             existing: existing?.snapshot,
             entryId: card.entryId,
             rating: rating,
-            intervalDays: nextState.intervalDays,
-            nextDue: due,
+            intervalDays: max(1, fsrsResult.intervalDays),
+            nextDue: fsrsResult.nextReviewAt,
             now: now
         )
 
         if let existing {
-            existing.repetitions = nextState.repetitions
-            existing.intervalDays = nextState.intervalDays
-            existing.easeFactor = nextState.easeFactor
-            existing.nextReviewAt = due
+            existing.repetitions = fsrsResult.state.reps
+            existing.intervalDays = max(1, fsrsResult.intervalDays)
+            existing.nextReviewAt = fsrsResult.nextReviewAt
             existing.masteryStage = eval.updated.masteryStage
-            existing.stabilityDays = eval.updated.stabilityDays
-            existing.lapses = eval.updated.lapses
-            existing.lastReviewedAt = eval.updated.lastReviewedAt
+            existing.stabilityDays = fsrsResult.state.stabilityDays
+            existing.lapses = fsrsResult.state.lapses
+            existing.lastReviewedAt = now
             existing.isKnownSkipped = false
             existing.preview = card.preview
+            existing.difficulty = fsrsResult.state.difficulty
+            existing.vocabState = fsrsResult.state.vocabState.rawValue
+            existing.recognitionReps = fsrsResult.state.recognitionReps
+            existing.productionReps = fsrsResult.state.productionReps
+            existing.contextReps = fsrsResult.state.contextReps
+            existing.listeningReps = fsrsResult.state.listeningReps
         } else {
             modelContext.insert(FlashcardProgress(
                 entryId: card.entryId,
                 lang: card.language.rawValue,
                 headword: card.headword,
                 preview: card.preview,
-                repetitions: nextState.repetitions,
-                intervalDays: nextState.intervalDays,
-                easeFactor: nextState.easeFactor,
-                nextReviewAt: due,
+                repetitions: fsrsResult.state.reps,
+                intervalDays: max(1, fsrsResult.intervalDays),
+                easeFactor: 2.5,
+                nextReviewAt: fsrsResult.nextReviewAt,
                 masteryStage: eval.updated.masteryStage,
-                stabilityDays: eval.updated.stabilityDays,
-                lapses: eval.updated.lapses,
-                lastReviewedAt: eval.updated.lastReviewedAt,
-                isKnownSkipped: false
+                stabilityDays: fsrsResult.state.stabilityDays,
+                lapses: fsrsResult.state.lapses,
+                lastReviewedAt: now,
+                isKnownSkipped: false,
+                difficulty: fsrsResult.state.difficulty,
+                vocabState: fsrsResult.state.vocabState.rawValue,
+                recognitionReps: fsrsResult.state.recognitionReps,
+                productionReps: fsrsResult.state.productionReps,
+                contextReps: fsrsResult.state.contextReps,
+                listeningReps: fsrsResult.state.listeningReps
             ))
         }
 
