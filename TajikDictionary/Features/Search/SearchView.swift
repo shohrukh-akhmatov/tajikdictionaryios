@@ -14,6 +14,7 @@ struct SearchView: View {
     @State private var navigationPath = NavigationPath()
     @State private var supportPayload: SupportEmailPayload?
     @State private var voice = VoiceRecognizer()
+    @State private var selectedPosFilter: PartOfSpeech? = nil
 
     /// Apple has no Tajik speech model, so voice search is shown only when a supported pair locale is available.
     private var voiceLocale: String? {
@@ -133,9 +134,11 @@ struct SearchView: View {
             deepLinkEntryId = nil
         }
         .onChange(of: query) { _, newValue in
+            selectedPosFilter = nil
             triggerSearch(newValue, mode: settings.mode)
         }
         .onChange(of: settings.mode) { _, newMode in
+            selectedPosFilter = nil
             triggerSearch(query, mode: newMode)
             Task { await viewModel?.refreshWordOfTheDay(mode: newMode) }
         }
@@ -207,8 +210,54 @@ struct SearchView: View {
                         .background(AppTheme.accentSoft.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
 
+                    let allowedPos: [PartOfSpeech] = [.noun, .verb, .adjective, .adverb, .phrase]
+                    let presentPos = allowedPos.filter { pos in outcome.results.contains { $0.pos == pos } }
+                    let filteredResults = (selectedPosFilter != nil && presentPos.contains(selectedPosFilter!))
+                        ? outcome.results.filter { $0.pos == selectedPosFilter }
+                        : outcome.results
+
+                    if presentPos.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                Button {
+                                    selectedPosFilter = nil
+                                } label: {
+                                    Text(AppLanguage.localized("All"))
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            selectedPosFilter == nil ? AppTheme.accent : AppTheme.cardSubtle,
+                                            in: Capsule()
+                                        )
+                                        .foregroundStyle(selectedPosFilter == nil ? Color.white : AppTheme.textPrimary)
+                                }
+                                .buttonStyle(.plain)
+
+                                ForEach(presentPos, id: \.self) { pos in
+                                    let isSelected = selectedPosFilter == pos
+                                    Button {
+                                        selectedPosFilter = isSelected ? nil : pos
+                                    } label: {
+                                        Text(pos.label)
+                                            .font(.caption.weight(.semibold))
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(
+                                                isSelected ? AppTheme.accent : AppTheme.cardSubtle,
+                                                in: Capsule()
+                                            )
+                                            .foregroundStyle(isSelected ? Color.white : AppTheme.textPrimary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                        }
+                    }
+
                     AppCard {
-                        ForEach(Array(outcome.results.enumerated()), id: \.element.id) { idx, row in
+                        ForEach(Array(filteredResults.enumerated()), id: \.element.id) { idx, row in
                             NavigationLink(value: row.id) {
                                 HStack {
                                     WordRowView(
@@ -228,7 +277,7 @@ struct SearchView: View {
                             }
                             .buttonStyle(.plain)
 
-                            if idx < outcome.results.count - 1 {
+                            if idx < filteredResults.count - 1 {
                                 Divider()
                                     .padding(.horizontal, 16)
                             }

@@ -34,7 +34,9 @@ struct FavoritesView: View {
                                     .buttonStyle(.plain)
 
                                     Button {
+                                        let deletedId = item.entryId
                                         modelContext.delete(item)
+                                        settings.recordDeletedFavoriteId(deletedId)
                                     } label: {
                                         Image(systemName: "star.fill")
                                             .foregroundStyle(AppTheme.accent)

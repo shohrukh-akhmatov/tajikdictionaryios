@@ -312,4 +312,66 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         XCTAssertEqual(mergedCard.listeningReps, 1)
         XCTAssertEqual(mergedCard.vocabState, VocabState.known.rawValue)
     }
+
+    @MainActor
+    func testDeletionTombstonesAndIfThenAndFocusWords() throws {
+        let suiteName = "tj.tajikdictionary.tests.tombstone.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(defaults: defaults)
+        store.ifThenPlan = "  After dinner, I will review 5 words  "
+        XCTAssertEqual(store.ifThenPlan, "After dinner, I will review 5 words")
+
+        store.recordMistakeWord("китоб")
+        store.recordMistakeWord("об")
+        store.recordMistakeWord("мактаб")
+        store.recordMistakeWord("китоб")
+        store.recordMistakeWord("мактаб")
+        store.recordMistakeWord("мактаб")
+        XCTAssertEqual(store.recurringFocusWords, ["мактаб", "китоб"])
+        store.clearRecurringMistakes()
+        XCTAssertTrue(store.recurringFocusWords.isEmpty)
+
+        let profileId = "p_tomb_\(UUID().uuidString.prefix(8))"
+        let profile = LearnerProfile(id: profileId, name: "TombTester", avatar: "🦊", colorHex: "#087653", kind: .adult, createdAtMs: 1_700_000_000_000)
+        defer { _ = store.deleteProfile(id: profileId) }
+
+        let fav1 = FavoritesBackup.Record(entryId: 11, lang: "tg", headword: "китоб", preview: "book", addedAt: 1_700_000_000_000)
+        let fav2 = FavoritesBackup.Record(entryId: 42, lang: "tg", headword: "об", preview: "water", addedAt: 1_700_000_000_000)
+        let payloadWithBoth = try FavoritesBackup.encodeProfiles(
+            profiles: [
+                FavoritesBackup.ProfileEntryBackup(
+                    profile: profile,
+                    settings: FavoritesBackup.ProfileSettingsBackup(studyMode: DictionaryMode.tjEn.rawValue),
+                    favorites: [fav1, fav2],
+                    flashcards: [],
+                    dailyLogs: []
+                )
+            ],
+            activeProfileId: profileId
+        )
+        let payloadWithTombstone = try FavoritesBackup.encodeProfiles(
+            profiles: [
+                FavoritesBackup.ProfileEntryBackup(
+                    profile: profile,
+                    settings: FavoritesBackup.ProfileSettingsBackup(studyMode: DictionaryMode.tjEn.rawValue),
+                    favorites: [fav1],
+                    flashcards: [],
+                    dailyLogs: [],
+                    deletedFavoriteIds: [42]
+                )
+            ],
+            activeProfileId: profileId
+        )
+
+        try store.importProfilesBackup(from: payloadWithBoth)
+        try store.importProfilesBackup(from: payloadWithTombstone)
+
+        let exported = try store.exportAllProfilesData()
+        let decoded = try FavoritesBackup.decodeProfiles(from: exported)
+        let merged = try XCTUnwrap(decoded.profiles.first { $0.profile.id == profileId })
+        XCTAssertEqual(merged.favorites.map(\.entryId), [11])
+        XCTAssertEqual(merged.deletedFavoriteIds, [42])
+    }
 }

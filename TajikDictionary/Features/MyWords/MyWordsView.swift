@@ -196,6 +196,7 @@ struct MyWordsView: View {
         if let item = try? modelContext.fetch(desc).first {
             modelContext.delete(item)
             try? modelContext.save()
+            settings.recordDeletedFavoriteId(entryId)
         }
     }
 }

@@ -117,7 +117,19 @@ actor SupabaseSyncClient {
         return (obj["credited"] as? Bool) ?? false
     }
 
-    func recordCoinTransaction(installId: String, amount: Int, kind: String, reason: String, idempotencyKey: String) async -> Bool {
+    struct CoinRpcResult: Sendable {
+        let reachable: Bool
+        let ok: Bool
+        let reason: String?
+    }
+
+    func recordCoinTransactionDetailed(
+        installId: String,
+        amount: Int,
+        kind: String,
+        reason: String,
+        idempotencyKey: String
+    ) async -> CoinRpcResult {
         let body: [String: Any] = [
             "p_install_id": installId,
             "p_amount": amount,
@@ -125,7 +137,25 @@ actor SupabaseSyncClient {
             "p_reason": reason,
             "p_idempotency_key": idempotencyKey,
         ]
-        return await post(path: "/rest/v1/rpc/record_coin_transaction", body: body) != nil
+        guard let data = await post(path: "/rest/v1/rpc/record_coin_transaction", body: body),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return CoinRpcResult(reachable: false, ok: false, reason: nil)
+        }
+        return CoinRpcResult(
+            reachable: true,
+            ok: (obj["ok"] as? Bool) ?? false,
+            reason: obj["reason"] as? String
+        )
+    }
+
+    func recordCoinTransaction(installId: String, amount: Int, kind: String, reason: String, idempotencyKey: String) async -> Bool {
+        await recordCoinTransactionDetailed(
+            installId: installId,
+            amount: amount,
+            kind: kind,
+            reason: reason,
+            idempotencyKey: idempotencyKey
+        ).ok
     }
 
     func submitContentFeedback(installId: String?, entryId: Int64?, headword: String?, feedbackType: String, payload: [String: Any]) async -> Bool {

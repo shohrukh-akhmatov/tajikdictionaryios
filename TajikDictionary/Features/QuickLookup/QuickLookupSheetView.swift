@@ -104,6 +104,7 @@ struct QuickLookupSheetView: View {
         let favDesc = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
         if (try? modelContext.fetch(favDesc).first) == nil {
             modelContext.insert(FavoriteItem(entryId: id, lang: detail.entry.language.rawValue, headword: detail.entry.headword, preview: preview))
+            settings.clearDeletedFavoriteId(id)
         }
         let cardDesc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
         if (try? modelContext.fetch(cardDesc).first) == nil {

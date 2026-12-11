@@ -118,6 +118,9 @@ final class SettingsStore {
         static let sprinterTargetEpochDay = "sprinter_target_epoch_day_v2"
         static let analyticsOptIn = "analytics_opt_in_v2"
         static let trialStartEpoch = "trial_start_epoch_v2"
+        static let ifThenPlan = "if_then_plan_v2"
+        static let recurringMistakes = "recurring_mistakes_v2"
+        static func deletedFavoriteIds(for profileId: String) -> String { "deleted_fav_ids_\(profileId)" }
     }
 
     // MARK: - ZABONOMUZ v2 Settings & Zero-Willpower State
@@ -231,6 +234,101 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.trialStartEpoch) }
     }
 
+    var ifThenPlan: String {
+        get { defaults.string(forKey: Keys.ifThenPlan) ?? "" }
+        set {
+            let clean = String(newValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+            if clean.isEmpty {
+                defaults.removeObject(forKey: Keys.ifThenPlan)
+            } else {
+                defaults.set(clean, forKey: Keys.ifThenPlan)
+            }
+        }
+    }
+
+    var recurringMistakes: [String: Int] {
+        get {
+            guard let data = defaults.data(forKey: Keys.recurringMistakes),
+                  let decoded = try? JSONDecoder().decode([String: Int].self, from: data) else {
+                return [:]
+            }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: Keys.recurringMistakes)
+            }
+        }
+    }
+
+    func recordMistakeWord(_ headword: String) {
+        let word = String(headword.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        guard !word.isEmpty else { return }
+        var map = recurringMistakes
+        map[word, default: 0] += 1
+        let trimmed = map
+            .sorted { a, b in a.value != b.value ? a.value > b.value : a.key < b.key }
+            .prefix(40)
+        recurringMistakes = Dictionary(uniqueKeysWithValues: trimmed.map { ($0.key, $0.value) })
+    }
+
+    nonisolated static func recurringFocusWords(from counts: [String: Int], minCount: Int = 2, limit: Int = 8) -> [String] {
+        counts
+            .filter { $0.value >= minCount && !$0.key.isEmpty }
+            .sorted { a, b in a.value != b.value ? a.value > b.value : a.key < b.key }
+            .prefix(limit)
+            .map(\.key)
+    }
+
+    var recurringFocusWords: [String] {
+        Self.recurringFocusWords(from: recurringMistakes)
+    }
+
+    func clearRecurringMistakes() {
+        defaults.removeObject(forKey: Keys.recurringMistakes)
+    }
+
+    func deletedFavoriteIds(for profileId: String) -> Set<Int64> {
+        let arr = (defaults.array(forKey: Keys.deletedFavoriteIds(for: profileId)) as? [NSNumber]) ?? []
+        return Set(arr.map(\.int64Value))
+    }
+
+    func recordDeletedFavoriteId(_ entryId: Int64, profileId: String? = nil) {
+        let pid = profileId ?? activeProfile.id
+        var list = ((defaults.array(forKey: Keys.deletedFavoriteIds(for: pid)) as? [NSNumber]) ?? []).map(\.int64Value)
+        list.removeAll { $0 == entryId }
+        list.append(entryId)
+        if list.count > 500 {
+            list = Array(list.suffix(500))
+        }
+        defaults.set(list.map { NSNumber(value: $0) }, forKey: Keys.deletedFavoriteIds(for: pid))
+    }
+
+    func clearDeletedFavoriteId(_ entryId: Int64, profileId: String? = nil) {
+        let pid = profileId ?? activeProfile.id
+        let list = ((defaults.array(forKey: Keys.deletedFavoriteIds(for: pid)) as? [NSNumber]) ?? [])
+            .map(\.int64Value)
+            .filter { $0 != entryId }
+        defaults.set(list.map { NSNumber(value: $0) }, forKey: Keys.deletedFavoriteIds(for: pid))
+    }
+
+    @discardableResult
+    func mergeDeletedFavoriteIds(_ ids: [Int64], profileId: String) -> Set<Int64> {
+        let existing = ((defaults.array(forKey: Keys.deletedFavoriteIds(for: profileId)) as? [NSNumber]) ?? []).map(\.int64Value)
+        var combined: [Int64] = []
+        var seen = Set<Int64>()
+        for id in existing + ids {
+            if seen.insert(id).inserted {
+                combined.append(id)
+            }
+        }
+        if combined.count > 500 {
+            combined = Array(combined.suffix(500))
+        }
+        defaults.set(combined.map { NSNumber(value: $0) }, forKey: Keys.deletedFavoriteIds(for: profileId))
+        return Set(combined)
+    }
+
     var aiMemoryEnabled: Bool {
         get { defaults.object(forKey: Keys.aiMemoryEnabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.aiMemoryEnabled) }
@@ -282,9 +380,37 @@ final class SettingsStore {
         guard amount > 0 else { return false }
         let existing = (try? context.fetch(FetchDescriptor<CoinTransactionRecord>(predicate: #Predicate { $0.id == idempotencyKey })))?.first
         if existing != nil { return false }
-        context.insert(CoinTransactionRecord(id: idempotencyKey, amount: amount, kind: kind, reason: reason))
+        context.insert(CoinTransactionRecord(id: idempotencyKey, amount: amount, kind: kind, reason: reason, status: "pending", synced: false))
         try? context.save()
         return true
+    }
+
+    @MainActor
+    @discardableResult
+    func syncPendingCoinTransactions(context: ModelContext) async -> Int {
+        let descriptor = FetchDescriptor<CoinTransactionRecord>(
+            predicate: #Predicate { $0.synced == false },
+            sortBy: [SortDescriptor(\.createdAt, order: .forward)]
+        )
+        let pending = (try? context.fetch(descriptor)) ?? []
+        guard !pending.isEmpty else { return 0 }
+        let inst = installId
+        var settled = 0
+        for tx in pending {
+            let res = await SupabaseSyncClient.shared.recordCoinTransactionDetailed(
+                installId: inst,
+                amount: tx.amount,
+                kind: tx.kind,
+                reason: tx.reason,
+                idempotencyKey: tx.id
+            )
+            if !res.reachable { break }
+            tx.status = res.ok ? "credited" : "rejected"
+            tx.synced = true
+            settled += 1
+        }
+        try? context.save()
+        return settled
     }
 
     @discardableResult
@@ -294,7 +420,7 @@ final class SettingsStore {
         let balance = all.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
         guard balance >= amount else { return false }
         let id = "spend_\(Int(Date().timeIntervalSince1970 * 1000))_\(kind)"
-        context.insert(CoinTransactionRecord(id: id, amount: -amount, kind: kind, reason: reason))
+        context.insert(CoinTransactionRecord(id: id, amount: -amount, kind: kind, reason: reason, status: "credited", synced: true))
         try? context.save()
         return true
     }
@@ -910,6 +1036,7 @@ final class SettingsStore {
         defaults.removeObject(forKey: Keys.senderTag(for: profileId))
         defaults.removeObject(forKey: Keys.showNameOnShareCards(for: profileId))
         defaults.removeObject(forKey: Keys.streakShieldsAvailable(for: profileId))
+        defaults.removeObject(forKey: Keys.deletedFavoriteIds(for: profileId))
     }
 
     // MARK: - Per-Profile SwiftData ModelContainer & Cloud/File Backup
@@ -1042,7 +1169,8 @@ final class SettingsStore {
                     favorites: favRecords,
                     flashcards: cardRecords,
                     dailyLogs: logRecords,
-                    weeklyChallenges: weeklyBackupRecords
+                    weeklyChallenges: weeklyBackupRecords,
+                    deletedFavoriteIds: deletedFavoriteIds(for: profile.id).sorted()
                 )
             )
         }
@@ -1087,9 +1215,17 @@ final class SettingsStore {
                 makeActive: makeActive
             ) else { continue }
             let ctx = modelContainer(for: targetProfile.id).mainContext
+            let tombstones = mergeDeletedFavoriteIds(entry.deletedFavoriteIds, profileId: targetProfile.id)
+            if !tombstones.isEmpty {
+                let existingFavs = (try? ctx.fetch(FetchDescriptor<FavoriteItem>())) ?? []
+                for fav in existingFavs where tombstones.contains(fav.entryId) {
+                    ctx.delete(fav)
+                }
+            }
+            let liveFavorites = entry.favorites.filter { !tombstones.contains($0.entryId) }
             totalImported += Self.importRecords(
                 into: ctx,
-                favorites: entry.favorites,
+                favorites: liveFavorites,
                 flashcards: entry.flashcards,
                 dailyLogs: entry.dailyLogs,
                 weeklyChallenges: entry.weeklyChallenges

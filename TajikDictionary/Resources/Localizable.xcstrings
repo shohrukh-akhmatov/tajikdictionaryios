@@ -13660,6 +13660,93 @@
           }
         }
       }
+    },
+    "If–Then Learning Plan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If–Then Learning Plan"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "План «Если — то»"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нақшаи «Агар — пас»"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Agar — unda» rejasi"
+          }
+        }
+      }
+    },
+    "Optional implementation intention (e.g. \"After dinner, I will review 5 words\").": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional implementation intention (e.g. \"After dinner, I will review 5 words\")."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Необязательный план действия (напр., «После ужина повторю 5 слов»)."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нақшаи ихтиёрӣ (мас., «Баъди хӯроки шом 5 калима такрор мекунам»)."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ixtiyoriy harakat rejasi (masalan, \"Kechki ovqatdan keyin 5 ta soʻz takrorlayman\")."
+          }
+        }
+      }
+    },
+    "After dinner, I will review 5 words": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After dinner, I will review 5 words"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "После ужина повторю 5 слов"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Баъди хӯроки шом 5 калима такрор мекунам"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kechki ovqatdan keyin 5 ta soʻz takrorlayman"
+          }
+        }
+      }
     }
   },
   "version": "1.1"

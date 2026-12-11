@@ -1191,6 +1191,9 @@ struct WordGameView: View {
         cardPhase = .revealed
         feedbackBanner = nil
         speakSentence(for: item)
+        if settings.aiMemoryEnabled {
+            settings.recordMistakeWord(item.card.headword)
+        }
         persistEvaluation(
             card: item.card,
             isCorrect: false,
@@ -1481,13 +1484,31 @@ struct WordGameView: View {
             coinsEarnedInRound += 5
         }
         settings.referralPromptCount += max(1, initialCount)
+        let inst = settings.installId
+        let ctx = modelContext
+        let roundsCards = initialCount
+        let firstTryRight = firstTryCorrectCount
+        let analyticsOn = settings.analyticsOptIn
         let refCode = settings.referredByCode
-        if settings.referralPromptCount >= 5 && !refCode.isEmpty {
-            let inst = settings.installId
-            Task {
-                if await SupabaseSyncClient.shared.activateQualifiedReferral(inviteeInstallId: inst, code: refCode, promptsCompleted: settings.referralPromptCount) {
-                    _ = settings.grantLearningCoins(amount: 30, kind: "earn_referral", reason: "Referral welcome bonus", idempotencyKey: "ref_\(refCode)", context: modelContext)
+        let needRefCheck = settings.referralPromptCount >= 5 && !refCode.isEmpty
+        let refPrompts = settings.referralPromptCount
+        Task {
+            if needRefCheck {
+                if await SupabaseSyncClient.shared.activateQualifiedReferral(inviteeInstallId: inst, code: refCode, promptsCompleted: refPrompts) {
+                    _ = settings.grantLearningCoins(amount: 30, kind: "earn_referral", reason: "Referral welcome bonus", idempotencyKey: "ref_\(refCode)", context: ctx)
                 }
+            }
+            _ = await settings.syncPendingCoinTransactions(context: ctx)
+            if analyticsOn {
+                _ = await SupabaseSyncClient.shared.logAnonymousFunnelEvent(
+                    installId: inst,
+                    eventName: "round_completed",
+                    props: [
+                        "platform": "ios",
+                        "cards": "\(roundsCards)",
+                        "first_try_correct": "\(firstTryRight)",
+                    ]
+                )
             }
         }
         if !settings.activeProfile.isChild {

@@ -234,6 +234,8 @@ enum FavoritesBackup {
         let dailyLogs: [DailyLogRecord]
         /// Optional on the wire: backups written before Weekly Challenges decode to `[]`.
         let weeklyChallenges: [WeeklyChallengeRecordBackup]
+        /// Deletion tombstones for removed favorites so two-device merges do not resurrect deletions.
+        let deletedFavoriteIds: [Int64]
 
         enum CodingKeys: String, CodingKey {
             case profile
@@ -243,6 +245,7 @@ enum FavoritesBackup {
             case flashcards
             case dailyLogs
             case weeklyChallenges
+            case deletedFavoriteIds
         }
 
         init(
@@ -251,7 +254,8 @@ enum FavoritesBackup {
             favorites: [Record],
             flashcards: [FlashcardRecord],
             dailyLogs: [DailyLogRecord],
-            weeklyChallenges: [WeeklyChallengeRecordBackup] = []
+            weeklyChallenges: [WeeklyChallengeRecordBackup] = [],
+            deletedFavoriteIds: [Int64] = []
         ) {
             self.profile = profile
             self.settings = settings
@@ -259,6 +263,7 @@ enum FavoritesBackup {
             self.flashcards = flashcards
             self.dailyLogs = dailyLogs
             self.weeklyChallenges = weeklyChallenges
+            self.deletedFavoriteIds = deletedFavoriteIds
         }
 
         init(from decoder: Decoder) throws {
@@ -277,6 +282,8 @@ enum FavoritesBackup {
             self.weeklyChallenges =
                 ((try? c.decodeIfPresent([WeeklyChallengeRecordBackup].self, forKey: .weeklyChallenges)) ?? [])
                 .filter { !$0.weekKey.isEmpty }
+            self.deletedFavoriteIds =
+                (try? c.decodeIfPresent([Int64].self, forKey: .deletedFavoriteIds)) ?? []
         }
 
         func encode(to encoder: Encoder) throws {
@@ -287,6 +294,7 @@ enum FavoritesBackup {
             try c.encode(flashcards, forKey: .progress)
             try c.encode(dailyLogs, forKey: .dailyLogs)
             try c.encode(weeklyChallenges, forKey: .weeklyChallenges)
+            try c.encode(deletedFavoriteIds, forKey: .deletedFavoriteIds)
         }
     }
 

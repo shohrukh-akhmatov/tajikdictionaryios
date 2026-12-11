@@ -180,11 +180,30 @@ struct YouView: View {
                     }
                 }
 
+                Section(AppLanguage.localized("If–Then Learning Plan")) {
+                    Text(AppLanguage.localized("Optional implementation intention (e.g. \"After dinner, I will review 5 words\")."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    TextField(AppLanguage.localized("After dinner, I will review 5 words"), text: $settings.ifThenPlan)
+                    if !settings.ifThenPlan.isEmpty {
+                        Button(AppLanguage.localized("Clear"), role: .destructive) {
+                            settings.ifThenPlan = ""
+                        }
+                    }
+                }
+
                 Section(AppLanguage.localized("AI learning memory")) {
                     Toggle(AppLanguage.localized("AI learning memory"), isOn: $settings.aiMemoryEnabled)
-                    if !settings.learnerGoalTag.isEmpty {
+                    let focusWords = settings.recurringFocusWords
+                    if !focusWords.isEmpty {
+                        Text("Focus words: \(focusWords.joined(separator: ", "))")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    if !settings.learnerGoalTag.isEmpty || !focusWords.isEmpty {
                         Button(AppLanguage.localized("Clear AI memory"), role: .destructive) {
                             settings.learnerGoalTag = ""
+                            settings.clearRecurringMistakes()
                             settings.aiMemoryEnabled = true
                         }
                     }
@@ -311,6 +330,7 @@ struct YouView: View {
             .navigationBarTitleDisplayMode(.inline)
             .task {
                 lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
+                _ = await settings.syncPendingCoinTransactions(context: modelContext)
             }
             .task(id: "\(habit.completedDaysThisWeek)-\(settings.weeklyGoalDays)-\(settings.activeProfile.name)") {
                 let inst = settings.installId

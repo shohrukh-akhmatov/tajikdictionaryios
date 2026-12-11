@@ -109,6 +109,15 @@ struct TodayView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(AppTheme.accent)
 
+                            if !settings.ifThenPlan.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(verbatim: "Plan: \(settings.ifThenPlan)")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(AppTheme.onAccentSoft)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(AppTheme.accentSoft.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+
                             Picker("Session", selection: $selectedCards) {
                                 Text(AppLanguage.localized("30 sec (1 card)")).tag(1)
                                 Text(AppLanguage.localized("1 min (5 cards)")).tag(5)

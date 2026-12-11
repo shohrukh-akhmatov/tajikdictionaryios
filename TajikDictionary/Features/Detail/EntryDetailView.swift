@@ -645,7 +645,9 @@ struct EntryDetailView: View {
 
     private func toggleFavorite(_ detail: EntryDetail) {
         if let existing = favorites.first {
+            let deletedId = existing.entryId
             modelContext.delete(existing)
+            settings.recordDeletedFavoriteId(deletedId)
         } else {
             let item = FavoriteItem(
                 entryId: detail.entry.id,
@@ -654,6 +656,7 @@ struct EntryDetailView: View {
                 preview: previewString(for: detail)
             )
             modelContext.insert(item)
+            settings.clearDeletedFavoriteId(detail.entry.id)
         }
     }
 
