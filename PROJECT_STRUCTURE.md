@@ -6,7 +6,7 @@
 > SwiftUI, SwiftData and SQLite3. It ships the same read-only lexicon bytes as Android from the shared
 > `tajikdictionary-data` submodule, keeps learner state in per-profile SwiftData stores, and adds an interactive
 > WidgetKit card, CoreSpotlight indexing, App Intents, StoreKit 2, ads, and the zero-PII Supabase layer.
-> 57 commits; HEAD `473b431` (`2026-12-11`).
+> 58 commits; the data submodule is pinned to `8885e41`; see `git log` for the current HEAD.
 
 ## At a glance
 
@@ -22,7 +22,7 @@
 | Tests | `TajikDictionaryTests/` — 5 XCTest classes, including shared-vector/DB parity tests |
 | CI | none — no `.github/`, no Fastlane |
 | Docs here | `README.md`, `docs/` (12 files incl. audit reports + `spec/WEEKLY_CHALLENGES.md`) |
-| Size | 71 Swift files / ~23,524 LOC; 376 WebP word illustrations; DB 17.9 MB at the pinned submodule commit |
+| Size | 71 Swift files / ~23,524 LOC; 376 WebP word illustrations; DB 20.4 MB (`8885e41`) |
 
 ## 1. What it does
 
@@ -107,7 +107,7 @@
 ├── TajikDictionaryWidget/                    WidgetKit extension (Word of the Day + interactive card)
 ├── TajikDictionaryTests/                     5 XCTest classes (DB, FSRS, weekly, parity, ads)
 ├── TajikDictionary.xcodeproj/                project + shared scheme
-├── shared/                                   git submodule → tajikdictionary-data (pinned 680f7b2)
+├── shared/                                   git submodule → tajikdictionary-data (pinned 8885e41)
 │   ├── dist/dictionary.sqlite                the shipped lexicon (referenced by the Xcode project)
 │   └── spec/*.json, learn_order_*.txt        shared contracts used by tests
 ├── docs/                                     design/audit docs + weekly-challenge spec + landing page
@@ -207,12 +207,11 @@ Same artifact as Android: `metadata`, `entries`, `translations`, `examples`, `ph
 | `translations` | `from_id`, `to_id`, `position`, `note` | both directions, position 0 = primary |
 | `examples` | `entry_id`, `tg`, `ru`, `en`, `uz` | quadrilingual |
 | `phrase_tokens` | `entry_id`, `token` | multi-word search |
-| `cloze_cards` | `entry_id`, `en_cloze`, `ru_cloze`, `tg_sentence`, `hint_*`, `accepted_*`, `difficulty`, `uz_cloze`, … | 295 cards at the pinned commit |
+| `cloze_cards` | `entry_id`, `en_cloze`, `ru_cloze`, `tg_sentence`, `hint_*`, `accepted_*`, `difficulty`, `uz_cloze`, … | 445 cards at the pinned commit |
 
-Pinned-commit DB: 66,375 entries (18,649 tg / 24,229 ru / 21,290 en / 2,207 uz), 248,488 links, 697 examples,
-31,220 phrase tokens, 295 cloze cards, 21,588 ranked words; `data_version sha256:ccb9ef0f42b94079`.
-The submodule working tree can carry a newer uncommitted rebuild; the app reads whatever
-`shared/dist/dictionary.sqlite` contains at build time.
+Pinned-commit DB (`8885e41`): 72,159 entries (18,649 tg / 24,229 ru / 21,290 en / 7,991 uz), 281,606 links,
+2,322 examples, 34,496 phrase tokens, 445 cloze cards, 21,588 ranked words; `data_version sha256:839c1902b79c8f59`.
+The app reads whatever `shared/dist/dictionary.sqlite` contains at build time.
 
 ### 5.2 SwiftData models (per profile)
 
@@ -514,8 +513,8 @@ StudyView :28
 ## 10. Known issues / TODO / roadmap
 
 **Current working tree / release blockers**
-- `TajikDictionary/Resources/dictionary.sqlite` is untracked; decide whether to ignore or delete it. The submodule
-  currently points at the older lexicon while a newer rebuild exists in `tajikdictionary-data`.
+- `TajikDictionary/Resources/dictionary.sqlite` is untracked; decide whether to ignore or delete it. The Xcode project
+  references the submodule copy, not this file.
 - No App Group / iCloud entitlements; widget shared state and iCloud backup need capability setup.
 - AdMob app id is the test id; all production Yandex/AdMob slots in `AdConfig` are empty.
 - StoreKit products must be created in App Store Connect; no `.storekit` test configuration exists.
@@ -525,7 +524,7 @@ StudyView :28
 **Product gaps**
 - Weekly Challenges has no UI despite a complete engine/model/test suite.
 - Only 376 illustrated words; Picture Cards is a curated deck.
-- 697 examples for 18,649 Tajik entries at the pinned commit; 295 cloze cards.
+- 2,322 examples for 18,649 Tajik entries at the pinned commit; 445 cloze cards.
 - Tajik TTS depends on an installed voice; no bundled audio pack.
 - AI assistant needs the deployed Edge Function + provider key; offline fallback is deterministic.
 - Parent PIN / child time limits / parent overview are not implemented.
