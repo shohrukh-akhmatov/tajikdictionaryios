@@ -46,10 +46,16 @@ final class SearchViewModel {
             outcome = .empty
             return
         }
+        let activeQuery = query
         do {
-            outcome = try await repository.search(query: query, mode: mode)
+            let res = try await repository.search(query: activeQuery, mode: mode)
+            if query == activeQuery {
+                outcome = res
+            }
         } catch {
-            outcome = .empty
+            if query == activeQuery {
+                outcome = .empty
+            }
         }
     }
 

@@ -1057,11 +1057,11 @@ final class SettingsStore {
 
     // MARK: - Per-Profile SwiftData ModelContainer & Cloud/File Backup
 
-    var activeModelContainer: ModelContainer {
-        modelContainer(for: activeProfile.id)
+    var activeModelContainer: ModelContainer? {
+        try? modelContainer(for: activeProfile.id)
     }
 
-    func modelContainer(for profileId: String) -> ModelContainer {
+    func modelContainer(for profileId: String) throws -> ModelContainer {
         if let cached = containersByProfile[profileId] {
             return cached
         }
@@ -1077,12 +1077,11 @@ final class SettingsStore {
         ])
         let container: ModelContainer
         if profileId == LearnerProfile.defaultProfileId {
-            container = try! ModelContainer(for: schema)
+            container = try ModelContainer(for: schema)
         } else {
             let url = Self.storeURL(for: profileId)
             let config = ModelConfiguration(schema: schema, url: url)
-            container = (try? ModelContainer(for: schema, configurations: [config]))
-                ?? (try! ModelContainer(for: schema))
+            container = try ModelContainer(for: schema, configurations: [config])
         }
         containersByProfile[profileId] = container
         return container
@@ -1203,7 +1202,7 @@ final class SettingsStore {
         let isMultiFormat = jsonText.contains("\"profiles\"")
         if !isMultiFormat {
             let full = try FavoritesBackup.decodeFull(from: data)
-            let ctx = activeModelContainer.mainContext
+            guard let ctx = activeModelContainer?.mainContext else { return 0 }
             let count = Self.importRecords(
                 into: ctx,
                 favorites: full.favorites,

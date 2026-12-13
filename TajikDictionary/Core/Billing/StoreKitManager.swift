@@ -50,13 +50,16 @@ final class StoreKitManager {
         guard updatesTask == nil else { return }
         updatesTask = Task { [weak self] in
             for await result in Transaction.updates {
-                if case .verified(let tx) = result {
+                switch result {
+                case .verified(let tx):
                     await tx.finish()
                     if tx.revocationDate == nil {
                         self?.applyEntitlement(id: tx.productID, settings: settings)
                     } else {
-                        await self?.restore(settings: settings)
+                        await self?.recomputeEntitlements(settings: settings)
                     }
+                case .unverified(let tx, _):
+                    await tx.finish()
                 }
             }
         }
@@ -78,11 +81,15 @@ final class StoreKitManager {
                 let result = try await product.purchase()
                 switch result {
                 case .success(let verification):
-                    if case .verified(let tx) = verification {
+                    switch verification {
+                    case .verified(let tx):
                         await tx.finish()
                         applyEntitlement(id: productId.rawValue, settings: settings)
                         _ = await recordSubscriptionAndScheduleTrialReminderIfNeeded(productId: productId, settings: settings)
                         statusMessage = "Thank you! Unlocked."
+                    case .unverified(let tx, _):
+                        await tx.finish()
+                        statusMessage = "Purchase could not be verified."
                     }
                 case .userCancelled:
                     break
@@ -101,6 +108,10 @@ final class StoreKitManager {
 
     func restore(settings: SettingsStore) async {
         try? await AppStore.sync()
+        await recomputeEntitlements(settings: settings, isRestore: true)
+    }
+
+    func recomputeEntitlements(settings: SettingsStore, isRestore: Bool = false) async {
         var foundPlus = false
         var foundAdFree = false
         for await result in Transaction.currentEntitlements {
@@ -115,7 +126,9 @@ final class StoreKitManager {
         }
         settings.plusActive = foundPlus
         settings.adsRemoved = foundAdFree
-        statusMessage = (foundPlus || foundAdFree) ? "Purchases restored." : "No prior purchases found."
+        if isRestore {
+            statusMessage = (foundPlus || foundAdFree) ? "Purchases restored." : "No prior purchases found."
+        }
     }
 
     func redeem24hAdFreeWithCoins(settings: SettingsStore, context: ModelContext) -> Bool {

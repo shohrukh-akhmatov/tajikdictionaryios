@@ -123,14 +123,7 @@ struct ListeningSessionView: View {
             }
             try? await Task.sleep(for: .seconds(2.8))
             guard !Task.isCancelled, isPlaying else { return }
-            settings.recordAmbientReview(
-                entryId: card.entryId,
-                lang: card.language.rawValue,
-                headword: card.headword,
-                preview: card.preview,
-                knewIt: true,
-                context: modelContext
-            )
+            // removed passive FSRS progression
             if currentIndex < cards.count - 1 {
                 currentIndex += 1
             } else {

@@ -1056,6 +1056,9 @@ actor DictionaryRepository {
             let clozeAcceptedEn: [String]
             let clozeAcceptedRu: [String]
             let clozeDifficulty: Int?
+            let clozeUz: String?
+            let clozeHintUz: String?
+            let clozeAcceptedUz: [String]
         }
         var rowsById: [Int64: FetchedCandidateDetail] = [:]
         let selectedIds = selectedMeta.map(\.id)
@@ -1069,7 +1072,8 @@ actor DictionaryRepository {
                    (SELECT \(partnerCol) FROM examples ex WHERE ex.entry_id = \(bridge) LIMIT 1) AS ex_partner,
                    \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
                    cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
-                   cc.accepted_en, cc.accepted_ru, cc.difficulty
+                   cc.accepted_en, cc.accepted_ru, cc.difficulty,
+                   cc.uz_cloze, cc.hint_uz, cc.accepted_uz
             FROM entries e
             LEFT JOIN cloze_cards cc ON cc.id = (
                 SELECT cc2.id FROM cloze_cards cc2
@@ -1104,7 +1108,10 @@ actor DictionaryRepository {
                     clozeHintRu: row.stringOrNil(14),
                     clozeAcceptedEn: Self.splitAcceptedList(row.stringOrNil(15)),
                     clozeAcceptedRu: Self.splitAcceptedList(row.stringOrNil(16)),
-                    clozeDifficulty: row.intOrNil(17)
+                    clozeDifficulty: row.intOrNil(17),
+                    clozeUz: row.stringOrNil(18),
+                    clozeHintUz: row.stringOrNil(19),
+                    clozeAcceptedUz: Self.splitAcceptedList(row.stringOrNil(20))
                 )
             }
             for item in fetched {
@@ -1137,7 +1144,10 @@ actor DictionaryRepository {
                 clozeHintRu: row.clozeHintRu,
                 clozeAcceptedEn: row.clozeAcceptedEn,
                 clozeAcceptedRu: row.clozeAcceptedRu,
-                clozeDifficulty: row.clozeDifficulty
+                clozeDifficulty: row.clozeDifficulty,
+                clozeUz: row.clozeUz,
+                clozeHintUz: row.clozeHintUz,
+                clozeAcceptedUz: row.clozeAcceptedUz
             )
         }
     }
@@ -1210,7 +1220,8 @@ actor DictionaryRepository {
                    e.\(rankCol) AS learn_rank,
                    \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
                    cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
-                   cc.accepted_en, cc.accepted_ru, cc.difficulty
+                   cc.accepted_en, cc.accepted_ru, cc.difficulty,
+                   cc.uz_cloze, cc.hint_uz, cc.accepted_uz
             FROM entries e
             \(joinKeyword) cloze_cards cc ON cc.id = (
                 SELECT cc2.id FROM cloze_cards cc2
@@ -1257,7 +1268,10 @@ actor DictionaryRepository {
                         clozeHintRu: row.stringOrNil(13),
                         clozeAcceptedEn: Self.splitAcceptedList(row.stringOrNil(14)),
                         clozeAcceptedRu: Self.splitAcceptedList(row.stringOrNil(15)),
-                        clozeDifficulty: row.intOrNil(16)
+                        clozeDifficulty: row.intOrNil(16),
+                        clozeUz: row.stringOrNil(17),
+                        clozeHintUz: row.stringOrNil(18),
+                        clozeAcceptedUz: Self.splitAcceptedList(row.stringOrNil(19))
                     )
                 }
                 combined.append(contentsOf: rows)
@@ -1297,7 +1311,8 @@ actor DictionaryRepository {
                    e.id AS canonical_tg_id,
                    \(Self.previewColumn(entry: "e", limit: 3, fixedPartner: true)) AS preview_ru,
                    cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
-                   cc.accepted_en, cc.accepted_ru, cc.difficulty
+                   cc.accepted_en, cc.accepted_ru, cc.difficulty,
+                   cc.uz_cloze, cc.hint_uz, cc.accepted_uz
             FROM entries req
             JOIN entries e ON e.id = CASE
                 WHEN req.lang = '\(baseLang)' THEN req.id
@@ -1344,7 +1359,10 @@ actor DictionaryRepository {
                     clozeHintRu: row.stringOrNil(16),
                     clozeAcceptedEn: Self.splitAcceptedList(row.stringOrNil(17)),
                     clozeAcceptedRu: Self.splitAcceptedList(row.stringOrNil(18)),
-                    clozeDifficulty: row.intOrNil(19)
+                    clozeDifficulty: row.intOrNil(19),
+                    clozeUz: row.stringOrNil(20),
+                    clozeHintUz: row.stringOrNil(21),
+                    clozeAcceptedUz: Self.splitAcceptedList(row.stringOrNil(22))
                 )
             }
             for row in rows {

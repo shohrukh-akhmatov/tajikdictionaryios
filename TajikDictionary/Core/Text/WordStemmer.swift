@@ -96,6 +96,8 @@ enum WordStemmer {
         let bChars = Array(b)
         if abs(aChars.count - bChars.count) > maxDistance { return maxDistance + 1 }
         if aChars == bChars { return 0 }
+        if aChars.isEmpty { return bChars.count }
+        if bChars.isEmpty { return aChars.count }
 
         var prev = Array(0...bChars.count)
         var curr = Array(repeating: 0, count: bChars.count + 1)

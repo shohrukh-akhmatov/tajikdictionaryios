@@ -72,6 +72,7 @@ struct WordGameView: View {
     @State private var mistakeExplanation: String? = nil
     @State private var mistakeAiLoading: Bool = false
     @State private var pendingMcGuessWindow: Bool = false
+    @State private var showSentenceTranslation: Bool = false
     /// Lingvist-style inline answer field focus.
     @FocusState private var answerFocused: Bool
 
@@ -337,13 +338,14 @@ struct WordGameView: View {
 
             Divider()
 
-            // Bilingual translations (Tajik + Russian in EN mode; Tajik only in RU mode)
+            // Bilingual translations (Base + Russian in EN mode when base != RU; Base only in RU mode)
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     tajikTranslationRow(item: item)
-                    if settings.studyMode == .tjEn {
+                    if settings.studyMode.partner == .english && settings.studyMode.base != .russian {
                         russianTranslationRow(item: item)
                     }
+                    sentenceTranslationSection(item: item)
                 }
                 Spacer(minLength: 0)
                 if cardPhase == .revealed || cardPhase.isFinished,
@@ -400,6 +402,46 @@ struct WordGameView: View {
                 Text(ruWord)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sentenceTranslationSection(item: GameRoundItem) -> some View {
+        let baseSentence: String? = {
+            switch settings.studyMode.base {
+            case .uzbek: return item.clozePrompt?.translationUz
+            case .russian: return item.clozePrompt?.translationRu
+            default: return item.clozePrompt?.translationTg
+            }
+        }()?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBase = (baseSentence?.isEmpty == false) ? baseSentence : nil
+        let ruSentence: String? = (settings.studyMode.partner == .english && settings.studyMode.base != .russian)
+            ? item.clozePrompt?.translationRu?.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
+        let cleanRu = (ruSentence?.isEmpty == false) ? ruSentence : nil
+
+        if cleanBase != nil || cleanRu != nil {
+            let revealedOrToggled = showSentenceTranslation || cardPhase == .revealed || cardPhase.isFinished
+            if !revealedOrToggled && cardPhase == .answering {
+                Button(AppLanguage.localized("Sentence translation")) {
+                    showSentenceTranslation = true
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.borderless)
+            } else if revealedOrToggled {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let cleanBase {
+                        Text(cleanBase)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let cleanRu {
+                        Text(cleanRu)
+                            .font(.caption)
+                            .foregroundStyle(.secondary.opacity(0.85))
+                    }
+                }
             }
         }
     }
@@ -1554,6 +1596,7 @@ struct WordGameView: View {
         mistakeExplanation = nil
         mistakeAiLoading = false
         pendingMcGuessWindow = false
+        showSentenceTranslation = false
     }
 
     @ViewBuilder

@@ -133,7 +133,9 @@ final class AdsManager {
     /// where GDPR applies). Google's SDK reads the TCF values itself.
     private func applyYandexConsent() {
         let signals = TcfConsentSignals.from()
-        YandexAds.setUserConsent(signals.allowsYandex(consentNotRequired: ConsentManager.isConsentNotRequired))
+        let allowsPersonalization = signals.allowsPersonalization(consentNotRequired: ConsentManager.isConsentNotRequired)
+        let allowsYandex = signals.allowsYandex(consentNotRequired: ConsentManager.isConsentNotRequired)
+        YandexAds.setUserConsent(allowsYandex && allowsPersonalization)
     }
 
     private func initializeSDKsIfNeeded() async {

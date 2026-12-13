@@ -136,7 +136,7 @@ enum FsrsScheduler {
         let lapses: Int
         let intervalDays: Int
 
-        if current.reps == 0 {
+        if current.reps == 0 && current.lapses == 0 {
             s = initStability(rating)
             d = initDifficulty(rating)
             reps = rating == .again ? 0 : 1

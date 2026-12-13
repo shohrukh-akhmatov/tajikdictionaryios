@@ -181,13 +181,24 @@ actor SupabaseSyncClient {
         return await pushSyncSnapshot(syncCode: syncCode, payloadJson: payloadJson)
     }
 
-    func pullSyncSnapshot(syncCode: String) async -> Data? {
+    enum PullResult {
+        case success(Data)
+        case notFound
+        case unreachable
+    }
+
+    func pullSyncSnapshot(syncCode: String) async -> PullResult {
         let body: [String: Any] = ["p_sync_code_hash": Self.sha256Hex(syncCode)]
-        guard let data = await post(path: "/rest/v1/rpc/pull_sync_snapshot", body: body),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let data = await post(path: "/rest/v1/rpc/pull_sync_snapshot", body: body) else {
+            return .unreachable
+        }
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               (obj["found"] as? Bool) == true,
-              let payload = obj["payload"] else { return nil }
-        return try? JSONSerialization.data(withJSONObject: payload)
+              let payload = obj["payload"],
+              let payloadData = try? JSONSerialization.data(withJSONObject: payload) else {
+            return .notFound
+        }
+        return .success(payloadData)
     }
 
     func askAiAssistant(

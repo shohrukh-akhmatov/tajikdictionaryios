@@ -280,6 +280,7 @@ struct TodayView: View {
             .background(AppTheme.background)
             .navigationTitle(AppLanguage.localized("Today"))
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     ModeSwitcher(mode: $settings.mode)

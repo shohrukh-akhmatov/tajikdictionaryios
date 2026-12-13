@@ -346,6 +346,7 @@ struct YouView: View {
             }
             .navigationTitle(AppLanguage.localized("You"))
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
             .task {
                 lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
                 _ = await settings.syncPendingCoinTransactions(context: modelContext)
@@ -437,9 +438,6 @@ struct YouView: View {
         } else {
             code = settings.syncCode
         }
-        if hadExistingCode, let remoteData = await SupabaseSyncClient.shared.pullSyncSnapshot(syncCode: code) {
-            _ = try? settings.importProfilesBackup(from: remoteData)
-        }
         guard let data = try? settings.exportAllProfilesData() else {
             syncStatus = "Could not serialize backup"
             return
@@ -454,12 +452,19 @@ struct YouView: View {
         guard trimmed.count >= 8 else { return }
         syncBusy = true
         defer { syncBusy = false }
-        guard let data = await SupabaseSyncClient.shared.pullSyncSnapshot(syncCode: trimmed),
-              let imported = try? settings.importProfilesBackup(from: data) else {
+        let result = await SupabaseSyncClient.shared.pullSyncSnapshot(syncCode: trimmed)
+        switch result {
+        case .success(let data):
+            if let imported = try? settings.importProfilesBackup(from: data) {
+                settings.syncCode = trimmed
+                syncStatus = "Restored \(imported) words"
+            } else {
+                syncStatus = "Data corrupted"
+            }
+        case .notFound:
             syncStatus = "Sync code not found"
-            return
+        case .unreachable:
+            syncStatus = "Network error"
         }
-        settings.syncCode = trimmed
-        syncStatus = "Restored \(imported) words"
     }
 }

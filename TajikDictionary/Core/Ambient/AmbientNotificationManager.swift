@@ -122,17 +122,19 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
         Task { @MainActor in
             if entryId > 0, !headword.isEmpty, actionId == Self.knowActionId || actionId == Self.revealActionId {
                 let settings = SettingsStore()
-                let ctx = settings.activeModelContainer.mainContext
-                settings.recordAmbientReview(
-                    entryId: entryId,
-                    lang: lang,
-                    headword: headword,
-                    preview: preview,
-                    knewIt: actionId == Self.knowActionId,
-                    context: ctx
-                )
-                settings.notificationCadence = .daily
-                settings.ignoredNotificationCount = 0
+                if let ctx = settings.activeModelContainer?.mainContext {
+                    settings.recordAmbientReview(
+                        entryId: entryId,
+                        lang: lang,
+                        headword: headword,
+                        preview: preview,
+                        knewIt: actionId == Self.knowActionId,
+                        context: ctx
+                    )
+                    settings.notificationCadence = .daily
+                    settings.ignoredNotificationCount = 0
+                }
+            }
             }
             completionHandler()
         }

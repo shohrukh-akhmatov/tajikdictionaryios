@@ -144,9 +144,9 @@ struct EntryDetailView: View {
         }
     }
 
-    private struct SenseGroup: Identifiable {
-        var id: Int { senseNumber }
-        let senseNumber: Int
+    private struct LanguageSenseGroup: Identifiable {
+        var id: String { language.rawValue }
+        let language: Language
         let translations: [Translation]
     }
 
@@ -161,14 +161,14 @@ struct EntryDetailView: View {
         let allTranslations = detail.translations.values
             .flatMap { $0 }
             .filter { excludedLanguage == nil || $0.language != excludedLanguage }
-        let groupedByPos = Dictionary(grouping: allTranslations, by: \.position)
-        let senseGroups: [SenseGroup] = groupedByPos.keys.sorted().enumerated().map { idx, posKey in
-            let ordered = (groupedByPos[posKey] ?? []).sorted { lhs, rhs in
-                if lhs.language == preferred, rhs.language != preferred { return true }
-                if rhs.language == preferred, lhs.language != preferred { return false }
-                return lhs.language.rawValue < rhs.language.rawValue
-            }
-            return SenseGroup(senseNumber: idx + 1, translations: ordered)
+        let groupedByLang = Dictionary(grouping: allTranslations, by: \.language)
+        let sortedLangs = groupedByLang.keys.sorted { lhs, rhs in
+            if lhs == preferred, rhs != preferred { return true }
+            if rhs == preferred, lhs != preferred { return false }
+            return lhs.rawValue < rhs.rawValue
+        }
+        let languageGroups: [LanguageSenseGroup] = sortedLangs.map { lang in
+            LanguageSenseGroup(language: lang, translations: (groupedByLang[lang] ?? []).sorted(by: { $0.position < $1.position }))
         }
 
         ScrollView {
@@ -326,19 +326,15 @@ struct EntryDetailView: View {
                     }
                 }
 
-                // Sense-Grouped Translations
-                if !senseGroups.isEmpty {
+                // Language-Grouped Translations
+                if !languageGroups.isEmpty {
                     AppCard {
-                        ForEach(Array(senseGroups.enumerated()), id: \.element.id) { groupIdx, group in
+                        ForEach(Array(languageGroups.enumerated()), id: \.element.id) { groupIdx, group in
                             VStack(alignment: .leading, spacing: 0) {
-                                if senseGroups.count > 1 {
+                                if languageGroups.count > 1 {
                                     HStack(spacing: 8) {
-                                        Text("\(group.senseNumber)")
-                                            .font(.caption2.bold())
-                                            .foregroundStyle(.white)
-                                            .frame(width: 20, height: 20)
-                                            .background(AppTheme.accent, in: Circle())
-                                        Text("\(AppLanguage.localized( "Sense")) \(group.senseNumber)")
+                                        LanguageTag(language: group.language)
+                                        Text(group.language.name)
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(AppTheme.accent)
                                     }

@@ -143,6 +143,9 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
     let clozeAcceptedEn: [String]
     let clozeAcceptedRu: [String]
     let clozeDifficulty: Int?
+    let clozeUz: String?
+    let clozeHintUz: String?
+    let clozeAcceptedUz: [String]
 
     var hasClozeCard: Bool { clozeEn != nil && clozeRu != nil }
 
@@ -167,7 +170,10 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
         clozeHintRu: String? = nil,
         clozeAcceptedEn: [String] = [],
         clozeAcceptedRu: [String] = [],
-        clozeDifficulty: Int? = nil
+        clozeDifficulty: Int? = nil,
+        clozeUz: String? = nil,
+        clozeHintUz: String? = nil,
+        clozeAcceptedUz: [String] = []
     ) {
         self.entryId = entryId
         self.language = language
@@ -190,6 +196,9 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
         self.clozeAcceptedEn = clozeAcceptedEn
         self.clozeAcceptedRu = clozeAcceptedRu
         self.clozeDifficulty = clozeDifficulty
+        self.clozeUz = clozeUz
+        self.clozeHintUz = clozeHintUz
+        self.clozeAcceptedUz = clozeAcceptedUz
     }
 }
 
@@ -245,6 +254,7 @@ struct ClozePrompt: Hashable, Sendable {
     let translationRu: String?
     let translationRuHighlight: String?
     let isCollocation: Bool
+    var translationUz: String? = nil
 }
 
 struct CharDiffCell: Hashable, Sendable {
@@ -460,11 +470,27 @@ enum WordGameEngine {
 
         var picked: [WordCardCandidate] = []
         var pickedIds = Set<Int64>()
+        var seenSentences = Set<String>()
+        var deferredSameSentence: [WordCardCandidate] = []
+
+        func tryAdd(_ item: WordCardCandidate, deferDuplicateSentence: Bool = true) {
+            guard picked.count < roundSize, !pickedIds.contains(item.entryId) else { return }
+            let sentKey = clozeSentenceKey(for: item)
+            if deferDuplicateSentence, let sentKey, seenSentences.contains(sentKey) {
+                deferredSameSentence.append(item)
+                return
+            }
+            pickedIds.insert(item.entryId)
+            if let sentKey { seenSentences.insert(sentKey) }
+            picked.append(item)
+        }
 
         if dueSorted.count >= backlogThreshold {
-            for item in dueSorted.prefix(roundSize) {
-                picked.append(item)
-                pickedIds.insert(item.entryId)
+            for item in dueSorted where picked.count < roundSize {
+                tryAdd(item, deferDuplicateSentence: true)
+            }
+            for item in deferredSameSentence where picked.count < roundSize {
+                tryAdd(item, deferDuplicateSentence: false)
             }
             return picked
         }
@@ -477,9 +503,8 @@ enum WordGameEngine {
         }
 
         let dueTarget = max(0, roundSize - newQuota)
-        for item in dueSorted.prefix(dueTarget) {
-            picked.append(item)
-            pickedIds.insert(item.entryId)
+        for item in dueSorted where picked.count < dueTarget {
+            tryAdd(item, deferDuplicateSentence: true)
         }
 
         // Runtime collocation gating: defer phrases while any component single word in the pool is still unstudied.
@@ -496,17 +521,18 @@ enum WordGameEngine {
                 deferredPhrases.append(item)
                 continue
             }
-            picked.append(item)
-            pickedIds.insert(item.entryId)
+            tryAdd(item, deferDuplicateSentence: true)
         }
         for item in deferredPhrases where picked.count < roundSize && !pickedIds.contains(item.entryId) {
-            picked.append(item)
-            pickedIds.insert(item.entryId)
+            tryAdd(item, deferDuplicateSentence: true)
         }
 
         for item in dueSorted where picked.count < roundSize && !pickedIds.contains(item.entryId) {
-            picked.append(item)
-            pickedIds.insert(item.entryId)
+            tryAdd(item, deferDuplicateSentence: true)
+        }
+
+        for item in deferredSameSentence where picked.count < roundSize && !pickedIds.contains(item.entryId) {
+            tryAdd(item, deferDuplicateSentence: false)
         }
 
         if picked.isEmpty {
@@ -521,6 +547,40 @@ enum WordGameEngine {
             }
         }
 
+        return picked
+    }
+
+    static func clozeSentenceKey(for card: WordCardCandidate) -> String? {
+        guard let raw = card.clozeEn ?? card.clozeRu else { return nil }
+        let plain = stripClozeMarkers(raw).plain
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        return plain.isEmpty ? nil : plain
+    }
+
+    private static func selectDistinctSentences(_ ordered: [WordCardCandidate], limit: Int) -> [WordCardCandidate] {
+        var picked: [WordCardCandidate] = []
+        var pickedIds = Set<Int64>()
+        var seenSentences = Set<String>()
+        var deferred: [WordCardCandidate] = []
+        for item in ordered {
+            if picked.count >= limit { break }
+            if pickedIds.contains(item.entryId) { continue }
+            if let key = clozeSentenceKey(for: item), !seenSentences.insert(key).inserted {
+                deferred.append(item)
+                continue
+            }
+            pickedIds.insert(item.entryId)
+            picked.append(item)
+        }
+        for item in deferred {
+            if picked.count >= limit { break }
+            if pickedIds.insert(item.entryId).inserted {
+                picked.append(item)
+            }
+        }
         return picked
     }
 
@@ -551,24 +611,17 @@ enum WordGameEngine {
         .map(\.0)
 
         if dueSorted.count >= roundSize {
-            return Array(dueSorted.prefix(roundSize))
+            return selectDistinctSentences(dueSorted, limit: roundSize)
         }
 
-        var picked = dueSorted
-        var seen = Set(picked.map(\.entryId))
         let soonest = activeStudied
-            .filter { !seen.contains($0.entryId) }
             .sorted { lhs, rhs in
                 let dl = progressById[lhs.entryId]?.nextReviewAt ?? .distantFuture
                 let dr = progressById[rhs.entryId]?.nextReviewAt ?? .distantFuture
                 if dl != dr { return dl < dr }
                 return trainerOrder(lhs, rhs)
             }
-        for item in soonest where picked.count < roundSize {
-            picked.append(item)
-            seen.insert(item.entryId)
-        }
-        return picked
+        return selectDistinctSentences(dueSorted + soonest, limit: roundSize)
     }
 
     /// Selects the user's weakest / most-lapsed words so trouble vocabulary gets focused repetition.
@@ -596,7 +649,7 @@ enum WordGameEngine {
             return trainerOrder(lhs, rhs)
         }
 
-        return Array(weakPool.prefix(roundSize))
+        return selectDistinctSentences(weakPool, limit: roundSize)
     }
 
     private static let fallbackEnDistractors = ["water", "house", "book", "time", "school", "friend"]
@@ -785,13 +838,16 @@ enum WordGameEngine {
         for card: WordCardCandidate,
         studyMode: DictionaryMode
     ) -> (prompt: ClozePrompt, acceptedAnswers: [String])? {
-        let activeTemplate = studyMode == .tjEn ? card.clozeEn : card.clozeRu
+        let isEnPartner = studyMode.partner == .english
+        let showRuSupport = isEnPartner && studyMode.base != .russian
+        let activeTemplate = isEnPartner ? card.clozeEn : card.clozeRu
         guard let template = activeTemplate, let parsed = parseClozeTemplate(template) else {
             return nil
         }
         let target = parsed.target
         let ruStripped = card.clozeRu.map(stripClozeMarkers)
-        let extraAccepted = studyMode == .tjEn ? card.clozeAcceptedEn : card.clozeAcceptedRu
+        let uzPlain = card.clozeUz.map { stripClozeMarkers($0).plain.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let extraAccepted = isEnPartner ? card.clozeAcceptedEn : card.clozeAcceptedRu
         var accepted: [String] = []
         var seenAcc = Set<String>()
         for candidateAns in [target] + extraAccepted {
@@ -801,7 +857,7 @@ enum WordGameEngine {
             }
         }
         let isColloc = target.contains(" ") || card.headword.contains(" ")
-        let hintTagRaw = studyMode == .tjEn ? card.clozeHintEn : card.clozeHintRu
+        let hintTagRaw = isEnPartner ? card.clozeHintEn : card.clozeHintRu
         let hintTag = hintTagRaw?.trimmingCharacters(in: .whitespacesAndNewlines)
         let tgSent = card.clozeTgSentence?.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -812,9 +868,10 @@ enum WordGameEngine {
             fullSentence: parsed.prefix + target + parsed.suffix,
             hintTag: hintTag?.isEmpty == true ? nil : hintTag,
             translationTg: tgSent?.isEmpty == true ? nil : tgSent,
-            translationRu: studyMode == .tjEn ? ruStripped?.plain : nil,
-            translationRuHighlight: studyMode == .tjEn ? ruStripped?.target : nil,
-            isCollocation: isColloc
+            translationRu: isEnPartner ? ruStripped?.plain : nil,
+            translationRuHighlight: showRuSupport ? ruStripped?.target : nil,
+            isCollocation: isColloc,
+            translationUz: uzPlain?.isEmpty == true ? nil : uzPlain
         )
         return (prompt, accepted)
     }
@@ -852,7 +909,7 @@ enum WordGameEngine {
                     acceptedAnswers: clozeData.acceptedAnswers,
                     clozeTranslation: prompt.translationTg,
                     clozePrompt: prompt,
-                    previewRu: studyMode == .tjEn ? card.previewRu : nil,
+                    previewRu: (studyMode.partner == .english && studyMode.base != .russian) ? card.previewRu : nil,
                     isCollocation: prompt.isCollocation
                 )
             }
@@ -881,7 +938,7 @@ enum WordGameEngine {
                 acceptedAnswers: fallbackAccepted.isEmpty ? [fallbackTarget] : fallbackAccepted,
                 clozeTranslation: clozeTranslation,
                 clozePrompt: nil,
-                previewRu: studyMode == .tjEn ? card.previewRu : nil,
+                previewRu: (studyMode.partner == .english && studyMode.base != .russian) ? card.previewRu : nil,
                 isCollocation: isColloc
             )
         }

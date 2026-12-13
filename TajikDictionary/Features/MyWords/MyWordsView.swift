@@ -26,6 +26,7 @@ private struct MyWordDisplayRow: Identifiable {
 
 struct MyWordsView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(SettingsStore.self) private var settings
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
     @Query(sort: \FlashcardProgress.nextReviewAt) private var flashcards: [FlashcardProgress]
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var history: [HistoryItem]

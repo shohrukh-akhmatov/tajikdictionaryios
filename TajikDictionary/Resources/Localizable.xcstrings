@@ -14939,6 +14939,34 @@
           }
         }
       }
+    },
+    "Sentence translation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sentence translation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перевод предложения"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тарҷумаи ҷумла"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gap tarjimasi"
+          }
+        }
+      }
     }
   },
   "version": "1.1"

@@ -3,13 +3,13 @@ import SwiftData
 import SwiftUI
 
 private struct DictionaryRepositoryKey: EnvironmentKey {
-    static let defaultValue: DictionaryRepository = {
-        try! DictionaryRepository()
+    static let defaultValue: DictionaryRepository? = {
+        try? DictionaryRepository()
     }()
 }
 
 extension EnvironmentValues {
-    var dictionaryRepository: DictionaryRepository {
+    var dictionaryRepository: DictionaryRepository? {
         get { self[DictionaryRepositoryKey.self] }
         set { self[DictionaryRepositoryKey.self] = newValue }
     }
@@ -26,6 +26,7 @@ private enum AppTab: Hashable {
 struct RootView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .dictionary
     @State private var deepLinkEntryId: Int64?
     @Environment(\.modelContext) private var modelContext
@@ -106,6 +107,7 @@ struct RootView: View {
         .task(id: settings.activeProfileId) {
             AmbientNotificationManager.shared.registerCategoryAndDelegate()
             StoreKitManager.shared.startTransactionUpdatesListener(settings: settings)
+            await StoreKitManager.shared.recomputeEntitlements(settings: settings)
             AdsManager.shared.isChildProfileActive = settings.activeProfile.isChild
             AdsManager.shared.isAdsSuppressed = settings.adsRemovedEffective || settings.plusActive
             AdsManager.shared.installTimestampEpoch = settings.installTimestampEpoch
@@ -129,6 +131,11 @@ struct RootView: View {
         }
         .onChange(of: settings.adsRemovedEffective) { _, removed in
             AdsManager.shared.isAdsSuppressed = removed || settings.plusActive
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await StoreKitManager.shared.recomputeEntitlements(settings: settings) }
+            }
         }
         .onChange(of: settings.activeProfile.kind) { _, newKind in
             AdsManager.shared.isChildProfileActive = (newKind == .child)
@@ -271,6 +278,7 @@ struct RootView: View {
         }
 
         var didChange = false
+        var allResolved = true
 
         if let favorites = try? modelContext.fetch(FetchDescriptor<FavoriteItem>()) {
             var byId = Dictionary(uniqueKeysWithValues: favorites.map { ($0.entryId, $0) })
@@ -280,7 +288,10 @@ struct RootView: View {
                    current.headword.caseInsensitiveCompare(item.headword) == .orderedSame {
                     continue
                 }
-                guard let newId = try? await repository.resolveEntryId(lang: item.lang, headword: item.headword, preview: item.preview) else { continue }
+                guard let newId = try? await repository.resolveEntryId(lang: item.lang, headword: item.headword, preview: item.preview) else {
+                    allResolved = false
+                    continue
+                }
                 let newHeadword = (try? await repository.entry(id: newId))?.headword ?? item.headword
                 if newId != item.entryId {
                     let oldId = item.entryId
@@ -311,7 +322,10 @@ struct RootView: View {
                    current.headword.caseInsensitiveCompare(item.headword) == .orderedSame {
                     continue
                 }
-                guard let newId = try? await repository.resolveEntryId(lang: item.lang, headword: item.headword, preview: item.preview) else { continue }
+                guard let newId = try? await repository.resolveEntryId(lang: item.lang, headword: item.headword, preview: item.preview) else {
+                    allResolved = false
+                    continue
+                }
                 let newHeadword = (try? await repository.entry(id: newId))?.headword ?? item.headword
                 if newId != item.entryId {
                     let oldId = item.entryId
@@ -342,7 +356,10 @@ struct RootView: View {
                    current.headword.caseInsensitiveCompare(card.headword) == .orderedSame {
                     continue
                 }
-                guard let newId = try? await repository.resolveEntryId(lang: card.lang, headword: card.headword, preview: card.preview) else { continue }
+                guard let newId = try? await repository.resolveEntryId(lang: card.lang, headword: card.headword, preview: card.preview) else {
+                    allResolved = false
+                    continue
+                }
                 let newHeadword = (try? await repository.entry(id: newId))?.headword ?? card.headword
                 if newId != card.entryId {
                     let oldId = card.entryId
@@ -373,22 +390,37 @@ struct RootView: View {
         if didChange {
             try? modelContext.save()
         }
-        UserDefaults.standard.set(info.dataVersion, forKey: defaultsKey)
+        if allResolved {
+            UserDefaults.standard.set(info.dataVersion, forKey: defaultsKey)
+        }
     }
 }
 
 @main
 struct TajikDictionaryApp: App {
     @State private var settings = SettingsStore()
-    private let repository = try! DictionaryRepository()
+    private let repository = try? DictionaryRepository()
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(settings)
-                .environment(\.dictionaryRepository, repository)
-                .environment(\.locale, settings.appLanguage.locale)
-                .modelContainer(settings.activeModelContainer)
+            if let repository, let container = try? settings.modelContainer(for: settings.activeProfile.id) {
+                RootView()
+                    .environment(settings)
+                    .environment(\.dictionaryRepository, repository)
+                    .environment(\.locale, settings.appLanguage.locale)
+                    .modelContainer(container)
+            } else {
+                VStack(spacing: 16) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 48))
+                        .foregroundColor(.red)
+                    Text("App Data Missing or Corrupted")
+                        .font(.title2.bold())
+                    Text("The dictionary database or user profile could not be loaded. Please reinstall the app if this persists.")
+                        .multilineTextAlignment(.center)
+                        .padding()
+                }
+            }
         }
     }
 }

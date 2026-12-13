@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Offline index of curated word illustrations bundled under `word_images/`.
 final class WordImageCatalog: @unchecked Sendable {

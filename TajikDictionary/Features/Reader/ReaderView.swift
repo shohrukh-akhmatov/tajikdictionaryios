@@ -21,6 +21,7 @@ struct ReaderView: View {
     @State private var showGame = false
     @State private var deckStatus: String?
     @State private var isBuildingDeck = false
+    @State private var builtDeckIds: [Int64] = []
 
     private var knownKeys: Set<String> {
         Set(

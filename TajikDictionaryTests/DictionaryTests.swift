@@ -905,4 +905,90 @@ final class DictionaryTests: XCTestCase {
         XCTAssertFalse(cards.isEmpty)
         XCTAssertTrue(cards.allSatisfy { catalog.imageKey(for: $0.language, headword: $0.headword) != nil })
     }
+
+    func testReusedSentenceDeduplicationAndUzbekClozePrompts() {
+        let sharedA = WordCardCandidate(
+            entryId: 101,
+            language: .uzbek,
+            headword: "qoʻshni",
+            preview: "neighbor",
+            pos: .noun,
+            frequency: 85,
+            topic: "home",
+            exampleTg: nil,
+            examplePartner: nil,
+            previewRu: "сосед",
+            clozeEn: "Our {{neighbor}} fixed the broken window before the winter rain.",
+            clozeRu: "Наш {{сосед}} починил сломанное окно до зимнего дождя.",
+            clozeTgSentence: "Ҳамсояи мо пеш аз борони зимистон тирезаи шикастаро таъмир кард.",
+            clozeDifficulty: 1,
+            clozeUz: "Bizning {{qoʻshnimiz}} qishki yomgʻirdan oldin singan derazani tuzatdi."
+        )
+        let sharedB = WordCardCandidate(
+            entryId: 102,
+            language: .uzbek,
+            headword: "deraza",
+            preview: "window",
+            pos: .noun,
+            frequency: 85,
+            topic: "home",
+            exampleTg: nil,
+            examplePartner: nil,
+            previewRu: "окно",
+            clozeEn: "Our neighbor fixed the broken {{window}} before the winter rain.",
+            clozeRu: "Наш сосед починил сломанное {{окно}} до зимнего дождя.",
+            clozeTgSentence: "Ҳамсояи мо пеш аз борони зимистон тирезаи шикастаро таъмир кард.",
+            clozeDifficulty: 1,
+            clozeUz: "Bizning qoʻshnimiz qishki yomgʻirdan oldin singan {{derazani}} tuzatdi."
+        )
+        let distinctC = WordCardCandidate(
+            entryId: 103,
+            language: .uzbek,
+            headword: "yomgʻir",
+            preview: "rain",
+            pos: .noun,
+            frequency: 80,
+            topic: "weather",
+            exampleTg: nil,
+            examplePartner: nil,
+            previewRu: "дождь",
+            clozeEn: "Sudden cold {{rain}} flooded the narrow mountain road.",
+            clozeRu: "Внезапный холодный {{дождь}} затопил узкую горную дорогу.",
+            clozeTgSentence: "Борони сарди ногаҳонӣ роҳи танги кӯҳиро пур аз об кард.",
+            clozeDifficulty: 1,
+            clozeUz: "Kutilmagan sovuq {{yomgʻir}} tor togʻ yoʻlini suvga toʻldirdi."
+        )
+
+        let picked = WordGameEngine.buildRoundQueue(
+            candidates: [sharedA, sharedB, distinctC],
+            progressById: [:],
+            roundSize: 2,
+            preferClozeCards: true
+        )
+        XCTAssertEqual(picked.map(\.entryId), [101, 103])
+
+        let uzEnItems = WordGameEngine.makeRoundItems(
+            selected: [sharedA],
+            allPool: [sharedA, distinctC],
+            fallbackDistractors: [],
+            progressById: [:],
+            studyMode: .uzEn
+        )
+        XCTAssertEqual(uzEnItems.first?.targetAnswer, "neighbor")
+        XCTAssertEqual(uzEnItems.first?.clozePrompt?.translationUz, "Bizning qoʻshnimiz qishki yomgʻirdan oldin singan derazani tuzatdi.")
+        XCTAssertEqual(uzEnItems.first?.clozePrompt?.translationRu, "Наш сосед починил сломанное окно до зимнего дождя.")
+        XCTAssertEqual(uzEnItems.first?.clozePrompt?.translationRuHighlight, "сосед")
+
+        let uzRuItems = WordGameEngine.makeRoundItems(
+            selected: [sharedA],
+            allPool: [sharedA, distinctC],
+            fallbackDistractors: [],
+            progressById: [:],
+            studyMode: .uzRu
+        )
+        XCTAssertEqual(uzRuItems.first?.targetAnswer, "сосед")
+        XCTAssertEqual(uzRuItems.first?.clozePrompt?.translationUz, "Bizning qoʻshnimiz qishki yomgʻirdan oldin singan derazani tuzatdi.")
+        XCTAssertNil(uzRuItems.first?.clozePrompt?.translationRu)
+        XCTAssertNil(uzRuItems.first?.previewRu)
+    }
 }
