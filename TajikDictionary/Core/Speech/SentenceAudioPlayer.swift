@@ -1,0 +1,67 @@
+import AVFoundation
+import Foundation
+import Combine
+
+/// Manages audio playback for pre-bundled practice sentence assets using `AVAudioPlayer`.
+@MainActor
+final class SentenceAudioPlayer: ObservableObject {
+    static let shared = SentenceAudioPlayer()
+
+    @Published private(set) var isPlaying = false
+    @Published private(set) var currentAsset: String?
+
+    private var audioPlayer: AVAudioPlayer?
+    private let catalog = PrebundledAudioCatalog.shared
+
+    func hasAudio(for language: Language, text: String) -> Bool {
+        catalog.hasAudio(for: language, text: text)
+    }
+
+    @discardableResult
+    func playSentence(language: Language, text: String, rate: Float = 1.0) -> Bool {
+        guard let assetPath = catalog.audioAsset(for: language, text: text) else { return false }
+        return playAsset(assetPath: assetPath, rate: rate)
+    }
+
+    @discardableResult
+    func playAsset(assetPath: String, rate: Float = 1.0) -> Bool {
+        stop()
+
+        let cleanPath = assetPath.hasPrefix("audio/") ? String(assetPath.dropFirst(6)) : assetPath
+        let filename = (cleanPath as NSString).deletingPathExtension
+        let ext = (cleanPath as NSString).pathExtension.isEmpty ? "mp3" : (cleanPath as NSString).pathExtension
+
+        let url = Bundle.main.url(forResource: filename, withExtension: ext, subdirectory: "audio")
+            ?? Bundle.main.url(forResource: filename, withExtension: ext)
+
+        guard let url else {
+            return false
+        }
+
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try AVAudioSession.sharedInstance().setActive(true)
+
+            let player = try AVAudioPlayer(contentsOf: url)
+            player.enableRate = true
+            player.rate = max(0.5, min(2.0, rate))
+            player.play()
+
+            self.audioPlayer = player
+            self.currentAsset = assetPath
+            self.isPlaying = true
+            return true
+        } catch {
+            self.isPlaying = false
+            self.currentAsset = nil
+            return false
+        }
+    }
+
+    func stop() {
+        audioPlayer?.stop()
+        audioPlayer = nil
+        isPlaying = false
+        currentAsset = nil
+    }
+}
