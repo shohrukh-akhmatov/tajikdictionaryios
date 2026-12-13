@@ -324,7 +324,7 @@ struct StudyView: View {
         case .illustrated:
             let rows = (try? await repository.illustratedCandidates(
                 mode: settings.studyMode,
-                limit: 200
+                limit: 450
             )) ?? []
             raw = rows.compactMap { cand in
                 guard let key = WordImageCatalog.shared.imageKey(for: cand.language, headword: cand.headword) else {

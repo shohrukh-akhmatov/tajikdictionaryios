@@ -692,7 +692,7 @@ actor DictionaryRepository {
     func illustratedCandidates(
         mode: DictionaryMode,
         imageCatalog: WordImageCatalog = .shared,
-        limit: Int = 380
+        limit: Int = 450
     ) throws -> [WordCardCandidate] {
         let headwords = Array(Set(imageCatalog.headwords(for: mode.base).map { $0.lowercased() }))
         guard !headwords.isEmpty else { return [] }
