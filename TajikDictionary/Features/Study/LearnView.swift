@@ -1,7 +1,19 @@
 import SwiftData
 import SwiftUI
 
+private enum LearnSegment: String, CaseIterable, Identifiable {
+    case vocab, grammar
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .vocab: return AppLanguage.localized("Vocabulary")
+        case .grammar: return AppLanguage.localized("Grammar")
+        }
+    }
+}
+
 struct LearnView: View {
+    var onOpenYou: () -> Void = {}
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
 
@@ -26,6 +38,7 @@ struct LearnView: View {
     @State private var sprinterDay: Int = 0
     @State private var showParentGate = false
     @State private var pendingAdultAction: (() -> Void)?
+    @State private var learnSegment: LearnSegment = .vocab
 
     private func runGuarded(_ action: @escaping () -> Void) {
         if settings.activeProfile.isChild {
@@ -55,14 +68,44 @@ struct LearnView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    AppCard {
-                        streakAndLevelCard
-                            .padding(16)
+            VStack(spacing: 0) {
+                Picker("", selection: $learnSegment) {
+                    ForEach(LearnSegment.allCases) { seg in
+                        Text(seg.title).tag(seg)
                     }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(AppTheme.card)
 
-                    wordTrainerCard
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if learnSegment == .grammar {
+                            AppCard {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("English Grammar: A0 (Pre-A1) to C2")
+                                        .font(.headline)
+                                    Text("58 step-by-step units · 233 topics · interactive exercises, Tajik/Russian/Uzbek L1 notes, and unit mastery tests.")
+                                        .font(.subheadline)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                    HStack(spacing: 10) {
+                                        Button(AppLanguage.localized("Check my level")) {
+                                            showPlacementTest = true
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(18)
+                            }
+                        } else {
+                            AppCard {
+                                streakAndLevelCard
+                                    .padding(16)
+                            }
+
+                            wordTrainerCard
 
                     examPacksCard
 
@@ -140,24 +183,27 @@ struct LearnView: View {
                         }
                     )
 
-                    if !settings.hasCompletedPlacement {
-                        placementPromptCard
-                    }
+                            if !settings.hasCompletedPlacement {
+                                placementPromptCard
+                            }
 
-                    progressLinkCard
+                            progressLinkCard
+                        }
+                    }
+                    .padding(16)
                 }
-                .padding(16)
+                .background(AppTheme.background)
             }
-            .background(AppTheme.background)
             .navigationTitle(AppLanguage.localized( "Learn"))
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     ProfileHeaderChip(
                         activeProfile: settings.activeProfile,
                         profileCount: settings.profiles.count
                     ) {
                         runGuarded { showProfileSwitcher = true }
                     }
+                    HeaderProfileActions(onOpenYou: onOpenYou)
                 }
             }
             .task(id: settings.studyMode) {

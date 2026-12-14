@@ -1,12 +1,26 @@
 import SwiftData
 import SwiftUI
 
+enum DictionarySegment: String, CaseIterable, Identifiable {
+    case explore, saved, history
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .explore: return AppLanguage.localized("Explore")
+        case .saved: return AppLanguage.localized("Saved")
+        case .history: return AppLanguage.localized("History")
+        }
+    }
+}
+
 struct SearchView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
 
     @Binding var deepLinkEntryId: Int64?
+    @Binding var requestedSegment: DictionarySegment?
+    var onOpenYou: () -> Void = {}
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var recent: [HistoryItem]
     @State private var viewModel: SearchViewModel?
     @State private var query: String = ""
@@ -15,6 +29,7 @@ struct SearchView: View {
     @State private var supportPayload: SupportEmailPayload?
     @State private var voice = VoiceRecognizer()
     @State private var selectedPosFilter: PartOfSpeech? = nil
+    @State private var activeSegment: DictionarySegment = .explore
 
     /// Apple has no Tajik speech model, so voice search is shown only when a supported pair locale is available.
     private var voiceLocale: String? {
@@ -23,8 +38,14 @@ struct SearchView: View {
             .first { VoiceRecognizer.isLocaleSupported($0) }
     }
 
-    init(deepLinkEntryId: Binding<Int64?> = .constant(nil)) {
+    init(
+        deepLinkEntryId: Binding<Int64?> = .constant(nil),
+        requestedSegment: Binding<DictionarySegment?> = .constant(nil),
+        onOpenYou: @escaping () -> Void = {}
+    ) {
         _deepLinkEntryId = deepLinkEntryId
+        _requestedSegment = requestedSegment
+        self.onOpenYou = onOpenYou
     }
 
     var body: some View {
@@ -109,8 +130,9 @@ struct SearchView: View {
             .navigationTitle(AppLanguage.localized( "Dictionary"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     ModeSwitcher(mode: $settings.mode)
+                    HeaderProfileActions(onOpenYou: onOpenYou)
                 }
             }
             .navigationDestination(for: Int64.self) { entryId in
@@ -136,6 +158,11 @@ struct SearchView: View {
             navigationPath.append(entryId)
             deepLinkEntryId = nil
         }
+        .onChange(of: requestedSegment) { _, seg in
+            guard let seg else { return }
+            activeSegment = seg
+            requestedSegment = nil
+        }
         .onChange(of: query) { _, newValue in
             selectedPosFilter = nil
             triggerSearch(newValue, mode: settings.mode)
@@ -154,7 +181,26 @@ struct SearchView: View {
     private var contentView: some View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            homeScrollView
+            VStack(spacing: 0) {
+                Picker("", selection: $activeSegment) {
+                    ForEach(DictionarySegment.allCases) { seg in
+                        Text(seg.title).tag(seg)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(AppTheme.card)
+
+                switch activeSegment {
+                case .explore:
+                    homeScrollView
+                case .saved:
+                    SavedWordsPane(embeddedInSearch: true)
+                case .history:
+                    HistoryPane()
+                }
+            }
         } else if let suggested = viewModel?.outcome.suggestedMode {
             ContentUnavailableView {
                 Label(AppLanguage.localized( "Different language detected"), systemImage: "character.bubble")
@@ -345,13 +391,13 @@ struct SearchView: View {
                 }
 
                 if !recent.isEmpty {
-                    let items = Array(recent.prefix(15))
+                    let items = Array(recent.prefix(5))
                     VStack(alignment: .leading, spacing: 8) {
                         SectionHeader(
                             title: AppLanguage.localized( "Recent searches"),
-                            actionTitle: AppLanguage.localized( "Clear")
+                            actionTitle: AppLanguage.localized("See all")
                         ) {
-                            clearHistory()
+                            activeSegment = .history
                         }
 
                         AppCard {

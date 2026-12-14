@@ -25,6 +25,19 @@ private struct MyWordDisplayRow: Identifiable {
 }
 
 struct MyWordsView: View {
+    var body: some View {
+        NavigationStack {
+            SavedWordsPane(embeddedInSearch: false)
+                .navigationTitle(AppLanguage.localized("My Words"))
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
+        }
+    }
+}
+
+/// Reusable Saved / Learning / Known / Looked-up pane embedded inside Dictionary -> Saved.
+struct SavedWordsPane: View {
+    var embeddedInSearch: Bool = true
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
@@ -97,90 +110,105 @@ struct MyWordsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(MyWordsFilter.allCases) { item in
-                            Button {
-                                filter = item
-                            } label: {
-                                Text(item == .saved ? "\(item.title) (\(favorites.count))" : item.title)
-                                    .font(.subheadline.weight(filter == item ? .bold : .medium))
-                                    .foregroundStyle(filter == item ? .white : AppTheme.textPrimary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 7)
-                                    .background(filter == item ? AppTheme.accent : AppTheme.cardSubtle, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if !favorites.isEmpty || !flashcards.isEmpty {
+                    Button {
+                        showStudy = true
+                    } label: {
+                        Label(AppLanguage.localized("Study"), systemImage: "play.fill")
+                            .font(.caption.weight(.semibold))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .buttonStyle(.borderedProminent)
                 }
-                .background(AppTheme.card)
+                Spacer()
+                if !rows.isEmpty {
+                    ShareLink(item: exportCsvText) {
+                        Label(AppLanguage.localized("Export"), systemImage: "square.and.arrow.up")
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
 
-                if rows.isEmpty {
-                    ContentUnavailableView(
-                        AppLanguage.localized("My Words"),
-                        systemImage: "bookmark",
-                        description: Text(AppLanguage.localized("Tap the star on any word to save it for quick access and flashcard practice."))
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(AppTheme.background)
-                } else {
-                    List {
-                        ForEach(rows) { row in
-                            NavigationLink(value: row.id) {
-                                WordRowView(
-                                    language: row.language,
-                                    headword: row.badge != nil ? "\(row.headword) · \(row.badge!)" : row.headword,
-                                    pos: nil,
-                                    preview: row.preview
-                                )
-                            }
-                            .swipeActions(edge: .trailing) {
-                                if row.hasCard {
-                                    Button(row.isSuspended ? "Resume" : "Pause") {
-                                        toggleSuspended(entryId: row.id)
-                                    }
-                                    .tint(.orange)
-                                } else if filter == .saved {
-                                    Button(AppLanguage.localized("Remove"), role: .destructive) {
-                                        removeFavorite(entryId: row.id)
-                                    }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(MyWordsFilter.allCases) { item in
+                        Button {
+                            filter = item
+                        } label: {
+                            Text(item == .saved ? "\(item.title) (\(favorites.count))" : item.title)
+                                .font(.subheadline.weight(filter == item ? .bold : .medium))
+                                .foregroundStyle(filter == item ? .white : AppTheme.textPrimary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(filter == item ? AppTheme.accent : AppTheme.cardSubtle, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
+
+            if embeddedInSearch {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    TextField(AppLanguage.localized("Search any word…"), text: $searchText)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
+
+            if rows.isEmpty {
+                ContentUnavailableView(
+                    AppLanguage.localized("My Words"),
+                    systemImage: "bookmark",
+                    description: Text(AppLanguage.localized("Tap the star on any word to save it for quick access and flashcard practice."))
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AppTheme.background)
+            } else {
+                List {
+                    ForEach(rows) { row in
+                        NavigationLink(value: row.id) {
+                            WordRowView(
+                                language: row.language,
+                                headword: row.badge != nil ? "\(row.headword) · \(row.badge!)" : row.headword,
+                                pos: nil,
+                                preview: row.preview
+                            )
+                        }
+                        .swipeActions(edge: .trailing) {
+                            if row.hasCard {
+                                Button(row.isSuspended ? "Resume" : "Pause") {
+                                    toggleSuspended(entryId: row.id)
+                                }
+                                .tint(.orange)
+                            } else if filter == .saved {
+                                Button(AppLanguage.localized("Remove"), role: .destructive) {
+                                    removeFavorite(entryId: row.id)
                                 }
                             }
                         }
                     }
-                    .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
-                    .background(AppTheme.background)
                 }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .background(AppTheme.background)
             }
-            .searchable(text: $searchText, prompt: AppLanguage.localized("Search any word…"))
-            .navigationTitle(AppLanguage.localized("My Words"))
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if !rows.isEmpty {
-                        ShareLink(item: exportCsvText) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                    }
-                    if !favorites.isEmpty || !flashcards.isEmpty {
-                        Button {
-                            showStudy = true
-                        } label: {
-                            Label(AppLanguage.localized("Study"), systemImage: "play.fill")
-                        }
-                    }
-                }
-            }
-            .fullScreenCover(isPresented: $showStudy) {
-                WordGameView(source: .saved)
-            }
+        }
+        .fullScreenCover(isPresented: $showStudy) {
+            WordGameView(source: .saved)
         }
     }
 

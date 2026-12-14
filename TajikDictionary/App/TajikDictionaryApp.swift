@@ -19,8 +19,8 @@ private enum AppTab: Hashable {
     case today
     case dictionary
     case learn
-    case myWords
-    case you
+    case watch
+    case duels
 }
 
 struct RootView: View {
@@ -29,6 +29,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .dictionary
     @State private var deepLinkEntryId: Int64?
+    @State private var requestedSearchSegment: DictionarySegment? = nil
+    @State private var showYouSheet = false
     @Environment(\.modelContext) private var modelContext
     @State private var showOnboarding = false
     @State private var placementAfterOnboarding = false
@@ -57,7 +59,8 @@ struct RootView: View {
                     },
                     onOpenSearch: { selectedTab = .dictionary },
                     onOpenListening: { showListening = true },
-                    onOpenReader: { showReader = true }
+                    onOpenReader: { showReader = true },
+                    onOpenYou: { showYouSheet = true }
                 )
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .today && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
@@ -67,7 +70,11 @@ struct RootView: View {
                 .tag(AppTab.today)
             }
 
-            SearchView(deepLinkEntryId: $deepLinkEntryId)
+            SearchView(
+                deepLinkEntryId: $deepLinkEntryId,
+                requestedSegment: $requestedSearchSegment,
+                onOpenYou: { showYouSheet = true }
+            )
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .dictionary && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
@@ -75,7 +82,7 @@ struct RootView: View {
                 }
                 .tag(AppTab.dictionary)
 
-            LearnView()
+            LearnView(onOpenYou: { showYouSheet = true })
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
@@ -83,22 +90,22 @@ struct RootView: View {
                 }
                 .tag(AppTab.learn)
 
-            MyWordsView()
+            WatchHubView(onOpenYou: { showYouSheet = true })
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .myWords && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
+                .stickyBannerAd(isActive: selectedTab == .watch && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
-                    Label(AppLanguage.localized("My Words"), systemImage: "bookmark")
+                    Label(AppLanguage.localized("Watch"), systemImage: "play.circle")
                 }
-                .tag(AppTab.myWords)
+                .tag(AppTab.watch)
 
             if !settings.activeProfile.isChild {
-                YouView()
+                DuelsHubView(onOpenYou: { showYouSheet = true })
                     .id(settings.activeProfileId)
-                    .stickyBannerAd(isActive: selectedTab == .you && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
+                    .stickyBannerAd(isActive: selectedTab == .duels && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                     .tabItem {
-                        Label(AppLanguage.localized("You"), systemImage: "person.crop.circle")
+                        Label(AppLanguage.localized("Duels"), systemImage: "gamecontroller")
                     }
-                    .tag(AppTab.you)
+                    .tag(AppTab.duels)
             }
         }
         .preferredColorScheme(settings.theme.colorScheme)
@@ -204,6 +211,9 @@ struct RootView: View {
         }
         .fullScreenCover(isPresented: $showReader) {
             ReaderView()
+        }
+        .sheet(isPresented: $showYouSheet) {
+            YouView(onClose: { showYouSheet = false })
         }
     }
 

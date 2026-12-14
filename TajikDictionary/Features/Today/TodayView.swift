@@ -13,6 +13,7 @@ struct TodayView: View {
     let onOpenSearch: () -> Void
     let onOpenListening: () -> Void
     let onOpenReader: () -> Void
+    var onOpenYou: () -> Void = {}
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -284,13 +285,7 @@ struct TodayView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     ModeSwitcher(mode: $settings.mode)
-                    Button {
-                        showWallet = true
-                    } label: {
-                        Label("\(coinBalance)", systemImage: "dollarsign.circle.fill")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(AppTheme.accentAmber)
-                    }
+                    HeaderProfileActions(onOpenYou: onOpenYou)
                 }
             }
             .sheet(isPresented: $showWallet) {

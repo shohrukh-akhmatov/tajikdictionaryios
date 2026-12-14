@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct YouView: View {
+    var onClose: (() -> Void)? = nil
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
@@ -346,6 +347,13 @@ struct YouView: View {
             }
             .navigationTitle(AppLanguage.localized("You"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let onClose {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(AppLanguage.localized("Close")) { onClose() }
+                    }
+                }
+            }
             .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
             .task {
                 lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
