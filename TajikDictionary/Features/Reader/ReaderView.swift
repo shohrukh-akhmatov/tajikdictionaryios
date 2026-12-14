@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UniformTypeIdentifiers
 
 private let readerSamplePassages: [(String, String)] = [
     ("A1 Café", "Salom! Men bugun choy va non istayman. Rahmat, bu juda mazali. Good morning, can I have tea and fresh bread please?"),
@@ -22,6 +23,7 @@ struct ReaderView: View {
     @State private var deckStatus: String?
     @State private var isBuildingDeck = false
     @State private var builtDeckIds: [Int64] = []
+    @State private var showFileImporter = false
 
     private var knownKeys: Set<String> {
         Set(
@@ -48,14 +50,25 @@ struct ReaderView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Picker("Sample", selection: $selectedPreset) {
-                        ForEach(Array(readerSamplePassages.enumerated()), id: \.offset) { idx, item in
-                            Text(item.0).tag(idx)
+                    HStack {
+                        Picker("Sample", selection: $selectedPreset) {
+                            ForEach(Array(readerSamplePassages.enumerated()), id: \.offset) { idx, item in
+                                Text(item.0).tag(idx)
+                            }
                         }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: selectedPreset) { _, idx in
-                        text = readerSamplePassages[idx].1
+                        .pickerStyle(.segmented)
+                        .onChange(of: selectedPreset) { _, idx in
+                            text = readerSamplePassages[idx].1
+                        }
+
+                        Button {
+                            showFileImporter = true
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                                .font(.body.weight(.medium))
+                                .padding(8)
+                                .background(AppTheme.accent.opacity(0.12), in: Circle())
+                        }
                     }
 
                     AppCard(backgroundColor: AppTheme.success.opacity(0.12)) {
@@ -148,6 +161,14 @@ struct ReaderView: View {
                     roundSize: 10,
                     priorityCardIds: builtDeckIds
                 )
+            }
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .text, .utf8PlainText]) { result in
+                if let url = try? result.get(), url.startAccessingSecurityScopedResource() {
+                    defer { url.stopAccessingSecurityScopedResource() }
+                    if let content = try? String(contentsOf: url, encoding: .utf8) {
+                        text = content
+                    }
+                }
             }
         }
     }

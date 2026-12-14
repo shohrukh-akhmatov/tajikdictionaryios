@@ -12,11 +12,48 @@ enum WatchSegment: String, CaseIterable, Identifiable {
     }
 }
 
+private struct VideoSeriesItem: Identifiable {
+    let id: String
+    let title: String
+    let description: String
+    let level: String
+    let lessonCount: Int
+    let sampleTranscript: String
+}
+
+private let mediaSeriesList: [VideoSeriesItem] = [
+    VideoSeriesItem(
+        id: "series_travel_basics",
+        title: "Travel & Getting Around",
+        description: "4 practical dialogues at the station, airport, hotel, and city streets.",
+        level: "A2",
+        lessonCount: 4,
+        sampleTranscript: "Good morning! Excuse me, which platform does the train leave from?"
+    ),
+    VideoSeriesItem(
+        id: "series_work_interviews",
+        title: "Work & Job Interviews",
+        description: "4 short workplace episodes covering interviews, meetings, schedules, and projects.",
+        level: "B1",
+        lessonCount: 4,
+        sampleTranscript: "Could you briefly describe your work experience with language projects?"
+    ),
+    VideoSeriesItem(
+        id: "series_everyday_stories",
+        title: "Everyday Conversations",
+        description: "4 natural conversations with family, friends, cafe orders, and health visits.",
+        level: "A2",
+        lessonCount: 4,
+        sampleTranscript: "Hello! I would like to order hot tea and fresh bread, please."
+    ),
+]
+
 struct WatchHubView: View {
     var onOpenYou: () -> Void = {}
     @State private var segment: WatchSegment = .videos
     @State private var showListening = false
     @State private var showReader = false
+    @State private var selectedVideo: VideoSeriesItem?
 
     var body: some View {
         NavigationStack {
@@ -46,6 +83,52 @@ struct WatchHubView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(18)
                             }
+
+                            ForEach(mediaSeriesList) { series in
+                                AppCard {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        HStack {
+                                            Text(series.title)
+                                                .font(.headline)
+                                                .foregroundStyle(AppTheme.textPrimary)
+                                            Spacer()
+                                            Text(series.level)
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(AppTheme.accent)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(AppTheme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                                        }
+
+                                        Text(series.description)
+                                            .font(.subheadline)
+                                            .foregroundStyle(AppTheme.textSecondary)
+
+                                        HStack {
+                                            Image(systemName: "captions.bubble")
+                                                .font(.caption)
+                                            Text("\"\(series.sampleTranscript)\"")
+                                                .font(.caption)
+                                                .foregroundStyle(AppTheme.textPrimary)
+                                        }
+                                        .padding(10)
+                                        .background(AppTheme.background, in: RoundedRectangle(cornerRadius: 8))
+
+                                        Button {
+                                            selectedVideo = series
+                                        } label: {
+                                            Label("Watch & Practice (\(series.lessonCount) Lessons)", systemImage: "play.fill")
+                                                .font(.headline)
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 10)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(AppTheme.accent)
+                                    }
+                                    .padding(16)
+                                }
+                            }
+
                         case .listen:
                             AppCard {
                                 VStack(alignment: .leading, spacing: 10) {

@@ -223,6 +223,14 @@ struct RootView: View {
             deepLinkEntryId = id
             return
         }
+        if url.host == "grammar" || url.pathComponents.contains("grammar") {
+            selectedTab = .learn
+            return
+        }
+        if url.host == "watch" || url.pathComponents.contains("watch") {
+            selectedTab = .watch
+            return
+        }
         if url.host == "practice" {
             comebackCardIds = []
             showQuickPractice = true

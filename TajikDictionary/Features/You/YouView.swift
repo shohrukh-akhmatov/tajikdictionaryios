@@ -116,6 +116,40 @@ struct YouView: View {
                     }
                 }
 
+                Section("6-Dimension Language Mastery") {
+                    let formRepsSum = flashcards.reduce(0) { $0 + $1.formReps }
+                    let meaningRepsSum = flashcards.reduce(0) { $0 + $1.recognitionReps }
+                    let contextRepsSum = flashcards.reduce(0) { $0 + $1.contextReps }
+                    let collocationRepsSum = flashcards.reduce(0) { $0 + $1.collocationReps }
+                    let receptiveRepsSum = flashcards.reduce(0) { $0 + $1.recognitionReps + $1.listeningReps }
+                    let productiveRepsSum = flashcards.reduce(0) { $0 + $1.productionReps }
+
+                    let dimensions: [(String, Int)] = [
+                        ("Form & Spelling", formRepsSum),
+                        ("Meaning Recognition", meaningRepsSum),
+                        ("Context & Cloze", contextRepsSum),
+                        ("Collocation & Grammar", collocationRepsSum),
+                        ("Receptive (Reading/Audio)", receptiveRepsSum),
+                        ("Productive (Typing/Spoken)", productiveRepsSum)
+                    ]
+
+                    ForEach(dimensions, id: \.0) { dim in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(dim.0)
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Spacer()
+                                Text("\(dim.1) reps")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                            ProgressView(value: min(1.0, Double(dim.1) / 50.0))
+                                .tint(AppTheme.accent)
+                        }
+                    }
+                }
+
                 Section("Rewards & Plus") {
                     Button {
                         showWallet = true
