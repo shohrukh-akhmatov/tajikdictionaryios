@@ -14,6 +14,8 @@ struct TodayView: View {
     let onOpenListening: () -> Void
     let onOpenReader: () -> Void
     var onOpenYou: () -> Void = {}
+    var onOpenGrammarFsrsReview: () -> Void = {}
+    var onOpenGrammarUnit: (String) -> Void = { _ in }
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -21,6 +23,7 @@ struct TodayView: View {
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var history: [HistoryItem]
     @Query private var dailyLogs: [DailyStudyLog]
     @Query private var coinRecords: [CoinTransactionRecord]
+    @Query private var grammarProgress: [GrammarTopicProgressRecord]
 
     @State private var selectedCards = 5
     @State private var showWallet = false
@@ -40,6 +43,17 @@ struct TodayView: View {
 
     private var cappedDue: [WordProgressSnapshot] {
         ZeroWillpowerEngine.capVisibleDueQueue(cards: flashcards.map(\.snapshot))
+    }
+
+    private var dueGrammarTopics: [GrammarTopicProgressRecord] {
+        let now = Date.now
+        return grammarProgress
+            .filter { ($0.passed || $0.nextReviewAt != nil) && ($0.nextReviewAt ?? .distantFuture) <= now }
+            .sorted { ($0.nextReviewAt ?? .distantPast) < ($1.nextReviewAt ?? .distantPast) }
+    }
+
+    private var weakGrammarUnits: [String] {
+        Array(Set(settings.diagnosticWeakGrammarUnitIds)).sorted()
     }
 
     private var autoCaptureIds: [Int64] {
@@ -219,6 +233,45 @@ struct TodayView: View {
                             }
                         }
                         .padding(16)
+                    }
+
+                    if !dueGrammarTopics.isEmpty || !weakGrammarUnits.isEmpty {
+                        AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.38)) {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if !dueGrammarTopics.isEmpty {
+                                        Text(
+                                            dueGrammarTopics.count == 1
+                                                ? String(format: AppLanguage.localized("%d grammar topic due"), 1)
+                                                : String(format: AppLanguage.localized("%d grammar topics due"), dueGrammarTopics.count)
+                                        )
+                                        .font(.subheadline.weight(.bold))
+                                        Text(AppLanguage.localized("Spaced FSRS review keeps rules active."))
+                                            .font(.caption)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    } else {
+                                        Text(String(format: AppLanguage.localized("Diagnostic grammar focus: %@"), weakGrammarUnits.prefix(3).joined(separator: " · ")))
+                                            .font(.subheadline.weight(.bold))
+                                        Text(AppLanguage.localized("Jump straight into recommended units from your placement check."))
+                                            .font(.caption)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                }
+                                Spacer()
+                                if !dueGrammarTopics.isEmpty {
+                                    Button(AppLanguage.localized("Review")) {
+                                        onOpenGrammarFsrsReview()
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                } else if let firstWeak = weakGrammarUnits.first {
+                                    Button(AppLanguage.localized("Practice")) {
+                                        onOpenGrammarUnit(firstWeak)
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                            .padding(14)
+                        }
                     }
 
                     if !autoCaptureIds.isEmpty || !cappedDue.isEmpty {

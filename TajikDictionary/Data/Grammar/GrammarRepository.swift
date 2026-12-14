@@ -134,12 +134,32 @@ final class GrammarRepository {
             level: dict["level"] as? String ?? "",
             title: dict["title"] as? String ?? "",
             canDo: dict["can_do"] as? String ?? "",
-            objectives: dict["objectives"] as? [String] ?? [],
+            objectives: parseObjectives(dict["objectives"]),
             prerequisites: dict["prerequisites"] as? [String] ?? [],
             recycles: dict["recycles"] as? [String] ?? [],
             estimatedMinutes: (dict["estimated_minutes"] as? NSNumber)?.intValue ?? 0,
             tags: dict["tags"] as? [String] ?? []
         )
+    }
+
+    private static func parseObjectives(_ raw: Any?) -> [String] {
+        if let arr = raw as? [String] {
+            return arr
+        }
+        guard let map = raw as? [String: Any] else { return [] }
+        let ordered = [("meaning", "Meaning"), ("form", "Form"), ("use", "Use")]
+        var out: [String] = []
+        for (k, label) in ordered {
+            if let text = (map[k] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                out.append("\(label): \(text)")
+            }
+        }
+        for (k, v) in map where k != "meaning" && k != "form" && k != "use" {
+            if let text = (v as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                out.append("\(k.capitalized): \(text)")
+            }
+        }
+        return out
     }
 
     private static func parseUnitIndex(_ dict: [String: Any]) -> GrammarUnitIndex {

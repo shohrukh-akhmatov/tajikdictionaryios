@@ -288,7 +288,11 @@ actor SupabaseSyncClient {
         userInput: String? = nil,
         compareWith: String? = nil,
         scenario: String? = nil,
-        turnIndex: Int = 0
+        turnIndex: Int = 0,
+        grammarTopicId: String? = nil,
+        grammarRule: String? = nil,
+        rubric: [String] = [],
+        modelAnswer: String? = nil
     ) async -> AiAssistantResponse {
         let body: [String: Any] = [
             "action": action,
@@ -304,6 +308,10 @@ actor SupabaseSyncClient {
             "compareWith": compareWith ?? "",
             "scenario": scenario ?? "cafe",
             "turnIndex": turnIndex,
+            "grammarTopicId": grammarTopicId ?? "",
+            "grammarRule": grammarRule ?? "",
+            "rubric": rubric,
+            "modelAnswer": modelAnswer ?? "",
         ]
         if let data = await post(path: "/functions/v1/ai-assistant", body: body),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -326,7 +334,10 @@ actor SupabaseSyncClient {
             userInput: userInput,
             compareWith: compareWith,
             scenario: scenario ?? "cafe",
-            targetLang: targetLang
+            targetLang: targetLang,
+            rubric: rubric,
+            modelAnswer: modelAnswer,
+            grammarRule: grammarRule
         )
     }
 
@@ -412,11 +423,24 @@ actor SupabaseSyncClient {
         userInput: String?,
         compareWith: String?,
         scenario: String = "cafe",
-        targetLang: String = "en"
+        targetLang: String = "en",
+        rubric: [String] = [],
+        modelAnswer: String? = nil,
+        grammarRule: String? = nil
     ) -> AiAssistantResponse {
         let meanings = translations.isEmpty ? "—" : translations.joined(separator: ", ")
         let text: String
-        if action == "roleplay" {
+        if action == "grammar_write_coach" {
+            let words = userInput?.split(whereSeparator: { $0.isWhitespace }).count ?? 0
+            let checklist = rubric.isEmpty ? "" : "\nChecklist:\n" + rubric.map { "• \($0)" }.joined(separator: "\n")
+            let ruleLine = (grammarRule?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? "\nRule reminder: \(String(grammarRule!.trimmingCharacters(in: .whitespacesAndNewlines).prefix(180)))"
+                : ""
+            let modelLine = (modelAnswer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? "\nModel pattern: \(modelAnswer!)"
+                : ""
+            text = "Draft (\(words) words) received for \(headword) (\(learnerLevel)).\(checklist)\(ruleLine)\(modelLine)"
+        } else if action == "roleplay" {
             let promptLine = targetLang == "ru" ? "Здравствуйте! Как я могу вам помочь?" : "Hello! How can I help you today?"
             let praise = (userInput?.isEmpty == false) ? "✓ Good line: \"\(userInput!)\".\n\n" : ""
             text = "\(praise)✍️ WRITTEN ROLE-PLAY — \(scenario.uppercased())\nPartner: \"\(promptLine)\"\n💡 Try answering with 1 short written sentence using \"\(headword)\"."
@@ -456,7 +480,9 @@ actor SupabaseSyncClient {
         }
         return AiAssistantResponse(
             source: "offline_grounded",
-            label: action == "roleplay" ? "Written Role-Play Coach" : "AI Assistant (Offline Verified)",
+            label: action == "roleplay"
+                ? "Written Role-Play Coach"
+                : (action == "grammar_write_coach" ? "AI Writing Coach (Offline)" : "AI Assistant (Offline Verified)"),
             text: text
         )
     }

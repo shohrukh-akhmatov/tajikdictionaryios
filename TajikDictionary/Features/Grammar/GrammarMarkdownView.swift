@@ -6,6 +6,8 @@ private enum MdBlock: Identifiable {
     case quote(id: Int, lines: [String])
     case table(id: Int, headers: [String], rows: [[String]])
     case bullet(id: Int, raw: String, isCcq: Bool)
+    case noticing(id: Int, number: Int, question: String, answer: String)
+    case numbered(id: Int, number: Int, raw: String)
     case paragraph(id: Int, text: String)
 
     var id: Int {
@@ -14,9 +16,38 @@ private enum MdBlock: Identifiable {
         case .quote(let id, _): return id
         case .table(let id, _, _): return id
         case .bullet(let id, _, _): return id
+        case .noticing(let id, _, _, _): return id
+        case .numbered(let id, _, _): return id
         case .paragraph(let id, _): return id
         }
     }
+}
+
+private func parseNumberedLine(_ line: String) -> (Int, String)? {
+    guard let dotIdx = line.firstIndex(of: "."), dotIdx > line.startIndex else { return nil }
+    let numStr = String(line[..<dotIdx])
+    guard let num = Int(numStr) else { return nil }
+    let afterDot = line.index(after: dotIdx)
+    guard afterDot < line.endIndex, line[afterDot] == " " else { return nil }
+    let rest = String(line[afterDot...]).trimmingCharacters(in: .whitespaces)
+    return rest.isEmpty ? nil : (num, rest)
+}
+
+private func splitArrowPair(_ text: String) -> (String, String)? {
+    guard let range = text.range(of: "→") ?? text.range(of: "->") else { return nil }
+    let q = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+    let a = String(text[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+    return a.isEmpty ? nil : (q, a)
+}
+
+private func stripLeadingArrow(_ line: String) -> String? {
+    if line.hasPrefix("→") {
+        return String(line.dropFirst()).trimmingCharacters(in: .whitespaces)
+    }
+    if line.hasPrefix("->") {
+        return String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+    }
+    return nil
 }
 
 private func parseMarkdownBlocks(_ markdown: String) -> [MdBlock] {
@@ -78,11 +109,33 @@ private func parseMarkdownBlocks(_ markdown: String) -> [MdBlock] {
             i += 1
             continue
         }
+        if let (num, body) = parseNumberedLine(line) {
+            if let (q, a) = splitArrowPair(body) {
+                blocks.append(.noticing(id: nextId, number: num, question: q, answer: a))
+                nextId += 1
+                i += 1
+                continue
+            }
+            var j = i + 1
+            while j < lines.count && lines[j].trimmingCharacters(in: .whitespaces).isEmpty {
+                j += 1
+            }
+            if j < lines.count, let nextAns = stripLeadingArrow(lines[j].trimmingCharacters(in: .whitespaces)), !nextAns.isEmpty {
+                blocks.append(.noticing(id: nextId, number: num, question: body, answer: nextAns))
+                nextId += 1
+                i = j + 1
+                continue
+            }
+            blocks.append(.numbered(id: nextId, number: num, raw: body))
+            nextId += 1
+            i += 1
+            continue
+        }
         var para = [line]
         i += 1
         while i < lines.count {
             let next = lines[i].trimmingCharacters(in: .whitespaces)
-            if next.isEmpty || next.hasPrefix("#") || next.hasPrefix(">") || next.hasPrefix("|") || next.hasPrefix("- ") || next.hasPrefix("* ") {
+            if next.isEmpty || next.hasPrefix("#") || next.hasPrefix(">") || next.hasPrefix("|") || next.hasPrefix("- ") || next.hasPrefix("* ") || parseNumberedLine(next) != nil || stripLeadingArrow(next) != nil {
                 break
             }
             para.append(next)
@@ -206,6 +259,19 @@ struct GrammarMarkdownSectionView: View {
                         .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
+                case .noticing(_, let number, let question, let answer):
+                    NoticingQuestionCardView(number: number, question: question, answer: answer, onWordTap: onWordTap)
+
+                case .numbered(_, let number, let raw):
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("\(number).").bold().foregroundStyle(AppTheme.accent)
+                        proseView(raw)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
                 case .paragraph(_, let text):
                     proseView(text)
                 }
@@ -252,6 +318,61 @@ struct GrammarMarkdownSectionView: View {
     }
 }
 
+private struct NoticingQuestionCardView: View {
+    let number: Int
+    let question: String
+    let answer: String
+    var onWordTap: ((String) -> Void)? = nil
+    @State private var revealed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(String(format: AppLanguage.localized("Noticing Question %d"), number))
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(AppTheme.accent)
+            Text(inlineMarkdownAttributed(question))
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.textPrimary)
+            Button {
+                revealed.toggle()
+            } label: {
+                Text(revealed ? AppLanguage.localized("Tap to hide answer") : AppLanguage.localized("Think first, then tap to reveal answer"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.secondary)
+            }
+            .buttonStyle(.plain)
+            if let onWordTap {
+                let tokens = question
+                    .replacingOccurrences(of: "[*_`>]", with: "", options: .regularExpression)
+                    .components(separatedBy: CharacterSet.letters.inverted)
+                    .filter { $0.count >= 3 }
+                if !tokens.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(Set(tokens)).sorted().prefix(8), id: \.self) { token in
+                                Button(token) { onWordTap(token) }
+                                    .font(.caption2)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(AppTheme.cardSubtle, in: Capsule())
+                            }
+                        }
+                    }
+                }
+            }
+            if revealed && !answer.isEmpty {
+                Divider()
+                Text(inlineMarkdownAttributed(answer))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.accent)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(AppTheme.accentSoft.opacity(0.28), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
 private struct CcqRevealCard: View {
     let raw: String
     @State private var revealed = false
@@ -272,7 +393,7 @@ private struct CcqRevealCard: View {
             revealed.toggle()
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(revealed ? "Concept Check (tap to hide)" : "Concept Check (tap to check)")
+                Text(revealed ? AppLanguage.localized("Concept Check (tap to hide)") : AppLanguage.localized("Concept Check (tap to check)"))
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(AppTheme.secondary)
                 Text(inlineMarkdownAttributed(splitParts.0))

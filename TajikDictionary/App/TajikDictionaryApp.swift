@@ -42,6 +42,8 @@ struct RootView: View {
     @State private var showReferralFromLink = false
     @State private var showListening = false
     @State private var showReader = false
+    @State private var showGrammarFsrsReview = false
+    @State private var requestedGrammarUnit: GrammarUnitSheetTarget?
     @State private var pendingDuelInviteCode = ""
 
     private var quickLookupBinding: Binding<String?> { $quickLookupQuery }
@@ -61,7 +63,9 @@ struct RootView: View {
                     onOpenSearch: { selectedTab = .dictionary },
                     onOpenListening: { showListening = true },
                     onOpenReader: { showReader = true },
-                    onOpenYou: { showYouSheet = true }
+                    onOpenYou: { showYouSheet = true },
+                    onOpenGrammarFsrsReview: { showGrammarFsrsReview = true },
+                    onOpenGrammarUnit: { unitId in requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId) }
                 )
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .today && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
@@ -203,6 +207,21 @@ struct RootView: View {
                 roundSize: comebackCardIds.isEmpty ? 5 : comebackCardIds.count,
                 priorityCardIds: comebackCardIds
             )
+        }
+        .fullScreenCover(isPresented: $showGrammarFsrsReview) {
+            GrammarExercisePlayerView(
+                repository: GrammarRepository(),
+                scopeType: "fsrs_review",
+                targetId: "interleaved"
+            )
+        }
+        .sheet(item: $requestedGrammarUnit) { unitTarget in
+            NavigationStack {
+                GrammarRoadmapView(initialUnitId: unitTarget.id) {
+                    requestedGrammarUnit = nil
+                    showPlacementTest = true
+                }
+            }
         }
         .sheet(isPresented: $showReferralFromLink) {
             ReferralSheetView()
@@ -428,6 +447,10 @@ struct RootView: View {
             UserDefaults.standard.set(info.dataVersion, forKey: defaultsKey)
         }
     }
+}
+
+private struct GrammarUnitSheetTarget: Identifiable {
+    let id: String
 }
 
 @main

@@ -1,6 +1,6 @@
 import Foundation
 
-enum class GrammarItemType: String, Codable, Hashable {
+enum GrammarItemType: String, Codable, Hashable {
     case mcq
     case trueFalse = "true_false"
     case match

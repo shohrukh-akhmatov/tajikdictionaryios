@@ -102,6 +102,7 @@ final class SettingsStore {
         static func senderTag(for profileId: String) -> String { "sender_tag_\(profileId)" }
         static func showNameOnShareCards(for profileId: String) -> String { "show_name_on_share_cards_\(profileId)" }
         static func streakShieldsAvailable(for profileId: String) -> String { "streak_shields_available_\(profileId)" }
+        static func recentGrammarFsrsItemIds(for profileId: String) -> String { "recent_grammar_fsrs_items_\(profileId)" }
 
         // ZABONOMUZ v2 keys
         static let installId = "install_id_v2"
@@ -570,6 +571,25 @@ final class SettingsStore {
         try? context.save()
     }
 
+    func logGrammarDailyActivity(xpDelta: Int, roundsDelta: Int = 1, context: ModelContext, now: Date = .now) {
+        let dk = WordGameEngine.dateKey(now)
+        if let log = (try? context.fetch(FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == dk })))?.first {
+            log.xpEarned += xpDelta
+            log.roundsCompleted += roundsDelta
+        } else {
+            context.insert(DailyStudyLog(
+                dateKey: dk,
+                wordsReviewed: 0,
+                wordsLearned: 0,
+                xpEarned: xpDelta,
+                roundsCompleted: roundsDelta,
+                studySeconds: 0,
+                correctReviews: 0
+            ))
+        }
+        try? context.save()
+    }
+
     // MARK: - Multi-user profiles
 
     var profiles: [LearnerProfile] {
@@ -957,6 +977,19 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.diagnosticVocabFloorRank(for: activeProfile.id, mode: studyMode)) }
     }
 
+    var recentGrammarFsrsItemIds: [String] {
+        get { defaults.stringArray(forKey: Keys.recentGrammarFsrsItemIds(for: activeProfile.id)) ?? [] }
+        set { defaults.set(newValue, forKey: Keys.recentGrammarFsrsItemIds(for: activeProfile.id)) }
+    }
+
+    func recordGrammarFsrsSeenItems(_ ids: [String]) {
+        let cleaned = ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !cleaned.isEmpty else { return }
+        let existing = recentGrammarFsrsItemIds
+        let merged = Array((existing.filter { !cleaned.contains($0) } + cleaned).suffix(60))
+        recentGrammarFsrsItemIds = merged
+    }
+
     func applyDiagnosticReport(_ report: DiagnosticReport) {
         diagnosticGrammarLevel = report.grammarLevel.rawValue
         diagnosticVocabLevel = report.vocabLevel.rawValue
@@ -1172,6 +1205,7 @@ final class SettingsStore {
         defaults.removeObject(forKey: Keys.showNameOnShareCards(for: profileId))
         defaults.removeObject(forKey: Keys.streakShieldsAvailable(for: profileId))
         defaults.removeObject(forKey: Keys.deletedFavoriteIds(for: profileId))
+        defaults.removeObject(forKey: Keys.recentGrammarFsrsItemIds(for: profileId))
     }
 
     // MARK: - Per-Profile SwiftData ModelContainer & Cloud/File Backup
