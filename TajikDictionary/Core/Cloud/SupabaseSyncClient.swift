@@ -13,6 +13,7 @@ struct RemoteEconomyConfig: Codable, Sendable {
     var newUserAdGraceDays: Int = 3
     var newUserAdGraceSessions: Int = 5
     var interstitialMaxPerDay: Int = 4
+    var duelLeaguesEnabled: Bool = false
 }
 
 struct ReferralSummary: Sendable {
@@ -57,15 +58,47 @@ actor SupabaseSyncClient {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    func fetchRemoteConfig() async -> RemoteEconomyConfig {
-        guard let data = await get(path: "/rest/v1/remote_config?select=key,value_json"),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+    static func sha256RawHex(_ raw: String) -> String {
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    @MainActor
+    func fetchRemoteConfigCached(settings: SettingsStore) async -> RemoteEconomyConfig {
+        let now = Date().timeIntervalSince1970
+        let cachedRaw = settings.remoteConfigCacheJson
+        if !cachedRaw.isEmpty, let data = cachedRaw.data(using: .utf8),
+           let parsed = parseRemoteConfigData(data) {
+            cachedConfig = parsed
+            if now - settings.remoteConfigFetchedAtEpoch < 86_400 {
+                return parsed
+            }
+        }
+        guard let fresh = await get(path: "/rest/v1/remote_config?select=key,value_json"),
+              let parsed = parseRemoteConfigData(fresh),
+              let rawStr = String(data: fresh, encoding: .utf8) else {
             return cachedConfig
+        }
+        cachedConfig = parsed
+        settings.remoteConfigCacheJson = rawStr
+        settings.remoteConfigFetchedAtEpoch = now
+        return parsed
+    }
+
+    private func parseRemoteConfigData(_ data: Data) -> RemoteEconomyConfig? {
+        guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return nil
         }
         var cfg = cachedConfig
         for item in arr {
-            guard let key = item["key"] as? String,
-                  let v = item["value_json"] as? [String: Any] else { continue }
+            guard let key = item["key"] as? String else { continue }
+            if key == "duel_leagues_enabled" {
+                if let enabled = item["value_json"] as? Bool {
+                    cfg.duelLeaguesEnabled = enabled
+                }
+                continue
+            }
+            guard let v = item["value_json"] as? [String: Any] else { continue }
             switch key {
             case "economy":
                 cfg.inviterRewardCoins = (v["inviter_reward_coins"] as? Int) ?? cfg.inviterRewardCoins
@@ -83,6 +116,14 @@ actor SupabaseSyncClient {
                 cfg.interstitialMaxPerDay = (v["interstitial_max_per_day"] as? Int) ?? cfg.interstitialMaxPerDay
             default: break
             }
+        }
+        return cfg
+    }
+
+    func fetchRemoteConfig() async -> RemoteEconomyConfig {
+        guard let data = await get(path: "/rest/v1/remote_config?select=key,value_json"),
+              let cfg = parseRemoteConfigData(data) else {
+            return cachedConfig
         }
         cachedConfig = cfg
         return cfg
@@ -146,6 +187,39 @@ actor SupabaseSyncClient {
             ok: (obj["ok"] as? Bool) ?? false,
             reason: obj["reason"] as? String
         )
+    }
+
+    struct BatchCoinItem: Sendable {
+        let idempotencyKey: String
+        let amount: Int
+        let kind: String
+        let reason: String
+    }
+
+    func recordCoinTransactionsBatch(installId: String, items: [BatchCoinItem]) async -> [String: Bool]? {
+        if items.isEmpty { return [:] }
+        let payloadItems: [[String: Any]] = items.map {
+            [
+                "idempotency_key": $0.idempotencyKey,
+                "amount": $0.amount,
+                "kind": $0.kind,
+                "reason": $0.reason,
+            ]
+        }
+        let body: [String: Any] = ["p_install_id": installId, "p_items": payloadItems]
+        guard let data = await post(path: "/rest/v1/rpc/record_coin_transactions_batch", body: body),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (obj["ok"] as? Bool) == true,
+              let results = obj["results"] as? [[String: Any]] else {
+            return nil
+        }
+        var out: [String: Bool] = [:]
+        for r in results {
+            if let k = r["idempotency_key"] as? String, !k.isEmpty {
+                out[k] = (r["ok"] as? Bool) ?? false
+            }
+        }
+        return out
     }
 
     func recordCoinTransaction(installId: String, amount: Int, kind: String, reason: String, idempotencyKey: String) async -> Bool {
@@ -385,6 +459,331 @@ actor SupabaseSyncClient {
             label: action == "roleplay" ? "Written Role-Play Coach" : "AI Assistant (Offline Verified)",
             text: text
         )
+    }
+
+    struct RemoteDuelMatch: Sendable, Identifiable {
+        let id: String
+        let language: String
+        let mode: String
+        let timerPolicy: String
+        let matchFormat: String
+        let topicFilter: String
+        let player1Id: String
+        let player2Id: String?
+        let status: String
+        let currentTurnPlayer: String?
+        let requiredLetter: String
+        let turnSeq: Int
+        let turnDeadlineEpoch: TimeInterval?
+        let p1BankMs: Int
+        let p2BankMs: Int
+        let p1Lives: Int
+        let p2Lives: Int
+        let minWordLength: Int
+        let winnerId: String?
+        let endReason: String?
+        let disputeReason: String?
+        let p1Reaction: String?
+        let p2Reaction: String?
+    }
+
+    struct RemoteDuelMove: Sendable, Identifiable {
+        let id: String
+        let turnSeq: Int
+        let playerId: String
+        let submittedText: String
+        let canonicalWord: String
+        let lemmaEntryId: Int64?
+        let nextLetter: String
+        let accepted: Bool
+    }
+
+    struct DuelMatchmakeResult: Sendable {
+        let status: String
+        let code: String
+        let match: RemoteDuelMatch?
+        let error: String?
+    }
+
+    struct DuelSubmitResult: Sendable {
+        let outcome: String
+        let move: RemoteDuelMove?
+        let match: RemoteDuelMatch?
+    }
+
+    struct DuelLeagueEntry: Sendable, Identifiable {
+        var id: String { aliasTag }
+        let aliasTag: String
+        let isMe: Bool
+        let rating: Double
+        let matchesPlayed: Int
+        let wins: Int
+        let division: String
+    }
+
+    struct DuelLeagueCohort: Sendable {
+        let seasonId: String
+        let myRating: Double
+        let myDivision: String
+        let myMatches: Int
+        let myWins: Int
+        let leagueOptOut: Bool
+        let cohort: [DuelLeagueEntry]
+    }
+
+    private func parseIsoEpoch(_ iso: String?) -> TimeInterval? {
+        guard let iso, !iso.isEmpty else { return nil }
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = fmt.date(from: iso) { return d.timeIntervalSince1970 }
+        fmt.formatOptions = [.withInternetDateTime]
+        return fmt.date(from: iso)?.timeIntervalSince1970
+    }
+
+    private func parseMatch(_ o: [String: Any]?) -> RemoteDuelMatch? {
+        guard let o, let id = o["id"] as? String, !id.isEmpty else { return nil }
+        return RemoteDuelMatch(
+            id: id,
+            language: (o["language"] as? String) ?? "en",
+            mode: (o["mode"] as? String) ?? "ranked_classic",
+            timerPolicy: (o["timer_policy"] as? String) ?? "per_turn_30s",
+            matchFormat: (o["match_format"] as? String) ?? "escalating",
+            topicFilter: (o["topic_filter"] as? String) ?? "",
+            player1Id: (o["player1_id"] as? String) ?? "",
+            player2Id: o["player2_id"] as? String,
+            status: (o["status"] as? String) ?? "waiting",
+            currentTurnPlayer: o["current_turn_player"] as? String,
+            requiredLetter: (o["required_letter"] as? String) ?? "a",
+            turnSeq: (o["turn_seq"] as? Int) ?? 0,
+            turnDeadlineEpoch: parseIsoEpoch(o["turn_deadline_at"] as? String),
+            p1BankMs: (o["p1_bank_ms"] as? Int) ?? 180_000,
+            p2BankMs: (o["p2_bank_ms"] as? Int) ?? 180_000,
+            p1Lives: (o["p1_lives"] as? Int) ?? 3,
+            p2Lives: (o["p2_lives"] as? Int) ?? 3,
+            minWordLength: (o["min_word_length"] as? Int) ?? 2,
+            winnerId: o["winner_id"] as? String,
+            endReason: o["end_reason"] as? String,
+            disputeReason: o["dispute_reason"] as? String,
+            p1Reaction: o["p1_reaction"] as? String,
+            p2Reaction: o["p2_reaction"] as? String
+        )
+    }
+
+    private func parseMove(_ o: [String: Any]?) -> RemoteDuelMove? {
+        guard let o, let id = o["id"] as? String, !id.isEmpty else { return nil }
+        let lemmaId = (o["lemma_entry_id"] as? NSNumber)?.int64Value
+        let submitted = (o["submitted_text"] as? String) ?? ""
+        return RemoteDuelMove(
+            id: id,
+            turnSeq: (o["turn_seq"] as? Int) ?? 0,
+            playerId: (o["player_id"] as? String) ?? "",
+            submittedText: submitted,
+            canonicalWord: (o["canonical_word"] as? String) ?? submitted,
+            lemmaEntryId: lemmaId,
+            nextLetter: (o["next_letter"] as? String) ?? "",
+            accepted: (o["accepted"] as? Bool) ?? true
+        )
+    }
+
+    func duelRegisterToken(installId: String, secretToken: String) async -> Bool {
+        let body: [String: Any] = [
+            "p_install_id": installId,
+            "p_token_hash": Self.sha256RawHex(secretToken),
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/duel_register_token", body: body),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return false
+        }
+        return (obj["ok"] as? Bool) ?? false
+    }
+
+    func duelMatchmake(
+        installId: String,
+        secretToken: String,
+        action: String,
+        language: String = "en",
+        timerPolicy: String = "per_turn_30s",
+        matchFormat: String = "escalating",
+        topicFilter: String = "",
+        code: String? = nil
+    ) async -> DuelMatchmakeResult {
+        _ = await duelRegisterToken(installId: installId, secretToken: secretToken)
+        var body: [String: Any] = [
+            "p_install_id": installId,
+            "p_token": secretToken,
+            "p_action": action,
+            "p_language": language,
+            "p_timer_policy": timerPolicy,
+            "p_match_format": matchFormat,
+            "p_topic_filter": topicFilter,
+        ]
+        body["p_code"] = code ?? NSNull()
+        guard let data = await post(path: "/rest/v1/rpc/duel_matchmake", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE")
+        }
+        if let err = o["error"] as? String, !err.isEmpty {
+            return DuelMatchmakeResult(status: "error", code: "", match: nil, error: err)
+        }
+        return DuelMatchmakeResult(
+            status: (o["status"] as? String) ?? "queued",
+            code: (o["code"] as? String) ?? "",
+            match: parseMatch(o["match"] as? [String: Any]),
+            error: nil
+        )
+    }
+
+    func duelSubmitMove(
+        matchId: String,
+        playerId: String,
+        secretToken: String,
+        expectedTurnSeq: Int,
+        submittedText: String,
+        normWord: String,
+        displayWord: String,
+        lemmaEntryId: Int64,
+        nextLetter: String,
+        idempotencyKey: String
+    ) async -> DuelSubmitResult {
+        let body: [String: Any] = [
+            "p_match_id": matchId,
+            "p_player_id": playerId,
+            "p_token": secretToken,
+            "p_expected_turn_seq": expectedTurnSeq,
+            "p_submitted_text": submittedText,
+            "p_norm_word": normWord,
+            "p_display_word": displayWord,
+            "p_lemma_entry_id": lemmaEntryId,
+            "p_next_letter": nextLetter,
+            "p_idempotency_key": idempotencyKey,
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/duel_submit_move", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return DuelSubmitResult(outcome: "SERVICE_UNAVAILABLE", move: nil, match: nil)
+        }
+        return DuelSubmitResult(
+            outcome: (o["outcome"] as? String) ?? "SERVICE_UNAVAILABLE",
+            move: parseMove(o["move"] as? [String: Any]),
+            match: parseMatch(o["match"] as? [String: Any])
+        )
+    }
+
+    func duelPeerDispute(matchId: String, reporterId: String, secretToken: String, turnSeq: Int, reason: String) async -> RemoteDuelMatch? {
+        let body: [String: Any] = [
+            "p_match_id": matchId,
+            "p_reporter_id": reporterId,
+            "p_token": secretToken,
+            "p_turn_seq": turnSeq,
+            "p_reason": reason,
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/duel_peer_dispute", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return parseMatch(o["match"] as? [String: Any])
+    }
+
+    func duelFinishOrClaim(matchId: String, actorId: String, secretToken: String, action: String) async -> RemoteDuelMatch? {
+        let body: [String: Any] = [
+            "p_match_id": matchId,
+            "p_actor_id": actorId,
+            "p_token": secretToken,
+            "p_action": action,
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/duel_finish_or_claim", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return parseMatch(o["match"] as? [String: Any])
+    }
+
+    func duelSendReaction(matchId: String, actorId: String, secretToken: String, reaction: String) async -> Bool {
+        let body: [String: Any] = [
+            "p_match_id": matchId,
+            "p_actor_id": actorId,
+            "p_token": secretToken,
+            "p_reaction": reaction,
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/duel_send_reaction", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (o["ok"] as? Bool) ?? false
+    }
+
+    func duelRematch(prevMatchId: String, actorId: String, secretToken: String) async -> RemoteDuelMatch? {
+        let body: [String: Any] = [
+            "p_prev_match_id": prevMatchId,
+            "p_actor_id": actorId,
+            "p_token": secretToken,
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/duel_rematch", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return parseMatch(o["match"] as? [String: Any])
+    }
+
+    func duelBlockOrReport(actorId: String, secretToken: String, targetId: String, action: String, matchId: String? = nil, reason: String = "") async -> Bool {
+        var body: [String: Any] = [
+            "p_actor_id": actorId,
+            "p_token": secretToken,
+            "p_target_id": targetId,
+            "p_action": action,
+            "p_reason": reason,
+        ]
+        body["p_match_id"] = matchId ?? NSNull()
+        guard let data = await post(path: "/rest/v1/rpc/duel_block_or_report", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (o["ok"] as? Bool) ?? false
+    }
+
+    func duelSetLeagueOptOut(installId: String, secretToken: String, language: String, optOut: Bool) async -> Bool {
+        _ = await duelRegisterToken(installId: installId, secretToken: secretToken)
+        let body: [String: Any] = [
+            "p_install_id": installId,
+            "p_token": secretToken,
+            "p_language": language,
+            "p_opt_out": optOut,
+        ]
+        guard let data = await post(path: "/rest/v1/rpc/duel_set_league_opt_out", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (o["ok"] as? Bool) ?? false
+    }
+
+    func duelGetLeagueCohort(installId: String, language: String) async -> DuelLeagueCohort? {
+        let body: [String: Any] = ["p_install_id": installId, "p_language": language]
+        guard let data = await post(path: "/rest/v1/rpc/duel_get_league_cohort", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let arr = o["cohort"] as? [[String: Any]] ?? []
+        let entries = arr.map { item in
+            DuelLeagueEntry(
+                aliasTag: (item["alias_tag"] as? String) ?? "------",
+                isMe: (item["is_me"] as? Bool) ?? false,
+                rating: (item["rating"] as? Double) ?? 1500.0,
+                matchesPlayed: (item["matches_played"] as? Int) ?? 0,
+                wins: (item["wins"] as? Int) ?? 0,
+                division: (item["division"] as? String) ?? "bronze"
+            )
+        }
+        return DuelLeagueCohort(
+            seasonId: (o["season_id"] as? String) ?? "",
+            myRating: (o["my_rating"] as? Double) ?? 1500.0,
+            myDivision: (o["my_division"] as? String) ?? "bronze",
+            myMatches: (o["my_matches"] as? Int) ?? 0,
+            myWins: (o["my_wins"] as? Int) ?? 0,
+            leagueOptOut: (o["league_opt_out"] as? Bool) ?? false,
+            cohort: entries
+        )
+    }
+
+    func duelGetActiveMatches(installId: String, secretToken: String) async -> [RemoteDuelMatch] {
+        _ = await duelRegisterToken(installId: installId, secretToken: secretToken)
+        let body: [String: Any] = ["p_install_id": installId, "p_token": secretToken]
+        guard let data = await post(path: "/rest/v1/rpc/duel_get_active_matches", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = o["matches"] as? [[String: Any]] else { return [] }
+        return arr.compactMap { parseMatch($0) }
+    }
+
+    func duelFetchMatchAndMoves(matchId: String) async -> (RemoteDuelMatch?, [RemoteDuelMove]) {
+        async let mData = get(path: "/rest/v1/duel_matches?id=eq.\(matchId)&select=*")
+        async let mvData = get(path: "/rest/v1/duel_moves?match_id=eq.\(matchId)&accepted=eq.true&order=turn_seq.asc&select=*")
+        let matchArr = (await mData).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }
+        let moveArr = (await mvData).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
+        return (parseMatch(matchArr?.first), moveArr.compactMap { parseMove($0) })
     }
 
     private func get(path: String) async -> Data? {

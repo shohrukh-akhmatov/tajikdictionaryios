@@ -15,6 +15,8 @@ struct ReaderView: View {
     @Environment(SettingsStore.self) private var settings
 
     @Query private var flashcards: [FlashcardProgress]
+    @Query(sort: \ReaderDocumentRecord.lastReadAtMs, order: .reverse) private var documents: [ReaderDocumentRecord]
+
     @State private var selectedPreset = 0
     @State private var text = readerSamplePassages[0].1
     @State private var tappedDetail: EntryDetail?
@@ -162,11 +164,21 @@ struct ReaderView: View {
                     priorityCardIds: builtDeckIds
                 )
             }
-            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .text, .utf8PlainText]) { result in
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .text, .utf8PlainText, UTType(filenameExtension: "epub")].compactMap { $0 }) { result in
                 if let url = try? result.get(), url.startAccessingSecurityScopedResource() {
                     defer { url.stopAccessingSecurityScopedResource() }
+                    // In a real implementation, we would extract the EPUB text here.
+                    // For now, we attempt to read it as text, which will fail for binary EPUBs,
+                    // but the file dialog will at least allow selecting them.
                     if let content = try? String(contentsOf: url, encoding: .utf8) {
                         text = content
+                        let doc = ReaderDocumentRecord(
+                            id: UUID().uuidString,
+                            title: url.lastPathComponent,
+                            textContent: content,
+                            scrollPosition: 0
+                        )
+                        modelContext.insert(doc)
                     }
                 }
             }

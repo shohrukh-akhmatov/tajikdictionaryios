@@ -151,6 +151,12 @@ struct AiExplainSheet: View {
                                     .font(.body)
                                     .foregroundStyle(AppTheme.textPrimary)
                                     .fixedSize(horizontal: false, vertical: true)
+                                if response.source == "offline_grounded" && (selectedAction == "explain" || selectedAction == "compare") {
+                                    Button(AppLanguage.localized("Ask AI deeper")) {
+                                        Task { await runQuery(selectedAction, forceOnline: true) }
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                }
                             }
                         }
                         .padding(16)
@@ -195,10 +201,27 @@ struct AiExplainSheet: View {
     }
 
     @MainActor
-    private func runQuery(_ action: String) async {
-        isLoading = true
+    private func runQuery(_ action: String, forceOnline: Bool = false) async {
         let isRoleplay = action == "roleplay"
         let goal = settings.aiMemoryEnabled ? (settings.learnerGoalTag.isEmpty ? "everyday" : settings.learnerGoalTag) : "general"
+        if !forceOnline && (action == "explain" || action == "compare" || action == "explain_mistake") {
+            response = SupabaseSyncClient.offlineGroundedFallback(
+                action: action,
+                headword: detail.entry.headword,
+                pos: detail.entry.pos?.label,
+                translations: translations,
+                example: firstExample,
+                baseLang: settings.appLanguage.rawValue,
+                learnerLevel: settings.placementLevel?.code ?? "A1",
+                learnerGoal: goal,
+                userInput: nil,
+                compareWith: action == "compare" ? compareWith : nil,
+                targetLang: detail.entry.language.rawValue
+            )
+            isLoading = false
+            return
+        }
+        isLoading = true
         response = await SupabaseSyncClient.shared.askAiAssistant(
             action: action,
             headword: detail.entry.headword,

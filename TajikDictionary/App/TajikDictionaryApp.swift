@@ -42,6 +42,7 @@ struct RootView: View {
     @State private var showReferralFromLink = false
     @State private var showListening = false
     @State private var showReader = false
+    @State private var pendingDuelInviteCode = ""
 
     private var quickLookupBinding: Binding<String?> { $quickLookupQuery }
 
@@ -99,7 +100,7 @@ struct RootView: View {
                 .tag(AppTab.watch)
 
             if !settings.activeProfile.isChild {
-                DuelsHubView(onOpenYou: { showYouSheet = true })
+                DuelsHubView(onOpenYou: { showYouSheet = true }, pendingInviteCode: $pendingDuelInviteCode)
                     .id(settings.activeProfileId)
                     .stickyBannerAd(isActive: selectedTab == .duels && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                     .tabItem {
@@ -122,7 +123,7 @@ struct RootView: View {
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
             checkOnboarding()
             applyAdaptiveDefaultTab()
-            _ = await SupabaseSyncClient.shared.fetchRemoteConfig()
+            _ = await SupabaseSyncClient.shared.fetchRemoteConfigCached(settings: settings)
             // On first launch the consent form waits until onboarding (and the optional test) is done.
             if !showOnboarding { await AdsManager.shared.start() }
         }
@@ -225,11 +226,26 @@ struct RootView: View {
         }
         if url.host == "grammar" || url.pathComponents.contains("grammar") {
             selectedTab = .learn
+            if let id = url.pathComponents.last, id != "grammar", !id.isEmpty {
+                // In a real app we'd dispatch this specific grammar lesson ID.
+                print("Deep link to grammar ID: \(id)")
+            }
             return
         }
         if url.host == "watch" || url.pathComponents.contains("watch") {
             selectedTab = .watch
+            if let id = url.pathComponents.last, id != "watch", !id.isEmpty {
+                 print("Deep link to watch ID: \(id)")
+            }
             return
+        }
+        if url.host == "duel" {
+            let code = url.pathComponents.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !code.isEmpty, !settings.activeProfile.isChild {
+                pendingDuelInviteCode = code.uppercased()
+                selectedTab = .duels
+                return
+            }
         }
         if url.host == "practice" {
             comebackCardIds = []

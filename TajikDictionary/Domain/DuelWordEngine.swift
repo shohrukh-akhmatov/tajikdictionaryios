@@ -1,0 +1,479 @@
+import Foundation
+
+enum DuelRejectReason: String, Sendable {
+    case invalidScript = "INVALID_SCRIPT"
+    case tooShort = "TOO_SHORT"
+    case belowMinLength = "BELOW_MIN_LENGTH"
+    case wrongStartLetter = "WRONG_START_LETTER"
+    case notInLexicon = "NOT_IN_LEXICON"
+    case alreadyUsedLemma = "ALREADY_USED_LEMMA"
+    case outOfTopic = "OUT_OF_TOPIC"
+    case unsupportedLang = "UNSUPPORTED_LANG"
+
+    var message: String {
+        switch self {
+        case .invalidScript: return "Use only valid letters for this language (single word, no spaces)."
+        case .tooShort: return "Word must be at least 2 letters long."
+        case .belowMinLength: return "Word is shorter than the current round's minimum length."
+        case .wrongStartLetter: return "Word must start with the required letter."
+        case .notInLexicon: return "Word was not found in the duel lexicon."
+        case .alreadyUsedLemma: return "This word (or its root form) was already used in this duel."
+        case .outOfTopic: return "Word does not match the active topic/exam filter."
+        case .unsupportedLang: return "Unsupported duel language."
+        }
+    }
+}
+
+struct LetterAnalysis: Sendable {
+    let valid: Bool
+    let reason: DuelRejectReason?
+    let norm: String
+    let start: String
+    let next: String
+}
+
+struct DuelLexiconEntry: Sendable, Identifiable {
+    let id: Int64
+    let norm: String
+    let start: String
+    let next: String
+    let frequency: Int
+    let pos: String
+    let topic: String
+    let examTag: String
+    let display: String
+}
+
+struct DuelInflectionTarget: Sendable {
+    let form: String
+    let lemmaEntryId: Int64
+    let next: String
+}
+
+enum DuelValidationResult: Sendable {
+    case accepted(
+        normWord: String,
+        displayWord: String,
+        lemmaEntryId: Int64,
+        nextLetter: String,
+        isInflectedForm: Bool,
+        pos: String,
+        frequency: Int,
+        usedFallbackLetter: Bool
+    )
+    case rejected(reason: DuelRejectReason, expectedLetter: String, minLength: Int)
+}
+
+enum PeerVerifyResult: Sendable {
+    case valid
+    case invalid(reason: String)
+}
+
+/// Deterministic cross-platform letter-transition rules matching `spec/duel_letter_vectors.json` (`duel-letters-2.0`).
+enum LetterTransitionEngine {
+    static let ruleVersion = "duel-letters-2.0"
+
+    private static let enAlpha = Set("abcdefghijklmnopqrstuvwxyz")
+    private static let ruAlpha = Set("абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+    private static let tgAlpha = Set("абвгғдеёжзиӣйкқлмнопрстуӯфхҳчҷшъэюя")
+    private static let uzAlpha = Set("abcdefghijklmnopqrstuvxyz'")
+    private static let uzDigraphs: Set<String> = ["o'", "g'", "sh", "ch", "ng"]
+    private static let ruStepBack: Set<Character> = ["ь", "ъ", "ы"]
+    private static let ruTerminalMap: [Character: Character] = ["й": "и"]
+    private static let tgTerminalMap: [Character: Character] = ["ӣ": "и"]
+    private static let uzTerminalMap: [String: String] = ["ng": "n"]
+
+    static func analyze(lang: String, raw: String) -> LetterAnalysis {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().precomposedStringWithCanonicalMapping
+        if s.isEmpty || s.contains(where: { $0.isWhitespace }) {
+            return LetterAnalysis(valid: false, reason: .invalidScript, norm: "", start: "", next: "")
+        }
+
+        switch lang {
+        case "en":
+            let stripped = String(s.decomposedStringWithCanonicalMapping.unicodeScalars.filter {
+                $0.properties.generalCategory != .nonspacingMark &&
+                $0.properties.generalCategory != .spacingMark &&
+                $0.properties.generalCategory != .enclosingMark
+            }).lowercased()
+            if stripped.contains(where: { !enAlpha.contains($0) }) {
+                return LetterAnalysis(valid: false, reason: .invalidScript, norm: "", start: "", next: "")
+            }
+            if stripped.count < 2 {
+                return LetterAnalysis(valid: false, reason: .tooShort, norm: "", start: "", next: "")
+            }
+            return LetterAnalysis(
+                valid: true,
+                reason: nil,
+                norm: stripped,
+                start: String(stripped.first!),
+                next: String(stripped.last!)
+            )
+
+        case "ru":
+            if s.contains(where: { !ruAlpha.contains($0) }) {
+                return LetterAnalysis(valid: false, reason: .invalidScript, norm: "", start: "", next: "")
+            }
+            let norm = s.replacingOccurrences(of: "ё", with: "е")
+            if norm.count < 2 {
+                return LetterAnalysis(valid: false, reason: .tooShort, norm: "", start: "", next: "")
+            }
+            var nxt: Character?
+            for ch in norm.reversed() {
+                if !ruStepBack.contains(ch) {
+                    nxt = ruTerminalMap[ch] ?? ch
+                    break
+                }
+            }
+            guard let nxt else {
+                return LetterAnalysis(valid: false, reason: .invalidScript, norm: "", start: "", next: "")
+            }
+            return LetterAnalysis(valid: true, reason: nil, norm: norm, start: String(norm.first!), next: String(nxt))
+
+        case "tg":
+            if s.contains(where: { !tgAlpha.contains($0) }) {
+                return LetterAnalysis(valid: false, reason: .invalidScript, norm: "", start: "", next: "")
+            }
+            if s.count < 2 {
+                return LetterAnalysis(valid: false, reason: .tooShort, norm: "", start: "", next: "")
+            }
+            var nxt: Character?
+            for ch in s.reversed() {
+                if ch != "ъ" {
+                    nxt = tgTerminalMap[ch] ?? ch
+                    break
+                }
+            }
+            guard let nxt else {
+                return LetterAnalysis(valid: false, reason: .invalidScript, norm: "", start: "", next: "")
+            }
+            return LetterAnalysis(valid: true, reason: nil, norm: s, start: String(s.first!), next: String(nxt))
+
+        case "uz":
+            let norm = s
+                .replacingOccurrences(of: "\u{02BB}", with: "'")
+                .replacingOccurrences(of: "\u{02BC}", with: "'")
+                .replacingOccurrences(of: "\u{2019}", with: "'")
+                .replacingOccurrences(of: "\u{2018}", with: "'")
+                .replacingOccurrences(of: "`", with: "'")
+            if norm.contains(where: { !uzAlpha.contains($0) }) {
+                return LetterAnalysis(valid: false, reason: .invalidScript, norm: "", start: "", next: "")
+            }
+            let chars = Array(norm)
+            var tokens: [String] = []
+            var i = 0
+            while i < chars.count {
+                if i + 1 < chars.count {
+                    let pair = String([chars[i], chars[i + 1]])
+                    if uzDigraphs.contains(pair) {
+                        tokens.append(pair)
+                        i += 2
+                        continue
+                    }
+                }
+                let ch = chars[i]
+                if ch == "c" {
+                    return LetterAnalysis(valid: false, reason: .invalidScript, norm: "", start: "", next: "")
+                }
+                if ch != "'" {
+                    tokens.append(String(ch))
+                }
+                i += 1
+            }
+            if tokens.count < 2 {
+                return LetterAnalysis(valid: false, reason: .tooShort, norm: "", start: "", next: "")
+            }
+            let last = tokens.last!
+            let nxt = uzTerminalMap[last] ?? last
+            return LetterAnalysis(valid: true, reason: nil, norm: norm, start: tokens.first!, next: nxt)
+
+        default:
+            return LetterAnalysis(valid: false, reason: .unsupportedLang, norm: "", start: "", next: "")
+        }
+    }
+}
+
+/// On-device duel word validator and lexicon index loaded from bundled `duel_lexicon_v2.json`.
+final class DuelWordEngine: @unchecked Sendable {
+    let lexiconVersion: String
+    let ruleVersion: String
+    private let wordsByLang: [String: [String: DuelLexiconEntry]]
+    private let byStartLetter: [String: [String: [DuelLexiconEntry]]]
+    private let inflectionsByLang: [String: [String: DuelInflectionTarget]]
+    private let entriesById: [String: [Int64: DuelLexiconEntry]]
+
+    static let shared: DuelWordEngine? = {
+        guard let url = Bundle.main.url(forResource: "duel_lexicon_v2", withExtension: "json") else {
+            return nil
+        }
+        return try? DuelWordEngine(url: url)
+    }()
+
+    convenience init(url: URL) throws {
+        let data = try Data(contentsOf: url)
+        try self.init(data: data)
+    }
+
+    init(data: Data) throws {
+        let raw = try JSONSerialization.jsonObject(with: data)
+        guard let root = raw as? [String: Any] else {
+            throw NSError(domain: "DuelWordEngine", code: 1)
+        }
+        self.lexiconVersion = root["lexicon_version"] as? String ?? ""
+        self.ruleVersion = root["rule_version"] as? String ?? ""
+
+        var wByLang: [String: [String: DuelLexiconEntry]] = [:]
+        var sByLang: [String: [String: [DuelLexiconEntry]]] = [:]
+        var idByLang: [String: [Int64: DuelLexiconEntry]] = [:]
+
+        let wordsObj = root["words"] as? [String: Any] ?? [:]
+        for (lang, listAny) in wordsObj {
+            guard let rows = listAny as? [[Any]] else { continue }
+            var wordMap: [String: DuelLexiconEntry] = [:]
+            wordMap.reserveCapacity(rows.count)
+            var startMap: [String: [DuelLexiconEntry]] = [:]
+            var idMap: [Int64: DuelLexiconEntry] = [:]
+            idMap.reserveCapacity(rows.count)
+
+            for row in rows {
+                guard row.count >= 6,
+                      let idNum = row[0] as? NSNumber,
+                      let norm = row[1] as? String,
+                      let start = row[2] as? String,
+                      let next = row[3] as? String,
+                      let freqNum = row[4] as? NSNumber,
+                      let pos = row[5] as? String else { continue }
+                let id = idNum.int64Value
+                let topic = row.count > 6 ? (row[6] as? String ?? "") : ""
+                let exam = row.count > 7 ? (row[7] as? String ?? "") : ""
+                let disp = row.count > 8 ? (row[8] as? String ?? "") : ""
+                let entry = DuelLexiconEntry(
+                    id: id,
+                    norm: norm,
+                    start: start,
+                    next: next,
+                    frequency: freqNum.intValue,
+                    pos: pos,
+                    topic: topic,
+                    examTag: exam,
+                    display: disp.isEmpty ? norm : disp
+                )
+                wordMap[norm] = entry
+                idMap[id] = entry
+                startMap[start, default: []].append(entry)
+            }
+            wByLang[lang] = wordMap
+            sByLang[lang] = startMap
+            idByLang[lang] = idMap
+        }
+
+        var infMapAll: [String: [String: DuelInflectionTarget]] = [:]
+        let infObj = root["inflections"] as? [String: Any] ?? [:]
+        for (lang, listAny) in infObj {
+            guard let rows = listAny as? [[Any]] else { continue }
+            var map: [String: DuelInflectionTarget] = [:]
+            map.reserveCapacity(rows.count)
+            for row in rows {
+                guard row.count >= 3,
+                      let form = row[0] as? String,
+                      let idNum = row[1] as? NSNumber,
+                      let nxt = row[2] as? String else { continue }
+                map[form] = DuelInflectionTarget(form: form, lemmaEntryId: idNum.int64Value, next: nxt)
+            }
+            infMapAll[lang] = map
+        }
+
+        self.wordsByLang = wByLang
+        self.byStartLetter = sByLang
+        self.inflectionsByLang = infMapAll
+        self.entriesById = idByLang
+    }
+
+    func supportsLanguage(_ lang: String) -> Bool {
+        wordsByLang[lang] != nil
+    }
+
+    func allEntries(lang: String) -> [DuelLexiconEntry] {
+        Array(wordsByLang[lang]?.values ?? [:].values)
+    }
+
+    func candidatesForLetter(
+        lang: String,
+        startLetter: String,
+        usedLemmaIds: Set<Int64>,
+        minLength: Int = 2,
+        topicFilter: String = ""
+    ) -> [DuelLexiconEntry] {
+        guard let pool = byStartLetter[lang]?[startLetter.lowercased()] else { return [] }
+        return pool.filter { entry in
+            !usedLemmaIds.contains(entry.id) &&
+            entry.norm.count >= minLength &&
+            matchesTopicFilter(entry, filter: topicFilter)
+        }
+    }
+
+    func remainingCountByLetter(
+        lang: String,
+        usedLemmaIds: Set<Int64>,
+        minLength: Int = 2,
+        topicFilter: String = ""
+    ) -> [String: Int] {
+        guard let map = byStartLetter[lang] else { return [:] }
+        var out: [String: Int] = [:]
+        for (letter, list) in map {
+            out[letter] = list.count(where: {
+                !usedLemmaIds.contains($0.id) &&
+                $0.norm.count >= minLength &&
+                matchesTopicFilter($0, filter: topicFilter)
+            })
+        }
+        return out
+    }
+
+    func pickFallbackNextLetter(
+        lang: String,
+        preferred: String,
+        usedLemmaIds: Set<Int64>,
+        minLength: Int = 2,
+        topicFilter: String = ""
+    ) -> (String, Bool) {
+        if !candidatesForLetter(lang: lang, startLetter: preferred, usedLemmaIds: usedLemmaIds, minLength: minLength, topicFilter: topicFilter).isEmpty {
+            return (preferred, false)
+        }
+        let counts = remainingCountByLetter(lang: lang, usedLemmaIds: usedLemmaIds, minLength: minLength, topicFilter: topicFilter)
+        let best = counts.filter { $0.value > 0 }.sorted {
+            if $0.value != $1.value { return $0.value > $1.value }
+            return $0.key < $1.key
+        }.first?.key
+        if let best {
+            return (best, best != preferred)
+        }
+        return (preferred, false)
+    }
+
+    func validateLocalMove(
+        lang: String,
+        rawInput: String,
+        requiredLetter: String,
+        usedLemmaIds: Set<Int64>,
+        minLength: Int = 2,
+        topicFilter: String = ""
+    ) -> DuelValidationResult {
+        guard supportsLanguage(lang) else {
+            return .rejected(reason: .unsupportedLang, expectedLetter: requiredLetter, minLength: minLength)
+        }
+        let analysis = LetterTransitionEngine.analyze(lang: lang, raw: rawInput)
+        guard analysis.valid else {
+            return .rejected(reason: analysis.reason ?? .invalidScript, expectedLetter: requiredLetter, minLength: minLength)
+        }
+        if analysis.norm.count < minLength {
+            return .rejected(reason: .belowMinLength, expectedLetter: requiredLetter, minLength: minLength)
+        }
+        if !requiredLetter.isEmpty && analysis.start != requiredLetter.lowercased() {
+            return .rejected(reason: .wrongStartLetter, expectedLetter: requiredLetter, minLength: minLength)
+        }
+
+        if let direct = wordsByLang[lang]?[analysis.norm] {
+            if usedLemmaIds.contains(direct.id) {
+                return .rejected(reason: .alreadyUsedLemma, expectedLetter: requiredLetter, minLength: minLength)
+            }
+            if !matchesTopicFilter(direct, filter: topicFilter) {
+                return .rejected(reason: .outOfTopic, expectedLetter: requiredLetter, minLength: minLength)
+            }
+            var nextUsed = usedLemmaIds
+            nextUsed.insert(direct.id)
+            let (nextLetter, fallback) = pickFallbackNextLetter(
+                lang: lang,
+                preferred: direct.next,
+                usedLemmaIds: nextUsed,
+                minLength: minLength,
+                topicFilter: topicFilter
+            )
+            return .accepted(
+                normWord: direct.norm,
+                displayWord: direct.display,
+                lemmaEntryId: direct.id,
+                nextLetter: nextLetter,
+                isInflectedForm: false,
+                pos: direct.pos,
+                frequency: direct.frequency,
+                usedFallbackLetter: fallback
+            )
+        }
+
+        if let inflected = inflectionsByLang[lang]?[analysis.norm] {
+            if usedLemmaIds.contains(inflected.lemmaEntryId) {
+                return .rejected(reason: .alreadyUsedLemma, expectedLetter: requiredLetter, minLength: minLength)
+            }
+            let parent = entriesById[lang]?[inflected.lemmaEntryId]
+            if let parent, !matchesTopicFilter(parent, filter: topicFilter) {
+                return .rejected(reason: .outOfTopic, expectedLetter: requiredLetter, minLength: minLength)
+            }
+            var nextUsed = usedLemmaIds
+            nextUsed.insert(inflected.lemmaEntryId)
+            let (nextLetter, fallback) = pickFallbackNextLetter(
+                lang: lang,
+                preferred: inflected.next,
+                usedLemmaIds: nextUsed,
+                minLength: minLength,
+                topicFilter: topicFilter
+            )
+            return .accepted(
+                normWord: inflected.form,
+                displayWord: inflected.form,
+                lemmaEntryId: inflected.lemmaEntryId,
+                nextLetter: nextLetter,
+                isInflectedForm: true,
+                pos: parent?.pos ?? "",
+                frequency: parent?.frequency ?? 0,
+                usedFallbackLetter: fallback
+            )
+        }
+
+        return .rejected(reason: .notInLexicon, expectedLetter: requiredLetter, minLength: minLength)
+    }
+
+    func verifyPeerMove(
+        lang: String,
+        submittedText: String,
+        expectedStartLetter: String,
+        claimedLemmaEntryId: Int64?,
+        claimedNextLetter: String,
+        usedLemmaIds: Set<Int64>,
+        minLength: Int = 2,
+        topicFilter: String = ""
+    ) -> PeerVerifyResult {
+        guard supportsLanguage(lang) else { return .invalid(reason: "UNSUPPORTED_LANG") }
+        let check = validateLocalMove(
+            lang: lang,
+            rawInput: submittedText,
+            requiredLetter: expectedStartLetter,
+            usedLemmaIds: usedLemmaIds,
+            minLength: minLength,
+            topicFilter: topicFilter
+        )
+        switch check {
+        case .rejected(let reason, _, _):
+            return .invalid(reason: reason.rawValue)
+        case .accepted(_, _, let lemmaEntryId, let nextLetter, _, _, _, _):
+            if let claimed = claimedLemmaEntryId, claimed != lemmaEntryId {
+                return .invalid(reason: "LEMMA_ID_MISMATCH")
+            }
+            if !claimedNextLetter.isEmpty && claimedNextLetter.lowercased() != nextLetter.lowercased() {
+                return .invalid(reason: "NEXT_LETTER_MISMATCH")
+            }
+            return .valid
+        }
+    }
+
+    private func matchesTopicFilter(_ entry: DuelLexiconEntry, filter: String) -> Bool {
+        let f = filter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if f.isEmpty || f == "all" { return true }
+        switch f {
+        case "ielts": return entry.examTag.lowercased() == "ielts"
+        case "toefl": return entry.examTag.lowercased() == "toefl"
+        case "torfl", "torfl_patent": return entry.examTag.lowercased().hasPrefix("torfl")
+        default: return entry.topic.lowercased() == f
+        }
+    }
+}

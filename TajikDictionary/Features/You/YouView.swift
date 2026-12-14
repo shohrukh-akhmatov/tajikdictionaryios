@@ -401,14 +401,20 @@ struct YouView: View {
                 let rawAlias = settings.activeProfile.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 let alias = rawAlias.isEmpty ? "Learner" : rawAlias
                 let latestDay = dailyLogs.map(\.dateKey).max()
-                _ = await SupabaseSyncClient.shared.upsertStudyBuddyProfile(
-                    installId: inst,
-                    buddyCode: code,
-                    displayAlias: alias,
-                    weeklyActiveDays: habit.completedDaysThisWeek,
-                    weeklyGoalDays: habit.goalDays,
-                    lastActiveDay: latestDay
-                )
+                let sig = "\(inst)|\(alias)|\(habit.completedDaysThisWeek)|\(habit.goalDays)|\(latestDay ?? "")"
+                if settings.lastSyncedBuddySignature != sig {
+                    let synced = await SupabaseSyncClient.shared.upsertStudyBuddyProfile(
+                        installId: inst,
+                        buddyCode: code,
+                        displayAlias: alias,
+                        weeklyActiveDays: habit.completedDaysThisWeek,
+                        weeklyGoalDays: habit.goalDays,
+                        lastActiveDay: latestDay
+                    )
+                    if synced != nil {
+                        settings.lastSyncedBuddySignature = sig
+                    }
+                }
             }
             .sheet(isPresented: $showProfileSwitcher) { ProfileSwitcherSheet() }
             .sheet(isPresented: $showWallet) { WalletSheetView() }

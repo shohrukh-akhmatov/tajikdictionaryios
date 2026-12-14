@@ -128,6 +128,11 @@ final class SettingsStore {
         static let trialStartEpoch = "trial_start_epoch_v2"
         static let ifThenPlan = "if_then_plan_v2"
         static let recurringMistakes = "recurring_mistakes_v2"
+        static let duelSessionSecret = "duel_session_secret_v1"
+        static let remoteConfigCacheJson = "remote_config_cache_json_v1"
+        static let remoteConfigFetchedAtEpoch = "remote_config_fetched_at_epoch_v1"
+        static let lastSyncedBuddySig = "last_synced_buddy_sig_v1"
+        static let duelLeagueOptOut = "duel_league_opt_out_v1"
         static func deletedFavoriteIds(for profileId: String) -> String { "deleted_fav_ids_\(profileId)" }
     }
 
@@ -392,6 +397,35 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.syncCode) }
     }
 
+    var duelSessionSecret: String {
+        if let existing = defaults.string(forKey: Keys.duelSessionSecret), !existing.isEmpty {
+            return existing
+        }
+        let fresh = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+        defaults.set(fresh, forKey: Keys.duelSessionSecret)
+        return fresh
+    }
+
+    var remoteConfigCacheJson: String {
+        get { defaults.string(forKey: Keys.remoteConfigCacheJson) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.remoteConfigCacheJson) }
+    }
+
+    var remoteConfigFetchedAtEpoch: TimeInterval {
+        get { defaults.double(forKey: Keys.remoteConfigFetchedAtEpoch) }
+        set { defaults.set(newValue, forKey: Keys.remoteConfigFetchedAtEpoch) }
+    }
+
+    var lastSyncedBuddySignature: String {
+        get { defaults.string(forKey: Keys.lastSyncedBuddySig) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.lastSyncedBuddySig) }
+    }
+
+    var duelLeagueOptOut: Bool {
+        get { defaults.bool(forKey: Keys.duelLeagueOptOut) }
+        set { defaults.set(newValue, forKey: Keys.duelLeagueOptOut) }
+    }
+
     @discardableResult
     func grantLearningCoins(
         amount: Int,
@@ -418,6 +452,20 @@ final class SettingsStore {
         let pending = (try? context.fetch(descriptor)) ?? []
         guard !pending.isEmpty else { return 0 }
         let inst = installId
+        let batch = pending.map {
+            SupabaseSyncClient.BatchCoinItem(idempotencyKey: $0.id, amount: $0.amount, kind: $0.kind, reason: $0.reason)
+        }
+        if let batchMap = await SupabaseSyncClient.shared.recordCoinTransactionsBatch(installId: inst, items: batch) {
+            var settled = 0
+            for tx in pending {
+                guard let ok = batchMap[tx.id] else { continue }
+                tx.status = ok ? "credited" : "rejected"
+                tx.synced = true
+                settled += 1
+            }
+            try? context.save()
+            return settled
+        }
         var settled = 0
         for tx in pending {
             let res = await SupabaseSyncClient.shared.recordCoinTransactionDetailed(

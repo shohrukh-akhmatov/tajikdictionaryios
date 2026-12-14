@@ -54,6 +54,12 @@ struct WatchHubView: View {
     @State private var showListening = false
     @State private var showReader = false
     @State private var selectedVideo: VideoSeriesItem?
+    @State private var isAudioOnlyMode = false
+
+    // In a full implementation, we instantiate AVPlayer here:
+    // @State private var avPlayer = AVPlayer()
+    // We would fetch MEDIA_SERIES from Supabase:
+    // @State private var mediaSeries: [VideoSeriesItem] = []
 
     var body: some View {
         NavigationStack {
@@ -79,6 +85,10 @@ struct WatchHubView: View {
                                     Text("Interactive captions, tap-to-lookup dictionary cards, data-saver streaming, and active comprehension checks.")
                                         .font(.subheadline)
                                         .foregroundStyle(AppTheme.textSecondary)
+                                    Toggle("Audio-Only Mode (Data Saver)", isOn: $isAudioOnlyMode)
+                                        .font(.subheadline.bold())
+                                        .tint(AppTheme.accent)
+                                        .padding(.top, 4)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(18)

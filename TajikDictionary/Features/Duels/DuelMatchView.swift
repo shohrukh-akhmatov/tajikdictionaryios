@@ -1,0 +1,904 @@
+import SwiftData
+import SwiftUI
+
+struct BoardChainMove: Identifiable {
+    var id: String { "\(turnSeq)_\(normWord)" }
+    let turnSeq: Int
+    let isMine: Bool
+    let playerLabel: String
+    let displayWord: String
+    let normWord: String
+    let startLetter: String
+    let nextLetter: String
+    let lemmaEntryId: Int64?
+    var peerVerified: Bool = true
+}
+
+struct DuelLaunchConfig: Identifiable {
+    let id = UUID()
+    let isOnline: Bool
+    let language: String
+    let matchFormat: String
+    let timerPolicy: String
+    var topicFilter: String = ""
+    var botDifficulty: BotDifficulty = .medium
+    var initialMatch: SupabaseSyncClient.RemoteDuelMatch? = nil
+    var friendInviteCode: String = ""
+}
+
+struct DuelMatchView: View {
+    let config: DuelLaunchConfig
+    let engine: DuelWordEngine
+    var onBack: () -> Void
+
+    @Environment(\.dictionaryRepository) private var repository
+    @Environment(\.modelContext) private var modelContext
+    @Environment(SettingsStore.self) private var settings
+    @Query private var favorites: [FavoriteItem]
+
+    @State private var chainMoves: [BoardChainMove] = []
+    @State private var glossCache: [Int64: String] = [:]
+    @State private var activeMatch: SupabaseSyncClient.RemoteDuelMatch?
+    @State private var requiredLetter = "a"
+    @State private var minWordLength = 2
+    @State private var turnSeq = 0
+    @State private var isMyTurn = true
+    @State private var isBotThinking = false
+    @State private var isSubmitting = false
+    @State private var myLives = 3
+    @State private var oppLives = 3
+
+    @State private var typedWord = ""
+    @State private var localError: String?
+    @State private var showGlosses = true
+    @State private var showUsedWordsSheet = false
+    @State private var showPostMatchSheet = false
+    @State private var matchEndedReason: String?
+    @State private var matchWon: Bool?
+    @State private var disputeBanner: String?
+    @State private var peerReaction: String?
+    @State private var nowEpoch: TimeInterval = Date().timeIntervalSince1970
+    @State private var botTurnDeadlineEpoch: TimeInterval = 0
+    @State private var verifiedPeerTurns: Set<Int> = []
+    @State private var botRestartNonce = 0
+    @State private var selectedEntryId: Int64?
+
+    private var favIds: Set<Int64> { Set(favorites.map(\.entryId)) }
+    private var usedLemmaIds: Set<Int64> { Set(chainMoves.compactMap(\.lemmaEntryId)) }
+    private var duelLanguage: String { activeMatch?.language ?? config.language }
+    private var matchFormat: String { activeMatch?.matchFormat ?? config.matchFormat }
+    private var timerPolicy: String { activeMatch?.timerPolicy ?? config.timerPolicy }
+    private var topicFilter: String { activeMatch?.topicFilter ?? config.topicFilter }
+    private var targetLanguageObj: Language { duelLanguage == "ru" ? .russian : .english }
+
+    private var glossMode: DictionaryMode {
+        if duelLanguage == "ru" {
+            return settings.studyMode.languages.contains(.tajik) ? .tjRu : .ruEn
+        } else {
+            return settings.studyMode.languages.contains(.russian) ? .ruEn : .tjEn
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if config.isOnline, activeMatch?.status == "waiting" {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Waiting for friend to join…")
+                                .font(.subheadline.weight(.bold))
+                            if !config.friendInviteCode.isEmpty {
+                                Text("Invite Code: \(config.friendInviteCode)")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                        }
+                        Spacer()
+                        if !config.friendInviteCode.isEmpty {
+                            ShareLink(
+                                item: "Challenge me in Zabonomuz Word-Chain! Code: \(config.friendInviteCode) — zabonomuz://duel/\(config.friendInviteCode)"
+                            ) {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(AppTheme.accentSoft)
+                }
+
+                statusHeaderBar
+
+                if let disputeBanner {
+                    Text(disputeBanner)
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppTheme.error)
+                }
+
+                if let peerReaction {
+                    Text(reactionLabel(peerReaction))
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppTheme.secondary.opacity(0.15))
+                }
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            ForEach(chainMoves) { move in
+                                chainTile(move)
+                                    .id(move.id)
+                            }
+                        }
+                        .padding(16)
+                    }
+                    .onChange(of: chainMoves.count) { _, _ in
+                        if let last = chainMoves.last {
+                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                        refreshGlosses()
+                    }
+                }
+                .background(AppTheme.background)
+
+                if let localError {
+                    Text(localError)
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(AppTheme.error)
+                }
+
+                if config.isOnline, activeMatch?.status == "active" {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach([("nice_word", "Nice word!"), ("good_game", "Good game!"), ("thinking", "Thinking…")], id: \.0) { key, label in
+                                Button(label) {
+                                    guard let m = activeMatch else { return }
+                                    Task {
+                                        _ = await SupabaseSyncClient.shared.duelSendReaction(
+                                            matchId: m.id,
+                                            actorId: settings.installId,
+                                            secretToken: settings.duelSessionSecret,
+                                            reaction: key
+                                        )
+                                    }
+                                }
+                                .font(.caption)
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                VStack(spacing: 8) {
+                    SpecialCharKeyboardBar(targetLanguage: targetLanguageObj) { tok in
+                        typedWord += tok
+                    }
+                    HStack {
+                        TextField(
+                            "Word starting with '\(requiredLetter.uppercased())'\(minWordLength > 2 ? " (\(minWordLength)+)" : "")",
+                            text: $typedWord
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .autocapitalization(.none)
+                        .autocorrectionDisabled(true)
+                        .disabled(!isMyTurn || isBotThinking || isSubmitting || matchEndedReason != nil)
+                        .onChange(of: typedWord) { _, _ in localError = nil }
+                        .onSubmit { submitMove() }
+
+                        Button { submitMove() } label: {
+                            Image(systemName: "paperplane.fill")
+                                .font(.headline)
+                                .foregroundStyle(AppTheme.accent)
+                        }
+                        .disabled(!isMyTurn || typedWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBotThinking || isSubmitting || matchEndedReason != nil)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(AppTheme.card)
+            }
+            .navigationTitle(config.isOnline ? "1v1 (\(duelLanguage.uppercased()))" : "Bot (\(duelLanguage.uppercased()))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(AppLanguage.localized("Back")) { onBack() }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showUsedWordsSheet = true
+                    } label: {
+                        Label("Used (\(chainMoves.count))", systemImage: "list.bullet")
+                            .font(.caption.weight(.semibold))
+                    }
+                    if config.isOnline, activeMatch?.status == "active" {
+                        Button(role: .destructive) {
+                            guard let m = activeMatch else { return }
+                            Task {
+                                if let res = await SupabaseSyncClient.shared.duelFinishOrClaim(
+                                    matchId: m.id,
+                                    actorId: settings.installId,
+                                    secretToken: settings.duelSessionSecret,
+                                    action: "resign"
+                                ) {
+                                    let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(m.id)
+                                    await applyRemoteState(res, moves: mvs)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "flag.fill")
+                        }
+                    }
+                }
+            }
+            .navigationDestination(item: $selectedEntryId) { EntryDetailView(entryId: $0) }
+            .sheet(isPresented: $showUsedWordsSheet) {
+                UsedWordsSheetView(
+                    moves: chainMoves,
+                    favIds: favIds,
+                    glossCache: glossCache,
+                    onToggleSave: toggleSaveWord
+                )
+            }
+            .sheet(isPresented: $showPostMatchSheet) {
+                DuelPostMatchSheetView(
+                    won: matchWon,
+                    endReason: matchEndedReason ?? "",
+                    moves: chainMoves,
+                    favIds: favIds,
+                    glossCache: glossCache,
+                    isOnline: config.isOnline,
+                    opponentId: activeMatch.flatMap { $0.player1Id == settings.installId ? $0.player2Id : $0.player1Id },
+                    onToggleSave: toggleSaveWord,
+                    onReportMissingWord: { word in
+                        Task {
+                            _ = await SupabaseSyncClient.shared.submitContentFeedback(
+                                installId: settings.installId,
+                                entryId: nil,
+                                headword: word,
+                                feedbackType: "duel_missing_word",
+                                payload: ["language": duelLanguage, "word": word]
+                            )
+                        }
+                    },
+                    onBlockOpponent: { oppId in
+                        Task {
+                            _ = await SupabaseSyncClient.shared.duelBlockOrReport(
+                                actorId: settings.installId,
+                                secretToken: settings.duelSessionSecret,
+                                targetId: oppId,
+                                action: "block_and_report",
+                                matchId: activeMatch?.id,
+                                reason: "post_match"
+                            )
+                        }
+                    },
+                    onRematch: {
+                        showPostMatchSheet = false
+                        if !config.isOnline {
+                            botRestartNonce += 1
+                        } else if let m = activeMatch {
+                            Task {
+                                if let next = await SupabaseSyncClient.shared.duelRematch(
+                                    prevMatchId: m.id,
+                                    actorId: settings.installId,
+                                    secretToken: settings.duelSessionSecret
+                                ) {
+                                    verifiedPeerTurns.removeAll()
+                                    disputeBanner = nil
+                                    matchEndedReason = nil
+                                    matchWon = nil
+                                    await applyRemoteState(next, moves: [])
+                                }
+                            }
+                        }
+                    },
+                    onDone: {
+                        showPostMatchSheet = false
+                        onBack()
+                    }
+                )
+            }
+            .task(id: botRestartNonce) {
+                if !config.isOnline {
+                    startOfflineBotMatch()
+                }
+            }
+            .task(id: config.initialMatch?.id ?? "offline") {
+                if config.isOnline, let initial = config.initialMatch {
+                    activeMatch = initial
+                    await runOnlineSyncLoop(matchId: initial.id)
+                }
+            }
+            .task(id: "\(turnSeq)-\(isMyTurn)-\(matchEndedReason ?? "")") {
+                await runTimerLoop()
+            }
+        }
+    }
+
+    private var statusHeaderBar: some View {
+        let deadline = config.isOnline ? (activeMatch?.turnDeadlineEpoch ?? 0) : botTurnDeadlineEpoch
+        let remSec = deadline > 0 ? max(0, Int(deadline - nowEpoch)) : nil
+        let windowSec: Double = timerPolicy.hasPrefix("async_") ? 86400 : (matchFormat == "escalating" && turnSeq >= 24 ? 15 : (matchFormat == "escalating" && turnSeq >= 12 ? 20 : 30))
+        return VStack(spacing: 6) {
+            HStack {
+                Text(
+                    matchEndedReason != nil ? "Match Ended"
+                    : isBotThinking ? "Bot thinking…"
+                    : isMyTurn ? "Your Turn · '\(requiredLetter.uppercased())'"
+                    : "Opponent's Turn · '\(requiredLetter.uppercased())'"
+                )
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(isMyTurn ? AppTheme.accent : AppTheme.secondary, in: RoundedRectangle(cornerRadius: 8))
+
+                if matchFormat == "three_lives" {
+                    HStack(spacing: 2) {
+                        ForEach(0..<3, id: \.self) { idx in
+                            Image(systemName: idx < myLives ? "heart.fill" : "heart")
+                                .font(.caption)
+                                .foregroundStyle(idx < myLives ? AppTheme.error : AppTheme.textSecondary)
+                        }
+                    }
+                }
+                Spacer()
+                if let remSec, matchEndedReason == nil {
+                    Text(remSec >= 3600 ? "\(remSec / 3600)h" : "\(remSec)s")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(remSec <= 5 ? AppTheme.error : AppTheme.textPrimary)
+                }
+                Button(showGlosses ? "Gloss: On" : "Gloss: Off") {
+                    showGlosses.toggle()
+                }
+                .font(.caption2.weight(.semibold))
+            }
+            if let remSec, matchEndedReason == nil, !timerPolicy.hasPrefix("async_") {
+                ProgressView(value: min(1.0, max(0.0, Double(remSec) / windowSec)))
+                    .tint(remSec <= 5 ? AppTheme.error : AppTheme.accent)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(AppTheme.cardSubtle)
+    }
+
+    private func chainTile(_ move: BoardChainMove) -> some View {
+        let saved = move.lemmaEntryId.map { favIds.contains($0) } ?? false
+        let gloss = move.lemmaEntryId.flatMap { glossCache[$0] } ?? ""
+        return HStack {
+            if move.isMine { Spacer(minLength: 36) }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("#\(move.turnSeq) · \(move.playerLabel)")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Spacer()
+                    if !move.isMine && move.peerVerified {
+                        Image(systemName: "checkmark.shield.fill")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.success)
+                    }
+                    if (move.lemmaEntryId ?? -1) > 0 {
+                        Button { toggleSaveWord(move) } label: {
+                            Image(systemName: saved ? "star.fill" : "star")
+                                .font(.caption)
+                                .foregroundStyle(saved ? AppTheme.accent : AppTheme.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Text(move.displayWord)
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.textPrimary)
+                if showGlosses && !gloss.isEmpty {
+                    Text(gloss)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .lineLimit(2)
+                }
+            }
+            .padding(12)
+            .background(move.isMine ? AppTheme.accentSoft : AppTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(move.peerVerified ? Color.clear : AppTheme.error, lineWidth: 1)
+            )
+            .onTapGesture {
+                if let id = move.lemmaEntryId, id > 0, (!config.isOnline || matchEndedReason != nil) {
+                    selectedEntryId = id
+                }
+            }
+            if !move.isMine { Spacer(minLength: 36) }
+        }
+    }
+
+    private func startOfflineBotMatch() {
+        chainMoves.removeAll()
+        verifiedPeerTurns.removeAll()
+        matchEndedReason = nil
+        matchWon = nil
+        showPostMatchSheet = false
+        disputeBanner = nil
+        localError = nil
+        myLives = 3
+        oppLives = 3
+
+        let bot = OfflinePracticeBotEngine(engine: engine)
+        if let opener = bot.pickOpeningWord(lang: duelLanguage, difficulty: config.botDifficulty, topicFilter: topicFilter) {
+            let (nxt, _) = engine.pickFallbackNextLetter(lang: duelLanguage, preferred: opener.next, usedLemmaIds: [opener.id], minLength: 2, topicFilter: topicFilter)
+            chainMoves = [
+                BoardChainMove(
+                    turnSeq: 1,
+                    isMine: false,
+                    playerLabel: "Practice Bot (\(config.botDifficulty.label))",
+                    displayWord: opener.display,
+                    normWord: opener.norm,
+                    startLetter: opener.start,
+                    nextLetter: nxt,
+                    lemmaEntryId: opener.id
+                )
+            ]
+            requiredLetter = nxt
+            turnSeq = 1
+            minWordLength = 2
+            isMyTurn = true
+            botTurnDeadlineEpoch = matchFormat == "three_lives" ? Date().timeIntervalSince1970 + 35 : (timerPolicy == "untimed" ? 0 : Date().timeIntervalSince1970 + 30)
+        }
+    }
+
+    private func submitMove() {
+        guard isMyTurn, !isBotThinking, !isSubmitting, matchEndedReason == nil else { return }
+        let raw = typedWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+
+        switch engine.validateLocalMove(
+            lang: duelLanguage,
+            rawInput: raw,
+            requiredLetter: requiredLetter,
+            usedLemmaIds: usedLemmaIds,
+            minLength: minWordLength,
+            topicFilter: topicFilter
+        ) {
+        case .rejected(let reason, _, _):
+            if reason == .wrongStartLetter {
+                localError = "Must start with '\(requiredLetter.uppercased())'."
+            } else if reason == .belowMinLength {
+                localError = "Escalation active: word needs at least \(minWordLength) letters."
+            } else {
+                localError = reason.message
+            }
+        case .accepted(let normWord, let displayWord, let lemmaEntryId, let nextLetter, _, _, _, _):
+            localError = nil
+            typedWord = ""
+
+            if !config.isOnline {
+                let newSeq = turnSeq + 1
+                chainMoves.append(
+                    BoardChainMove(
+                        turnSeq: newSeq,
+                        isMine: true,
+                        playerLabel: "You",
+                        displayWord: displayWord,
+                        normWord: normWord,
+                        startLetter: String(normWord.prefix(1)),
+                        nextLetter: nextLetter,
+                        lemmaEntryId: lemmaEntryId
+                    )
+                )
+                turnSeq = newSeq
+                requiredLetter = nextLetter
+                if matchFormat == "escalating" {
+                    minWordLength = newSeq >= 24 ? 5 : (newSeq >= 12 ? 4 : 2)
+                }
+                isMyTurn = false
+                isBotThinking = true
+
+                Task {
+                    let think = Double.random(in: config.botDifficulty.thinkRangeSeconds)
+                    try? await Task.sleep(for: .seconds(think))
+                    let bot = OfflinePracticeBotEngine(engine: engine)
+                    let reply = bot.pickReply(
+                        lang: duelLanguage,
+                        requiredLetter: requiredLetter,
+                        usedLemmaIds: usedLemmaIds.union([lemmaEntryId]),
+                        difficulty: config.botDifficulty,
+                        minLength: minWordLength,
+                        topicFilter: topicFilter
+                    )
+                    await MainActor.run {
+                        isBotThinking = false
+                        guard let reply else {
+                            matchEndedReason = "bot_out_of_words"
+                            matchWon = true
+                            showPostMatchSheet = true
+                            return
+                        }
+                        let botSeq = turnSeq + 1
+                        let (botNext, _) = engine.pickFallbackNextLetter(
+                            lang: duelLanguage,
+                            preferred: reply.next,
+                            usedLemmaIds: usedLemmaIds.union([lemmaEntryId, reply.id]),
+                            minLength: minWordLength,
+                            topicFilter: topicFilter
+                        )
+                        chainMoves.append(
+                            BoardChainMove(
+                                turnSeq: botSeq,
+                                isMine: false,
+                                playerLabel: "Practice Bot",
+                                displayWord: reply.display,
+                                normWord: reply.norm,
+                                startLetter: reply.start,
+                                nextLetter: botNext,
+                                lemmaEntryId: reply.id
+                            )
+                        )
+                        turnSeq = botSeq
+                        requiredLetter = botNext
+                        isMyTurn = true
+                        let dur: TimeInterval = (matchFormat == "escalating" && botSeq >= 24) ? 15
+                            : (matchFormat == "escalating" && botSeq >= 12) ? 20
+                            : matchFormat == "three_lives" ? 35
+                            : (timerPolicy == "untimed" ? 0 : 30)
+                        botTurnDeadlineEpoch = dur > 0 ? Date().timeIntervalSince1970 + dur : 0
+                    }
+                }
+            } else if let match = activeMatch {
+                isSubmitting = true
+                Task {
+                    let res = await SupabaseSyncClient.shared.duelSubmitMove(
+                        matchId: match.id,
+                        playerId: settings.installId,
+                        secretToken: settings.duelSessionSecret,
+                        expectedTurnSeq: match.turnSeq,
+                        submittedText: raw,
+                        normWord: normWord,
+                        displayWord: displayWord,
+                        lemmaEntryId: lemmaEntryId,
+                        nextLetter: nextLetter,
+                        idempotencyKey: UUID().uuidString
+                    )
+                    await MainActor.run { isSubmitting = false }
+                    if res.outcome == "ACCEPTED", let updated = res.match {
+                        let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(match.id)
+                        await applyRemoteState(updated, moves: mvs)
+                    } else {
+                        await MainActor.run { localError = "Move rejected (\(res.outcome))." }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func applyRemoteState(_ match: SupabaseSyncClient.RemoteDuelMatch, moves: [SupabaseSyncClient.RemoteDuelMove]) {
+        activeMatch = match
+        requiredLetter = match.requiredLetter
+        turnSeq = match.turnSeq
+        minWordLength = match.minWordLength
+        let amP1 = match.player1Id == settings.installId
+        myLives = amP1 ? match.p1Lives : match.p2Lives
+        oppLives = amP1 ? match.p2Lives : match.p1Lives
+        isMyTurn = match.status == "active" && match.currentTurnPlayer == settings.installId
+        peerReaction = amP1 ? match.p2Reaction : match.p1Reaction
+
+        var runningUsed: Set<Int64> = []
+        var expectedStart = ""
+        var rebuilt: [BoardChainMove] = []
+        for m in moves {
+            let mine = m.playerId == settings.installId
+            var verified = true
+            if !mine && !verifiedPeerTurns.contains(m.turnSeq) && match.status == "active" {
+                let minLen = (match.matchFormat == "escalating" && m.turnSeq >= 24) ? 5
+                    : (match.matchFormat == "escalating" && m.turnSeq >= 12) ? 4 : 2
+                let check = engine.verifyPeerMove(
+                    lang: match.language,
+                    submittedText: m.submittedText,
+                    expectedStartLetter: expectedStart,
+                    claimedLemmaEntryId: m.lemmaEntryId,
+                    claimedNextLetter: m.nextLetter,
+                    usedLemmaIds: runningUsed,
+                    minLength: minLen,
+                    topicFilter: match.topicFilter
+                )
+                verifiedPeerTurns.insert(m.turnSeq)
+                if case .invalid(let reason) = check {
+                    verified = false
+                    disputeBanner = "Opponent word '\(m.submittedText)' failed local engine check (\(reason)) — match voided."
+                    Task {
+                        _ = await SupabaseSyncClient.shared.duelPeerDispute(
+                            matchId: match.id,
+                            reporterId: settings.installId,
+                            secretToken: settings.duelSessionSecret,
+                            turnSeq: m.turnSeq,
+                            reason: reason
+                        )
+                    }
+                }
+            }
+            if let lid = m.lemmaEntryId { runningUsed.insert(lid) }
+            expectedStart = m.nextLetter
+            rebuilt.append(
+                BoardChainMove(
+                    turnSeq: m.turnSeq,
+                    isMine: mine,
+                    playerLabel: mine ? "You" : "Opponent",
+                    displayWord: m.canonicalWord,
+                    normWord: m.submittedText.lowercased(),
+                    startLetter: String(m.canonicalWord.prefix(1)).lowercased(),
+                    nextLetter: m.nextLetter,
+                    lemmaEntryId: m.lemmaEntryId,
+                    peerVerified: verified
+                )
+            )
+        }
+        chainMoves = rebuilt
+        if match.status == "finished" || match.status == "voided" {
+            matchEndedReason = match.endReason ?? match.status
+            matchWon = match.winnerId.map { $0 == settings.installId }
+            showPostMatchSheet = true
+        }
+    }
+
+    private func runOnlineSyncLoop(matchId: String) async {
+        let initial = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId)
+        if let m = initial.0 { await applyRemoteState(m, moves: initial.1) }
+        let isAsync = timerPolicy.hasPrefix("async_")
+        while !Task.isCancelled, (activeMatch?.status == "waiting" || activeMatch?.status == "active") {
+            let delaySec: Double = activeMatch?.status == "waiting" ? 2.0
+                : isAsync ? (isMyTurn ? 30.0 : 10.0)
+                : (isMyTurn ? 4.5 : 1.5)
+            try? await Task.sleep(for: .seconds(delaySec))
+            let (m, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId)
+            if let m { await applyRemoteState(m, moves: mvs) }
+        }
+    }
+
+    private func runTimerLoop() async {
+        while !Task.isCancelled && matchEndedReason == nil {
+            await MainActor.run { nowEpoch = Date().timeIntervalSince1970 }
+            let deadline = config.isOnline ? (activeMatch?.turnDeadlineEpoch ?? 0) : botTurnDeadlineEpoch
+            if deadline > 0 && nowEpoch > deadline + 0.85 {
+                if !config.isOnline {
+                    await MainActor.run {
+                        if matchFormat == "three_lives" {
+                            myLives -= 1
+                            if myLives <= 0 {
+                                matchEndedReason = "timeout"
+                                matchWon = false
+                                showPostMatchSheet = true
+                            } else {
+                                localError = "Time's up! Lost 1 life (\(myLives) left)."
+                                botTurnDeadlineEpoch = Date().timeIntervalSince1970 + 35
+                            }
+                        } else {
+                            matchEndedReason = "timeout"
+                            matchWon = false
+                            showPostMatchSheet = true
+                        }
+                    }
+                } else if !isMyTurn, let m = activeMatch, m.status == "active" {
+                    if let claimed = await SupabaseSyncClient.shared.duelFinishOrClaim(
+                        matchId: m.id,
+                        actorId: settings.installId,
+                        secretToken: settings.duelSessionSecret,
+                        action: "claim_timeout"
+                    ) {
+                        let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(m.id)
+                        await applyRemoteState(claimed, moves: mvs)
+                    }
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    private func refreshGlosses() {
+        guard let repository else { return }
+        for mv in chainMoves {
+            guard let id = mv.lemmaEntryId, id > 0, glossCache[id] == nil else { continue }
+            if let p = try? repository.preview(id: id, mode: glossMode), !p.isEmpty {
+                glossCache[id] = p
+            }
+        }
+    }
+
+    private func toggleSaveWord(_ move: BoardChainMove) {
+        guard let id = move.lemmaEntryId, id > 0 else { return }
+        let gloss = glossCache[id] ?? ""
+        if let existing = try? modelContext.fetch(FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })).first {
+            modelContext.delete(existing)
+            settings.recordDeletedFavoriteId(id)
+        } else {
+            modelContext.insert(FavoriteItem(entryId: id, lang: targetLanguageObj.rawValue, headword: move.displayWord, preview: gloss))
+            settings.clearDeletedFavoriteId(id)
+            if (try? modelContext.fetch(FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })).first) == nil {
+                modelContext.insert(FlashcardProgress(entryId: id, lang: targetLanguageObj.rawValue, headword: move.displayWord, preview: gloss))
+            }
+        }
+        try? modelContext.save()
+    }
+
+    private func reactionLabel(_ code: String) -> String {
+        switch code {
+        case "nice_word": return "Opponent: Nice word!"
+        case "good_game": return "Opponent: Good game!"
+        case "thinking": return "Opponent: Thinking…"
+        case "rematch": return "Opponent wants a rematch!"
+        default: return code
+        }
+    }
+}
+
+private struct UsedWordsSheetView: View {
+    let moves: [BoardChainMove]
+    let favIds: Set<Int64>
+    let glossCache: [Int64: String]
+    let onToggleSave: (BoardChainMove) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var selectedLetter = "ALL"
+
+    private var letterCounts: [(String, Int)] {
+        var counts: [String: Int] = [:]
+        for mv in moves {
+            counts[mv.startLetter.uppercased(), default: 0] += 1
+        }
+        return counts.sorted { $0.key < $1.key }
+    }
+
+    private var filtered: [BoardChainMove] {
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return moves.filter { mv in
+            (selectedLetter == "ALL" || mv.startLetter.uppercased() == selectedLetter) &&
+            (q.isEmpty || mv.displayWord.lowercased().contains(q) || mv.normWord.contains(q))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                TextField("Search used words…", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 16)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Button("All (\(moves.count))") { selectedLetter = "ALL" }
+                            .buttonStyle(.borderedProminent)
+                            .tint(selectedLetter == "ALL" ? AppTheme.accent : AppTheme.cardSubtle)
+                        ForEach(letterCounts, id: \.0) { letter, cnt in
+                            Button("\(letter) (\(cnt))") { selectedLetter = letter }
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                List(filtered) { mv in
+                    let saved = mv.lemmaEntryId.map { favIds.contains($0) } ?? false
+                    let gloss = mv.lemmaEntryId.flatMap { glossCache[$0] } ?? ""
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(mv.displayWord) · #\(mv.turnSeq) \(mv.isMine ? "You" : "Opp")")
+                                .font(.subheadline.weight(.bold))
+                            if !gloss.isEmpty {
+                                Text(gloss)
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                        }
+                        Spacer()
+                        if (mv.lemmaEntryId ?? -1) > 0 {
+                            Button { onToggleSave(mv) } label: {
+                                Image(systemName: saved ? "star.fill" : "star")
+                                    .foregroundStyle(saved ? AppTheme.accent : AppTheme.textSecondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Used Words (\(moves.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(AppLanguage.localized("Done")) { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+private struct DuelPostMatchSheetView: View {
+    let won: Bool?
+    let endReason: String
+    let moves: [BoardChainMove]
+    let favIds: Set<Int64>
+    let glossCache: [Int64: String]
+    let isOnline: Bool
+    let opponentId: String?
+    let onToggleSave: (BoardChainMove) -> Void
+    let onReportMissingWord: (String) -> Void
+    let onBlockOpponent: (String) -> Void
+    let onRematch: () -> Void
+    let onDone: () -> Void
+
+    @State private var reportWord = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(won == true ? "Victory!" : (won == false ? "Defeat" : (endReason == "peer_dispute" ? "Match Voided (Dispute)" : "Match Draw")))
+                            .font(.title2.bold())
+                        let longest = moves.max(by: { $0.displayWord.count < $1.displayWord.count })?.displayWord ?? ""
+                        Text("Chain length: \(moves.count) words" + (longest.isEmpty ? "" : " · Longest: \(longest)"))
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        HStack(spacing: 12) {
+                            Button("Rematch", action: onRematch).buttonStyle(.borderedProminent)
+                            ShareLink(item: "Zabonomuz Word-Chain: \(moves.count) words! Longest: \(longest)") {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(.top, 6)
+                    }
+                }
+
+                Section("Save Words from This Duel (FSRS)") {
+                    ForEach(moves.filter { !$0.isMine } + moves.filter { $0.isMine }) { mv in
+                        let saved = mv.lemmaEntryId.map { favIds.contains($0) } ?? false
+                        let gloss = mv.lemmaEntryId.flatMap { glossCache[$0] } ?? ""
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text("\(mv.displayWord) (\(mv.isMine ? "You" : "Opponent"))").font(.subheadline.weight(.semibold))
+                                if !gloss.isEmpty { Text(gloss).font(.caption).foregroundStyle(AppTheme.textSecondary) }
+                            }
+                            Spacer()
+                            if (mv.lemmaEntryId ?? -1) > 0 {
+                                Button(saved ? "Saved ★" : "Save +") { onToggleSave(mv) }
+                                    .font(.caption.weight(.semibold))
+                            }
+                        }
+                    }
+                }
+
+                Section("Feedback & Safety") {
+                    HStack {
+                        TextField("Report missing valid word…", text: $reportWord)
+                        Button("Report") {
+                            let w = reportWord.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !w.isEmpty { onReportMissingWord(w); reportWord = "" }
+                        }
+                        .disabled(reportWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    if isOnline, let oppId = opponentId, !oppId.isEmpty {
+                        Button("Block & Report Opponent", role: .destructive) { onBlockOpponent(oppId) }
+                    }
+                }
+            }
+            .navigationTitle("Match Summary")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(AppLanguage.localized("Done"), action: onDone)
+                }
+            }
+        }
+    }
+}
