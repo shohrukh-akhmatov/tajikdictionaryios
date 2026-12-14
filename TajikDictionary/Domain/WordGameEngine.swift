@@ -147,7 +147,15 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
     let clozeHintUz: String?
     let clozeAcceptedUz: [String]
 
-    var hasClozeCard: Bool { clozeEn != nil && clozeRu != nil }
+    var hasClozeCard: Bool { clozeEn != nil || clozeRu != nil || clozeUz != nil }
+
+    func hasCloze(for studyMode: DictionaryMode) -> Bool {
+        switch studyMode.partner {
+        case .russian: return clozeRu != nil
+        case .uzbek: return clozeUz != nil || clozeEn != nil
+        default: return clozeEn != nil
+        }
+    }
 
     init(
         entryId: Int64,

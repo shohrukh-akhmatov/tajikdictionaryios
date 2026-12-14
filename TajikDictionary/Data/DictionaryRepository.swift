@@ -988,9 +988,10 @@ actor DictionaryRepository {
         let rankCol = Self.learnRankColumn(for: mode)
         let baseLang = mode.base.rawValue
         let bridge = Self.conceptBridge(base: mode.base)
+        let clozeCol = mode.partner == .english ? "en_cloze" : "ru_cloze"
         let topicClause = topic == nil ? "" : "AND e.topic = ?"
         let freqClause = maxFrequency < 100 ? "AND e.frequency <= ?" : ""
-        let clozeSelect = "EXISTS (SELECT 1 FROM cloze_cards cc WHERE cc.entry_id = \(bridge)) AS has_cloze"
+        let clozeSelect = "EXISTS (SELECT 1 FROM cloze_cards cc WHERE cc.entry_id = \(bridge) AND cc.\(clozeCol) IS NOT NULL) AS has_cloze"
         let clozeOrder = preferCloze ? "has_cloze DESC, " : ""
 
         let curriculumSQL = """
@@ -1077,7 +1078,7 @@ actor DictionaryRepository {
             FROM entries e
             LEFT JOIN cloze_cards cc ON cc.id = (
                 SELECT cc2.id FROM cloze_cards cc2
-                WHERE cc2.entry_id = \(bridge)
+                WHERE cc2.entry_id = \(bridge) AND cc2.\(clozeCol) IS NOT NULL
                 ORDER BY cc2.difficulty ASC, cc2.id ASC
                 LIMIT 1
             )
@@ -1210,6 +1211,7 @@ actor DictionaryRepository {
         let rankCol = Self.learnRankColumn(for: mode)
         let baseLang = mode.base.rawValue
         let bridge = Self.conceptBridge(base: mode.base)
+        let clozeCol = mode.partner == .english ? "en_cloze" : "ru_cloze"
         let bands: [(Int, Int)] = [(1, 250), (251, 1000), (1001, 3000), (3001, 20000)]
 
         func queryBands(requireCloze: Bool) throws -> [WordCardCandidate] {
@@ -1225,7 +1227,7 @@ actor DictionaryRepository {
             FROM entries e
             \(joinKeyword) cloze_cards cc ON cc.id = (
                 SELECT cc2.id FROM cloze_cards cc2
-                WHERE cc2.entry_id = \(bridge)
+                WHERE cc2.entry_id = \(bridge) AND cc2.\(clozeCol) IS NOT NULL
                 ORDER BY cc2.difficulty ASC, cc2.id ASC
                 LIMIT 1
             )
@@ -1296,6 +1298,7 @@ actor DictionaryRepository {
         let baseLang = mode.base.rawValue
         let bridge = Self.conceptBridge(base: mode.base)
         let rankCol = Self.learnRankColumn(for: mode)
+        let clozeCol = mode.partner == .english ? "en_cloze" : "ru_cloze"
         var allRows: [WordCardCandidate] = []
         var seenIds = Set<Int64>()
 
@@ -1325,7 +1328,7 @@ actor DictionaryRepository {
             END
             LEFT JOIN cloze_cards cc ON cc.id = (
                 SELECT cc2.id FROM cloze_cards cc2
-                WHERE cc2.entry_id = \(bridge)
+                WHERE cc2.entry_id = \(bridge) AND cc2.\(clozeCol) IS NOT NULL
                 ORDER BY cc2.difficulty ASC, cc2.id ASC
                 LIMIT 1
             )
