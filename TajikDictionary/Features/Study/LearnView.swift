@@ -20,6 +20,7 @@ struct LearnView: View {
     @Query private var progress: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
+    @Query private var grammarProgress: [GrammarTopicProgressRecord]
 
     @State private var topics: [TopicCount] = []
     @State private var lexiconStats: LexiconStats = .fallback
@@ -82,6 +83,8 @@ struct LearnView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if learnSegment == .grammar {
+                            let passedCount = grammarProgress.filter(\.passed).count
+                            let dueCount = grammarProgress.filter { $0.passed && ($0.nextReviewAt ?? .distantFuture) <= .now }.count
                             AppCard {
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text("English Grammar: A0 (Pre-A1) to C2")
@@ -89,7 +92,16 @@ struct LearnView: View {
                                     Text("58 step-by-step units · 233 topics · interactive exercises, Tajik/Russian/Uzbek L1 notes, and unit mastery tests.")
                                         .font(.subheadline)
                                         .foregroundStyle(AppTheme.textSecondary)
+                                    Text("\(passedCount) / 233 topics mastered · \(dueCount) due for FSRS review")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.accent)
                                     HStack(spacing: 10) {
+                                        NavigationLink {
+                                            GrammarRoadmapView(onOpenPlacement: { showPlacementTest = true })
+                                        } label: {
+                                            Text("Open Curriculum")
+                                        }
+                                        .buttonStyle(.borderedProminent)
                                         Button(AppLanguage.localized("Check my level")) {
                                             showPlacementTest = true
                                         }

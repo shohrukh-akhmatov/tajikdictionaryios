@@ -69,6 +69,10 @@ final class FlashcardProgress {
     var contextReps: Int = 0
     var listeningReps: Int = 0
     var isSuspended: Bool = false
+    var formReps: Int = 0
+    var collocationReps: Int = 0
+    var calibratedGuesses: Int = 0
+    var overconfidentErrors: Int = 0
 
     init(
         entryId: Int64,
@@ -302,5 +306,195 @@ final class WeeklyHabitRecord {
         self.goalDays = goalDays
         self.completedDays = completedDays
         self.pausedRestUsed = pausedRestUsed
+    }
+}
+
+@Model
+final class GrammarTopicProgressRecord {
+    @Attribute(.unique) var topicId: String
+    var unitId: String
+    var levelId: String
+    var lessonStageMask: Int = 0
+    var bestScorePct: Int = 0
+    var passed: Bool = false
+    var testedOut: Bool = false
+    var receptiveMastery: Double = 0.0
+    var productiveMastery: Double = 0.0
+    var stabilityDays: Double = 0.0
+    var difficulty: Double = 5.0
+    var repetitions: Int = 0
+    var lapses: Int = 0
+    var lastReviewedAt: Date? = nil
+    var nextReviewAt: Date? = nil
+    var weakTargetsJson: String = "[]"
+    var updatedAt: Date = Date.now
+
+    init(
+        topicId: String,
+        unitId: String,
+        levelId: String,
+        lessonStageMask: Int = 0,
+        bestScorePct: Int = 0,
+        passed: Bool = false,
+        testedOut: Bool = false,
+        receptiveMastery: Double = 0.0,
+        productiveMastery: Double = 0.0,
+        stabilityDays: Double = 0.0,
+        difficulty: Double = 5.0,
+        repetitions: Int = 0,
+        lapses: Int = 0,
+        lastReviewedAt: Date? = nil,
+        nextReviewAt: Date? = nil,
+        weakTargetsJson: String = "[]",
+        updatedAt: Date = .now
+    ) {
+        self.topicId = topicId
+        self.unitId = unitId
+        self.levelId = levelId
+        self.lessonStageMask = lessonStageMask
+        self.bestScorePct = bestScorePct
+        self.passed = passed
+        self.testedOut = testedOut
+        self.receptiveMastery = receptiveMastery
+        self.productiveMastery = productiveMastery
+        self.stabilityDays = stabilityDays
+        self.difficulty = difficulty
+        self.repetitions = repetitions
+        self.lapses = lapses
+        self.lastReviewedAt = lastReviewedAt
+        self.nextReviewAt = nextReviewAt
+        self.weakTargetsJson = weakTargetsJson
+        self.updatedAt = updatedAt
+    }
+}
+
+@Model
+final class GrammarTestAttemptRecord {
+    @Attribute(.unique) var id: String
+    var scope: String
+    var targetId: String
+    var scorePct: Int
+    var correctCount: Int
+    var totalCount: Int
+    var passed: Bool
+    var missedTargetsJson: String = "[]"
+    var createdAt: Date = Date.now
+
+    init(
+        id: String = UUID().uuidString,
+        scope: String,
+        targetId: String,
+        scorePct: Int,
+        correctCount: Int,
+        totalCount: Int,
+        passed: Bool,
+        missedTargetsJson: String = "[]",
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.scope = scope
+        self.targetId = targetId
+        self.scorePct = scorePct
+        self.correctCount = correctCount
+        self.totalCount = totalCount
+        self.passed = passed
+        self.missedTargetsJson = missedTargetsJson
+        self.createdAt = createdAt
+    }
+}
+
+@Model
+final class ErrorEventRecord {
+    @Attribute(.unique) var id: String
+    var category: String
+    var source: String
+    var itemId: String
+    var sessionId: String
+    var expectedText: String
+    var actualText: String
+    var createdAt: Date = Date.now
+
+    init(
+        id: String = UUID().uuidString,
+        category: String,
+        source: String,
+        itemId: String,
+        sessionId: String,
+        expectedText: String,
+        actualText: String,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.category = category
+        self.source = source
+        self.itemId = itemId
+        self.sessionId = sessionId
+        self.expectedText = expectedText
+        self.actualText = actualText
+        self.createdAt = createdAt
+    }
+}
+
+@Model
+final class ReaderDocumentRecord {
+    @Attribute(.unique) var id: String
+    var title: String
+    var format: String
+    var bodyText: String
+    var scrollOffset: Int = 0
+    var totalTokens: Int = 0
+    var knownTokens: Int = 0
+    var updatedAt: Date = Date.now
+
+    init(
+        id: String = UUID().uuidString,
+        title: String,
+        format: String,
+        bodyText: String,
+        scrollOffset: Int = 0,
+        totalTokens: Int = 0,
+        knownTokens: Int = 0,
+        updatedAt: Date = .now
+    ) {
+        self.id = id
+        self.title = title
+        self.format = format
+        self.bodyText = bodyText
+        self.scrollOffset = scrollOffset
+        self.totalTokens = totalTokens
+        self.knownTokens = knownTokens
+        self.updatedAt = updatedAt
+    }
+}
+
+@Model
+final class MediaLessonProgressRecord {
+    @Attribute(.unique) var lessonId: String
+    var seriesId: String
+    var lastPositionMs: Int64 = 0
+    var blindListenDone: Bool = false
+    var comprehensionScorePct: Int = 0
+    var completed: Bool = false
+    var downloadedBytes: Int64 = 0
+    var updatedAt: Date = Date.now
+
+    init(
+        lessonId: String,
+        seriesId: String,
+        lastPositionMs: Int64 = 0,
+        blindListenDone: Bool = false,
+        comprehensionScorePct: Int = 0,
+        completed: Bool = false,
+        downloadedBytes: Int64 = 0,
+        updatedAt: Date = .now
+    ) {
+        self.lessonId = lessonId
+        self.seriesId = seriesId
+        self.lastPositionMs = lastPositionMs
+        self.blindListenDone = blindListenDone
+        self.comprehensionScorePct = comprehensionScorePct
+        self.completed = completed
+        self.downloadedBytes = downloadedBytes
+        self.updatedAt = updatedAt
     }
 }

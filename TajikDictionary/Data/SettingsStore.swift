@@ -1074,6 +1074,11 @@ final class SettingsStore {
             LeaderboardPeerEntry.self,
             CoinTransactionRecord.self,
             WeeklyHabitRecord.self,
+            GrammarTopicProgressRecord.self,
+            GrammarTestAttemptRecord.self,
+            ErrorEventRecord.self,
+            ReaderDocumentRecord.self,
+            MediaLessonProgressRecord.self,
         ])
         let container: ModelContainer
         if profileId == LearnerProfile.defaultProfileId {

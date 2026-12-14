@@ -236,6 +236,8 @@ enum FavoritesBackup {
         let weeklyChallenges: [WeeklyChallengeRecordBackup]
         /// Deletion tombstones for removed favorites so two-device merges do not resurrect deletions.
         let deletedFavoriteIds: [Int64]
+        let grammarTopicProgress: [GrammarTopicProgressBackup]
+        let grammarTestAttempts: [GrammarTestAttemptBackup]
 
         enum CodingKeys: String, CodingKey {
             case profile
@@ -246,6 +248,8 @@ enum FavoritesBackup {
             case dailyLogs
             case weeklyChallenges
             case deletedFavoriteIds
+            case grammarTopicProgress
+            case grammarTestAttempts
         }
 
         init(
@@ -255,7 +259,9 @@ enum FavoritesBackup {
             flashcards: [FlashcardRecord],
             dailyLogs: [DailyLogRecord],
             weeklyChallenges: [WeeklyChallengeRecordBackup] = [],
-            deletedFavoriteIds: [Int64] = []
+            deletedFavoriteIds: [Int64] = [],
+            grammarTopicProgress: [GrammarTopicProgressBackup] = [],
+            grammarTestAttempts: [GrammarTestAttemptBackup] = []
         ) {
             self.profile = profile
             self.settings = settings
@@ -264,6 +270,8 @@ enum FavoritesBackup {
             self.dailyLogs = dailyLogs
             self.weeklyChallenges = weeklyChallenges
             self.deletedFavoriteIds = deletedFavoriteIds
+            self.grammarTopicProgress = grammarTopicProgress
+            self.grammarTestAttempts = grammarTestAttempts
         }
 
         init(from decoder: Decoder) throws {
@@ -284,6 +292,12 @@ enum FavoritesBackup {
                 .filter { !$0.weekKey.isEmpty }
             self.deletedFavoriteIds =
                 (try? c.decodeIfPresent([Int64].self, forKey: .deletedFavoriteIds)) ?? []
+            self.grammarTopicProgress =
+                ((try? c.decodeIfPresent([GrammarTopicProgressBackup].self, forKey: .grammarTopicProgress)) ?? [])
+                .filter { !$0.topicId.isEmpty }
+            self.grammarTestAttempts =
+                ((try? c.decodeIfPresent([GrammarTestAttemptBackup].self, forKey: .grammarTestAttempts)) ?? [])
+                .filter { !$0.id.isEmpty }
         }
 
         func encode(to encoder: Encoder) throws {
@@ -295,7 +309,41 @@ enum FavoritesBackup {
             try c.encode(dailyLogs, forKey: .dailyLogs)
             try c.encode(weeklyChallenges, forKey: .weeklyChallenges)
             try c.encode(deletedFavoriteIds, forKey: .deletedFavoriteIds)
+            try c.encode(grammarTopicProgress, forKey: .grammarTopicProgress)
+            try c.encode(grammarTestAttempts, forKey: .grammarTestAttempts)
         }
+    }
+
+    struct GrammarTopicProgressBackup: Codable, Equatable, Sendable {
+        let topicId: String
+        let unitId: String
+        let levelId: String
+        let lessonStageMask: Int
+        let bestScorePct: Int
+        let passed: Bool
+        let testedOut: Bool
+        let receptiveMastery: Double
+        let productiveMastery: Double
+        let stabilityDays: Double
+        let difficulty: Double
+        let repetitions: Int
+        let lapses: Int
+        let lastReviewedAtMs: Int64?
+        let nextReviewAtMs: Int64
+        let weakTargetsJson: String
+        let updatedAtMs: Int64
+    }
+
+    struct GrammarTestAttemptBackup: Codable, Equatable, Sendable {
+        let id: String
+        let scope: String
+        let targetId: String
+        let scorePct: Int
+        let correctCount: Int
+        let totalCount: Int
+        let passed: Bool
+        let missedTargetsJson: String
+        let createdAtMs: Int64
     }
 
     struct MultiProfilePayload: Codable, Equatable, Sendable {
