@@ -122,6 +122,16 @@ enum FavoritesBackup {
         let baselineWords: Int
     }
 
+    struct DiagnosticReportBackup: Codable, Equatable, Sendable {
+        let grammarLevel: String
+        let vocabLevel: String
+        let listeningLevel: String?
+        let ieltsHigh: Bool
+        let testedOutGrammarUnitIds: [String]
+        let weakGrammarUnitIds: [String]
+        let vocabFloorRank: Int
+    }
+
     struct Payload: Codable, Equatable, Sendable {
         let version: Int
         let exportedAt: Int64
@@ -144,19 +154,22 @@ enum FavoritesBackup {
         var placementLevel: String? = nil
         var placementCeilingFreq: Int = 100
         var placementBaselineWords: Int = 0
+        var diagnosticPlacement: DiagnosticReportBackup? = nil
 
         init(
             studyMode: String = DictionaryMode.tjEn.rawValue,
             dailyGoal: Int = 10,
             placementLevel: String? = nil,
             placementCeilingFreq: Int = 100,
-            placementBaselineWords: Int = 0
+            placementBaselineWords: Int = 0,
+            diagnosticPlacement: DiagnosticReportBackup? = nil
         ) {
             self.studyMode = studyMode
             self.dailyGoal = dailyGoal
             self.placementLevel = placementLevel
             self.placementCeilingFreq = placementCeilingFreq
             self.placementBaselineWords = placementBaselineWords
+            self.diagnosticPlacement = diagnosticPlacement
         }
     }
 

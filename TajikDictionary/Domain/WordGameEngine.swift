@@ -14,6 +14,8 @@ enum CefrLevel: String, CaseIterable, Comparable, Sendable {
     case a2 = "A2"
     case b1 = "B1"
     case b2 = "B2"
+    case c1 = "C1"
+    case c2 = "C2"
 
     var rank: Int {
         switch self {
@@ -22,6 +24,8 @@ enum CefrLevel: String, CaseIterable, Comparable, Sendable {
         case .a2: return 2
         case .b1: return 3
         case .b2: return 4
+        case .c1: return 5
+        case .c2: return 6
         }
     }
 
@@ -36,6 +40,8 @@ enum CefrLevel: String, CaseIterable, Comparable, Sendable {
         case .a2: return AppLanguage.localized( "Pre-Intermediate")
         case .b1: return AppLanguage.localized( "Intermediate")
         case .b2: return AppLanguage.localized( "Upper-Intermediate")
+        case .c1: return AppLanguage.localized( "Advanced")
+        case .c2: return AppLanguage.localized( "Mastery")
         }
     }
 
@@ -47,6 +53,8 @@ enum CefrLevel: String, CaseIterable, Comparable, Sendable {
         case .a2: return 82
         case .b1: return 72
         case .b2: return 62
+        case .c1: return 50
+        case .c2: return 40
         }
     }
 
@@ -57,6 +65,8 @@ enum CefrLevel: String, CaseIterable, Comparable, Sendable {
         case .a2: return 500
         case .b1: return 1500
         case .b2: return 3200
+        case .c1: return 5200
+        case .c2: return 8000
         }
     }
 }
@@ -1486,6 +1496,8 @@ enum WordGameEngine {
         // CEFR level combines placement test result & earned mastery
         let vocabCefr: CefrLevel
         switch estimatedKnownWords {
+        case 7500...: vocabCefr = .c2
+        case 5000...: vocabCefr = .c1
         case 3000...: vocabCefr = .b2
         case 1400...: vocabCefr = .b1
         case 450...: vocabCefr = .a2

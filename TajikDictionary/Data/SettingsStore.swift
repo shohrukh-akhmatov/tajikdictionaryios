@@ -92,6 +92,13 @@ final class SettingsStore {
         static func placementCeilingFreq(for profileId: String, mode: DictionaryMode) -> String { "placement_ceiling_freq_\(profileId)_\(mode.rawValue)" }
         static func placementBaselineWords(for profileId: String, mode: DictionaryMode) -> String { "placement_baseline_words_\(profileId)_\(mode.rawValue)" }
         static func hasCompletedPlacement(for profileId: String, mode: DictionaryMode) -> String { "has_completed_placement_\(profileId)_\(mode.rawValue)" }
+        static func diagnosticGrammarLevel(for profileId: String, mode: DictionaryMode) -> String { "diagnostic_grammar_level_\(profileId)_\(mode.rawValue)" }
+        static func diagnosticVocabLevel(for profileId: String, mode: DictionaryMode) -> String { "diagnostic_vocab_level_\(profileId)_\(mode.rawValue)" }
+        static func diagnosticListeningLevel(for profileId: String, mode: DictionaryMode) -> String { "diagnostic_listening_level_\(profileId)_\(mode.rawValue)" }
+        static func diagnosticIeltsHigh(for profileId: String, mode: DictionaryMode) -> String { "diagnostic_ielts_high_\(profileId)_\(mode.rawValue)" }
+        static func diagnosticTestedOutGrammarUnitIds(for profileId: String, mode: DictionaryMode) -> String { "diagnostic_tested_out_grammar_unit_ids_\(profileId)_\(mode.rawValue)" }
+        static func diagnosticWeakGrammarUnitIds(for profileId: String, mode: DictionaryMode) -> String { "diagnostic_weak_grammar_unit_ids_\(profileId)_\(mode.rawValue)" }
+        static func diagnosticVocabFloorRank(for profileId: String, mode: DictionaryMode) -> String { "diagnostic_vocab_floor_rank_\(profileId)_\(mode.rawValue)" }
         static func senderTag(for profileId: String) -> String { "sender_tag_\(profileId)" }
         static func showNameOnShareCards(for profileId: String) -> String { "show_name_on_share_cards_\(profileId)" }
         static func streakShieldsAvailable(for profileId: String) -> String { "streak_shields_available_\(profileId)" }
@@ -861,6 +868,63 @@ final class SettingsStore {
         hasCompletedPlacement = true
     }
 
+    var diagnosticGrammarLevel: String {
+        get { defaults.string(forKey: Keys.diagnosticGrammarLevel(for: activeProfile.id, mode: studyMode)) ?? CefrLevel.a0.rawValue }
+        set { defaults.set(newValue, forKey: Keys.diagnosticGrammarLevel(for: activeProfile.id, mode: studyMode)) }
+    }
+
+    var diagnosticVocabLevel: String {
+        get { defaults.string(forKey: Keys.diagnosticVocabLevel(for: activeProfile.id, mode: studyMode)) ?? CefrLevel.a0.rawValue }
+        set { defaults.set(newValue, forKey: Keys.diagnosticVocabLevel(for: activeProfile.id, mode: studyMode)) }
+    }
+
+    var diagnosticListeningLevel: String? {
+        get { defaults.string(forKey: Keys.diagnosticListeningLevel(for: activeProfile.id, mode: studyMode)) }
+        set {
+            if let newValue = newValue {
+                defaults.set(newValue, forKey: Keys.diagnosticListeningLevel(for: activeProfile.id, mode: studyMode))
+            } else {
+                defaults.removeObject(forKey: Keys.diagnosticListeningLevel(for: activeProfile.id, mode: studyMode))
+            }
+        }
+    }
+
+    var diagnosticIeltsHigh: Bool {
+        get { defaults.bool(forKey: Keys.diagnosticIeltsHigh(for: activeProfile.id, mode: studyMode)) }
+        set { defaults.set(newValue, forKey: Keys.diagnosticIeltsHigh(for: activeProfile.id, mode: studyMode)) }
+    }
+
+    var diagnosticTestedOutGrammarUnitIds: [String] {
+        get { defaults.stringArray(forKey: Keys.diagnosticTestedOutGrammarUnitIds(for: activeProfile.id, mode: studyMode)) ?? [] }
+        set { defaults.set(newValue, forKey: Keys.diagnosticTestedOutGrammarUnitIds(for: activeProfile.id, mode: studyMode)) }
+    }
+
+    var diagnosticWeakGrammarUnitIds: [String] {
+        get { defaults.stringArray(forKey: Keys.diagnosticWeakGrammarUnitIds(for: activeProfile.id, mode: studyMode)) ?? [] }
+        set { defaults.set(newValue, forKey: Keys.diagnosticWeakGrammarUnitIds(for: activeProfile.id, mode: studyMode)) }
+    }
+
+    var diagnosticVocabFloorRank: Int {
+        get { defaults.integer(forKey: Keys.diagnosticVocabFloorRank(for: activeProfile.id, mode: studyMode)) }
+        set { defaults.set(newValue, forKey: Keys.diagnosticVocabFloorRank(for: activeProfile.id, mode: studyMode)) }
+    }
+
+    func applyDiagnosticReport(_ report: DiagnosticReport) {
+        diagnosticGrammarLevel = report.grammarLevel.rawValue
+        diagnosticVocabLevel = report.vocabLevel.rawValue
+        diagnosticListeningLevel = report.listeningLevel?.rawValue
+        diagnosticIeltsHigh = report.ieltsHigh
+        diagnosticTestedOutGrammarUnitIds = report.testedOutGrammarUnitIds
+        diagnosticWeakGrammarUnitIds = report.weakGrammarUnitIds
+        diagnosticVocabFloorRank = report.vocabFloorRank
+
+        // Also update legacy fields so existing UI keeps working
+        placementLevelRaw = report.grammarLevel.rawValue
+        placementBaselineWords = report.vocabFloorRank > 1 ? report.vocabFloorRank : 0
+        placementCeilingFreq = report.grammarLevel.recommendedCeilingFrequency
+        hasCompletedPlacement = true
+    }
+
     // MARK: - Profile CRUD (Max 3 profiles per phone)
 
     @discardableResult
@@ -1048,6 +1112,13 @@ final class SettingsStore {
             defaults.removeObject(forKey: Keys.placementCeilingFreq(for: profileId, mode: m))
             defaults.removeObject(forKey: Keys.placementBaselineWords(for: profileId, mode: m))
             defaults.removeObject(forKey: Keys.hasCompletedPlacement(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.diagnosticGrammarLevel(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.diagnosticVocabLevel(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.diagnosticListeningLevel(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.diagnosticIeltsHigh(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.diagnosticTestedOutGrammarUnitIds(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.diagnosticWeakGrammarUnitIds(for: profileId, mode: m))
+            defaults.removeObject(forKey: Keys.diagnosticVocabFloorRank(for: profileId, mode: m))
         }
         defaults.removeObject(forKey: Keys.senderTag(for: profileId))
         defaults.removeObject(forKey: Keys.showNameOnShareCards(for: profileId))
