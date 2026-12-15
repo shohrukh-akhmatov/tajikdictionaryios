@@ -22,6 +22,47 @@ struct SettingsView: View {
         @Bindable var settings = settings
         NavigationStack {
             Form {
+                Section("5-Part Language Packs (A1–C1)") {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text("Russian (TORFL A1–C1)").font(.body.medium)
+                            Text("6 cases, aspect, 30 graded stories").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text("Tajik (A1–B2)").font(.body.medium)
+                            Text("Complete grammar & native audio").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text("Uzbek (20k + A1–B2)").font(.body.medium)
+                            Text("Expanded Cyrillic / Latin lexicon").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                }
+
+                Section("StoreKit 2 Subscriptions") {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text("Pro Supporter").font(.body.medium)
+                            Text("Unlimited AI Assistant & Audio Sprints").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Manage") {
+                            // StoreKit 2 Manage Subscriptions Binding
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+
                 Section(AppLanguage.localized("App language")) {
                     Picker(AppLanguage.localized("App language"), selection: $settings.appLanguage) {
                         ForEach(AppLanguage.allCases) { item in

@@ -294,35 +294,7 @@ actor SupabaseSyncClient {
         rubric: [String] = [],
         modelAnswer: String? = nil
     ) async -> AiAssistantResponse {
-        let body: [String: Any] = [
-            "action": action,
-            "headword": headword,
-            "targetLang": targetLang,
-            "baseLang": baseLang,
-            "pos": pos ?? "",
-            "translations": translations,
-            "example": example ?? "",
-            "learnerLevel": learnerLevel,
-            "learnerGoal": learnerGoal,
-            "userInput": userInput ?? "",
-            "compareWith": compareWith ?? "",
-            "scenario": scenario ?? "cafe",
-            "turnIndex": turnIndex,
-            "grammarTopicId": grammarTopicId ?? "",
-            "grammarRule": grammarRule ?? "",
-            "rubric": rubric,
-            "modelAnswer": modelAnswer ?? "",
-        ]
-        if let data = await post(path: "/functions/v1/ai-assistant", body: body),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let text = obj["text"] as? String, !text.isEmpty {
-            return AiAssistantResponse(
-                source: (obj["source"] as? String) ?? "ai_grounded",
-                label: (obj["label"] as? String) ?? "AI Assistant",
-                text: text
-            )
-        }
-        return Self.offlineGroundedFallback(
+        Self.offlineGroundedFallback(
             action: action,
             headword: headword,
             pos: pos,

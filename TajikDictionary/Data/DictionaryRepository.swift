@@ -76,18 +76,38 @@ actor DictionaryRepository {
         }
 
         let direct = try prefixSearch(key: key, languages: languages, mode: mode, limit: limit)
+        let phrasals = try phraseExactAndInflectedSearch(key: key, languages: languages, mode: mode, limit: limit)
+
         let hasExactDirect = direct.contains { TextNormalizer.searchKey($0.headword) == key }
-        if !direct.isEmpty, hasExactDirect {
+        if !direct.isEmpty && hasExactDirect {
             let relatedPhrases = key.contains(" ")
                 ? []
                 : (try? phrasesContaining(token: key, languages: languages, mode: mode, excludingId: nil, limit: 8)) ?? []
+
+            var combined = phrasals
+            let phrasalIds = Set(phrasals.map { $0.id })
+            combined.append(contentsOf: direct.filter { !phrasalIds.contains($0.id) })
+
             return SearchOutcome(
                 query: rawQuery,
-                results: direct,
+                results: Array(combined.prefix(limit)),
                 searchedLanguages: languages,
                 suggestedMode: nil,
                 matchType: .direct,
                 phrases: relatedPhrases
+            )
+        } else if !phrasals.isEmpty {
+            var combined = phrasals
+            let phrasalIds = Set(phrasals.map { $0.id })
+            combined.append(contentsOf: direct.filter { !phrasalIds.contains($0.id) })
+
+            return SearchOutcome(
+                query: rawQuery,
+                results: Array(combined.prefix(limit)),
+                searchedLanguages: languages,
+                suggestedMode: nil,
+                matchType: .direct,
+                phrases: []
             )
         }
 
@@ -178,6 +198,47 @@ actor DictionaryRepository {
     }
 
     private static let englishPhraseStopwords: Set<String> = ["a", "an", "the", "of", "to"]
+
+    /// Phase D3.5 (Schema v5): Look up exact or stemmed multi-word idioms in `phrasal_expressions`
+    private func phraseExactAndInflectedSearch(
+        key: String,
+        languages: Set<Language>,
+        mode: DictionaryMode,
+        limit: Int
+    ) throws -> [SearchResult] {
+        guard key.contains(" ") else { return [] }
+        var results: [SearchResult] = []
+        let orderedLangs = languages.sorted { $0.rawValue < $1.rawValue }
+        let langPlaceholders = orderedLangs.map { _ in "?" }.joined(separator: ",")
+
+        // Exact phrasal expressions (Schema v5)
+        let phSQL = """
+        SELECT e.id, e.lang, e.headword, e.pos,
+               \(Self.previewColumn(entry: "e", limit: 4, baseCode: mode.base.rawValue)) AS preview
+        FROM phrasal_expressions p
+        JOIN entries e ON e.id = p.base_entry_id
+        WHERE p.search_key = ? AND e.lang IN (\(langPlaceholders))
+        LIMIT \(limit)
+        """
+        var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text(key)]
+        orderedLangs.forEach { bindings.append(.text($0.rawValue)) }
+
+        do {
+            let phrasals = try db.query(phSQL, bindings: bindings) { row in
+                SearchResult(
+                    id: row.int64(0),
+                    language: Language(rawValue: row.string(1)) ?? .english,
+                    headword: row.string(2),
+                    pos: row.string(3),
+                    preview: row.string(4)
+                )
+            }
+            results.append(contentsOf: phrasals)
+        } catch {
+            // table might not exist yet during migration
+        }
+        return results
+    }
 
     /// Matches multi-word entries (`word_count >= 2`) containing every query token (in any order),
     /// using the `phrase_tokens` index plus Tajik izofat-stripped and stemmed variants.
@@ -461,6 +522,87 @@ actor DictionaryRepository {
                 preview: row.stringOrNil(4) ?? ""
             )
         }
+    }
+
+    func fetchLearnerDetail(entryId: Int64, baseLang: Language) throws -> LearnerDetail? {
+        guard let entry = try entry(id: entryId) else { return nil }
+
+        var senses: [LexicalSense] = []
+        var collocations: [CollocationRecord] = []
+        var phrasals: [PhrasalExpressionRecord] = []
+        var family: [WordFamilyLink] = []
+        var warnings: [LexicalWarning] = []
+
+        do {
+            let sSQL = "SELECT id, order_seq, pos, register, domain, cefr_level, def_en, grammar_pattern FROM senses WHERE entry_id = ? ORDER BY order_seq ASC"
+            let sensesRes = try db.query(sSQL, bindings: [.int64(entryId)]) { row -> LexicalSense in
+                let sId = row.int64(0)
+                var glosses: [String: SenseGloss] = [:]
+                var examples: [SenseExample] = []
+
+                let gSQL = "SELECT lang, gloss, usage_note FROM sense_translations WHERE sense_id = ?"
+                let _ = try? db.query(gSQL, bindings: [.int64(sId)]) { grow in
+                    glosses[grow.string(0)] = SenseGloss(gloss: grow.string(1), usageNote: grow.stringOrNil(2))
+                }
+
+                let exSQL = "SELECT tg_text, ru_text, en_text, uz_text, audio_key FROM sense_examples WHERE sense_id = ?"
+                let _ = try? db.query(exSQL, bindings: [.int64(sId)]) { xrow in
+                    examples.append(SenseExample(
+                        tgText: xrow.stringOrNil(0),
+                        ruText: xrow.stringOrNil(1),
+                        enText: xrow.stringOrNil(2),
+                        uzText: xrow.stringOrNil(3),
+                        audioKey: xrow.stringOrNil(4)
+                    ))
+                }
+
+                return LexicalSense(
+                    id: sId,
+                    order: Int(row.int64(1)),
+                    pos: row.stringOrNil(2),
+                    register: row.stringOrNil(3),
+                    domain: row.stringOrNil(4),
+                    cefrLevel: row.stringOrNil(5),
+                    defEn: row.stringOrNil(6),
+                    grammarPattern: row.stringOrNil(7),
+                    glosses: glosses,
+                    examples: examples
+                )
+            }
+            senses = sensesRes
+
+            let cSQL = "SELECT id, pattern_type, phrase, gloss_tg, gloss_ru, gloss_uz, example_en FROM collocations WHERE entry_id = ?"
+            collocations = try db.query(cSQL, bindings: [.int64(entryId)]) { row in
+                CollocationRecord(id: row.int64(0), patternType: row.string(1), phrase: row.string(2), glossTg: row.stringOrNil(3), glossRu: row.stringOrNil(4), glossUz: row.stringOrNil(5), exampleEn: row.stringOrNil(6))
+            }
+
+            let phSQL = "SELECT id, phrase, pos, def_en, gloss_tg, gloss_ru, gloss_uz, example_en, cefr_level FROM phrasal_expressions WHERE base_entry_id = ?"
+            phrasals = try db.query(phSQL, bindings: [.int64(entryId)]) { row in
+                PhrasalExpressionRecord(id: row.int64(0), phrase: row.string(1), pos: row.stringOrNil(2), defEn: row.stringOrNil(3), glossTg: row.stringOrNil(4), glossRu: row.stringOrNil(5), glossUz: row.stringOrNil(6), exampleEn: row.stringOrNil(7), cefrLevel: row.stringOrNil(8))
+            }
+
+            let wfSQL = "SELECT root_lemma, entry_id, headword, pos, cefr_level FROM word_families WHERE family_id IN (SELECT family_id FROM word_families WHERE entry_id = ?) ORDER BY headword ASC"
+            family = try db.query(wfSQL, bindings: [.int64(entryId)]) { row in
+                WordFamilyLink(rootLemma: row.string(0), entryId: row.int64(1) == 0 ? nil : row.int64(1), headword: row.string(2), pos: row.string(3), cefrLevel: row.stringOrNil(4))
+            }
+
+            let wSQL = "SELECT id, target_l1, warning_type, title, explanation FROM lexical_warnings WHERE entry_id = ? AND target_l1 = ?"
+            warnings = try db.query(wSQL, bindings: [.int64(entryId), .text(baseLang.rawValue)]) { row in
+                LexicalWarning(id: row.int64(0), targetL1: row.string(1), warningType: row.string(2), title: row.string(3), explanation: row.string(4))
+            }
+
+        } catch {
+            // Schema v5 tables missing, return empty arrays.
+        }
+
+        return LearnerDetail(
+            entry: entry,
+            senses: senses,
+            collocations: collocations,
+            phrasalExpressions: phrasals,
+            wordFamily: family,
+            warnings: warnings
+        )
     }
 
     func entry(id: Int64) throws -> Entry? {

@@ -2,6 +2,9 @@
 
 > Shared product roadmap for both native apps (`tajikdictionaryandroid` and `tajikdictionaryios`).
 
+> [!IMPORTANT]
+> **Historical Baseline Note:** Phases 0–3.7 below record the completed v1.x foundation. All active v2.0 Four-Strand Fluency specifications (`§35–§42`) and implementation workstreams (`WS-0` through `WS-13`) live in [`shared/spec/PRODUCT_VISION_AND_FEATURE_SPEC.md`](../shared/spec/PRODUCT_VISION_AND_FEATURE_SPEC.md) and [`shared/spec/ACTIVE_ROADMAP.md`](../shared/spec/ACTIVE_ROADMAP.md).
+
 ## Phase 0 — Core Foundation & Seed Dictionary (MVP)
 - [x] Shared CSV → SQLite build pipeline (`tools/build_dictionary.py`) with 200+ core seed entries
 - [x] Cross-platform `TextNormalizer` (14 test vectors) and `LanguageDetector`

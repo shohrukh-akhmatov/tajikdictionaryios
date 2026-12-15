@@ -44,6 +44,8 @@ struct RootView: View {
     @State private var showReader = false
     @State private var showGrammarFsrsReview = false
     @State private var requestedGrammarUnit: GrammarUnitSheetTarget?
+    @State private var requestedGrammarTopic: GrammarTopicSheetTarget?
+    @State private var requestedMediaId: MediaSheetTarget?
     @State private var pendingDuelInviteCode = ""
 
     private var quickLookupBinding: Binding<String?> { $quickLookupQuery }
@@ -223,6 +225,20 @@ struct RootView: View {
                 }
             }
         }
+        .fullScreenCover(item: $requestedGrammarTopic) { topicTarget in
+            NavigationStack {
+                GrammarTopicLessonView(topicId: topicTarget.id) {
+                    requestedGrammarTopic = nil
+                }
+            }
+        }
+        .fullScreenCover(item: $requestedMediaId) { mediaTarget in
+            NavigationStack {
+                MediaLessonPlayerView(lessonId: mediaTarget.id) {
+                    requestedMediaId = nil
+                }
+            }
+        }
         .sheet(isPresented: $showReferralFromLink) {
             ReferralSheetView()
         }
@@ -246,15 +262,14 @@ struct RootView: View {
         if url.host == "grammar" || url.pathComponents.contains("grammar") {
             selectedTab = .learn
             if let id = url.pathComponents.last, id != "grammar", !id.isEmpty {
-                // In a real app we'd dispatch this specific grammar lesson ID.
-                print("Deep link to grammar ID: \(id)")
+                requestedGrammarTopic = GrammarTopicSheetTarget(id: id)
             }
             return
         }
         if url.host == "watch" || url.pathComponents.contains("watch") {
             selectedTab = .watch
             if let id = url.pathComponents.last, id != "watch", !id.isEmpty {
-                 print("Deep link to watch ID: \(id)")
+                requestedMediaId = MediaSheetTarget(id: id)
             }
             return
         }
@@ -450,6 +465,12 @@ struct RootView: View {
 }
 
 private struct GrammarUnitSheetTarget: Identifiable {
+    let id: String
+}
+private struct GrammarTopicSheetTarget: Identifiable {
+    let id: String
+}
+private struct MediaSheetTarget: Identifiable {
     let id: String
 }
 

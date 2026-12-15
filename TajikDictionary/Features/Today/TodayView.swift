@@ -101,6 +101,74 @@ struct TodayView: View {
                     }
                     .buttonStyle(.plain)
 
+                    // 4-Strand Fluency Recipe Card
+                    AppCard(cornerRadius: 20) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Label("Today's 4-Strand Fluency Recipe", systemImage: "bolt.horizontal.fill")
+                                    .font(.headline)
+                                    .foregroundStyle(AppTheme.accent)
+                                Spacer()
+                                Menu {
+                                    ForEach(ImmersionMode.allCases) { mode in
+                                        Button(mode.title) {
+                                            settings.immersionMode = mode
+                                        }
+                                    }
+                                } label: {
+                                    Text(settings.immersionMode.title)
+                                        .font(.caption2.bold())
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(AppTheme.accentSoft, in: Capsule())
+                                }
+                            }
+
+                            VStack(spacing: 8) {
+                                HStack {
+                                    Image(systemName: "book.fill")
+                                        .foregroundStyle(.blue)
+                                    Text("1. Input: Graded Reader (i+1)")
+                                        .font(.caption.bold())
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                }
+                                Divider()
+                                HStack {
+                                    Image(systemName: "square.and.pencil")
+                                        .foregroundStyle(.purple)
+                                    Text("2. Output: Writing Studio Synthesis")
+                                        .font(.caption.bold())
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                }
+                                Divider()
+                                HStack {
+                                    Image(systemName: "brain.head.profile")
+                                        .foregroundStyle(.orange)
+                                    Text("3. Language: FSRS (\(dueCount) Due)")
+                                        .font(.caption.bold())
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                }
+                                Divider()
+                                HStack {
+                                    Image(systemName: "hare.fill")
+                                        .foregroundStyle(.green)
+                                    Text("4. Fluency: 4s Shadowing Sprint")
+                                        .font(.caption.bold())
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                }
+                            }
+                        }
+                        .padding(16)
+                    }
+
                     if let wotd = wordOfTheDay {
                         NavigationLink {
                             EntryDetailView(entryId: wotd.entry.id)

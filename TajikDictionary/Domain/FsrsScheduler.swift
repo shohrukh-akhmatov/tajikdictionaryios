@@ -24,6 +24,26 @@ enum LearningSkill: String, Sendable {
     case listening
 }
 
+public enum ConfidenceLevel: String {
+    case certain
+    case unsure
+    case guessed
+}
+
+public struct ReviewContext {
+    let skill: LearningSkill
+    let confidence: ConfidenceLevel?
+    let isCollocation: Bool
+    let isFormPrompt: Bool
+
+    public init(skill: LearningSkill = .recognition, confidence: ConfidenceLevel? = nil, isCollocation: Bool = false, isFormPrompt: Bool = false) {
+        self.skill = skill
+        self.confidence = confidence
+        self.isCollocation = isCollocation
+        self.isFormPrompt = isFormPrompt
+    }
+}
+
 struct FsrsState: Equatable, Sendable {
     var stabilityDays: Double = 0.0
     var difficulty: Double = 5.0
@@ -34,12 +54,18 @@ struct FsrsState: Equatable, Sendable {
     var productionReps: Int = 0
     var contextReps: Int = 0
     var listeningReps: Int = 0
+    var formReps: Int = 0
+    var collocationReps: Int = 0
+    var calibratedGuesses: Int = 0
+    var overconfidentErrors: Int = 0
 }
 
 struct FsrsReviewResult: Equatable, Sendable {
     let state: FsrsState
     let intervalDays: Int
     let nextReviewAt: Date
+    var overconfidentError: Bool = false
+    var calibratedGuess: Bool = false
 }
 
 /// Deterministic FSRS v4.5 scheduler matching Android `FsrsScheduler.kt` and `shared/spec/fsrs_vectors.json`.
@@ -127,9 +153,21 @@ enum FsrsScheduler {
         rating: FsrsRating,
         elapsedDays: Double,
         now: Date = .now,
-        skill: LearningSkill = .recognition,
+        context: ReviewContext,
         requestRetention: Double = defaultRequestRetention
     ) -> FsrsReviewResult {
+        var adjustedRating = rating
+        var overconfident = false
+        var guessedCorrectly = false
+
+        if rating != .again && context.confidence == .guessed {
+            adjustedRating = .hard
+            guessedCorrectly = true
+        }
+        if rating == .again && context.confidence == .certain {
+            overconfident = true
+        }
+
         let s: Double
         let d: Double
         let reps: Int
@@ -137,36 +175,42 @@ enum FsrsScheduler {
         let intervalDays: Int
 
         if current.reps == 0 && current.lapses == 0 {
-            s = initStability(rating)
-            d = initDifficulty(rating)
-            reps = rating == .again ? 0 : 1
-            lapses = rating == .again ? 1 : 0
-            intervalDays = rating == .again ? 0 : nextInterval(s, requestRetention: requestRetention)
+            s = initStability(adjustedRating)
+            d = initDifficulty(adjustedRating)
+            reps = adjustedRating == .again ? 0 : 1
+            lapses = adjustedRating == .again ? 1 : 0
+            intervalDays = adjustedRating == .again ? 0 : nextInterval(s, requestRetention: requestRetention)
         } else {
             let r = retrievability(stabilityDays: current.stabilityDays, elapsedDays: elapsedDays)
-            d = nextDifficulty(current.difficulty, rating: rating)
-            if rating == .again {
+            d = nextDifficulty(current.difficulty, rating: adjustedRating)
+            if adjustedRating == .again {
                 s = nextForgetStability(d: current.difficulty, s: current.stabilityDays, r: r)
                 reps = current.reps
                 lapses = current.lapses + 1
                 intervalDays = 0
             } else {
-                s = nextRecallStability(d: current.difficulty, s: current.stabilityDays, r: r, rating: rating)
+                s = nextRecallStability(d: current.difficulty, s: current.stabilityDays, r: r, rating: adjustedRating)
                 reps = current.reps + 1
                 lapses = current.lapses
                 intervalDays = nextInterval(s, requestRetention: requestRetention)
             }
         }
 
-        let recReps = current.recognitionReps + (rating != .again && (skill == .recognition || skill == .meaningRecall) ? 1 : 0)
-        let prodReps = current.productionReps + (rating != .again && skill == .production ? 1 : 0)
-        let ctxReps = current.contextReps + (rating != .again && skill == .context ? 1 : 0)
-        let lstReps = current.listeningReps + (rating != .again && skill == .listening ? 1 : 0)
+        let skill = context.skill
+        let recReps = current.recognitionReps + (adjustedRating != .again && (skill == .recognition || skill == .meaningRecall) ? 1 : 0)
+        let prodReps = current.productionReps + (adjustedRating != .again && skill == .production ? 1 : 0)
+        let ctxReps = current.contextReps + (adjustedRating != .again && skill == .context ? 1 : 0)
+        let lstReps = current.listeningReps + (adjustedRating != .again && skill == .listening ? 1 : 0)
+
+        let frmReps = current.formReps + (adjustedRating != .again && context.isFormPrompt ? 1 : 0)
+        let colReps = current.collocationReps + (adjustedRating != .again && context.isCollocation ? 1 : 0)
+        let calGuesses = current.calibratedGuesses + (guessedCorrectly ? 1 : 0)
+        let ocErrors = current.overconfidentErrors + (overconfident ? 1 : 0)
 
         let nextVocabState: VocabState
         if current.vocabState == .suspended {
             nextVocabState = .suspended
-        } else if rating == .again {
+        } else if adjustedRating == .again {
             nextVocabState = current.reps > 0 ? .relearning : .learning
         } else if s >= 21.0 && (prodReps >= 1 || ctxReps >= 1) {
             nextVocabState = .known
@@ -176,11 +220,11 @@ enum FsrsScheduler {
             nextVocabState = .learning
         }
 
-        let nextDate = intervalDays == 0
+        let nextDate = intervalDays == 0 || overconfident
             ? now.addingTimeInterval(10 * 60)
             : now.addingTimeInterval(Double(intervalDays) * daySeconds)
 
-        return FsrsReviewResult(
+        var result = FsrsReviewResult(
             state: FsrsState(
                 stabilityDays: s,
                 difficulty: d,
@@ -190,11 +234,18 @@ enum FsrsScheduler {
                 recognitionReps: recReps,
                 productionReps: prodReps,
                 contextReps: ctxReps,
-                listeningReps: lstReps
+                listeningReps: lstReps,
+                formReps: frmReps,
+                collocationReps: colReps,
+                calibratedGuesses: calGuesses,
+                overconfidentErrors: ocErrors
             ),
-            intervalDays: intervalDays,
+            intervalDays: overconfident ? 0 : intervalDays,
             nextReviewAt: nextDate
         )
+        result.overconfidentError = overconfident
+        result.calibratedGuess = guessedCorrectly
+        return result
     }
 
     static func fromLegacySm2(

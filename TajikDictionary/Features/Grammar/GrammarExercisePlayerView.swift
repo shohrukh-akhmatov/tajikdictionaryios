@@ -988,7 +988,7 @@ struct GrammarExercisePlayerView: View {
                     vocabState: .review
                 )
                 let elapsed = record.lastReviewedAt.map { max(0.0, Date.now.timeIntervalSince($0) / 86_400.0) } ?? 0.0
-                let scheduled = FsrsScheduler.review(current: fsrsState, rating: rating, elapsedDays: elapsed, skill: .production)
+                let scheduled = FsrsScheduler.review(current: fsrsState, rating: rating, elapsedDays: elapsed, context: ReviewContext(skill: .production))
                 record.receptiveMastery = min(1.0, (record.receptiveMastery + recRatio) * 0.5)
                 record.productiveMastery = min(1.0, (record.productiveMastery + prodRatio) * 0.5)
                 record.stabilityDays = scheduled.state.stabilityDays

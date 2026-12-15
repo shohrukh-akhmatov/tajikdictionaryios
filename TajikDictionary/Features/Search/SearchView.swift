@@ -489,11 +489,18 @@ struct SearchView: View {
                                 SpeechSpeaker.shared.speak(firstMeaning, language: settings.mode.partner, rate: settings.avSpeechRate)
                             }
                         } label: {
-                            Image(systemName: "speaker.wave.2.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(AppTheme.accent)
-                                .frame(width: 40, height: 40)
-                                .background(AppTheme.accentSoft, in: Circle())
+                            HStack(spacing: 4) {
+                                Image(systemName: "speaker.wave.2.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                if !SpeechSpeaker.shared.canSpeak(wotd.entry.language) {
+                                    Text(settings.mode.partner.tag.uppercased())
+                                        .font(.caption2.bold())
+                                }
+                            }
+                            .foregroundStyle(AppTheme.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(AppTheme.accentSoft, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(AppLanguage.localized( "Listen"))

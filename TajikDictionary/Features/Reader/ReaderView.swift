@@ -164,21 +164,23 @@ struct ReaderView: View {
                     priorityCardIds: builtDeckIds
                 )
             }
-            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .text, .utf8PlainText, UTType(filenameExtension: "epub")].compactMap { $0 }) { result in
+            .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .text, .utf8PlainText, UTType.pdf, UTType(filenameExtension: "epub")].compactMap { $0 }) { result in
                 if let url = try? result.get(), url.startAccessingSecurityScopedResource() {
                     defer { url.stopAccessingSecurityScopedResource() }
-                    // In a real implementation, we would extract the EPUB text here.
-                    // For now, we attempt to read it as text, which will fail for binary EPUBs,
-                    // but the file dialog will at least allow selecting them.
-                    if let content = try? String(contentsOf: url, encoding: .utf8) {
+                    do {
+                        let content = try DocumentTextExtractor.extractText(from: url)
                         text = content
+                        let format = url.pathExtension.lowercased()
                         let doc = ReaderDocumentRecord(
-                            id: UUID().uuidString,
                             title: url.lastPathComponent,
-                            textContent: content,
-                            scrollPosition: 0
+                            format: format,
+                            bodyText: content,
+                            scrollOffset: 0
                         )
                         modelContext.insert(doc)
+                        try? modelContext.save()
+                    } catch {
+                        print("Failed to extract text: \(error)")
                     }
                 }
             }

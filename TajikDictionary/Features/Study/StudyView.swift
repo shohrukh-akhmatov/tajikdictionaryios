@@ -437,7 +437,7 @@ struct StudyView: View {
             rating: fsrsRating,
             elapsedDays: elapsedDays,
             now: now,
-            skill: .recognition
+            context: ReviewContext(skill: .recognition)
         )
         let eval = WordGameEngine.evaluateClassicFlashcard(
             existing: existing?.snapshot,

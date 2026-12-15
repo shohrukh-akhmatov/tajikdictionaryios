@@ -10,7 +10,7 @@ struct EntryDetailView: View {
 
     @Query private var favorites: [FavoriteItem]
     @Query private var progressItems: [FlashcardProgress]
-    @State private var detail: EntryDetail?
+    @State private var detail: LearnerDetail?
     @State private var isLoading = true
     @State private var copied = false
     @State private var showAiSheet = false
@@ -64,7 +64,7 @@ struct EntryDetailView: View {
         }
         .task(id: entryId) {
             isLoading = true
-            let loaded = try? await repository.detail(id: entryId, mode: settings.mode)
+            let loaded = try? await repository.fetchLearnerDetail(entryId: entryId, baseLang: settings.mode.base)
             detail = loaded
             isLoading = false
             if let loaded {
@@ -151,7 +151,7 @@ struct EntryDetailView: View {
     }
 
     @ViewBuilder
-    private func detailScrollView(_ detail: EntryDetail) -> some View {
+    private func detailScrollView(_ detail: LearnerDetail) -> some View {
         let preferred = settings.mode.translationTarget(for: detail.entry.language)
         let excludedLanguage: Language? = switch detail.entry.language {
         case .tajik: .uzbek
@@ -643,16 +643,16 @@ struct EntryDetailView: View {
         .buttonStyle(.plain)
     }
 
-    private func previewString(for detail: EntryDetail, mode: DictionaryMode? = nil) -> String {
+    private func previewString(for detail: LearnerDetail, mode: DictionaryMode? = nil) -> String {
         let activeMode = mode ?? settings.mode
-        let target = activeMode.translationTarget(for: detail.entry.language)
-        return (detail.translations[target] ?? [])
-            .prefix(4)
-            .map(\.headword)
-            .joined(separator: ", ")
+        if let firstSense = detail.senses.first {
+            if let g = firstSense.glosses[activeMode.base.rawValue]?.gloss { return g }
+            if let g = firstSense.glosses[activeMode.partner.rawValue]?.gloss { return g }
+        }
+        return ""
     }
 
-    private func toggleFavorite(_ detail: EntryDetail) {
+    private func toggleFavorite(_ detail: LearnerDetail) {
         if let existing = favorites.first {
             let deletedId = existing.entryId
             modelContext.delete(existing)
@@ -669,7 +669,7 @@ struct EntryDetailView: View {
         }
     }
 
-    private func recordHistory(_ detail: EntryDetail) {
+    private func recordHistory(_ detail: LearnerDetail) {
         let id = detail.entry.id
         let descriptor = FetchDescriptor<HistoryItem>(predicate: #Predicate { $0.entryId == id })
         if let existing = try? modelContext.fetch(descriptor).first {
@@ -693,10 +693,12 @@ struct EntryDetailView: View {
         }
     }
 
-    private func shareText(for detail: EntryDetail) -> String {
+    private func shareText(for detail: LearnerDetail) -> String {
         var lines = ["\(detail.entry.headword) [\(detail.entry.language.tag)]"]
-        for (lang, list) in detail.translations.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-            lines.append("\(lang.tag): \(list.map(\.headword).joined(separator: ", "))")
+        if let first = detail.senses.first {
+            for (lang, g) in first.glosses {
+                lines.append("\(lang): \(g.gloss)")
+            }
         }
         return lines.joined(separator: "\n")
     }
@@ -718,7 +720,7 @@ struct EntryDetailView: View {
         }
     }
 
-    private func queueForPractice(_ detail: EntryDetail) {
+    private func queueForPractice(_ detail: LearnerDetail) {
         let now = Date.now
         let studyPreview = previewString(for: detail, mode: settings.studyMode)
         let preview = studyPreview.isEmpty ? previewString(for: detail) : studyPreview
@@ -749,7 +751,7 @@ struct EntryDetailView: View {
         try? modelContext.save()
     }
 
-    private func markKnown(_ detail: EntryDetail) {
+    private func markKnown(_ detail: LearnerDetail) {
         let now = Date.now
         let future = now.addingTimeInterval(180 * WordGameEngine.daySeconds)
         let studyPreview = previewString(for: detail, mode: settings.studyMode)

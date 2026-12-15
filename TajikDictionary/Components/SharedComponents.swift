@@ -430,6 +430,12 @@ final class SpeechSpeaker {
     }
 
     func speak(_ text: String, language: Language, rate: Float = AVSpeechUtteranceDefaultSpeechRate) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let playbackRate: Float = rate < 0.42 ? 0.75 : 1.0
+        if SentenceAudioPlayer.shared.playSentence(language: language, text: trimmed, rate: playbackRate) {
+            return
+        }
         let localeId: String
         switch language {
         case .tajik:

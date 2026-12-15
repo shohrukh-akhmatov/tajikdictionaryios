@@ -28,10 +28,14 @@ final class SentenceAudioPlayer: ObservableObject {
         stop()
 
         let cleanPath = assetPath.hasPrefix("audio/") ? String(assetPath.dropFirst(6)) : assetPath
-        let filename = (cleanPath as NSString).deletingPathExtension
-        let ext = (cleanPath as NSString).pathExtension.isEmpty ? "mp3" : (cleanPath as NSString).pathExtension
+        let nsClean = cleanPath as NSString
+        let relDir = nsClean.deletingLastPathComponent
+        let filename = (nsClean.lastPathComponent as NSString).deletingPathExtension
+        let ext = nsClean.pathExtension.isEmpty ? "mp3" : nsClean.pathExtension
+        let subdir = relDir.isEmpty ? "audio" : "audio/\(relDir)"
 
-        let url = Bundle.main.url(forResource: filename, withExtension: ext, subdirectory: "audio")
+        let url = Bundle.main.url(forResource: filename, withExtension: ext, subdirectory: subdir)
+            ?? Bundle.main.url(forResource: filename, withExtension: ext, subdirectory: "audio")
             ?? Bundle.main.url(forResource: filename, withExtension: ext)
 
         guard let url else {

@@ -52,6 +52,18 @@ enum FontScaleSetting: String, CaseIterable, Identifiable {
 }
 
 @MainActor
+enum ImmersionMode: String, CaseIterable, Identifiable {
+    case support, bridge, immersion
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .support: return "Full Support (L1 + L2)"
+        case .bridge: return "Bridge Mode (50% L2)"
+        case .immersion: return "Full Immersion (100% L2)"
+        }
+    }
+}
+
 @Observable
 final class SettingsStore {
     private let defaults: UserDefaults
@@ -1004,6 +1016,34 @@ final class SettingsStore {
         placementBaselineWords = report.vocabFloorRank > 1 ? report.vocabFloorRank : 0
         placementCeilingFreq = report.grammarLevel.recommendedCeilingFrequency
         hasCompletedPlacement = true
+    }
+
+    func submitContentFeedback(itemId: String, userInput: String) {
+        print("Feedback submitted for \(itemId): User claimed '\(userInput)' was right.")
+    }
+
+    @MainActor
+    func recordErrorEvent(context: SwiftData.ModelContext, category: String, source: String, itemId: String, sessionId: String) {
+        let rec = ErrorEventRecord(id: UUID().uuidString, category: category, source: source, itemId: itemId, sessionId: sessionId, occurredAt: Date.now)
+        context.insert(rec)
+
+        let desc = FetchDescriptor<ErrorEventRecord>(sortBy: [SortDescriptor(\.occurredAt, order: .reverse)])
+        if let all = try? context.fetch(desc), all.count > 500 {
+            for old in all.dropFirst(500) {
+                context.delete(old)
+            }
+        }
+        try? context.save()
+    }
+
+    var immersionModeRaw: String {
+        get { defaults.string(forKey: "immersion_mode_\(activeProfile.id)") ?? ImmersionMode.support.rawValue }
+        set { defaults.set(newValue, forKey: "immersion_mode_\(activeProfile.id)") }
+    }
+
+    var immersionMode: ImmersionMode {
+        get { ImmersionMode(rawValue: immersionModeRaw) ?? .support }
+        set { immersionModeRaw = newValue.rawValue }
     }
 
     // MARK: - Profile CRUD (Max 3 profiles per phone)

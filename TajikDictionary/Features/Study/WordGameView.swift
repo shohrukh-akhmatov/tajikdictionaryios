@@ -1458,7 +1458,7 @@ struct WordGameView: View {
             wasRetriedInRound: wasRetriedInRound,
             explicitOverride: ratingOverride
         )
-        let fsrsRes = FsrsScheduler.review(current: currentFsrs, rating: fsrsRating, elapsedDays: elapsedDays, now: now, skill: skill)
+        let fsrsRes = FsrsScheduler.review(current: currentFsrs, rating: fsrsRating, elapsedDays: elapsedDays, now: now, context: ReviewContext(skill: skill))
 
         if let existing {
             existing.masteryStage = updated.masteryStage
@@ -1474,6 +1474,10 @@ struct WordGameView: View {
             existing.productionReps = fsrsRes.state.productionReps
             existing.contextReps = fsrsRes.state.contextReps
             existing.listeningReps = fsrsRes.state.listeningReps
+            existing.formReps = fsrsRes.state.formReps
+            existing.collocationReps = fsrsRes.state.collocationReps
+            existing.calibratedGuesses = fsrsRes.state.calibratedGuesses
+            existing.overconfidentErrors = fsrsRes.state.overconfidentErrors
             existing.preview = card.preview
         } else {
             modelContext.insert(FlashcardProgress(

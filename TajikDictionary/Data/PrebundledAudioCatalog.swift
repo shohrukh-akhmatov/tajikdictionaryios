@@ -69,13 +69,22 @@ final class PrebundledAudioCatalog: @unchecked Sendable {
     }
 
     private static func loadFromBundle() -> PrebundledAudioCatalog {
-        let url = Bundle.main.url(forResource: "audio_index", withExtension: "json", subdirectory: "audio")
-            ?? Bundle.main.url(forResource: "audio_index", withExtension: "json")
-        guard let url,
-              let data = try? Data(contentsOf: url),
-              let catalog = try? PrebundledAudioCatalog(data: data) else {
-            return PrebundledAudioCatalog(byLanguage: [:], byEntryId: [:])
+        func loadManifest(_ name: String) -> PrebundledAudioCatalog? {
+            let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "audio")
+                ?? Bundle.main.url(forResource: name, withExtension: "json")
+            guard let url, let data = try? Data(contentsOf: url) else { return nil }
+            return try? PrebundledAudioCatalog(data: data)
         }
-        return catalog
+        let base = loadManifest("audio_index") ?? PrebundledAudioCatalog(byLanguage: [:], byEntryId: [:])
+        guard let enWords = loadManifest("en_words_index") else { return base }
+        var mergedLang = base.byLanguage
+        for (lang, map) in enWords.byLanguage {
+            var existing = mergedLang[lang] ?? [:]
+            for (k, v) in map { existing[k] = v }
+            mergedLang[lang] = existing
+        }
+        var mergedEntries = base.byEntryId
+        for (id, v) in enWords.byEntryId { mergedEntries[id] = v }
+        return PrebundledAudioCatalog(byLanguage: mergedLang, byEntryId: mergedEntries)
     }
 }

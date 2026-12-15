@@ -22,7 +22,7 @@ struct PlacementTestView: View {
     @FocusState private var answerFocused: Bool
     @State private var showHint = false
     @State private var checkedOutcome: (isCorrect: Bool, target: String)?
-    @State private var audioPlaying = false
+    @State private var audioPlayer = BundledSentenceAudioPlayer()
 
     var body: some View {
         NavigationStack {
@@ -49,7 +49,7 @@ struct PlacementTestView: View {
                 }
             }
             .onDisappear {
-                SentenceAudioPlayer.shared.stop()
+                audioPlayer.stop()
             }
         }
     }
@@ -120,8 +120,7 @@ struct PlacementTestView: View {
         dualInputs = ["", "", "", "", ""]
         showHint = false
         checkedOutcome = nil
-        SentenceAudioPlayer.shared.stop()
-        audioPlaying = false
+        audioPlayer.stop()
 
         if let next = stepper.nextItem() {
             currentItem = next
@@ -143,6 +142,42 @@ struct PlacementTestView: View {
         )
         report = r
         settings.applyDiagnosticReport(r)
+
+        let unitIds = r.testedOutGrammarUnitIds
+        do {
+            let index = try GrammarRepository().loadIndex()
+            for level in index.levels {
+                for unit in level.units where unitIds.contains(unit.id) {
+                    for topic in unit.topics {
+                        let tId = topic.id
+                        let fetchDesc = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tId })
+                        if let existing = try? modelContext.fetch(fetchDesc).first {
+                            existing.testedOut = true
+                            existing.passed = true
+                        } else {
+                            let rec = GrammarTopicProgressRecord(topicId: tId, unitId: unit.id, levelId: level.id, passed: true, testedOut: true)
+                            modelContext.insert(rec)
+                        }
+                    }
+                }
+            }
+        } catch { }
+
+        for eIdStr in r.focusEntryIds {
+            if let eId = Int64(eIdStr) {
+                let fetchDesc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == eId })
+                if let existing = try? modelContext.fetch(fetchDesc).first {
+                    if existing.vocabState == "NEW" {
+                        existing.vocabState = "LEARNING"
+                    }
+                } else {
+                    let rec = FlashcardProgress(entryId: eId, lang: settings.studyMode.target.tag, headword: "", preview: "", repetitions: 0, intervalDays: 0, easeFactor: 2.5, nextReviewAt: .now)
+                    rec.vocabState = "LEARNING"
+                    modelContext.insert(rec)
+                }
+            }
+        }
+        try? modelContext.save()
     }
 
     @ViewBuilder
@@ -182,26 +217,33 @@ struct PlacementTestView: View {
 
     private func dualClozeView(_ data: DiagnosticDualClozeItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(data.prompt)
-                .font(.title3.bold())
+            FlowLayout(spacing: 8) {
+                let parts = data.prompt.components(separatedBy: "___")
+                ForEach(0..<parts.count, id: \.self) { idx in
+                    Text(parts[idx])
+                        .font(.title3.bold())
 
-            ForEach(data.blanks.indices, id: \.self) { idx in
-                let blank = data.blanks[idx]
-                VStack(alignment: .leading) {
-                    Text(blank.localizedCue(languageCode: settings.studyMode.base.tag))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    if idx < data.blanks.count {
+                        let blank = data.blanks[idx]
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(blank.localizedCue(languageCode: settings.studyMode.base.tag))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
 
-                    TextField("", text: $dualInputs[idx])
-                        .textFieldStyle(.roundedBorder)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .focused($answerFocused)
-                        .onSubmit {
-                            if idx == data.blanks.count - 1 {
-                                submitDualCloze(data)
-                            }
+                            TextField("", text: $dualInputs[idx])
+                                .textFieldStyle(.roundedBorder)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                                .focused($answerFocused)
+                                .submitLabel(idx == data.blanks.count - 1 ? .done : .next)
+                                .onSubmit {
+                                    if idx == data.blanks.count - 1 {
+                                        submitDualCloze(data)
+                                    }
+                                }
+                                .frame(minWidth: 80)
                         }
+                    }
                 }
             }
 
@@ -230,6 +272,8 @@ struct PlacementTestView: View {
                 .textInputAutocapitalization(.never)
                 .focused($answerFocused)
                 .onSubmit { submitSingle(data.accepted, typoTolerance: false, item: .morphology(data)) }
+
+            TajikLettersBar(text: $singleInput)
 
             Button("Check") {
                 submitSingle(data.accepted, typoTolerance: false, item: .morphology(data))
@@ -265,6 +309,8 @@ struct PlacementTestView: View {
                 .textInputAutocapitalization(.never)
                 .focused($answerFocused)
                 .onSubmit { submitSingle(data.accepted, typoTolerance: data.typoTolerance, item: .vocabProbe(data)) }
+
+            TajikLettersBar(text: $singleInput)
 
             Button("Check") {
                 submitSingle(data.accepted, typoTolerance: data.typoTolerance, item: .vocabProbe(data))
@@ -308,6 +354,8 @@ struct PlacementTestView: View {
                 .focused($answerFocused)
                 .onSubmit { submitSingle(data.accepted, typoTolerance: true, item: .listening(data)) }
 
+            TajikLettersBar(text: $singleInput)
+
             Button("Check") {
                 submitSingle(data.accepted, typoTolerance: true, item: .listening(data))
             }
@@ -330,13 +378,26 @@ struct PlacementTestView: View {
     @ViewBuilder
     private var outcomeBanner: some View {
         if let out = checkedOutcome {
-            HStack {
-                Image(systemName: out.isCorrect ? "checkmark.circle.fill" : "xmark.circle.fill")
-                    .foregroundStyle(out.isCorrect ? .green : .orange)
-                Text(out.isCorrect ? "Correct!" : "Answer: \(out.target)")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(out.isCorrect ? .green : .orange)
-                Spacer()
+            VStack(spacing: 8) {
+                HStack {
+                    Image(systemName: out.isCorrect ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(out.isCorrect ? .green : .orange)
+                    Text(out.isCorrect ? "Correct!" : "Answer: \(out.target)")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(out.isCorrect ? .green : .orange)
+                    Spacer()
+                }
+                if !out.isCorrect {
+                    Button("I was right") {
+                        if let item = currentItem {
+                            settings.submitContentFeedback(itemId: item.id, userInput: singleInput.isEmpty ? dualInputs.joined(separator: " | ") : singleInput)
+                            checkedOutcome = (true, out.target) // override outcome locally
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.blue)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
             .padding()
             .background((out.isCorrect ? Color.green : Color.orange).opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
@@ -401,21 +462,20 @@ struct PlacementTestView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Grammar Mastery")
-                        .font(.title3.bold())
-
-                    ForEach(r.fieldAssessments) { fa in
-                        HStack {
-                            Text(fa.field.name)
-                                .font(.subheadline)
-                            Spacer()
-                            Text(fa.status.rawValue)
-                                .font(.caption.bold())
-                                .foregroundStyle(fa.status == .weakPoint ? .red : (fa.status == .strong ? .green : .secondary))
+                DisclosureGroup("Grammar Mastery Details (12 Fields)") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(r.fieldAssessments) { fa in
+                            HStack {
+                                Text(fa.field.name)
+                                    .font(.subheadline)
+                                Spacer()
+                                Text(fa.status.rawValue)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(fa.status == .weakPoint ? .red : (fa.status == .strong ? .green : .secondary))
+                            }
+                            .padding(.vertical, 4)
+                            Divider()
                         }
-                        .padding(.vertical, 4)
-                        Divider()
                     }
                 }
                 .padding()
@@ -434,6 +494,18 @@ struct PlacementTestView: View {
                     report = nil
                 }
                 .buttonStyle(.bordered)
+
+                Menu("Override Level") {
+                    ForEach(CefrLevel.allCases, id: \.self) { level in
+                        Button(level.rawValue) {
+                            settings.diagnosticGrammarLevel = level.rawValue
+                            settings.placementLevelRaw = level.rawValue
+                            dismiss()
+                        }
+                    }
+                }
+                .font(.caption)
+                .padding(.top, 8)
             }
             .padding()
         }
