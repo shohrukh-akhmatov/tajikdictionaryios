@@ -16,48 +16,52 @@ struct SettingsView: View {
     @State private var backupMessage: String?
     @State private var showPlacementTest = false
     @State private var showProfileSwitcher = false
+    @State private var showPlusSheet = false
     @State private var supportPayload: SupportEmailPayload?
 
     var body: some View {
         @Bindable var settings = settings
         NavigationStack {
             Form {
-                Section("5-Part Language Packs (A1–C1)") {
+                Section("Immersion Mode") {
+                    Picker("L1 Support Level", selection: $settings.immersionMode) {
+                        ForEach(ImmersionMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                }
+
+                Section("Offline Audio & Study Packs") {
+                    let enWordClips = PrebundledAudioCatalog.shared.sentenceEntries(for: .english, naturalOnly: false).count
+                    let enSentenceClips = PrebundledAudioCatalog.shared.sentenceEntries(for: .english, naturalOnly: true).count
                     HStack {
                         VStack(alignment: .leading) {
-                            Text("Russian (TORFL A1–C1)").font(.body.medium)
-                            Text("6 cases, aspect, 30 graded stories").font(.caption).foregroundStyle(.secondary)
+                            Text("English Offline Audio Pack").font(.body.weight(.medium))
+                            Text("\(enWordClips) bundled audio clips (\(enSentenceClips) sentence clips)").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Image(systemName: enWordClips > 0 ? "checkmark.circle.fill" : "speaker.wave.2.circle")
+                            .foregroundStyle(enWordClips > 0 ? .green : .secondary)
                     }
                     HStack {
                         VStack(alignment: .leading) {
-                            Text("Tajik (A1–B2)").font(.body.medium)
-                            Text("Complete grammar & native audio").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    }
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text("Uzbek (20k + A1–B2)").font(.body.medium)
-                            Text("Expanded Cyrillic / Latin lexicon").font(.caption).foregroundStyle(.secondary)
+                            Text("A0–C2 Grammar & CEFR Packs").font(.body.weight(.medium))
+                            Text("233 grammar topics & offline sentence drills").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                     }
                 }
 
-                Section("StoreKit 2 Subscriptions") {
+                Section("Subscriptions & Support") {
                     HStack {
                         VStack(alignment: .leading) {
-                            Text("Pro Supporter").font(.body.medium)
-                            Text("Unlimited AI Assistant & Audio Sprints").font(.caption).foregroundStyle(.secondary)
+                            Text(settings.plusActive ? "Zabonomuz Plus Active" : "Zabonomuz Plus").font(.body.weight(.medium))
+                            Text("Ad-free study, offline packs & family profiles").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Manage") {
-                            // StoreKit 2 Manage Subscriptions Binding
+                        Button(settings.plusActive ? "View" : "Upgrade") {
+                            showPlusSheet = true
                         }
                         .buttonStyle(.bordered)
                     }
@@ -306,6 +310,9 @@ struct SettingsView: View {
             }
             .sheet(item: $supportPayload) { payload in
                 SupportFeedbackSheet(payload: payload)
+            }
+            .sheet(isPresented: $showPlusSheet) {
+                PlusPaywallSheetView()
             }
         }
     }

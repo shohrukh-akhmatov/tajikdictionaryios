@@ -4,7 +4,7 @@ import Combine
 
 /// Manages audio playback for pre-bundled practice sentence assets using `AVAudioPlayer`.
 @MainActor
-final class SentenceAudioPlayer: ObservableObject {
+final class SentenceAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     static let shared = SentenceAudioPlayer()
 
     @Published private(set) var isPlaying = false
@@ -12,6 +12,10 @@ final class SentenceAudioPlayer: ObservableObject {
 
     private var audioPlayer: AVAudioPlayer?
     private let catalog = PrebundledAudioCatalog.shared
+
+    private override init() {
+        super.init()
+    }
 
     func hasAudio(for language: Language, text: String) -> Bool {
         catalog.hasAudio(for: language, text: text)
@@ -47,6 +51,7 @@ final class SentenceAudioPlayer: ObservableObject {
             try AVAudioSession.sharedInstance().setActive(true)
 
             let player = try AVAudioPlayer(contentsOf: url)
+            player.delegate = self
             player.enableRate = true
             player.rate = max(0.5, min(2.0, rate))
             player.play()
@@ -67,5 +72,12 @@ final class SentenceAudioPlayer: ObservableObject {
         audioPlayer = nil
         isPlaying = false
         currentAsset = nil
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            self?.isPlaying = false
+            self?.currentAsset = nil
+        }
     }
 }

@@ -1,6 +1,11 @@
 import SwiftData
 import SwiftUI
 
+private struct ExplainSentenceTarget: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
 struct EntryDetailView: View {
     let entryId: Int64
 
@@ -10,13 +15,16 @@ struct EntryDetailView: View {
 
     @Query private var favorites: [FavoriteItem]
     @Query private var progressItems: [FlashcardProgress]
-    @State private var detail: LearnerDetail?
+    @State private var detail: EntryDetail?
+    @State private var learnerDetail: LearnerDetail?
     @State private var isLoading = true
     @State private var copied = false
     @State private var showAiSheet = false
     @State private var showSuggestAlert = false
     @State private var suggestedExample = ""
     @State private var exampleSubmitted = false
+    @State private var revealedL1 = false
+    @State private var sentenceToExplain: ExplainSentenceTarget?
 
     init(entryId: Int64) {
         self.entryId = entryId
@@ -64,8 +72,11 @@ struct EntryDetailView: View {
         }
         .task(id: entryId) {
             isLoading = true
-            let loaded = try? await repository.fetchLearnerDetail(entryId: entryId, baseLang: settings.mode.base)
+            revealedL1 = false
+            let loaded = try? await repository?.detail(id: entryId, mode: settings.mode)
+            let learner = try? await repository?.fetchLearnerDetail(entryId: entryId, baseLang: settings.mode.base)
             detail = loaded
+            learnerDetail = learner
             isLoading = false
             if let loaded {
                 recordHistory(loaded)
@@ -74,6 +85,11 @@ struct EntryDetailView: View {
         .sheet(isPresented: $showAiSheet) {
             if let detail {
                 AiExplainSheet(detail: detail, preferredLanguage: settings.mode.translationTarget(for: detail.entry.language))
+            }
+        }
+        .sheet(item: $sentenceToExplain) { target in
+            SentenceExplainerSheet(sentenceText: target.text) {
+                sentenceToExplain = nil
             }
         }
         .alert(AppLanguage.localized("Suggest an example"), isPresented: $showSuggestAlert) {
@@ -151,7 +167,7 @@ struct EntryDetailView: View {
     }
 
     @ViewBuilder
-    private func detailScrollView(_ detail: LearnerDetail) -> some View {
+    private func detailScrollView(_ detail: EntryDetail) -> some View {
         let preferred = settings.mode.translationTarget(for: detail.entry.language)
         let excludedLanguage: Language? = switch detail.entry.language {
         case .tajik: .uzbek
@@ -334,9 +350,17 @@ struct EntryDetailView: View {
                                 if languageGroups.count > 1 {
                                     HStack(spacing: 8) {
                                         LanguageTag(language: group.language)
-                                        Text(group.language.name)
+                                        Text(group.language.displayName)
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(AppTheme.accent)
+                                        Spacer()
+                                        if settings.immersionMode != .support && !revealedL1 {
+                                            Button("Tap to reveal L1") {
+                                                revealedL1 = true
+                                            }
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(AppTheme.accent)
+                                        }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 16)
@@ -344,7 +368,13 @@ struct EntryDetailView: View {
                                     .background(AppTheme.cardSubtle.opacity(0.7))
                                 }
 
+                                let shouldBlurL1 = !revealedL1 && (
+                                    settings.immersionMode == .immersion ||
+                                    (settings.immersionMode == .bridge && groupIdx > 0)
+                                )
+
                                 ForEach(Array(group.translations.enumerated()), id: \.element.id) { idx, tr in
+                                    let blurThisRow = shouldBlurL1 && !(settings.immersionMode == .bridge && idx == 0 && groupIdx == 0)
                                     HStack(spacing: 12) {
                                         NavigationLink(value: tr.entryId) {
                                             HStack(spacing: 12) {
@@ -354,9 +384,14 @@ struct EntryDetailView: View {
                                                         Text(tr.headword)
                                                             .font(.body.weight(.medium))
                                                             .foregroundStyle(AppTheme.textPrimary)
+                                                            .blur(radius: blurThisRow ? 6 : 0)
                                                         if let pos = tr.pos {
                                                             PosBadge(label: pos.label)
                                                         }
+                                                    }
+                                                    .contentShape(Rectangle())
+                                                    .onTapGesture {
+                                                        if blurThisRow { revealedL1 = true }
                                                     }
                                                     if tr.language == .tajik {
                                                         let latin = TajikTransliterator.toLatin(tr.headword)
@@ -406,10 +441,20 @@ struct EntryDetailView: View {
                                 }
                             }
 
-                            if groupIdx < senseGroups.count - 1 {
+                            if groupIdx < languageGroups.count - 1 {
                                 Divider()
                             }
                         }
+                    }
+                    if settings.immersionMode != .support && !revealedL1 {
+                        Button {
+                            revealedL1 = true
+                        } label: {
+                            Label("Immersion Mode Active — Tap to Reveal L1", systemImage: "eye")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
                     }
                 }
 
@@ -459,6 +504,19 @@ struct EntryDetailView: View {
                                 if !useUzbekLead, detail.entry.language != .tajik, leadWithUzbek, let uz = ex.uz {
                                     exampleLine(language: .uzbek, text: uz)
                                 }
+
+                                let explainTarget = (ex.en?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                                    ? (ex.en ?? leadText)
+                                    : leadText
+                                Button {
+                                    sentenceToExplain = ExplainSentenceTarget(text: explainTarget)
+                                } label: {
+                                    Label("Break down sentence", systemImage: "text.magnifyingglass")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.accent)
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.top, 2)
                             }
                             .padding(16)
                         }
@@ -524,6 +582,67 @@ struct EntryDetailView: View {
                     FlowLayout(spacing: 8) {
                         ForEach(detail.relatedWords) { item in
                             relatedChip(item)
+                        }
+                    }
+                }
+
+                // Schema v5 Lexical Enrichment (when available)
+                if let learnerDetail {
+                    if !learnerDetail.warnings.isEmpty {
+                        SectionHeader(title: "Usage & L1 Warnings")
+                        ForEach(learnerDetail.warnings) { w in
+                            AppCard(backgroundColor: Color.orange.opacity(0.08)) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(w.title).font(.subheadline.weight(.bold)).foregroundStyle(.orange)
+                                    Text(w.explanation).font(.caption).foregroundStyle(AppTheme.textPrimary)
+                                }
+                                .padding(14)
+                            }
+                        }
+                    }
+
+                    if !learnerDetail.collocations.isEmpty {
+                        SectionHeader(title: "Common Collocations")
+                        AppCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(learnerDetail.collocations.prefix(6)) { col in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(col.phrase).font(.subheadline.weight(.semibold))
+                                        if let ex = col.exampleEn, !ex.isEmpty {
+                                            Text(ex).font(.caption).foregroundStyle(AppTheme.textSecondary)
+                                        }
+                                    }
+                                    Divider()
+                                }
+                            }
+                            .padding(14)
+                        }
+                    }
+
+                    if !learnerDetail.phrasalExpressions.isEmpty {
+                        SectionHeader(title: "Phrasal Verbs & Idioms")
+                        AppCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(learnerDetail.phrasalExpressions.prefix(6)) { phr in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(phr.phrase).font(.subheadline.weight(.semibold))
+                                        if let defEn = phr.defEn, !defEn.isEmpty {
+                                            Text(defEn).font(.caption).foregroundStyle(AppTheme.textSecondary)
+                                        }
+                                    }
+                                    Divider()
+                                }
+                            }
+                            .padding(14)
+                        }
+                    }
+
+                    if !learnerDetail.wordFamily.isEmpty {
+                        SectionHeader(title: "Word Family")
+                        FlowLayout(spacing: 8) {
+                            ForEach(learnerDetail.wordFamily) { link in
+                                PosBadge(label: "\(link.headword) (\(link.pos))")
+                            }
                         }
                     }
                 }
@@ -643,16 +762,16 @@ struct EntryDetailView: View {
         .buttonStyle(.plain)
     }
 
-    private func previewString(for detail: LearnerDetail, mode: DictionaryMode? = nil) -> String {
+    private func previewString(for detail: EntryDetail, mode: DictionaryMode? = nil) -> String {
         let activeMode = mode ?? settings.mode
-        if let firstSense = detail.senses.first {
-            if let g = firstSense.glosses[activeMode.base.rawValue]?.gloss { return g }
-            if let g = firstSense.glosses[activeMode.partner.rawValue]?.gloss { return g }
-        }
-        return ""
+        let target = activeMode.translationTarget(for: detail.entry.language)
+        return (detail.translations[target] ?? [])
+            .prefix(4)
+            .map(\.headword)
+            .joined(separator: ", ")
     }
 
-    private func toggleFavorite(_ detail: LearnerDetail) {
+    private func toggleFavorite(_ detail: EntryDetail) {
         if let existing = favorites.first {
             let deletedId = existing.entryId
             modelContext.delete(existing)
@@ -669,7 +788,7 @@ struct EntryDetailView: View {
         }
     }
 
-    private func recordHistory(_ detail: LearnerDetail) {
+    private func recordHistory(_ detail: EntryDetail) {
         let id = detail.entry.id
         let descriptor = FetchDescriptor<HistoryItem>(predicate: #Predicate { $0.entryId == id })
         if let existing = try? modelContext.fetch(descriptor).first {
@@ -693,12 +812,10 @@ struct EntryDetailView: View {
         }
     }
 
-    private func shareText(for detail: LearnerDetail) -> String {
+    private func shareText(for detail: EntryDetail) -> String {
         var lines = ["\(detail.entry.headword) [\(detail.entry.language.tag)]"]
-        if let first = detail.senses.first {
-            for (lang, g) in first.glosses {
-                lines.append("\(lang): \(g.gloss)")
-            }
+        for (lang, list) in detail.translations.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            lines.append("\(lang.tag): \(list.map(\.headword).joined(separator: ", "))")
         }
         return lines.joined(separator: "\n")
     }
@@ -720,7 +837,7 @@ struct EntryDetailView: View {
         }
     }
 
-    private func queueForPractice(_ detail: LearnerDetail) {
+    private func queueForPractice(_ detail: EntryDetail) {
         let now = Date.now
         let studyPreview = previewString(for: detail, mode: settings.studyMode)
         let preview = studyPreview.isEmpty ? previewString(for: detail) : studyPreview
@@ -751,7 +868,7 @@ struct EntryDetailView: View {
         try? modelContext.save()
     }
 
-    private func markKnown(_ detail: LearnerDetail) {
+    private func markKnown(_ detail: EntryDetail) {
         let now = Date.now
         let future = now.addingTimeInterval(180 * WordGameEngine.daySeconds)
         let studyPreview = previewString(for: detail, mode: settings.studyMode)

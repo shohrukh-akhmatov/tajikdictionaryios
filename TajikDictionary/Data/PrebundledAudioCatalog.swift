@@ -68,6 +68,17 @@ final class PrebundledAudioCatalog: @unchecked Sendable {
         audioAsset(for: language, text: text) != nil
     }
 
+    func sentenceEntries(for language: Language, naturalOnly: Bool = true) -> [(text: String, asset: String)] {
+        guard let map = byLanguage[language] else { return [] }
+        return map
+            .filter { _, asset in
+                if !naturalOnly { return true }
+                return !asset.contains("en_words/")
+            }
+            .sorted { $0.value < $1.value }
+            .map { (text: $0.key, asset: $0.value) }
+    }
+
     private static func loadFromBundle() -> PrebundledAudioCatalog {
         func loadManifest(_ name: String) -> PrebundledAudioCatalog? {
             let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "audio")

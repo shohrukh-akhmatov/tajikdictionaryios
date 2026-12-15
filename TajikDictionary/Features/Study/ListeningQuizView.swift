@@ -12,11 +12,21 @@ struct ListeningSentenceItem: Codable, Identifiable {
 
 struct ListeningQuizView: View {
     let item: ListeningSentenceItem
+    var targetLanguage: Language = .english
+    var onComplete: ((Bool) -> Void)? = nil
+
     @State private var answer = ""
     @State private var isSubmitted = false
     @State private var isCorrect = false
     @State private var showConnectedSpeech = false
+    @State private var useWordTiles = false
+    @State private var selectedTiles: [String] = []
     @State private var audioPlayer = BundledSentenceAudioPlayer()
+
+    private var tileBank: [String] {
+        let words = item.transcript.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        return words.sorted { $0.lowercased() < $1.lowercased() }
+    }
 
     var body: some View {
         VStack(spacing: 20) {
@@ -42,22 +52,67 @@ struct ListeningQuizView: View {
             }
             .padding(.top, 40)
 
-            let parts = item.clozeMask.components(separatedBy: "___")
-            HStack(spacing: 4) {
-                if let first = parts.first, !first.isEmpty {
-                    Text(first).font(.title3)
+            Picker("Mode", selection: $useWordTiles) {
+                Text("Fill Blank").tag(false)
+                Text("Word Tiles").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: useWordTiles) { _, isTiles in
+                if isTiles {
+                    answer = ""
+                    selectedTiles = []
+                }
+            }
+
+            if useWordTiles {
+                Text(selectedTiles.isEmpty ? "Tap tiles in order" : selectedTiles.joined(separator: " "))
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .padding(8)
+                    .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+
+                FlowLayout(spacing: 8) {
+                    ForEach(tileBank.indices, id: \.self) { idx in
+                        let tile = tileBank[idx]
+                        Button(tile) {
+                            guard !isSubmitted else { return }
+                            selectedTiles.append(tile)
+                            answer = selectedTiles.joined(separator: " ")
+                        }
+                        .font(.caption.bold())
+                        .buttonStyle(.bordered)
+                    }
+                }
+                if !isSubmitted && !selectedTiles.isEmpty {
+                    Button("Clear tiles") {
+                        selectedTiles.removeAll()
+                        answer = ""
+                    }
+                    .font(.caption)
+                }
+            } else {
+                let parts = item.clozeMask.components(separatedBy: "___")
+                HStack(spacing: 4) {
+                    if let first = parts.first, !first.isEmpty {
+                        Text(first).font(.title3)
+                    }
+
+                    TextField("____", text: $answer)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 140)
+                        .disabled(isSubmitted)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+
+                    if parts.count > 1, let last = parts.last, !last.isEmpty {
+                        Text(last).font(.title3)
+                    }
                 }
 
-                TextField("____", text: $answer)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 140)
-                    .disabled(isSubmitted)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-
-                if parts.count > 1, let last = parts.last, !last.isEmpty {
-                    Text(last).font(.title3)
+                SpecialCharKeyboardBar(targetLanguage: targetLanguage) { token in
+                    if !isSubmitted { answer.append(token) }
                 }
+                .opacity(isSubmitted ? 0 : 1)
             }
 
             if let tg = item.translationTg {
@@ -66,9 +121,6 @@ struct ListeningQuizView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-
-            TajikLettersBar(text: $answer)
-                .opacity(isSubmitted ? 0 : 1)
 
             if !item.connectedSpeechNotes.isEmpty {
                 DisclosureGroup(isExpanded: $showConnectedSpeech) {
@@ -109,6 +161,13 @@ struct ListeningQuizView: View {
                         .font(.caption)
                         .foregroundStyle(.blue)
                     }
+                    if onComplete != nil {
+                        Button("Continue") {
+                            onComplete?(isCorrect)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding(.top, 4)
+                    }
                 }
                 .padding()
                 .frame(maxWidth: .infinity)
@@ -116,9 +175,8 @@ struct ListeningQuizView: View {
                 .cornerRadius(12)
             } else {
                 Button {
-                    let ans = answer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    // 1-edit Levenshtein would go here, simplified for UI:
-                    isCorrect = item.accepted.contains { $0.lowercased() == ans }
+                    let accepted = useWordTiles ? [item.transcript] : item.accepted
+                    isCorrect = DiagnosticAnswerGrader.gradeBlank(answer, accepted: accepted, typoTolerance: true)
                     isSubmitted = true
                 } label: {
                     Text("Check")

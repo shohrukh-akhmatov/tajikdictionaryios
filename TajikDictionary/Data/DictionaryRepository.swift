@@ -229,8 +229,8 @@ actor DictionaryRepository {
                     id: row.int64(0),
                     language: Language(rawValue: row.string(1)) ?? .english,
                     headword: row.string(2),
-                    pos: row.string(3),
-                    preview: row.string(4)
+                    pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
+                    preview: row.stringOrNil(4) ?? ""
                 )
             }
             results.append(contentsOf: phrasals)

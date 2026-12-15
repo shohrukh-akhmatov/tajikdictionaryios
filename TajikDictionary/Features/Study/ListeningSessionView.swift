@@ -34,6 +34,11 @@ struct ListeningSessionView: View {
     @State private var typedAnswer = ""
     @State private var isSubmitted = false
     @State private var isCorrect = false
+    @State private var playbackRate: Float = 1.0
+    @State private var showConnectedNote = false
+    @State private var useWordTiles = false
+    @State private var selectedTileIndices: [Int] = []
+    @State private var listeningSessionId = UUID().uuidString
 
     private var currentCard: WordCardCandidate? {
         cards.indices.contains(currentIndex) ? cards[currentIndex] : nil
@@ -84,7 +89,7 @@ struct ListeningSessionView: View {
             }
         }
         .task {
-            cards = (try? repository.learningCandidates(mode: settings.studyMode, limit: 25)) ?? []
+            cards = (try? await repository?.learningCandidates(mode: settings.studyMode, limit: 25)) ?? []
             isLoading = false
         }
         .task(id: "\(currentIndex)_\(isPlaying)_\(slowMode)_\(selectedTab)") {
@@ -124,6 +129,8 @@ struct ListeningSessionView: View {
             typedAnswer = ""
             isSubmitted = false
             isCorrect = false
+            showConnectedNote = false
+            selectedTileIndices = []
             updateNowPlaying()
         }
         .onChange(of: isPlaying) { _, _ in updateNowPlaying() }
@@ -216,38 +223,92 @@ struct ListeningSessionView: View {
             Spacer()
 
             AppCard(cornerRadius: 24) {
-                VStack(spacing: 18) {
-                    Button {
-                        playCardAudio(card: card, clozeData: clozeData, partnerLang: partnerLang)
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(AppTheme.accent.opacity(0.15))
-                                .frame(width: 72, height: 72)
-                            Image(systemName: "speaker.wave.3.fill")
-                                .font(.system(size: 32))
-                                .foregroundStyle(AppTheme.accent)
+                VStack(spacing: 16) {
+                    HStack(spacing: 16) {
+                        Button {
+                            playCardAudio(card: card, clozeData: clozeData)
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .fill(AppTheme.accent.opacity(0.15))
+                                    .frame(width: 68, height: 68)
+                                Image(systemName: "speaker.wave.3.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundStyle(AppTheme.accent)
+                            }
+                        }
+
+                        Button {
+                            playbackRate = playbackRate == 1.0 ? 0.75 : (playbackRate == 0.75 ? 1.15 : 1.0)
+                            playCardAudio(card: card, clozeData: clozeData)
+                        } label: {
+                            Text(String(format: "%.2fx", playbackRate))
+                                .font(.caption.monospacedDigit().bold())
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(AppTheme.cardSubtle, in: Capsule())
                         }
                     }
 
                     if let prompt = clozeData?.0 {
+                        Picker("Dictation Mode", selection: $useWordTiles) {
+                            Text("Fill Blank").tag(false)
+                            Text("Word Tiles").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+
                         VStack(spacing: 12) {
-                            HStack(spacing: 4) {
-                                if !prompt.prefix.isEmpty {
-                                    Text(prompt.prefix)
-                                        .font(.title3.weight(.medium))
+                            if useWordTiles {
+                                let tokens = prompt.fullSentence.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+                                let sortedIndices = tokens.indices.sorted { tokens[$0].lowercased() < tokens[$1].lowercased() }
+                                Text(selectedTileIndices.map { tokens[$0] }.joined(separator: " "))
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .padding(8)
+                                    .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10))
+
+                                FlowLayout(spacing: 6) {
+                                    ForEach(sortedIndices, id: \.self) { idx in
+                                        let used = selectedTileIndices.contains(idx)
+                                        Button(tokens[idx]) {
+                                            guard !isSubmitted else { return }
+                                            if let pos = selectedTileIndices.firstIndex(of: idx) {
+                                                selectedTileIndices.remove(at: pos)
+                                            } else {
+                                                selectedTileIndices.append(idx)
+                                            }
+                                            typedAnswer = selectedTileIndices.map { tokens[$0] }.joined(separator: " ")
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .buttonStyle(.bordered)
+                                        .tint(used ? AppTheme.accent : .secondary)
+                                    }
                                 }
-                                TextField("____", text: $typedAnswer)
-                                    .font(.title3.weight(.bold))
-                                    .multilineTextAlignment(.center)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 130)
-                                    .disabled(isSubmitted)
-                                if !prompt.suffix.isEmpty {
-                                    Text(prompt.suffix)
-                                        .font(.title3.weight(.medium))
+                            } else {
+                                HStack(spacing: 4) {
+                                    if !prompt.prefix.isEmpty {
+                                        Text(prompt.prefix)
+                                            .font(.title3.weight(.medium))
+                                    }
+                                    TextField("____", text: $typedAnswer)
+                                        .font(.title3.weight(.bold))
+                                        .multilineTextAlignment(.center)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 130)
+                                        .disabled(isSubmitted)
+                                        .autocorrectionDisabled()
+                                        .textInputAutocapitalization(.never)
+                                    if !prompt.suffix.isEmpty {
+                                        Text(prompt.suffix)
+                                            .font(.title3.weight(.medium))
+                                    }
+                                }
+
+                                SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) { tok in
+                                    if !isSubmitted { typedAnswer.append(tok) }
                                 }
                             }
+
                             if let translation = prompt.translationTg, !translation.isEmpty {
                                 Text(translation)
                                     .font(.subheadline)
@@ -255,6 +316,14 @@ struct ListeningSessionView: View {
                                     .multilineTextAlignment(.center)
                             }
                         }
+
+                        DisclosureGroup("Why did it sound like that?", isExpanded: $showConnectedNote) {
+                            Text("Natural English links words smoothly (consonant-to-vowel linking and unstressed function words like 'a/to/the/of'). Replay at 0.75× to isolate '\(prompt.target)'.")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                                .padding(.top, 4)
+                        }
+                        .font(.caption.weight(.semibold))
                     } else {
                         Text(card.preview)
                             .font(.title2.weight(.semibold))
@@ -262,7 +331,7 @@ struct ListeningSessionView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(24)
+                .padding(20)
             }
 
             Spacer()
@@ -280,6 +349,12 @@ struct ListeningSessionView: View {
                         Text("\(AppLanguage.localized("Answer")): \(target)")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
+                        Button("I was right") {
+                            isCorrect = true
+                            recordListeningReview(card: card, knewIt: true)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.blue)
                     }
                 }
                 .padding(14)
@@ -302,43 +377,82 @@ struct ListeningSessionView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(isCorrect ? .green : AppTheme.accent)
             } else {
-                Button {
-                    checkQuizAnswer(card: card, clozeData: clozeData)
-                } label: {
-                    Text(AppLanguage.localized("Check Answer"))
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
+                HStack(spacing: 12) {
+                    Button("Skip") {
+                        isCorrect = false
+                        isSubmitted = true
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
+                        checkQuizAnswer(card: card, clozeData: clozeData)
+                    } label: {
+                        Text(AppLanguage.localized("Check Answer"))
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(AppTheme.accent)
+                    .disabled(typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(AppTheme.accent)
-                .disabled(typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .onAppear {
-            playCardAudio(card: card, clozeData: clozeData, partnerLang: partnerLang)
+            playCardAudio(card: card, clozeData: clozeData)
         }
     }
 
-    private func playCardAudio(card: WordCardCandidate, clozeData: (WordGameEngine.ClozePrompt, [String])?, partnerLang: Language) {
-        let textToPlay = clozeData?.0.translationTg ?? card.preview
-        if SentenceAudioPlayer.shared.hasAudio(for: partnerLang, text: textToPlay) {
-            SentenceAudioPlayer.shared.playSentence(language: partnerLang, text: textToPlay)
-        } else if SpeechSpeaker.shared.canSpeak(partnerLang) {
-            SpeechSpeaker.shared.speak(textToPlay, language: partnerLang)
+    private func playCardAudio(card: WordCardCandidate, clozeData: (WordGameEngine.ClozePrompt, [String])?) {
+        let targetSentence = clozeData?.0.fullSentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        let textToPlay = (targetSentence?.isEmpty == false ? targetSentence! : card.headword)
+        let targetLang = (targetSentence?.isEmpty == false) ? settings.studyMode.partner : card.language
+
+        if SentenceAudioPlayer.shared.hasAudio(for: targetLang, text: textToPlay) {
+            SentenceAudioPlayer.shared.playSentence(language: targetLang, text: textToPlay, rate: playbackRate)
+        } else if SpeechSpeaker.shared.canSpeak(targetLang) {
+            let avRate: Float = playbackRate < 0.9 ? 0.38 : (playbackRate > 1.05 ? 0.54 : settings.avSpeechRate)
+            SpeechSpeaker.shared.speak(textToPlay, language: targetLang, rate: avRate)
         }
     }
 
     private func checkQuizAnswer(card: WordCardCandidate, clozeData: (WordGameEngine.ClozePrompt, [String])?) {
-        let userAttempt = typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let userAttempt = typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !userAttempt.isEmpty else { return }
 
-        let acceptedList = (clozeData?.1 ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        let targetAnswer = clozeData?.0.target.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-
-        let match = acceptedList.contains(userAttempt) || (!targetAnswer.isEmpty && userAttempt == targetAnswer)
+        let match: Bool
+        if useWordTiles, let full = clozeData?.0.fullSentence {
+            match = DiagnosticAnswerGrader.gradeBlank(userAttempt, accepted: [full], typoTolerance: true)
+        } else {
+            let acceptedList = (clozeData?.1 ?? []) + (clozeData.map { [$0.0.target] } ?? [card.headword])
+            match = DiagnosticAnswerGrader.gradeBlank(userAttempt, accepted: acceptedList, typoTolerance: true)
+        }
         isCorrect = match
         isSubmitted = true
+        recordListeningReview(card: card, knewIt: match)
+        if !match {
+            settings.recordErrorEvent(
+                context: modelContext,
+                category: "listening:\(settings.studyMode.partner.rawValue)",
+                source: "listening_quiz",
+                itemId: "\(card.entryId)",
+                sessionId: listeningSessionId,
+                expectedText: clozeData?.0.target ?? card.headword,
+                actualText: userAttempt
+            )
+        }
+    }
+
+    private func recordListeningReview(card: WordCardCandidate, knewIt: Bool) {
+        settings.recordAmbientReview(
+            entryId: card.entryId,
+            lang: card.language.rawValue,
+            headword: card.headword,
+            preview: card.preview,
+            knewIt: knewIt,
+            skill: .listening,
+            context: modelContext
+        )
     }
 
     // MARK: - Lock screen / Bluetooth / headset controls

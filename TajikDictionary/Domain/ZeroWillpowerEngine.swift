@@ -292,6 +292,72 @@ enum ZeroWillpowerEngine {
     static func isQuietHour(_ hourOfDay: Int) -> Bool {
         hourOfDay >= quietStartHour || hourOfDay < quietEndHour
     }
+
+    struct ErrorEventSnapshot: Sendable {
+        let category: String
+        let source: String
+        let itemId: String
+        let createdAt: Date
+    }
+
+    struct RecurringErrorRemediation: Identifiable, Equatable, Sendable {
+        let id: String
+        let category: String
+        let count: Int
+        let title: String
+        let grammarTopicId: String?
+        let isVocab: Bool
+    }
+
+    /// Aggregates repeated mistakes inside a rolling window so TodayView can trigger targeted remediation.
+    static func detectRecurringErrorPatterns(
+        events: [ErrorEventSnapshot],
+        threshold: Int = 4,
+        windowDays: Int = 14,
+        now: Date = .now
+    ) -> [RecurringErrorRemediation] {
+        let cutoff = now.addingTimeInterval(-Double(max(1, windowDays)) * FsrsScheduler.daySeconds)
+        var countsByCategory: [String: Int] = [:]
+        for event in events where event.createdAt >= cutoff {
+            let cleanCat = event.category.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanCat.isEmpty else { continue }
+            countsByCategory[cleanCat, default: 0] += 1
+        }
+
+        let safeThreshold = max(1, threshold)
+        return countsByCategory
+            .filter { $0.value >= safeThreshold }
+            .map { cat, count in
+                var topicId: String?
+                var isVocab = false
+                let title: String
+                if cat.hasPrefix("grammar:") {
+                    let parts = cat.split(separator: ":").map(String.init)
+                    topicId = parts.last
+                    title = "Recurring Grammar Slip (\(topicId ?? "Review"))"
+                } else if cat.hasPrefix("writing:") {
+                    topicId = String(cat.dropFirst("writing:".count))
+                    title = "Writing Habit Fix (\(topicId ?? "Grammar"))"
+                } else if cat.hasPrefix("pronunciation:") {
+                    title = "Listening & Phonetic Drill (\(String(cat.dropFirst("pronunciation:".count))))"
+                } else {
+                    isVocab = true
+                    title = "Recurring Vocabulary Lapses"
+                }
+                return RecurringErrorRemediation(
+                    id: cat,
+                    category: cat,
+                    count: count,
+                    title: title,
+                    grammarTopicId: topicId,
+                    isVocab: isVocab
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.category < rhs.category
+            }
+    }
 }
 
 typealias BooleanAlias = Bool

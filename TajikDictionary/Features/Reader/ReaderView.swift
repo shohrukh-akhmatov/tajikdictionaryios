@@ -15,14 +15,17 @@ struct ReaderView: View {
     @Environment(SettingsStore.self) private var settings
 
     @Query private var flashcards: [FlashcardProgress]
-    @Query(sort: \ReaderDocumentRecord.lastReadAtMs, order: .reverse) private var documents: [ReaderDocumentRecord]
+    @Query(sort: \ReaderDocumentRecord.updatedAt, order: .reverse) private var documents: [ReaderDocumentRecord]
 
     @State private var selectedPreset = 0
     @State private var text = readerSamplePassages[0].1
     @State private var tappedDetail: EntryDetail?
     @State private var showLookupSheet = false
     @State private var showGame = false
+    @State private var showGradedReader = false
+    @State private var sentenceToExplain: String?
     @State private var deckStatus: String?
+    @State private var importError: String?
     @State private var isBuildingDeck = false
     @State private var builtDeckIds: [Int64] = []
     @State private var showFileImporter = false
@@ -73,6 +76,47 @@ struct ReaderView: View {
                         }
                     }
 
+                    if !documents.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(documents) { doc in
+                                    HStack(spacing: 6) {
+                                        Button {
+                                            text = doc.bodyText
+                                            doc.updatedAt = .now
+                                            try? modelContext.save()
+                                        } label: {
+                                            Label(doc.title, systemImage: "doc.text")
+                                                .font(.caption.weight(.semibold))
+                                                .lineLimit(1)
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button {
+                                            modelContext.delete(doc)
+                                            try? modelContext.save()
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.caption2)
+                                                .foregroundStyle(AppTheme.textSecondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(AppTheme.card, in: Capsule())
+                                    .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
+                                }
+                            }
+                        }
+                    }
+
+                    if let importError {
+                        Text(importError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+
                     AppCard(backgroundColor: AppTheme.success.opacity(0.12)) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("You know \(knownPercent)% of words in this text")
@@ -117,6 +161,27 @@ struct ReaderView: View {
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AppTheme.border))
 
                     Button {
+                        let firstSentence = text
+                            .components(separatedBy: CharacterSet(charactersIn: ".!?\n"))
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .first(where: { !$0.isEmpty }) ?? String(text.prefix(120))
+                        sentenceToExplain = firstSentence
+                    } label: {
+                        Label("Break down first sentence", systemImage: "text.magnifyingglass")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    Button {
+                        showGradedReader = true
+                    } label: {
+                        Label("Browse Graded Readers (i+1)", systemImage: "books.vertical")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
                         showGame = true
                     } label: {
                         Label(AppLanguage.localized("Practice unknown words"), systemImage: "play.fill")
@@ -157,6 +222,19 @@ struct ReaderView: View {
                     readerLookupSheet(detail)
                 }
             }
+            .sheet(isPresented: Binding(
+                get: { sentenceToExplain != nil },
+                set: { if !$0 { sentenceToExplain = nil } }
+            )) {
+                if let sentenceToExplain {
+                    SentenceExplainerSheet(sentenceText: sentenceToExplain) {
+                        self.sentenceToExplain = nil
+                    }
+                }
+            }
+            .fullScreenCover(isPresented: $showGradedReader) {
+                GradedReaderView()
+            }
             .fullScreenCover(isPresented: $showGame) {
                 WordGameView(
                     source: builtDeckIds.isEmpty ? .saved : .smartMix,
@@ -165,6 +243,7 @@ struct ReaderView: View {
                 )
             }
             .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .text, .utf8PlainText, UTType.pdf, UTType(filenameExtension: "epub")].compactMap { $0 }) { result in
+                importError = nil
                 if let url = try? result.get(), url.startAccessingSecurityScopedResource() {
                     defer { url.stopAccessingSecurityScopedResource() }
                     do {
@@ -180,7 +259,7 @@ struct ReaderView: View {
                         modelContext.insert(doc)
                         try? modelContext.save()
                     } catch {
-                        print("Failed to extract text: \(error)")
+                        importError = error.localizedDescription
                     }
                 }
             }
@@ -206,7 +285,7 @@ struct ReaderView: View {
         var seenIds = Set<Int64>()
         var newlyBuiltIds: [Int64] = []
         for tok in unknownTokens.prefix(60) where added < 20 {
-            guard let outcome = try? await repository.search(query: tok, mode: settings.mode, limit: 1),
+            guard let outcome = try? await repository?.search(query: tok, mode: settings.mode, limit: 1),
                   let hit = outcome.results.first,
                   seenIds.insert(hit.id).inserted else { continue }
             insertWord(id: hit.id, lang: hit.language.rawValue, headword: hit.headword, preview: hit.preview)
@@ -223,9 +302,9 @@ struct ReaderView: View {
     @MainActor
     private func lookupWord(_ query: String) async {
         guard !query.isEmpty,
-              let outcome = try? await repository.search(query: query, mode: settings.mode, limit: 3),
+              let outcome = try? await repository?.search(query: query, mode: settings.mode, limit: 3),
               let first = outcome.results.first,
-              let detail = try? await repository.detail(id: first.id, mode: settings.mode) else {
+              let detail = try? await repository?.detail(id: first.id, mode: settings.mode) else {
             return
         }
         tappedDetail = detail

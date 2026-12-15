@@ -2,25 +2,37 @@ import Foundation
 import AVFoundation
 import SwiftUI
 
+@MainActor
 @Observable
-class BundledSentenceAudioPlayer: NSObject, AVAudioPlayerDelegate {
+final class BundledSentenceAudioPlayer: NSObject, AVAudioPlayerDelegate {
     private var audioPlayer: AVAudioPlayer?
     var isPlaying: Bool = false
     var playbackRate: Float = 1.0
     var replayCount: Int = 0
+    var loadError: String? = nil
 
     override init() {
         super.init()
     }
 
     func play(filename: String) {
-        guard let url = Bundle.main.url(forResource: filename, withExtension: nil, subdirectory: "audio") else {
-            // Also try without subdirectory in case it's flat
-            guard let fallbackUrl = Bundle.main.url(forResource: filename, withExtension: nil) else {
-                print("Audio file not found: \(filename)")
-                return
-            }
-            play(url: fallbackUrl)
+        loadError = nil
+        let cleanPath = filename.hasPrefix("audio/") ? String(filename.dropFirst(6)) : filename
+        let nsClean = cleanPath as NSString
+        let relDir = nsClean.deletingLastPathComponent
+        let baseName = (nsClean.lastPathComponent as NSString).deletingPathExtension
+        let ext = nsClean.pathExtension.isEmpty ? "mp3" : nsClean.pathExtension
+        let subdir = relDir.isEmpty ? "audio" : "audio/\(relDir)"
+
+        let url = Bundle.main.url(forResource: baseName, withExtension: ext, subdirectory: subdir)
+            ?? Bundle.main.url(forResource: baseName, withExtension: ext, subdirectory: "audio")
+            ?? Bundle.main.url(forResource: baseName, withExtension: ext)
+            ?? Bundle.main.url(forResource: filename, withExtension: nil, subdirectory: "audio")
+            ?? Bundle.main.url(forResource: filename, withExtension: nil)
+
+        guard let url else {
+            loadError = "Audio asset not found: \(filename)"
+            isPlaying = false
             return
         }
         play(url: url)
@@ -28,32 +40,40 @@ class BundledSentenceAudioPlayer: NSObject, AVAudioPlayerDelegate {
 
     private func play(url: URL) {
         do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try AVAudioSession.sharedInstance().setActive(true)
+
             audioPlayer?.stop()
-            audioPlayer = try AVAudioPlayer(contentsOf: url)
-            audioPlayer?.delegate = self
-            audioPlayer?.enableRate = true
-            audioPlayer?.rate = playbackRate
-            audioPlayer?.play()
+            let player = try AVAudioPlayer(contentsOf: url)
+            player.delegate = self
+            player.enableRate = true
+            player.rate = max(0.5, min(2.0, playbackRate))
+            player.play()
+            audioPlayer = player
             isPlaying = true
             replayCount += 1
         } catch {
-            print("Failed to play audio: \(error)")
+            loadError = error.localizedDescription
+            isPlaying = false
         }
     }
 
     func setRate(_ rate: Float) {
-        playbackRate = rate
-        if isPlaying {
-            audioPlayer?.rate = rate
-        }
+        let clamped = max(0.5, min(2.0, rate))
+        playbackRate = clamped
+        audioPlayer?.enableRate = true
+        audioPlayer?.rate = clamped
     }
 
     func stop() {
         audioPlayer?.stop()
+        audioPlayer = nil
         isPlaying = false
     }
 
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        isPlaying = false
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            self?.isPlaying = false
+        }
     }
 }

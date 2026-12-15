@@ -16,6 +16,11 @@ struct TodayView: View {
     var onOpenYou: () -> Void = {}
     var onOpenGrammarFsrsReview: () -> Void = {}
     var onOpenGrammarUnit: (String) -> Void = { _ in }
+    var onOpenGradedReader: () -> Void = {}
+    var onOpenWritingStudio: () -> Void = {}
+    var onOpenPronunciationLab: () -> Void = {}
+    var onOpenFluencySprint: () -> Void = {}
+    var onOpenGrammarTopic: (String) -> Void = { _ in }
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -24,10 +29,24 @@ struct TodayView: View {
     @Query private var dailyLogs: [DailyStudyLog]
     @Query private var coinRecords: [CoinTransactionRecord]
     @Query private var grammarProgress: [GrammarTopicProgressRecord]
+    @Query(sort: \ErrorEventRecord.createdAt, order: .reverse) private var errorEvents: [ErrorEventRecord]
 
     @State private var selectedCards = 5
     @State private var showWallet = false
     @State private var wordOfTheDay: TodayWordOfTheDay?
+    @State private var revealedWotdL1 = false
+
+    private var recurringPatterns: [ZeroWillpowerEngine.RecurringErrorRemediation] {
+        let snapshots = errorEvents.map {
+            ZeroWillpowerEngine.ErrorEventSnapshot(
+                category: $0.category,
+                source: $0.source,
+                itemId: $0.itemId,
+                createdAt: $0.createdAt
+            )
+        }
+        return ZeroWillpowerEngine.detectRecurringErrorPatterns(events: snapshots)
+    }
 
     private var coinBalance: Int {
         coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
@@ -125,48 +144,138 @@ struct TodayView: View {
                             }
 
                             VStack(spacing: 8) {
-                                HStack {
-                                    Image(systemName: "book.fill")
-                                        .foregroundStyle(.blue)
-                                    Text("1. Input: Graded Reader (i+1)")
-                                        .font(.caption.bold())
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2)
+                                Button(action: onOpenGradedReader) {
+                                    HStack {
+                                        Image(systemName: "book.fill")
+                                            .foregroundStyle(.blue)
+                                        Text("1. Input: Graded Reader (i+1)")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+
                                 Divider()
-                                HStack {
-                                    Image(systemName: "square.and.pencil")
-                                        .foregroundStyle(.purple)
-                                    Text("2. Output: Writing Studio Synthesis")
-                                        .font(.caption.bold())
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2)
+
+                                Button(action: onOpenWritingStudio) {
+                                    HStack {
+                                        Image(systemName: "square.and.pencil")
+                                            .foregroundStyle(.purple)
+                                        Text("2. Output: Writing Studio Synthesis")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+
                                 Divider()
-                                HStack {
-                                    Image(systemName: "brain.head.profile")
-                                        .foregroundStyle(.orange)
-                                    Text("3. Language: FSRS (\(dueCount) Due)")
-                                        .font(.caption.bold())
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2)
+
+                                Button {
+                                    onContinuePractice(selectedCards, false)
+                                } label: {
+                                    HStack {
+                                        Image(systemName: "brain.head.profile")
+                                            .foregroundStyle(.orange)
+                                        Text("3. Language: FSRS (\(cappedDue.count) Due)")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+
                                 Divider()
-                                HStack {
-                                    Image(systemName: "hare.fill")
-                                        .foregroundStyle(.green)
-                                    Text("4. Fluency: 4s Shadowing Sprint")
-                                        .font(.caption.bold())
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2)
+
+                                Button(action: onOpenFluencySprint) {
+                                    HStack {
+                                        Image(systemName: "hare.fill")
+                                            .foregroundStyle(.green)
+                                        Text("4. Fluency: 45s Recall Sprint")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+
+                                Divider()
+
+                                Button(action: onOpenPronunciationLab) {
+                                    HStack {
+                                        Image(systemName: "waveform")
+                                            .foregroundStyle(AppTheme.accent)
+                                        Text("Pronunciation & 4s Shadowing Lab")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(16)
+                    }
+
+                    if !recurringPatterns.isEmpty {
+                        AppCard(backgroundColor: Color.orange.opacity(0.08), borderColor: Color.orange.opacity(0.28)) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label("Fix Your Recurring Mistakes", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+                                    .font(.headline)
+                                    .foregroundStyle(.orange)
+
+                                ForEach(recurringPatterns.prefix(3)) { item in
+                                    Button {
+                                        if let topicId = item.grammarTopicId {
+                                            onOpenGrammarTopic(topicId)
+                                        } else if item.category.hasPrefix("pronunciation:") {
+                                            onOpenPronunciationLab()
+                                        } else {
+                                            onContinuePractice(selectedCards, false)
+                                        }
+                                    } label: {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(item.title)
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(AppTheme.textPrimary)
+                                                Text("\(item.count) slips in the last 14 days — tap to drill")
+                                                    .font(.caption)
+                                                    .foregroundStyle(AppTheme.textSecondary)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption2)
+                                                .foregroundStyle(AppTheme.textSecondary)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(16)
+                        }
                     }
 
                     if let wotd = wordOfTheDay {
@@ -193,10 +302,21 @@ struct TodayView: View {
                                             }
                                         }
                                         if !wotd.preview.isEmpty {
-                                            Text(wotd.preview)
-                                                .font(.subheadline)
-                                                .foregroundStyle(AppTheme.textSecondary)
-                                                .lineLimit(2)
+                                            let blurWotd = settings.immersionMode == .immersion && !revealedWotdL1
+                                            HStack(spacing: 6) {
+                                                Text(wotd.preview)
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(AppTheme.textSecondary)
+                                                    .lineLimit(2)
+                                                    .blur(radius: blurWotd ? 5 : 0)
+                                                if blurWotd {
+                                                    Button("Reveal") {
+                                                        revealedWotdL1 = true
+                                                    }
+                                                    .font(.caption2.bold())
+                                                    .buttonStyle(.bordered)
+                                                }
+                                            }
                                         }
                                     }
                                     Spacer(minLength: 8)
@@ -416,8 +536,9 @@ struct TodayView: View {
                 settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
             }
             .task(id: settings.mode) {
-                if let entry = try? await repository.illustratedWordOfTheDay() {
-                    let preview = (try? await repository.preview(id: entry.id, mode: settings.mode)) ?? ""
+                revealedWotdL1 = false
+                if let entry = try? await repository?.illustratedWordOfTheDay() {
+                    let preview = (try? await repository?.preview(id: entry.id, mode: settings.mode)) ?? ""
                     let imageKey = WordImageCatalog.shared.imageKey(for: entry.language, headword: entry.headword)
                     wordOfTheDay = TodayWordOfTheDay(entry: entry, preview: preview, imageKey: imageKey)
                 }

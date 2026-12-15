@@ -377,4 +377,94 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         XCTAssertEqual(merged.favorites.map(\.entryId), [11])
         XCTAssertEqual(merged.deletedFavoriteIds, [42])
     }
+
+    func testSixDimensionalFsrsAndConfidenceCalibration() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let guessedRes = FsrsScheduler.review(
+            current: FsrsState(stabilityDays: 5.0, difficulty: 5.0, reps: 1, lapses: 0, vocabState: .learning),
+            rating: .good,
+            elapsedDays: 5.0,
+            now: now,
+            context: ReviewContext(skill: .production, confidence: .guessed, isFormPrompt: true)
+        )
+        XCTAssertTrue(guessedRes.calibratedGuess)
+        XCTAssertEqual(guessedRes.state.calibratedGuesses, 1)
+        XCTAssertEqual(guessedRes.state.formReps, 1)
+        XCTAssertEqual(guessedRes.state.productionReps, 1)
+
+        let overconfidentRes = FsrsScheduler.review(
+            current: guessedRes.state,
+            rating: .again,
+            elapsedDays: 3.0,
+            now: now,
+            context: ReviewContext(skill: .context, confidence: .certain, isCollocation: true)
+        )
+        XCTAssertTrue(overconfidentRes.overconfidentError)
+        XCTAssertEqual(overconfidentRes.state.overconfidentErrors, 1)
+        XCTAssertEqual(overconfidentRes.intervalDays, 0)
+        XCTAssertEqual(overconfidentRes.nextReviewAt.timeIntervalSince(now), 600, accuracy: 1.0)
+
+        let contextRes = FsrsScheduler.review(
+            current: FsrsState(stabilityDays: 10.0, difficulty: 4.0, reps: 2, lapses: 0, vocabState: .review),
+            rating: .good,
+            elapsedDays: 10.0,
+            now: now,
+            context: ReviewContext(skill: .context, isCollocation: true)
+        )
+        XCTAssertEqual(contextRes.state.contextReps, 1)
+        XCTAssertEqual(contextRes.state.collocationReps, 1)
+    }
+
+    func testWritingAnalyzerAndSentenceExplainer() {
+        let writing = WritingAnalyzer.analyze(
+            text: "I goes to market yesterday to improve my confidence and practice",
+            dueWords: ["confidence", "umbrella"],
+            targetWords: ["practice"]
+        )
+        XCTAssertEqual(writing.usedDueWords, ["confidence"])
+        XCTAssertEqual(writing.usedTargetWords, ["practice"])
+        XCTAssertTrue(writing.issues.contains { $0.id == "sv_i_goes" && $0.grammarTopicId == "A1-U01-T01" })
+        XCTAssertTrue(writing.issues.contains { $0.id == "missing_article_place" && $0.grammarTopicId == "A1-U03-T01" })
+        XCTAssertGreaterThanOrEqual(writing.scoreOutOfTen, 1.0)
+        XCTAssertLessThanOrEqual(writing.scoreOutOfTen, 10.0)
+
+        let explained = SentenceExplainerAnalyzer.analyze(sentence: "If she is working tomorrow I will help her")
+        XCTAssertGreaterThanOrEqual(explained.tokens.count, 8)
+        XCTAssertTrue(explained.patterns.contains { $0.id == "conditional" && $0.grammarTopicId == "B1-U03-T01" })
+        XCTAssertTrue(explained.patterns.contains { $0.id == "continuous" && $0.grammarTopicId == "A1-U05-T01" })
+    }
+
+    func testRecurringErrorRemediationDetection() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let recentEvents = (0..<4).map { idx in
+            ZeroWillpowerEngine.ErrorEventSnapshot(
+                category: "writing:A1-U03-T01",
+                source: "writing_studio",
+                itemId: "p_\(idx)",
+                createdAt: now.addingTimeInterval(-Double(idx) * 3600)
+            )
+        }
+        let staleEvent = ZeroWillpowerEngine.ErrorEventSnapshot(
+            category: "vocab:en",
+            source: "word_game",
+            itemId: "99",
+            createdAt: now.addingTimeInterval(-30 * 86_400)
+        )
+        let remediations = ZeroWillpowerEngine.detectRecurringErrorPatterns(events: recentEvents + [staleEvent], threshold: 4, windowDays: 14, now: now)
+        XCTAssertEqual(remediations.count, 1)
+        XCTAssertEqual(remediations.first?.grammarTopicId, "A1-U03-T01")
+        XCTAssertEqual(remediations.first?.count, 4)
+    }
+
+    func testMediaCatalogSeedParsing() throws {
+        let url = Self.repoRootURL.appendingPathComponent("shared/dist/media_catalog_seed.json")
+        let repo = MediaCatalogRepository(bundleURL: url)
+        let catalog = try XCTUnwrap(repo.loadCatalog())
+        XCTAssertEqual(catalog.series.count, 3)
+        XCTAssertGreaterThanOrEqual(catalog.lessons.count, 12)
+        let firstLesson = try XCTUnwrap(repo.lesson(id: catalog.lessons[0].id))
+        XCTAssertFalse(firstLesson.cues.isEmpty)
+        XCTAssertFalse(firstLesson.questions.isEmpty)
+    }
 }

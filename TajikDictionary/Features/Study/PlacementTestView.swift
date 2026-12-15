@@ -3,6 +3,7 @@ import SwiftUI
 
 struct PlacementTestView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
     @Environment(\.modelContext) private var modelContext
 
@@ -23,6 +24,9 @@ struct PlacementTestView: View {
     @State private var showHint = false
     @State private var checkedOutcome: (isCorrect: Bool, target: String)?
     @State private var audioPlayer = BundledSentenceAudioPlayer()
+    @State private var missedProbes: [DiagnosticVocabProbe] = []
+    @State private var advanceTask: Task<Void, Never>?
+    @State private var listeningSkipped = false
 
     var body: some View {
         NavigationStack {
@@ -49,6 +53,7 @@ struct PlacementTestView: View {
                 }
             }
             .onDisappear {
+                advanceTask?.cancel()
                 audioPlayer.stop()
             }
         }
@@ -110,12 +115,16 @@ struct PlacementTestView: View {
         guard let p = payload else { return }
         let newStepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: mode, anchor: anchor)
         stepper = newStepper
+        missedProbes = []
+        listeningSkipped = false
+        advanceTask?.cancel()
         isLauncher = false
         advanceToNext()
     }
 
     private func advanceToNext() {
         guard let stepper = stepper else { return }
+        advanceTask?.cancel()
         singleInput = ""
         dualInputs = ["", "", "", "", ""]
         showHint = false
@@ -138,46 +147,68 @@ struct PlacementTestView: View {
             payload: p,
             mode: s.mode,
             responses: s.recordedResponses(),
-            skipListening: false
+            skipListening: listeningSkipped
         )
         report = r
         settings.applyDiagnosticReport(r)
 
-        let unitIds = r.testedOutGrammarUnitIds
+        let unitIds = Set(r.testedOutGrammarUnitIds)
         do {
             let index = try GrammarRepository().loadIndex()
-            for level in index.levels {
-                for unit in level.units where unitIds.contains(unit.id) {
-                    for topic in unit.topics {
-                        let tId = topic.id
-                        let fetchDesc = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tId })
-                        if let existing = try? modelContext.fetch(fetchDesc).first {
-                            existing.testedOut = true
-                            existing.passed = true
-                        } else {
-                            let rec = GrammarTopicProgressRecord(topicId: tId, unitId: unit.id, levelId: level.id, passed: true, testedOut: true)
-                            modelContext.insert(rec)
-                        }
+            for unit in index.units where unitIds.contains(unit.id) {
+                for topic in unit.topics {
+                    let tId = topic.id
+                    let fetchDesc = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tId })
+                    if let existing = try? modelContext.fetch(fetchDesc).first {
+                        existing.testedOut = true
+                        existing.passed = true
+                    } else {
+                        let rec = GrammarTopicProgressRecord(
+                            topicId: tId,
+                            unitId: unit.id,
+                            levelId: unit.level,
+                            passed: true,
+                            testedOut: true
+                        )
+                        modelContext.insert(rec)
                     }
                 }
             }
         } catch { }
+        try? modelContext.save()
 
-        for eIdStr in r.focusEntryIds {
-            if let eId = Int64(eIdStr) {
-                let fetchDesc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == eId })
-                if let existing = try? modelContext.fetch(fetchDesc).first {
-                    if existing.vocabState == "NEW" {
-                        existing.vocabState = "LEARNING"
+        let probesToEnqueue = missedProbes
+        if !probesToEnqueue.isEmpty {
+            let targetMode = settings.studyMode
+            Task {
+                for probe in probesToEnqueue {
+                    guard let word = probe.accepted.first, !word.isEmpty,
+                          let outcome = try? await repository?.search(query: word, mode: targetMode, limit: 1),
+                          let hit = outcome.results.first else { continue }
+                    let hitId = hit.id
+                    let desc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == hitId })
+                    if let existing = try? modelContext.fetch(desc).first {
+                        if existing.vocabState == "NEW" {
+                            existing.vocabState = "LEARNING"
+                        }
+                    } else {
+                        let rec = FlashcardProgress(
+                            entryId: hit.id,
+                            lang: hit.language.rawValue,
+                            headword: hit.headword,
+                            preview: hit.preview,
+                            repetitions: 0,
+                            intervalDays: 0,
+                            easeFactor: 2.5,
+                            nextReviewAt: .now
+                        )
+                        rec.vocabState = "LEARNING"
+                        modelContext.insert(rec)
                     }
-                } else {
-                    let rec = FlashcardProgress(entryId: eId, lang: settings.studyMode.target.tag, headword: "", preview: "", repetitions: 0, intervalDays: 0, easeFactor: 2.5, nextReviewAt: .now)
-                    rec.vocabState = "LEARNING"
-                    modelContext.insert(rec)
                 }
+                try? modelContext.save()
             }
         }
-        try? modelContext.save()
     }
 
     @ViewBuilder
@@ -226,7 +257,7 @@ struct PlacementTestView: View {
                     if idx < data.blanks.count {
                         let blank = data.blanks[idx]
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(blank.localizedCue(languageCode: settings.studyMode.base.tag))
+                            Text(blank.localizedCue(languageCode: settings.studyMode.base.rawValue))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
 
@@ -273,7 +304,9 @@ struct PlacementTestView: View {
                 .focused($answerFocused)
                 .onSubmit { submitSingle(data.accepted, typoTolerance: false, item: .morphology(data)) }
 
-            TajikLettersBar(text: $singleInput)
+            SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) {
+                singleInput.append($0)
+            }
 
             Button("Check") {
                 submitSingle(data.accepted, typoTolerance: false, item: .morphology(data))
@@ -290,7 +323,7 @@ struct PlacementTestView: View {
             Text(data.prompt)
                 .font(.title3.bold())
 
-            Text(data.localizedCue(languageCode: settings.studyMode.base.tag))
+            Text(data.localizedCue(languageCode: settings.studyMode.base.rawValue))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
@@ -310,7 +343,9 @@ struct PlacementTestView: View {
                 .focused($answerFocused)
                 .onSubmit { submitSingle(data.accepted, typoTolerance: data.typoTolerance, item: .vocabProbe(data)) }
 
-            TajikLettersBar(text: $singleInput)
+            SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) {
+                singleInput.append($0)
+            }
 
             Button("Check") {
                 submitSingle(data.accepted, typoTolerance: data.typoTolerance, item: .vocabProbe(data))
@@ -324,21 +359,30 @@ struct PlacementTestView: View {
 
     private func listeningView(_ data: DiagnosticListeningItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            HStack(spacing: 12) {
                 Button {
-                    audioPlaying.toggle()
-                    if audioPlaying {
-                        SentenceAudioPlayer.shared.play(filename: data.audioFile) {
-                            audioPlaying = false
-                        }
+                    if audioPlayer.isPlaying {
+                        audioPlayer.stop()
                     } else {
-                        SentenceAudioPlayer.shared.stop()
+                        audioPlayer.play(filename: data.audioFile)
                     }
                 } label: {
-                    Image(systemName: audioPlaying ? "stop.circle.fill" : "play.circle.fill")
+                    Image(systemName: audioPlayer.isPlaying ? "stop.circle.fill" : "play.circle.fill")
                         .font(.largeTitle)
                         .foregroundStyle(Color.accentColor)
                 }
+
+                Button {
+                    let nextRate: Float = audioPlayer.playbackRate == 1.0 ? 0.75 : (audioPlayer.playbackRate == 0.75 ? 1.15 : 1.0)
+                    audioPlayer.setRate(nextRate)
+                } label: {
+                    Text(String(format: "%.2fx", audioPlayer.playbackRate))
+                        .font(.caption.monospacedDigit().bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                }
+
                 Text("Listen to the audio and fill the blank")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -354,7 +398,9 @@ struct PlacementTestView: View {
                 .focused($answerFocused)
                 .onSubmit { submitSingle(data.accepted, typoTolerance: true, item: .listening(data)) }
 
-            TajikLettersBar(text: $singleInput)
+            SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) {
+                singleInput.append($0)
+            }
 
             Button("Check") {
                 submitSingle(data.accepted, typoTolerance: true, item: .listening(data))
@@ -364,6 +410,7 @@ struct PlacementTestView: View {
 
             if checkedOutcome == nil {
                 Button("Can't listen right now - skip listening") {
+                    listeningSkipped = true
                     stepper?.skipListening()
                     submitSkip(item: .listening(data))
                 }
@@ -388,15 +435,23 @@ struct PlacementTestView: View {
                     Spacer()
                 }
                 if !out.isCorrect {
-                    Button("I was right") {
-                        if let item = currentItem {
-                            settings.submitContentFeedback(itemId: item.id, userInput: singleInput.isEmpty ? dualInputs.joined(separator: " | ") : singleInput)
-                            checkedOutcome = (true, out.target) // override outcome locally
+                    HStack {
+                        Button("I was right") {
+                            if let item = currentItem {
+                                advanceTask?.cancel()
+                                settings.submitContentFeedback(itemId: item.id, userInput: singleInput.isEmpty ? dualInputs.joined(separator: " | ") : singleInput)
+                                checkedOutcome = (true, out.target)
+                            }
                         }
+                        .font(.caption)
+                        .foregroundStyle(.blue)
+                        Spacer()
+                        Button("Continue") {
+                            advanceToNext()
+                        }
+                        .font(.caption.bold())
+                        .buttonStyle(.bordered)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.blue)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             .padding()
@@ -424,6 +479,9 @@ struct PlacementTestView: View {
         guard checkedOutcome == nil else { return }
         answerFocused = false
         let ok = DiagnosticAnswerGrader.gradeBlank(singleInput, accepted: accepted, typoTolerance: typoTolerance)
+        if !ok, case .vocabProbe(let probe) = item {
+            missedProbes.append(probe)
+        }
         checkedOutcome = (ok, accepted.first ?? "")
         stepper?.submitResponse(item: item, response: DiagnosticRecordedResponse(itemId: item.id, singleInput: singleInput))
         scheduleNext()
@@ -436,7 +494,9 @@ struct PlacementTestView: View {
         switch item {
         case .dualCloze(let x): target = x.blanks.compactMap(\.accepted.first).joined(separator: " | ")
         case .morphology(let x): target = x.accepted.first ?? ""
-        case .vocabProbe(let x): target = x.accepted.first ?? ""
+        case .vocabProbe(let x):
+            target = x.accepted.first ?? ""
+            missedProbes.append(x)
         case .listening(let x): target = x.accepted.first ?? ""
         }
         checkedOutcome = (false, target)
@@ -445,7 +505,10 @@ struct PlacementTestView: View {
     }
 
     private func scheduleNext() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+        advanceTask?.cancel()
+        advanceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
             advanceToNext()
         }
     }
@@ -498,8 +561,7 @@ struct PlacementTestView: View {
                 Menu("Override Level") {
                     ForEach(CefrLevel.allCases, id: \.self) { level in
                         Button(level.rawValue) {
-                            settings.diagnosticGrammarLevel = level.rawValue
-                            settings.placementLevelRaw = level.rawValue
+                            settings.applyManualCefrOverride(level, modelContext: modelContext)
                             dismiss()
                         }
                     }

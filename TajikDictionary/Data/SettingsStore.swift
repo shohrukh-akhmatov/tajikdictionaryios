@@ -51,7 +51,6 @@ enum FontScaleSetting: String, CaseIterable, Identifiable {
     }
 }
 
-@MainActor
 enum ImmersionMode: String, CaseIterable, Identifiable {
     case support, bridge, immersion
     var id: String { rawValue }
@@ -64,6 +63,7 @@ enum ImmersionMode: String, CaseIterable, Identifiable {
     }
 }
 
+@MainActor
 @Observable
 final class SettingsStore {
     private let defaults: UserDefaults
@@ -530,7 +530,11 @@ final class SettingsStore {
                 recognitionReps: $0.recognitionReps,
                 productionReps: $0.productionReps,
                 contextReps: $0.contextReps,
-                listeningReps: $0.listeningReps
+                listeningReps: $0.listeningReps,
+                formReps: $0.formReps,
+                collocationReps: $0.collocationReps,
+                calibratedGuesses: $0.calibratedGuesses,
+                overconfidentErrors: $0.overconfidentErrors
             )
         } ?? FsrsState()
         let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
@@ -539,7 +543,7 @@ final class SettingsStore {
             rating: knewIt ? .good : .again,
             elapsedDays: elapsedDays,
             now: now,
-            skill: skill
+            context: ReviewContext(skill: skill)
         )
         if let existing {
             existing.repetitions = res.state.reps
@@ -552,6 +556,12 @@ final class SettingsStore {
             existing.vocabState = res.state.vocabState.rawValue
             existing.recognitionReps = res.state.recognitionReps
             existing.productionReps = res.state.productionReps
+            existing.contextReps = res.state.contextReps
+            existing.listeningReps = res.state.listeningReps
+            existing.formReps = res.state.formReps
+            existing.collocationReps = res.state.collocationReps
+            existing.calibratedGuesses = res.state.calibratedGuesses
+            existing.overconfidentErrors = res.state.overconfidentErrors
         } else {
             context.insert(FlashcardProgress(
                 entryId: entryId,
@@ -568,7 +578,13 @@ final class SettingsStore {
                 difficulty: res.state.difficulty,
                 vocabState: res.state.vocabState.rawValue,
                 recognitionReps: res.state.recognitionReps,
-                productionReps: res.state.productionReps
+                productionReps: res.state.productionReps,
+                contextReps: res.state.contextReps,
+                listeningReps: res.state.listeningReps,
+                formReps: res.state.formReps,
+                collocationReps: res.state.collocationReps,
+                calibratedGuesses: res.state.calibratedGuesses,
+                overconfidentErrors: res.state.overconfidentErrors
             ))
         }
         let dk = WordGameEngine.dateKey(now)
@@ -1019,15 +1035,89 @@ final class SettingsStore {
     }
 
     func submitContentFeedback(itemId: String, userInput: String) {
-        print("Feedback submitted for \(itemId): User claimed '\(userInput)' was right.")
+        let inst = installId
+        Task {
+            _ = await SupabaseSyncClient.shared.submitContentFeedback(
+                installId: inst,
+                entryId: nil,
+                headword: itemId,
+                feedbackType: "appeal_i_was_right",
+                payload: ["item_id": itemId, "user_input": userInput]
+            )
+        }
     }
 
-    @MainActor
-    func recordErrorEvent(context: SwiftData.ModelContext, category: String, source: String, itemId: String, sessionId: String) {
-        let rec = ErrorEventRecord(id: UUID().uuidString, category: category, source: source, itemId: itemId, sessionId: sessionId, occurredAt: Date.now)
+    func applyManualCefrOverride(_ level: CefrLevel, modelContext: ModelContext) {
+        diagnosticGrammarLevel = level.rawValue
+        diagnosticVocabLevel = level.rawValue
+        placementLevelRaw = level.rawValue
+        placementCeilingFreq = level.recommendedCeilingFrequency
+        placementBaselineWords = level.baselineKnownWords
+        hasCompletedPlacement = true
+
+        let floorRank: Int = switch level {
+        case .a0: 0
+        case .a1: 500
+        case .a2: 1200
+        case .b1: 2500
+        case .b2: 4500
+        case .c1: 7000
+        case .c2: 9000
+        }
+        diagnosticVocabFloorRank = floorRank
+        diagnosticWeakGrammarUnitIds = []
+
+        do {
+            let index = try GrammarRepository().loadIndex()
+            let testedOutUnits = index.units.filter { DiagnosticBand.band(for: $0.level) < DiagnosticBand.band(for: level.rawValue) }
+            diagnosticTestedOutGrammarUnitIds = testedOutUnits.map(\.id)
+            for unit in testedOutUnits {
+                for topic in unit.topics {
+                    let tId = topic.id
+                    let desc = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tId })
+                    if let existing = try? modelContext.fetch(desc).first {
+                        if !existing.passed {
+                            existing.testedOut = true
+                            existing.passed = true
+                        }
+                    } else {
+                        modelContext.insert(GrammarTopicProgressRecord(
+                            topicId: tId,
+                            unitId: unit.id,
+                            levelId: unit.level,
+                            passed: true,
+                            testedOut: true
+                        ))
+                    }
+                }
+            }
+            try? modelContext.save()
+        } catch {
+            diagnosticTestedOutGrammarUnitIds = []
+        }
+    }
+
+    func recordErrorEvent(
+        context: SwiftData.ModelContext,
+        category: String,
+        source: String,
+        itemId: String,
+        sessionId: String,
+        expectedText: String = "",
+        actualText: String = ""
+    ) {
+        let rec = ErrorEventRecord(
+            category: category,
+            source: source,
+            itemId: itemId,
+            sessionId: sessionId,
+            expectedText: expectedText,
+            actualText: actualText,
+            createdAt: Date.now
+        )
         context.insert(rec)
 
-        let desc = FetchDescriptor<ErrorEventRecord>(sortBy: [SortDescriptor(\.occurredAt, order: .reverse)])
+        let desc = FetchDescriptor<ErrorEventRecord>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
         if let all = try? context.fetch(desc), all.count > 500 {
             for old in all.dropFirst(500) {
                 context.delete(old)
@@ -1346,7 +1436,11 @@ final class SettingsStore {
                     recognitionReps: item.recognitionReps,
                     productionReps: item.productionReps,
                     contextReps: item.contextReps,
-                    listeningReps: item.listeningReps
+                    listeningReps: item.listeningReps,
+                    formReps: item.formReps,
+                    collocationReps: item.collocationReps,
+                    calibratedGuesses: item.calibratedGuesses,
+                    overconfidentErrors: item.overconfidentErrors
                 )
             }
             let logRecords = logs.map { item in
@@ -1545,6 +1639,10 @@ final class SettingsStore {
                 existing.productionReps = max(existing.productionReps, card.productionReps)
                 existing.contextReps = max(existing.contextReps, card.contextReps)
                 existing.listeningReps = max(existing.listeningReps, card.listeningReps)
+                existing.formReps = max(existing.formReps, card.formReps)
+                existing.collocationReps = max(existing.collocationReps, card.collocationReps)
+                existing.calibratedGuesses = max(existing.calibratedGuesses, card.calibratedGuesses)
+                existing.overconfidentErrors = max(existing.overconfidentErrors, card.overconfidentErrors)
                 existing.isKnownSkipped = existing.isKnownSkipped || card.isKnownSkipped
                 if existing.vocabState != VocabState.suspended.rawValue &&
                     existing.stabilityDays >= 21.0 &&
@@ -1571,7 +1669,11 @@ final class SettingsStore {
                     recognitionReps: card.recognitionReps,
                     productionReps: card.productionReps,
                     contextReps: card.contextReps,
-                    listeningReps: card.listeningReps
+                    listeningReps: card.listeningReps,
+                    formReps: card.formReps,
+                    collocationReps: card.collocationReps,
+                    calibratedGuesses: card.calibratedGuesses,
+                    overconfidentErrors: card.overconfidentErrors
                 ))
             }
         }

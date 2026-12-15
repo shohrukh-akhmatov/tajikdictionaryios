@@ -30,6 +30,7 @@ struct SearchView: View {
     @State private var voice = VoiceRecognizer()
     @State private var selectedPosFilter: PartOfSpeech? = nil
     @State private var activeSegment: DictionarySegment = .explore
+    @State private var showPhotoOcr = false
 
     /// Apple has no Tajik speech model, so voice search is shown only when a supported pair locale is available.
     private var voiceLocale: String? {
@@ -94,6 +95,15 @@ struct SearchView: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(AppLanguage.localized("Voice search"))
                         }
+
+                        Button {
+                            showPhotoOcr = true
+                        } label: {
+                            Image(systemName: "doc.text.viewfinder")
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Photo OCR Lookup")
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -174,6 +184,11 @@ struct SearchView: View {
         }
         .sheet(item: $supportPayload) { payload in
             SupportFeedbackSheet(payload: payload)
+        }
+        .sheet(isPresented: $showPhotoOcr) {
+            CameraOCRView { entryId in
+                navigationPath.append(entryId)
+            }
         }
     }
 

@@ -24,19 +24,19 @@ enum LearningSkill: String, Sendable {
     case listening
 }
 
-public enum ConfidenceLevel: String {
+enum ConfidenceLevel: String, CaseIterable, Sendable {
     case certain
     case unsure
     case guessed
 }
 
-public struct ReviewContext {
+struct ReviewContext: Sendable {
     let skill: LearningSkill
     let confidence: ConfidenceLevel?
     let isCollocation: Bool
     let isFormPrompt: Bool
 
-    public init(skill: LearningSkill = .recognition, confidence: ConfidenceLevel? = nil, isCollocation: Bool = false, isFormPrompt: Bool = false) {
+    init(skill: LearningSkill = .recognition, confidence: ConfidenceLevel? = nil, isCollocation: Bool = false, isFormPrompt: Bool = false) {
         self.skill = skill
         self.confidence = confidence
         self.isCollocation = isCollocation
@@ -153,7 +153,25 @@ enum FsrsScheduler {
         rating: FsrsRating,
         elapsedDays: Double,
         now: Date = .now,
-        context: ReviewContext,
+        skill: LearningSkill,
+        requestRetention: Double = defaultRequestRetention
+    ) -> FsrsReviewResult {
+        review(
+            current: current,
+            rating: rating,
+            elapsedDays: elapsedDays,
+            now: now,
+            context: ReviewContext(skill: skill),
+            requestRetention: requestRetention
+        )
+    }
+
+    static func review(
+        current: FsrsState,
+        rating: FsrsRating,
+        elapsedDays: Double,
+        now: Date = .now,
+        context: ReviewContext = ReviewContext(),
         requestRetention: Double = defaultRequestRetention
     ) -> FsrsReviewResult {
         var adjustedRating = rating
@@ -202,8 +220,8 @@ enum FsrsScheduler {
         let ctxReps = current.contextReps + (adjustedRating != .again && skill == .context ? 1 : 0)
         let lstReps = current.listeningReps + (adjustedRating != .again && skill == .listening ? 1 : 0)
 
-        let frmReps = current.formReps + (adjustedRating != .again && context.isFormPrompt ? 1 : 0)
-        let colReps = current.collocationReps + (adjustedRating != .again && context.isCollocation ? 1 : 0)
+        let frmReps = current.formReps + (adjustedRating != .again && (context.isFormPrompt || skill == .production) ? 1 : 0)
+        let colReps = current.collocationReps + (adjustedRating != .again && (context.isCollocation || skill == .context) ? 1 : 0)
         let calGuesses = current.calibratedGuesses + (guessedCorrectly ? 1 : 0)
         let ocErrors = current.overconfidentErrors + (overconfident ? 1 : 0)
 

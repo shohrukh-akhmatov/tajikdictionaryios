@@ -35,6 +35,10 @@ struct LearnView: View {
     @State private var whoIsLearningChecked = false
     @State private var showListening = false
     @State private var showReader = false
+    @State private var showGradedReader = false
+    @State private var showWritingStudio = false
+    @State private var showPronunciationLab = false
+    @State private var showFluencySprint = false
     @State private var sprinterTag: String = ""
     @State private var sprinterDay: Int = 0
     @State private var showParentGate = false
@@ -143,6 +147,62 @@ struct LearnView: View {
                                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
                                 }
                                 .padding(14)
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().padding(.horizontal, 14)
+
+                            Button {
+                                showGradedReader = true
+                            } label: {
+                                labRow(
+                                    icon: "books.vertical",
+                                    color: .blue,
+                                    title: "Graded Readers (i+1)",
+                                    subtitle: "Stories matched to your known words"
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().padding(.horizontal, 14)
+
+                            Button {
+                                showWritingStudio = true
+                            } label: {
+                                labRow(
+                                    icon: "square.and.pencil",
+                                    color: .purple,
+                                    title: "Writing Studio",
+                                    subtitle: "Use FSRS words & get offline grammar feedback"
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().padding(.horizontal, 14)
+
+                            Button {
+                                showPronunciationLab = true
+                            } label: {
+                                labRow(
+                                    icon: "waveform",
+                                    color: .teal,
+                                    title: "Pronunciation Lab",
+                                    subtitle: "Minimal pairs, ear trainer & 4s shadowing"
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().padding(.horizontal, 14)
+
+                            Button {
+                                showFluencySprint = true
+                            } label: {
+                                labRow(
+                                    icon: "hare.fill",
+                                    color: .green,
+                                    title: "45s Fluency Sprint",
+                                    subtitle: "Timed speed recall on learned vocabulary"
+                                )
                             }
                             .buttonStyle(.plain)
 
@@ -262,6 +322,18 @@ struct LearnView: View {
             .fullScreenCover(isPresented: $showReader) {
                 ReaderView()
             }
+            .fullScreenCover(isPresented: $showGradedReader) {
+                GradedReaderView()
+            }
+            .fullScreenCover(isPresented: $showWritingStudio) {
+                WritingStudioView()
+            }
+            .fullScreenCover(isPresented: $showPronunciationLab) {
+                PronunciationLabView()
+            }
+            .fullScreenCover(isPresented: $showFluencySprint) {
+                FluencySprintView()
+            }
             .alert(AppLanguage.localized("Do you already know some Tajik?"), isPresented: $showTrainingPlacementPrompt) {
                 Button(AppLanguage.localized("Check my level")) {
                     showPlacementTest = true
@@ -278,6 +350,26 @@ struct LearnView: View {
                 EntryDetailView(entryId: entryId)
             }
         }
+    }
+
+    private func labRow(icon: String, color: Color, title: String, subtitle: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+                .frame(width: 28, height: 28)
+                .background(color.opacity(0.14), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
+        }
+        .padding(14)
     }
 
     private func syncActiveProfileStats() {

@@ -42,6 +42,10 @@ struct RootView: View {
     @State private var showReferralFromLink = false
     @State private var showListening = false
     @State private var showReader = false
+    @State private var showGradedReader = false
+    @State private var showWritingStudio = false
+    @State private var showPronunciationLab = false
+    @State private var showFluencySprint = false
     @State private var showGrammarFsrsReview = false
     @State private var requestedGrammarUnit: GrammarUnitSheetTarget?
     @State private var requestedGrammarTopic: GrammarTopicSheetTarget?
@@ -67,7 +71,12 @@ struct RootView: View {
                     onOpenReader: { showReader = true },
                     onOpenYou: { showYouSheet = true },
                     onOpenGrammarFsrsReview: { showGrammarFsrsReview = true },
-                    onOpenGrammarUnit: { unitId in requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId) }
+                    onOpenGrammarUnit: { unitId in requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId) },
+                    onOpenGradedReader: { showGradedReader = true },
+                    onOpenWritingStudio: { showWritingStudio = true },
+                    onOpenPronunciationLab: { showPronunciationLab = true },
+                    onOpenFluencySprint: { showFluencySprint = true },
+                    onOpenGrammarTopic: { topicId in requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) }
                 )
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .today && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
@@ -176,7 +185,7 @@ struct RootView: View {
             PlacementTestView()
         }
         .task {
-            if let top = try? await repository.spotlightEntries(mode: settings.mode, limit: 250) {
+            if let top = try? await repository?.spotlightEntries(mode: settings.mode, limit: 250) {
                 await SpotlightIndexer.indexEntries(top)
             }
         }
@@ -227,9 +236,14 @@ struct RootView: View {
         }
         .fullScreenCover(item: $requestedGrammarTopic) { topicTarget in
             NavigationStack {
-                GrammarTopicLessonView(topicId: topicTarget.id) {
-                    requestedGrammarTopic = nil
-                }
+                GrammarTopicLessonView(topicId: topicTarget.id, repository: GrammarRepository())
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") {
+                                requestedGrammarTopic = nil
+                            }
+                        }
+                    }
             }
         }
         .fullScreenCover(item: $requestedMediaId) { mediaTarget in
@@ -247,6 +261,18 @@ struct RootView: View {
         }
         .fullScreenCover(isPresented: $showReader) {
             ReaderView()
+        }
+        .fullScreenCover(isPresented: $showGradedReader) {
+            GradedReaderView()
+        }
+        .fullScreenCover(isPresented: $showWritingStudio) {
+            WritingStudioView()
+        }
+        .fullScreenCover(isPresented: $showPronunciationLab) {
+            PronunciationLabView()
+        }
+        .fullScreenCover(isPresented: $showFluencySprint) {
+            FluencySprintView()
         }
         .sheet(isPresented: $showYouSheet) {
             YouView(onClose: { showYouSheet = false })
@@ -339,7 +365,9 @@ struct RootView: View {
     /// `data_version` changes so user records survive dictionary rebuilds without colliding on `@Attribute(.unique) entryId`.
     @MainActor
     private func relinkUserDataIfNeeded() async {
-        guard let info = try? await repository.info(), !info.dataVersion.isEmpty else { return }
+        guard let repository,
+              let info = try? await repository.info(),
+              !info.dataVersion.isEmpty else { return }
         let defaultsKey = "relinked_data_version_\(settings.activeProfile.id)"
         if UserDefaults.standard.string(forKey: defaultsKey) == info.dataVersion {
             return

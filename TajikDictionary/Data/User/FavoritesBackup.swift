@@ -37,6 +37,10 @@ enum FavoritesBackup {
         var productionReps: Int = 0
         var contextReps: Int = 0
         var listeningReps: Int = 0
+        var formReps: Int = 0
+        var collocationReps: Int = 0
+        var calibratedGuesses: Int = 0
+        var overconfidentErrors: Int = 0
 
         init(
             entryId: Int64,
@@ -57,7 +61,11 @@ enum FavoritesBackup {
             recognitionReps: Int = 0,
             productionReps: Int = 0,
             contextReps: Int = 0,
-            listeningReps: Int = 0
+            listeningReps: Int = 0,
+            formReps: Int = 0,
+            collocationReps: Int = 0,
+            calibratedGuesses: Int = 0,
+            overconfidentErrors: Int = 0
         ) {
             self.entryId = entryId
             self.lang = lang
@@ -78,6 +86,10 @@ enum FavoritesBackup {
             self.productionReps = productionReps
             self.contextReps = contextReps
             self.listeningReps = listeningReps
+            self.formReps = formReps
+            self.collocationReps = collocationReps
+            self.calibratedGuesses = calibratedGuesses
+            self.overconfidentErrors = overconfidentErrors
         }
 
         init(from decoder: Decoder) throws {
@@ -101,7 +113,11 @@ enum FavoritesBackup {
                 recognitionReps: (try? c.decodeIfPresent(Int.self, forKey: .recognitionReps)) ?? 0,
                 productionReps: (try? c.decodeIfPresent(Int.self, forKey: .productionReps)) ?? 0,
                 contextReps: (try? c.decodeIfPresent(Int.self, forKey: .contextReps)) ?? 0,
-                listeningReps: (try? c.decodeIfPresent(Int.self, forKey: .listeningReps)) ?? 0
+                listeningReps: (try? c.decodeIfPresent(Int.self, forKey: .listeningReps)) ?? 0,
+                formReps: (try? c.decodeIfPresent(Int.self, forKey: .formReps)) ?? 0,
+                collocationReps: (try? c.decodeIfPresent(Int.self, forKey: .collocationReps)) ?? 0,
+                calibratedGuesses: (try? c.decodeIfPresent(Int.self, forKey: .calibratedGuesses)) ?? 0,
+                overconfidentErrors: (try? c.decodeIfPresent(Int.self, forKey: .overconfidentErrors)) ?? 0
             )
         }
     }

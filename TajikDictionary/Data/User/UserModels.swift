@@ -94,7 +94,11 @@ final class FlashcardProgress {
         productionReps: Int = 0,
         contextReps: Int = 0,
         listeningReps: Int = 0,
-        isSuspended: Bool = false
+        isSuspended: Bool = false,
+        formReps: Int = 0,
+        collocationReps: Int = 0,
+        calibratedGuesses: Int = 0,
+        overconfidentErrors: Int = 0
     ) {
         self.entryId = entryId
         self.lang = lang
@@ -116,6 +120,10 @@ final class FlashcardProgress {
         self.contextReps = contextReps
         self.listeningReps = listeningReps
         self.isSuspended = isSuspended
+        self.formReps = formReps
+        self.collocationReps = collocationReps
+        self.calibratedGuesses = calibratedGuesses
+        self.overconfidentErrors = overconfidentErrors
     }
 
     var snapshot: WordProgressSnapshot {

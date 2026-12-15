@@ -423,7 +423,11 @@ struct StudyView: View {
                 recognitionReps: $0.recognitionReps,
                 productionReps: $0.productionReps,
                 contextReps: $0.contextReps,
-                listeningReps: $0.listeningReps
+                listeningReps: $0.listeningReps,
+                formReps: $0.formReps,
+                collocationReps: $0.collocationReps,
+                calibratedGuesses: $0.calibratedGuesses,
+                overconfidentErrors: $0.overconfidentErrors
             )
         } ?? FsrsState()
         let fsrsRating: FsrsRating = switch rating {
@@ -464,6 +468,10 @@ struct StudyView: View {
             existing.productionReps = fsrsResult.state.productionReps
             existing.contextReps = fsrsResult.state.contextReps
             existing.listeningReps = fsrsResult.state.listeningReps
+            existing.formReps = fsrsResult.state.formReps
+            existing.collocationReps = fsrsResult.state.collocationReps
+            existing.calibratedGuesses = fsrsResult.state.calibratedGuesses
+            existing.overconfidentErrors = fsrsResult.state.overconfidentErrors
         } else {
             modelContext.insert(FlashcardProgress(
                 entryId: card.entryId,
@@ -484,7 +492,11 @@ struct StudyView: View {
                 recognitionReps: fsrsResult.state.recognitionReps,
                 productionReps: fsrsResult.state.productionReps,
                 contextReps: fsrsResult.state.contextReps,
-                listeningReps: fsrsResult.state.listeningReps
+                listeningReps: fsrsResult.state.listeningReps,
+                formReps: fsrsResult.state.formReps,
+                collocationReps: fsrsResult.state.collocationReps,
+                calibratedGuesses: fsrsResult.state.calibratedGuesses,
+                overconfidentErrors: fsrsResult.state.overconfidentErrors
             ))
         }
 

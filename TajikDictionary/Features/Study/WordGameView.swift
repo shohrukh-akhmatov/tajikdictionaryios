@@ -73,6 +73,8 @@ struct WordGameView: View {
     @State private var mistakeAiLoading: Bool = false
     @State private var pendingMcGuessWindow: Bool = false
     @State private var showSentenceTranslation: Bool = false
+    @State private var selectedConfidence: ConfidenceLevel? = nil
+    @State private var roundSessionId: String = UUID().uuidString
     /// Lingvist-style inline answer field focus.
     @FocusState private var answerFocused: Bool
 
@@ -647,6 +649,24 @@ struct WordGameView: View {
                 }
 
                 if cardPhase == .answering {
+                    HStack(spacing: 8) {
+                        ForEach(ConfidenceLevel.allCases, id: \.rawValue) { level in
+                            let selected = selectedConfidence == level
+                            Button {
+                                selectedConfidence = selected ? nil : level
+                            } label: {
+                                Text(level.rawValue.capitalized)
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
+                                    .foregroundStyle(selected ? AppTheme.accent : AppTheme.textSecondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                    }
+
                     let balance = coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
                     HStack(spacing: 6) {
                         Button(AppLanguage.localized("Free hint (Category)")) {
@@ -707,7 +727,9 @@ struct WordGameView: View {
                             usedHintOrNearMiss: false,
                             responseMs: 2000,
                             wasRetriedInRound: false,
-                            skill: skillForItem(item)
+                            skill: skillForItem(item),
+                            isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
+                            isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder
                         )
                         Task {
                             _ = await SupabaseSyncClient.shared.submitContentFeedback(
@@ -1182,7 +1204,10 @@ struct WordGameView: View {
                 usedHintOrNearMiss: usedHint || wrongAttemptCountOnCard > 0,
                 responseMs: elapsedMs(),
                 wasRetriedInRound: item.hadMistakeInRound,
-                skill: skillForItem(item)
+                skill: skillForItem(item),
+                confidence: selectedConfidence,
+                isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
+                isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder
             )
             sessionXp += xp
             totalAttempts += 1
@@ -1264,7 +1289,11 @@ struct WordGameView: View {
             isCorrect: false,
             usedHintOrNearMiss: false,
             responseMs: elapsedMs(),
-            wasRetriedInRound: item.hadMistakeInRound
+            wasRetriedInRound: item.hadMistakeInRound,
+            skill: skillForItem(item),
+            confidence: selectedConfidence,
+            isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
+            isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder
         )
         if item.challengeKind == .multipleChoice {
             KeyboardDismisser.dismiss()
@@ -1348,6 +1377,9 @@ struct WordGameView: View {
             responseMs: elapsedMs(),
             wasRetriedInRound: item.hadMistakeInRound,
             skill: skillForItem(item),
+            confidence: selectedConfidence,
+            isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
+            isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder,
             ratingOverride: ratingOverride
         )
         sessionXp += xp
@@ -1425,6 +1457,9 @@ struct WordGameView: View {
         responseMs: Int64,
         wasRetriedInRound: Bool,
         skill: LearningSkill = .recognition,
+        confidence: ConfidenceLevel? = nil,
+        isCollocation: Bool = false,
+        isFormPrompt: Bool = false,
         ratingOverride: FsrsRating? = nil
     ) -> Int {
         let now = Date.now
@@ -1448,7 +1483,11 @@ struct WordGameView: View {
                 recognitionReps: $0.recognitionReps,
                 productionReps: $0.productionReps,
                 contextReps: $0.contextReps,
-                listeningReps: $0.listeningReps
+                listeningReps: $0.listeningReps,
+                formReps: $0.formReps,
+                collocationReps: $0.collocationReps,
+                calibratedGuesses: $0.calibratedGuesses,
+                overconfidentErrors: $0.overconfidentErrors
             )
         } ?? FsrsState()
         let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
@@ -1458,7 +1497,18 @@ struct WordGameView: View {
             wasRetriedInRound: wasRetriedInRound,
             explicitOverride: ratingOverride
         )
-        let fsrsRes = FsrsScheduler.review(current: currentFsrs, rating: fsrsRating, elapsedDays: elapsedDays, now: now, context: ReviewContext(skill: skill))
+        let fsrsRes = FsrsScheduler.review(
+            current: currentFsrs,
+            rating: fsrsRating,
+            elapsedDays: elapsedDays,
+            now: now,
+            context: ReviewContext(
+                skill: skill,
+                confidence: confidence,
+                isCollocation: isCollocation,
+                isFormPrompt: isFormPrompt
+            )
+        )
 
         if let existing {
             existing.masteryStage = updated.masteryStage
@@ -1499,8 +1549,24 @@ struct WordGameView: View {
                 recognitionReps: fsrsRes.state.recognitionReps,
                 productionReps: fsrsRes.state.productionReps,
                 contextReps: fsrsRes.state.contextReps,
-                listeningReps: fsrsRes.state.listeningReps
+                listeningReps: fsrsRes.state.listeningReps,
+                formReps: fsrsRes.state.formReps,
+                collocationReps: fsrsRes.state.collocationReps,
+                calibratedGuesses: fsrsRes.state.calibratedGuesses,
+                overconfidentErrors: fsrsRes.state.overconfidentErrors
             ))
+        }
+
+        if !isCorrect {
+            settings.recordErrorEvent(
+                context: modelContext,
+                category: "vocab:\(card.language.rawValue)",
+                source: "word_game",
+                itemId: "\(card.entryId)",
+                sessionId: roundSessionId,
+                expectedText: card.preview,
+                actualText: lastAttempt.isEmpty ? (selectedChoice ?? "") : lastAttempt
+            )
         }
 
         if newlyLearned {
@@ -1601,6 +1667,7 @@ struct WordGameView: View {
         mistakeAiLoading = false
         pendingMcGuessWindow = false
         showSentenceTranslation = false
+        selectedConfidence = nil
     }
 
     @ViewBuilder
