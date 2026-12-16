@@ -468,6 +468,7 @@ struct PlacementTestView: View {
                                 advanceTask?.cancel()
                                 settings.submitContentFeedback(itemId: item.id, userInput: singleInput.isEmpty ? dualInputs.joined(separator: " | ") : singleInput)
                                 checkedOutcome = (true, out.target)
+                                scheduleNext()
                             }
                         }
                         .font(.caption)

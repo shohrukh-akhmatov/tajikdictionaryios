@@ -92,14 +92,14 @@ struct ListeningQuizView: View {
                 }
             } else {
                 let parts = item.clozeMask.components(separatedBy: "___")
-                HStack(spacing: 4) {
+                FlowLayout(spacing: 4) {
                     if let first = parts.first, !first.isEmpty {
                         Text(first).font(.title3)
                     }
 
                     TextField("____", text: $answer)
                         .textFieldStyle(.roundedBorder)
-                        .frame(width: 140)
+                        .frame(maxWidth: 140)
                         .disabled(isSubmitted)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)

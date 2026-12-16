@@ -226,8 +226,8 @@ struct LearnView: View {
             .task(id: settings.studyMode) {
                 sprinterTag = settings.sprinterExamTag
                 sprinterDay = settings.sprinterTargetEpochDay
-                topics = (try? await repository.topics(mode: settings.studyMode)) ?? []
-                lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
+                topics = (try? await repository?.topics(mode: settings.studyMode)) ?? []
+                lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
                 syncActiveProfileStats()
                 if !whoIsLearningChecked && settings.profiles.count >= 2 {
                     whoIsLearningChecked = true

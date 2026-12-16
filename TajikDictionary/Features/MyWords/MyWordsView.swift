@@ -46,6 +46,7 @@ struct SavedWordsPane: View {
 
     @State private var filter: MyWordsFilter = .saved
     @State private var searchText = ""
+    @State private var studyIds: [Int64] = []
     @State private var showStudy = false
 
     private var rows: [MyWordDisplayRow] {
@@ -64,7 +65,7 @@ struct SavedWordsPane: View {
                         language: Language(rawValue: $0.lang) ?? .tajik,
                         headword: $0.headword,
                         preview: $0.preview,
-                        badge: $0.isSuspended ? "Paused" : "\($0.masteryStage)/4",
+                        badge: $0.isSuspended ? AppLanguage.localized("Paused") : "\($0.masteryStage)/4",
                         hasCard: true,
                         isSuspended: $0.isSuspended
                     )
@@ -112,8 +113,9 @@ struct SavedWordsPane: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if !favorites.isEmpty || !flashcards.isEmpty {
+                if rows.contains(where: { !$0.isSuspended }) {
                     Button {
+                        studyIds = rows.filter { !$0.isSuspended }.map(\.id)
                         showStudy = true
                     } label: {
                         Label(AppLanguage.localized("Study"), systemImage: "play.fill")
@@ -208,7 +210,7 @@ struct SavedWordsPane: View {
             }
         }
         .fullScreenCover(isPresented: $showStudy) {
-            WordGameView(source: .saved)
+            WordGameView(source: filter == .saved ? .saved : .smartMix, priorityCardIds: studyIds)
         }
     }
 

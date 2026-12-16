@@ -173,12 +173,13 @@ struct ReaderView: View {
                     .buttonStyle(.adaptiveBordered)
 
                     Button {
-                        showGame = true
+                        Task { await buildDeckFromUnknownWords(practice: true) }
                     } label: {
                         Label(AppLanguage.localized("Practice unknown words"), systemImage: "play.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
+                    .disabled(isBuildingDeck)
 
                     Button {
                         Task { await buildDeckFromUnknownWords() }
@@ -237,7 +238,7 @@ struct ReaderView: View {
             }
             .fullScreenCover(isPresented: $showGame) {
                 WordGameView(
-                    source: builtDeckIds.isEmpty ? .saved : .smartMix,
+                    source: .smartMix,
                     roundSize: 10,
                     priorityCardIds: builtDeckIds
                 )
@@ -268,7 +269,10 @@ struct ReaderView: View {
 
     /// Resolves every unknown token against the dictionary and queues up to 20 matches as flashcards.
     @MainActor
-    private func buildDeckFromUnknownWords() async {
+    private func buildDeckFromUnknownWords(practice: Bool = false) async {
+        guard !isBuildingDeck else { return }
+        let originalText = text
+        let mode = readerMode
         isBuildingDeck = true
         defer { isBuildingDeck = false }
         let known = knownKeys
@@ -285,14 +289,24 @@ struct ReaderView: View {
         var seenIds = Set<Int64>()
         var newlyBuiltIds: [Int64] = []
         for tok in unknownTokens.prefix(60) where added < 20 {
-            guard let outcome = try? await repository?.search(query: tok, mode: readerMode, limit: 1),
+            guard let outcome = try? await repository?.search(query: tok, mode: mode, limit: 1),
+                  outcome.matchType == .direct || outcome.matchType == .stem,
                   let hit = outcome.results.first,
                   seenIds.insert(hit.id).inserted else { continue }
-            insertWord(id: hit.id, lang: hit.language.rawValue, headword: hit.headword, preview: hit.preview)
+            guard text == originalText, readerMode == mode, !Task.isCancelled else { return }
+            if !practice {
+                insertWord(id: hit.id, lang: hit.language.rawValue, headword: hit.headword, preview: hit.preview)
+            }
             newlyBuiltIds.append(hit.id)
             added += 1
         }
+        guard text == originalText, readerMode == mode, !Task.isCancelled else { return }
         builtDeckIds = newlyBuiltIds
+        if practice && added > 0 {
+            deckStatus = nil
+            showGame = true
+            return
+        }
         try? modelContext.save()
         deckStatus = added == 0
             ? AppLanguage.localized("No new dictionary words found in this text.")
@@ -336,39 +350,41 @@ struct ReaderView: View {
     @ViewBuilder
     private func readerLookupSheet(_ detail: EntryDetail) -> some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    LanguageTag(language: detail.entry.language)
-                    Text(detail.entry.headword).font(.title2.bold())
-                    Spacer()
-                    if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
-                        Button {
-                            SpeechSpeaker.shared.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)
-                        } label: {
-                            Image(systemName: "speaker.wave.2.fill").foregroundStyle(AppTheme.accent)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        LanguageTag(language: detail.entry.language)
+                        Text(detail.entry.headword).font(.title2.bold())
+                        Spacer()
+                        if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
+                            Button {
+                                SpeechSpeaker.shared.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)
+                            } label: {
+                                Image(systemName: "speaker.wave.2.fill").foregroundStyle(AppTheme.accent)
+                            }
+                            .accessibilityLabel(AppLanguage.localized("Listen"))
                         }
                     }
+                    let preview = detail.translations.values.flatMap { $0 }.map(\.headword).prefix(4).joined(separator: ", ")
+                    Text(preview).font(.headline).foregroundStyle(AppTheme.textSecondary)
+                    Button {
+                        saveWord(detail, preview: preview)
+                        showLookupSheet = false
+                    } label: {
+                        Label(AppLanguage.localized("Save & Learn"), systemImage: "bookmark.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
                 }
-                let preview = detail.translations.values.flatMap { $0 }.map(\.headword).prefix(4).joined(separator: ", ")
-                Text(preview).font(.headline).foregroundStyle(AppTheme.textSecondary)
-                Spacer()
-                Button {
-                    saveWord(detail, preview: preview)
-                    showLookupSheet = false
-                } label: {
-                    Label(AppLanguage.localized("Save & Learn"), systemImage: "bookmark.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.adaptiveBorderedProminent)
+                .padding(20)
             }
-            .padding(20)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(AppLanguage.localized("Done")) { showLookupSheet = false }
                 }
             }
         }
-        .presentationDetents([.fraction(0.35)])
+        .presentationDetents([.medium, .large])
     }
 
     private func saveWord(_ detail: EntryDetail, preview: String) {
@@ -394,6 +410,7 @@ struct BookProseTextView: UIViewRepresentable {
     var spanStart: Int? = nil
     var spanEnd: Int? = nil
     var fontScale: CGFloat = 1.0
+    @ScaledMetric(relativeTo: .body) private var proseSize: CGFloat = 18
     let onTokenTap: (Int, String) -> Void
 
     private static let tokenIndexKey = NSAttributedString.Key("ReaderTokenIndex")
@@ -448,7 +465,7 @@ struct BookProseTextView: UIViewRepresentable {
 
         let baseDescriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .body)
         let serifDescriptor = baseDescriptor.withDesign(.serif) ?? baseDescriptor
-        let font = UIFont(descriptor: serifDescriptor, size: 18 * fontScale)
+        let font = UIFont(descriptor: serifDescriptor, size: proseSize * fontScale)
 
         let result = NSMutableAttributedString(
             string: rawText,
@@ -482,6 +499,7 @@ struct BookProseTextView: UIViewRepresentable {
         return (result, tokens)
     }
 
+    @MainActor
     final class Coordinator: NSObject {
         var onTokenTap: (Int, String) -> Void
         var tokens: [String] = []
@@ -497,6 +515,10 @@ struct BookProseTextView: UIViewRepresentable {
             var pos = location
             pos.x -= tv.textContainerInset.left
             pos.y -= tv.textContainerInset.top
+            let glyph = layoutManager.glyphIndex(for: pos, in: tv.textContainer)
+            guard glyph < layoutManager.numberOfGlyphs,
+                  layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1),
+                                             in: tv.textContainer).contains(pos) else { return }
             let charIndex = layoutManager.characterIndex(
                 for: pos,
                 in: tv.textContainer,

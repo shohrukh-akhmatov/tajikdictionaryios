@@ -187,7 +187,7 @@ struct ModeSwitcher: View {
                 Capsule()
                     .stroke(AppTheme.border.opacity(0.65), lineWidth: 1)
             )
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityLabel(AppLanguage.localized("Dictionary language"))
         .accessibilityValue(mode.title)
@@ -353,7 +353,7 @@ struct FlowLayout: Layout {
         var rowHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
             if currentX + size.width > maxWidth, currentX > 0 {
                 currentX = 0
                 currentY += rowHeight + spacing
@@ -366,12 +366,13 @@ struct FlowLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
         var currentX = bounds.minX
         var currentY = bounds.minY
         var rowHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
             if currentX + size.width > bounds.maxX, currentX > bounds.minX {
                 currentX = bounds.minX
                 currentY += rowHeight + spacing

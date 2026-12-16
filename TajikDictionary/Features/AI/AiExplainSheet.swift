@@ -176,7 +176,7 @@ struct AiExplainSheet: View {
                                 )
                             }
                         } label: {
-                            Label(reported ? "Reported — thank you" : "Report issue", systemImage: "flag")
+                            Label(reported ? AppLanguage.localized("Reported — thank you") : AppLanguage.localized("Report issue"), systemImage: "flag")
                                 .font(.caption.weight(.medium))
                         }
                         .disabled(reported || response == nil)

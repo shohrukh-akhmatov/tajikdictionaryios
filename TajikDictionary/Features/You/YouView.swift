@@ -390,7 +390,7 @@ struct YouView: View {
             }
             .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
             .task {
-                lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
+                lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
                 _ = await settings.syncPendingCoinTransactions(context: modelContext)
             }
             .task(id: "\(habit.completedDaysThisWeek)-\(settings.weeklyGoalDays)-\(settings.activeProfile.name)") {
@@ -503,7 +503,10 @@ struct YouView: View {
         let result = await SupabaseSyncClient.shared.pullSyncSnapshot(syncCode: trimmed)
         switch result {
         case .success(let data):
-            if let imported = try? settings.importProfilesBackup(from: data) {
+            guard let repository else { return }
+            if let imported = try? await settings.importProfilesBackup(from: data, resolve: { id, lang, word, preview in
+                try await repository.backupEntryID(id, lang, word, preview)
+            }) {
                 settings.syncCode = trimmed
                 syncStatus = "Restored \(imported) words"
             } else {

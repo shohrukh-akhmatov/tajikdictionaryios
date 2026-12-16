@@ -1,8 +1,37 @@
 import CoreSpotlight
 import XCTest
+import SwiftData
 @testable import TajikDictionary
 
 final class DictionaryTests: XCTestCase {
+    func testEmptySummaryHasNoCorrectAnswers() {
+        let summary = WordGameEngine.computeSummary(progress: [], logs: [], dailyGoal: 10)
+        XCTAssertEqual(summary.totalReviews, 0)
+        XCTAssertEqual(summary.overallAccuracyPercent, 0)
+    }
+
+    @MainActor
+    func testPendingDailyLogAndAmbientMastery() throws {
+        let container = try ModelContainer(for: DailyStudyLog.self, FlashcardProgress.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let first = try DailyStudyLog.forDay("2026-01-01", in: context)
+        first.xpEarned = 20
+        let next = try DailyStudyLog.forDay("2026-01-01", in: context)
+        XCTAssertTrue(first === next)
+        XCTAssertEqual(next.xpEarned, 20)
+        let suite = "test.ambient.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        for (answer, stage) in [(true, 1), (true, 2), (false, 1)] {
+            store.recordAmbientReview(entryId: 1, lang: "tg", headword: "об", preview: "water",
+                                      knewIt: answer, context: context)
+            let cards = try context.fetch(FetchDescriptor<FlashcardProgress>())
+            XCTAssertEqual(cards.map(\.masteryStage), [stage])
+        }
+    }
+
 
     private static var repoRootURL: URL {
         URL(fileURLWithPath: #filePath)

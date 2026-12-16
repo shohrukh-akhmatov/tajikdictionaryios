@@ -7,6 +7,7 @@ private struct ExplainSentenceTarget: Identifiable {
 }
 
 struct EntryDetailView: View {
+    @ScaledMetric(relativeTo: .title) private var textSize34: CGFloat = 34
     let entryId: Int64
 
     @Environment(\.dictionaryRepository) private var repository
@@ -115,7 +116,7 @@ struct EntryDetailView: View {
             if let detail {
                 VStack(spacing: 0) {
                     Divider()
-                    HStack(spacing: 8) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 8)], spacing: 8) {
                         Button {
                             if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
                                 SpeechSpeaker.shared.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)
@@ -126,6 +127,7 @@ struct EntryDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.adaptiveBordered)
+                        .disabled(!SpeechSpeaker.shared.canSpeak(detail.entry.language))
 
                         Button {
                             toggleFavorite(detail)
@@ -151,6 +153,7 @@ struct EntryDetailView: View {
                                 .padding(8)
                         }
                         .buttonStyle(.bordered)
+                        .accessibilityLabel(AppLanguage.localized("Share"))
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
@@ -219,7 +222,7 @@ struct EntryDetailView: View {
                         }
 
                         Text(detail.entry.stressedHeadword ?? detail.entry.headword)
-                            .font(.system(size: 34 * settings.fontScale.multiplier, weight: .bold))
+                            .font(.system(size: textSize34 * settings.fontScale.multiplier, weight: .bold))
                             .foregroundStyle(AppTheme.textPrimary)
                             .textSelection(.enabled)
 
@@ -859,7 +862,11 @@ struct EntryDetailView: View {
         }
     }
 
+    @State private var recordedEntryID: Int64?
+
     private func recordHistory(_ detail: EntryDetail) {
+        guard recordedEntryID != detail.entry.id else { return }
+        recordedEntryID = detail.entry.id
         let id = detail.entry.id
         let descriptor = FetchDescriptor<HistoryItem>(predicate: #Predicate { $0.entryId == id })
         if let existing = try? modelContext.fetch(descriptor).first {

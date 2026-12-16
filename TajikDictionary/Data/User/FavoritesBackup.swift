@@ -10,7 +10,7 @@ enum FavoritesBackup {
     static let profileBackupVersion = 1
 
     struct Record: Codable, Equatable, Sendable {
-        let entryId: Int64
+        var entryId: Int64
         let lang: String
         let headword: String
         let preview: String
@@ -18,7 +18,7 @@ enum FavoritesBackup {
     }
 
     struct FlashcardRecord: Codable, Equatable, Sendable {
-        let entryId: Int64
+        var entryId: Int64
         let lang: String
         let headword: String
         let preview: String

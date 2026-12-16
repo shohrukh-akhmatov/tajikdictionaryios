@@ -166,7 +166,7 @@ struct LearnProgressView: View {
                     color: .orange
                 )
                 analyticsTile(
-                    value: "\(summary.overallAccuracyPercent)%",
+                    value: summary.totalReviews == 0 ? "—" : "\(summary.overallAccuracyPercent)%",
                     label: "\(summary.totalReviews) \(AppLanguage.localized( "reviews"))",
                     icon: "target",
                     color: AppTheme.accent

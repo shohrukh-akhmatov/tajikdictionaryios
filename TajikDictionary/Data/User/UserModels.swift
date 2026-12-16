@@ -143,6 +143,16 @@ final class FlashcardProgress {
 /// Daily study activity log for streaks, daily goals, study time, and XP progression.
 @Model
 final class DailyStudyLog {
+    @MainActor
+    static func forDay(_ key: String, in context: ModelContext) throws -> DailyStudyLog {
+        var request = FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == key })
+        request.fetchLimit = 1
+        if let log = try context.fetch(request).first { return log }
+        let log = DailyStudyLog(dateKey: key)
+        context.insert(log)
+        return log
+    }
+
     @Attribute(.unique) var dateKey: String
     var wordsReviewed: Int
     var wordsLearned: Int

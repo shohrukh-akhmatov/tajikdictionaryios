@@ -900,6 +900,15 @@ actor DictionaryRepository {
     }
 
     /// Resolves the current entry ID for `(lang, headword)` after a `dictionary.sqlite` update.
+    func backupEntryID(_ id: Int64, _ lang: String, _ headword: String, _ preview: String) throws -> Int64 {
+        if let current = try entry(id: id), current.language.rawValue == lang,
+           current.headword.caseInsensitiveCompare(headword) == .orderedSame { return id }
+        guard let match = try resolveEntryId(lang: lang, headword: headword, preview: preview) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return match
+    }
+
     func resolveEntryId(lang: String, headword: String) throws -> Int64? {
         try resolveEntryId(lang: lang, headword: headword, preview: nil)
     }
@@ -1324,6 +1333,10 @@ actor DictionaryRepository {
     }
 
     func lexiconStats() throws -> LexiconStats {
+        try Self.readLexiconStats(from: db)
+    }
+
+    nonisolated static func readLexiconStats(from db: SQLiteDatabase) throws -> LexiconStats {
         let rows = try db.query(
             """
             SELECT COUNT(*),

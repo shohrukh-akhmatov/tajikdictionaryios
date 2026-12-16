@@ -48,7 +48,11 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 
     static var currentBundle: Bundle {
-        let code = current.rawValue
+        bundle(for: current)
+    }
+
+    private static func bundle(for language: AppLanguage) -> Bundle {
+        let code = language.rawValue
         stateLock.lock()
         if let cached = bundleCache[code] {
             stateLock.unlock()
@@ -98,6 +102,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
 
     /// Looks up a localized string from `Localizable.xcstrings` using the currently selected [AppLanguage].
     static func localized(_ key: String.LocalizationValue, comment: StaticString? = nil) -> String {
-        String(localized: key, bundle: currentBundle, locale: currentLocale, comment: comment ?? "")
+        let language = current
+        return String(localized: key, bundle: bundle(for: language), locale: language.locale, comment: comment ?? "")
     }
 }

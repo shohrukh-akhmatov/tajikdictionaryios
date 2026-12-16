@@ -1,5 +1,7 @@
 import SwiftData
 import SwiftUI
+import UIKit
+import Combine
 
 enum DictionarySegment: String, CaseIterable, Identifiable {
     case explore, saved, history
@@ -78,6 +80,7 @@ struct SearchView: View {
                                     .foregroundStyle(AppTheme.textSecondary)
                             }
                             .buttonStyle(.adaptivePlain)
+                            .accessibilityLabel(AppLanguage.localized("Clear"))
                         }
 
                         if let locale = voiceLocale {
@@ -153,7 +156,7 @@ struct SearchView: View {
             }
         }
         .task {
-            if viewModel == nil {
+            if viewModel == nil, let repository {
                 let vm = SearchViewModel(repository: repository)
                 viewModel = vm
                 await vm.refreshWordOfTheDay(mode: settings.mode)
@@ -179,6 +182,12 @@ struct SearchView: View {
         .onChange(of: query) { _, newValue in
             selectedPosFilter = nil
             triggerSearch(newValue, mode: settings.mode)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            Task { await viewModel?.refreshWordOfTheDay(mode: settings.mode) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await viewModel?.refreshWordOfTheDay(mode: settings.mode) }
         }
         .onChange(of: settings.mode) { _, newMode in
             selectedPosFilter = nil

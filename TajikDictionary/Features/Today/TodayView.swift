@@ -508,7 +508,8 @@ struct TodayView: View {
 
                     if !autoCaptureIds.isEmpty || !cappedDue.isEmpty {
                         Button {
-                            onContinuePractice(selectedCards, false)
+                            let ids = autoCaptureIds.isEmpty ? cappedDue.map(\.entryId) : autoCaptureIds
+                            onStartComeback(Array(ids.prefix(selectedCards)))
                         } label: {
                             AppCard(backgroundColor: AppTheme.cardSubtle) {
                                 HStack(spacing: 12) {
@@ -529,7 +530,7 @@ struct TodayView: View {
                         .buttonStyle(.adaptivePlain)
                     }
 
-                    HStack(spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                         Button(action: onOpenListening) {
                             Label(AppLanguage.localized("Hands-free Listening"), systemImage: "headphones")
                                 .font(.subheadline.weight(.semibold))

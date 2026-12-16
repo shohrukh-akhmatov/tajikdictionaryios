@@ -73,7 +73,7 @@ struct TopicEntriesView: View {
             WordGameView(source: .topic(topic))
         }
         .task(id: settings.mode) {
-            entries = (try? await repository.entries(inTopic: topic, mode: settings.mode)) ?? []
+            entries = (try? await repository?.entries(inTopic: topic, mode: settings.mode)) ?? []
         }
     }
 }

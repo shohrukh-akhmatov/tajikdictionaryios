@@ -1472,7 +1472,7 @@ enum WordGameEngine {
         let totalStudySeconds = logs.reduce(0) { $0 + $1.studySeconds }
         let totalReviews = logs.reduce(0) { $0 + $1.wordsReviewed }
         let totalCorrect = logs.reduce(0) { $0 + $1.correctReviews }
-        let accuracyPct = totalReviews > 0 ? Int((Double(totalCorrect) / Double(totalReviews) * 100.0).rounded()) : 100
+        let accuracyPct = totalReviews > 0 ? Int((Double(totalCorrect) / Double(totalReviews) * 100.0).rounded()) : 0
 
         let encountered = progress.filter { $0.lastReviewedAt != nil || $0.isKnownSkipped }.count
         let mastered = progress.filter { $0.masteryStage >= 4 || $0.isKnownSkipped }.count

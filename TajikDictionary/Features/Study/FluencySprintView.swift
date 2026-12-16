@@ -8,7 +8,6 @@ struct FluencySprintView: View {
     @Environment(SettingsStore.self) private var settings
 
     @Query private var flashcards: [FlashcardProgress]
-    @Query private var dailyLogs: [DailyStudyLog]
 
     private struct SprintItem: Identifiable {
         let id: Int64
@@ -251,19 +250,12 @@ struct FluencySprintView: View {
         let now = Date.now
         let dk = WordGameEngine.dateKey(for: now)
         let xp = max(5, correctCount * 3)
-        if let today = dailyLogs.first(where: { $0.dateKey == dk }) {
+        if let today = try? DailyStudyLog.forDay(dk, in: modelContext) {
             today.xpEarned += xp
             today.studySeconds += 45
-        } else {
-            modelContext.insert(DailyStudyLog(
-                dateKey: dk,
-                wordsReviewed: 0,
-                wordsLearned: 0,
-                xpEarned: xp,
-                roundsCompleted: 1,
-                studySeconds: 45,
-                correctReviews: correctCount
-            ))
+            today.roundsCompleted += 1
+            today.wordsReviewed += attemptCount
+            today.correctReviews += correctCount
         }
         try? modelContext.save()
         settings.refreshStats(for: settings.activeProfile.id, context: modelContext)

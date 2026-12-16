@@ -161,7 +161,7 @@ struct VocabularyListView: View {
         }
         .task(id: "\(settings.studyMode.rawValue)_\(progress.count)") {
             let ids = progress.map(\.entryId)
-            let candidates = (try? await repository.learningCandidates(forEntryIds: ids, mode: settings.studyMode)) ?? []
+            let candidates = (try? await repository?.learningCandidates(forEntryIds: ids, mode: settings.studyMode)) ?? []
             resolvedById = Dictionary(uniqueKeysWithValues: candidates.map { ($0.entryId, $0) })
         }
     }

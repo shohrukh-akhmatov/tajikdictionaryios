@@ -126,12 +126,14 @@ struct DuelsHubView: View {
                 guard isQueueing else { return }
                 queueWaitSeconds = 0
                 while isQueueing && !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(2))
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    guard isQueueing, !Task.isCancelled else { return }
                     queueWaitSeconds += 2
                     let active = await SupabaseSyncClient.shared.duelGetActiveMatches(
                         installId: settings.installId,
                         secretToken: settings.duelSessionSecret
                     )
+                    guard isQueueing, !Task.isCancelled else { return }
                     if let matched = active.first(where: { $0.status == "active" && $0.mode == "ranked_classic" && $0.language == selectedLang }) {
                         isQueueing = false
                         activeDuelConfig = DuelLaunchConfig(

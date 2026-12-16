@@ -1,9 +1,7 @@
 import SwiftUI
 
 /// Makes explicitly styled button labels resilient on small phones and with long localized text.
-///
-/// The label gets two lines first, then scales down to 65% of its size before it
-/// is allowed to truncate. Button height remains intrinsic, so a wrapped label
+/// Let multiline labels use their intrinsic height and preserve their own alignment.
 /// also grows the button vertically instead of clipping it.
 struct AdaptivePlainButtonStyle: PrimitiveButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -52,9 +50,7 @@ struct AdaptiveBorderedProminentButtonStyle: PrimitiveButtonStyle {
 @ViewBuilder
 private func adaptiveLabel<Content: View>(_ label: Content) -> some View {
     label
-        .lineLimit(2)
-        .minimumScaleFactor(0.65)
-        .multilineTextAlignment(.center)
+        .lineLimit(nil)
 }
 
 extension PrimitiveButtonStyle where Self == AdaptivePlainButtonStyle {

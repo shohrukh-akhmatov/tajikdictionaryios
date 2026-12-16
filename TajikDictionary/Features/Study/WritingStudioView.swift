@@ -14,7 +14,6 @@ struct WritingStudioView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Query private var flashcards: [FlashcardProgress]
-    @Query private var dailyLogs: [DailyStudyLog]
 
     @State private var selectedLevel = "B1"
     @State private var userText = ""
@@ -71,6 +70,7 @@ struct WritingStudioView: View {
                         Text("IELTS").tag("IELTS")
                     }
                     .pickerStyle(.segmented)
+                    .disabled(analysisResult != nil)
 
                     if !dueWords.isEmpty {
                         AppCard(backgroundColor: AppTheme.accentSoft) {
@@ -90,6 +90,7 @@ struct WritingStudioView: View {
                                             .background(timerActive ? Color.orange.opacity(0.2) : AppTheme.card, in: Capsule())
                                     }
                                     .buttonStyle(.adaptivePlain)
+                                    .disabled(analysisResult != nil)
                                 }
 
                                 Text("FSRS queue words turn green as you write them:")
@@ -137,6 +138,7 @@ struct WritingStudioView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         TextEditor(text: $userText)
+                        .disabled(analysisResult != nil)
                             .frame(minHeight: 160)
                             .padding(8)
                             .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12))
@@ -165,7 +167,7 @@ struct WritingStudioView: View {
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
-                    .disabled(userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(analysisResult != nil || userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     if let result = analysisResult {
                         AppCard(backgroundColor: Color.blue.opacity(0.08)) {
@@ -254,6 +256,7 @@ struct WritingStudioView: View {
     }
 
     private func evaluateWriting() {
+        guard analysisResult == nil else { return }
         timerActive = false
         timerTask?.cancel()
 
@@ -321,21 +324,12 @@ struct WritingStudioView: View {
 
         let dk = WordGameEngine.dateKey(for: now)
         let xp = 10 + (updatedHeadwords.count * 10)
-        if let today = dailyLogs.first(where: { $0.dateKey == dk }) {
+        if let today = try? DailyStudyLog.forDay(dk, in: modelContext) {
             today.xpEarned += xp
             today.wordsReviewed += updatedHeadwords.count
             today.correctReviews += updatedHeadwords.count
             today.studySeconds += 60
-        } else {
-            modelContext.insert(DailyStudyLog(
-                dateKey: dk,
-                wordsReviewed: updatedHeadwords.count,
-                wordsLearned: 0,
-                xpEarned: xp,
-                roundsCompleted: 1,
-                studySeconds: 60,
-                correctReviews: updatedHeadwords.count
-            ))
+            today.roundsCompleted += 1
         }
         try? modelContext.save()
         settings.refreshStats(for: settings.activeProfile.id, context: modelContext)

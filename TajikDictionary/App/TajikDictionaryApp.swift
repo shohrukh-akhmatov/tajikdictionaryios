@@ -38,6 +38,8 @@ struct RootView: View {
     @State private var defaultTabApplied = false
     @State private var quickLookupQuery: String? = nil
     @State private var showQuickPractice = false
+    @State private var practiceSize = 5
+    @State private var starterPractice = false
     @State private var comebackCardIds: [Int64] = []
     @State private var showReferralFromLink = false
     @State private var showListening = false
@@ -63,7 +65,9 @@ struct RootView: View {
                 todayDashboard: settings.activeProfile.isChild ? nil : {
                     AnyView(
                         TodayView(
-                            onContinuePractice: { _, _ in
+                            onContinuePractice: { count, starter in
+                                practiceSize = count
+                                starterPractice = starter
                                 comebackCardIds = []
                                 showQuickPractice = true
                             },
@@ -139,7 +143,6 @@ struct RootView: View {
                     .tag(AppTab.duels)
             }
         }
-        .minimumScaleFactor(0.65)
         .preferredColorScheme(settings.theme.colorScheme)
         .environment(\.locale, settings.appLanguage.locale)
         .id(settings.appLanguage)
@@ -178,6 +181,9 @@ struct RootView: View {
         }
         .onChange(of: settings.activeProfile.kind) { _, newKind in
             AdsManager.shared.isChildProfileActive = (newKind == .child)
+            if newKind == .child && (selectedTab == .grammar || selectedTab == .duels) {
+                selectedTab = .learn
+            }
         }
         .fullScreenCover(isPresented: $showOnboarding, onDismiss: {
             // Present the test only after the onboarding cover is gone; two covers can't animate at once.
@@ -228,10 +234,11 @@ struct RootView: View {
                 }
             }
         }
-        .fullScreenCover(isPresented: $showQuickPractice, onDismiss: { comebackCardIds = [] }) {
+        .fullScreenCover(isPresented: $showQuickPractice, onDismiss: { comebackCardIds = []; practiceSize = 5; starterPractice = false }) {
             WordGameView(
                 source: .smartMix,
-                roundSize: comebackCardIds.isEmpty ? 5 : comebackCardIds.count,
+                roundSize: comebackCardIds.isEmpty ? practiceSize : comebackCardIds.count,
+                    isStarterRound: starterPractice,
                 priorityCardIds: comebackCardIds
             )
         }
@@ -302,6 +309,7 @@ struct RootView: View {
             return
         }
         if url.host == "grammar" || url.pathComponents.contains("grammar") {
+            guard !settings.activeProfile.isChild else { return }
             selectedTab = .grammar
             if let id = url.pathComponents.last, id != "grammar", !id.isEmpty {
                 requestedGrammarTopic = GrammarTopicSheetTarget(id: id)

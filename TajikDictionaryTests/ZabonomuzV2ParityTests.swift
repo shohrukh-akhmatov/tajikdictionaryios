@@ -147,15 +147,22 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         let skippedRemoveAds = await StoreKitManager.shared.recordSubscriptionAndScheduleTrialReminderIfNeeded(
             productId: .removeAds,
             settings: store,
+            trialEnd: Date.now.addingTimeInterval(604800),
             scheduleNotification: false
         )
         XCTAssertFalse(skippedRemoveAds)
         XCTAssertEqual(store.trialStartEpoch, 0)
 
         let trialDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let paid = await StoreKitManager.shared.recordSubscriptionAndScheduleTrialReminderIfNeeded(
+            productId: .yearly, settings: store, trialEnd: nil, now: trialDate, scheduleNotification: false
+        )
+        XCTAssertFalse(paid)
+        XCTAssertEqual(store.trialStartEpoch, 0)
         let firstSub = await StoreKitManager.shared.recordSubscriptionAndScheduleTrialReminderIfNeeded(
             productId: .yearly,
             settings: store,
+            trialEnd: trialDate.addingTimeInterval(604800),
             now: trialDate,
             scheduleNotification: false
         )
@@ -165,6 +172,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         let secondSub = await StoreKitManager.shared.recordSubscriptionAndScheduleTrialReminderIfNeeded(
             productId: .yearly,
             settings: store,
+            trialEnd: trialDate.addingTimeInterval(604800),
             now: trialDate.addingTimeInterval(3600),
             scheduleNotification: false
         )
@@ -223,7 +231,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
     }
 
     @MainActor
-    func testTwoDeviceBackupMergePreservesFsrsSkills() throws {
+    func testTwoDeviceBackupMergePreservesFsrsSkills() async throws {
         let suiteName = "tj.tajikdictionary.tests.syncmerge.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -301,13 +309,14 @@ final class ZabonomuzV2ParityTests: XCTestCase {
             activeProfileId: profileId
         )
 
-        try store.importProfilesBackup(from: payloadA)
-        try store.importProfilesBackup(from: payloadB)
+        try await store.importProfilesBackup(from: payloadA) { id, _, _, _ in id }
+        try await store.importProfilesBackup(from: payloadB) { id, _, _, _ in id == 20 ? 120 : id }
 
         let exported = try store.exportAllProfilesData()
         let decoded = try FavoritesBackup.decodeProfiles(from: exported)
         let mergedEntry = try XCTUnwrap(decoded.profiles.first { $0.profile.id == profileId })
         XCTAssertEqual(mergedEntry.favorites.count, 1)
+        XCTAssertEqual(mergedEntry.favorites.first?.entryId, 120)
         let mergedCard = try XCTUnwrap(mergedEntry.flashcards.first { $0.entryId == 10 })
         XCTAssertEqual(mergedCard.stabilityDays, 24.0, accuracy: 1e-6)
         XCTAssertEqual(mergedCard.productionReps, 2)
@@ -317,7 +326,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
     }
 
     @MainActor
-    func testDeletionTombstonesAndIfThenAndFocusWords() throws {
+    func testDeletionTombstonesAndIfThenAndFocusWords() async throws {
         let suiteName = "tj.tajikdictionary.tests.tombstone.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -368,8 +377,8 @@ final class ZabonomuzV2ParityTests: XCTestCase {
             activeProfileId: profileId
         )
 
-        try store.importProfilesBackup(from: payloadWithBoth)
-        try store.importProfilesBackup(from: payloadWithTombstone)
+        try await store.importProfilesBackup(from: payloadWithBoth) { id, _, _, _ in id }
+        try await store.importProfilesBackup(from: payloadWithTombstone) { id, _, _, _ in id }
 
         let exported = try store.exportAllProfilesData()
         let decoded = try FavoritesBackup.decodeProfiles(from: exported)

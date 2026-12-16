@@ -85,7 +85,13 @@ final class StoreKitManager {
                     case .verified(let tx):
                         await tx.finish()
                         applyEntitlement(id: productId.rawValue, settings: settings)
-                        _ = await recordSubscriptionAndScheduleTrialReminderIfNeeded(productId: productId, settings: settings)
+                        if tx.offerType == .introductory,
+                           product.subscription?.introductoryOffer?.paymentMode == .freeTrial,
+                           let expiry = tx.expirationDate {
+                            _ = await recordSubscriptionAndScheduleTrialReminderIfNeeded(
+                                productId: productId, settings: settings, trialEnd: expiry
+                            )
+                        }
                         statusMessage = "Thank you! Unlocked."
                     case .unverified(let tx, _):
                         await tx.finish()
@@ -141,13 +147,16 @@ final class StoreKitManager {
     func recordSubscriptionAndScheduleTrialReminderIfNeeded(
         productId: PlusProductId,
         settings: SettingsStore,
+        trialEnd: Date?,
         now: Date = .now,
         scheduleNotification: Bool = true
     ) async -> Bool {
-        guard productId.isSubscription, settings.trialStartEpoch == 0 else { return false }
+        guard productId.isSubscription, settings.trialStartEpoch == 0,
+              let trialEnd, trialEnd > now else { return false }
         settings.trialStartEpoch = now.timeIntervalSince1970
-        if scheduleNotification {
-            await AmbientNotificationManager.shared.scheduleTrialReminder()
+        let delay = trialEnd.timeIntervalSince(now) - 2 * 86_400
+        if scheduleNotification && delay > 0 {
+            await AmbientNotificationManager.shared.scheduleTrialReminder(afterSeconds: delay)
         }
         return true
     }

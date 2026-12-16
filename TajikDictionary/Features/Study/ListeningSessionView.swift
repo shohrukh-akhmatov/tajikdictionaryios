@@ -286,7 +286,7 @@ struct ListeningSessionView: View {
                                     }
                                 }
                             } else {
-                                HStack(spacing: 4) {
+                                FlowLayout(spacing: 4) {
                                     if !prompt.prefix.isEmpty {
                                         Text(prompt.prefix)
                                             .font(.title3.weight(.medium))
@@ -295,7 +295,7 @@ struct ListeningSessionView: View {
                                         .font(.title3.weight(.bold))
                                         .multilineTextAlignment(.center)
                                         .textFieldStyle(.roundedBorder)
-                                        .frame(width: 130)
+                                        .frame(maxWidth: 130)
                                         .disabled(isSubmitted)
                                         .autocorrectionDisabled()
                                         .textInputAutocapitalization(.never)

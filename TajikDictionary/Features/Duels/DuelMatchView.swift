@@ -140,8 +140,8 @@ struct DuelMatchView: View {
                         if let last = chainMoves.last {
                             withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                         }
-                        refreshGlosses()
                     }
+                    .task(id: chainMoves.count) { await refreshGlosses() }
                 }
                 .background(AppTheme.background)
 
@@ -704,11 +704,12 @@ struct DuelMatchView: View {
         }
     }
 
-    private func refreshGlosses() {
+    private func refreshGlosses() async {
         guard let repository else { return }
         for mv in chainMoves {
             guard let id = mv.lemmaEntryId, id > 0, glossCache[id] == nil else { continue }
-            if let p = try? repository.preview(id: id, mode: glossMode), !p.isEmpty {
+            guard !Task.isCancelled else { return }
+            if let p = try? await repository.preview(id: id, mode: glossMode), !Task.isCancelled, !p.isEmpty {
                 glossCache[id] = p
             }
         }

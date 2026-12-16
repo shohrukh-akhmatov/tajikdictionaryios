@@ -100,6 +100,7 @@ struct CameraOCRView: View {
             }
             .onChange(of: selectedPhoto) { _, item in
                 guard let item else { return }
+                selectedPhoto = nil
                 Task { await runVisionOcr(item: item) }
             }
             .sheet(item: $selectedWord) { target in

@@ -266,7 +266,7 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(AppTheme.background)
             .task {
-                info = try? await repository.info()
+                info = try? await repository?.info()
             }
             .fullScreenCover(isPresented: $showPlacementTest) {
                 PlacementTestView()
@@ -295,14 +295,19 @@ struct SettingsView: View {
                 switch result {
                 case .success(let urls):
                     guard let url = urls.first else { return }
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    do {
-                        let data = try Data(contentsOf: url)
-                        let importedCount = try settings.importProfilesBackup(from: data)
-                        backupMessage = AppLanguage.localized( "Imported \(importedCount) saved words")
-                    } catch {
-                        backupMessage = AppLanguage.localized( "Could not read backup file")
+                    guard let repository else { return }
+                    Task { @MainActor in
+                        let scoped = url.startAccessingSecurityScopedResource()
+                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                        do {
+                            let data = try Data(contentsOf: url)
+                            let importedCount = try await settings.importProfilesBackup(from: data) { id, lang, word, preview in
+                                try await repository.backupEntryID(id, lang, word, preview)
+                            }
+                            backupMessage = AppLanguage.localized( "Imported \(importedCount) saved words")
+                        } catch {
+                            backupMessage = AppLanguage.localized( "Could not read backup file")
+                        }
                     }
                 case .failure:
                     backupMessage = AppLanguage.localized( "Could not read backup file")

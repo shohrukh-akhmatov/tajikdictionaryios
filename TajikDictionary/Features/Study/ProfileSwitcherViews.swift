@@ -482,7 +482,7 @@ struct ProfileEditorSheet: View {
                 }
 
                 Section(AppLanguage.localized( "Avatar")) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6), spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 10)], spacing: 10) {
                         ForEach(LearnerProfile.avatars, id: \.self) { item in
                             let selected = item == avatar
                             let accent = Color.fromProfileHex(colorHex)
@@ -571,7 +571,7 @@ struct ProfileEditorSheet: View {
                         if let existing = initialProfile {
                             settings.updateProfile(
                                 id: existing.id,
-                                name: resolvedName,
+                                name: finalName == existing.localizedDisplayName ? existing.name : resolvedName,
                                 avatar: avatar,
                                 colorHex: colorHex,
                                 kind: kind

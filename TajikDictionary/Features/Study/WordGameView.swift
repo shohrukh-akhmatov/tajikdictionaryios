@@ -33,6 +33,9 @@ private enum CardPhase: Equatable {
 }
 
 struct WordGameView: View {
+    @ScaledMetric(relativeTo: .title) private var textSize24: CGFloat = 24
+    @ScaledMetric(relativeTo: .title) private var textSize26: CGFloat = 26
+    @ScaledMetric(relativeTo: .title) private var textSize21: CGFloat = 21
     let source: GameDeckSource
     var roundSize: Int? = nil
     var isStarterRound: Bool = false
@@ -79,6 +82,7 @@ struct WordGameView: View {
     @FocusState private var answerFocused: Bool
 
     // Round metrics
+    @State private var roundRewardID: UUID? = nil
     @State private var roundGeneration: Int = 0
     @State private var comboCount: Int = 0
     @State private var sessionXp: Int = 0
@@ -318,12 +322,12 @@ struct WordGameView: View {
             // Hero incomplete sentence or fallback headword
             if let prompt = item.clozePrompt {
                 clozeSentenceText(prompt: prompt)
-                    .font(.system(size: 21 * settings.fontScale.multiplier, weight: .medium))
+                    .font(.system(size: textSize21 * settings.fontScale.multiplier, weight: .medium))
                     .lineSpacing(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text(item.card.headword)
-                    .font(.system(size: 26 * settings.fontScale.multiplier, weight: .bold))
+                    .font(.system(size: textSize26 * settings.fontScale.multiplier, weight: .bold))
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 let partnerTitle = settings.studyMode.partner.title
@@ -614,7 +618,7 @@ struct WordGameView: View {
                         TextField("", text: $typedAnswer)
                             .focused($answerFocused)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 24 * settings.fontScale.multiplier, weight: .semibold))
+                            .font(.system(size: textSize24 * settings.fontScale.multiplier, weight: .semibold))
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .submitLabel(.done)
@@ -847,7 +851,7 @@ struct WordGameView: View {
     }
 
     private var roundSummaryView: some View {
-        let accuracy = totalAttempts > 0 ? Int((Double(firstTryCorrectCount) / Double(totalAttempts) * 100).rounded()) : 100
+        let accuracy = totalAttempts > 0 ? Int((Double(firstTryCorrectCount) / Double(totalAttempts) * 100).rounded()) : 0
         let summary = WordGameEngine.computeSummary(
             progress: progress.map(\.snapshot),
             logs: dailyLogs.map(\.snapshot),
@@ -901,7 +905,7 @@ struct WordGameView: View {
 
                 HStack(spacing: 12) {
                     statPill(value: "+\(sessionXp)", label: "XP", color: .blue)
-                    statPill(value: "\(accuracy)%", label: AppLanguage.localized( "Accuracy"), color: .green)
+                    statPill(value: totalAttempts == 0 ? "—" : "\(accuracy)%", label: AppLanguage.localized( "Accuracy"), color: .green)
                     statPill(value: "\(summary.currentStreakDays)d", label: AppLanguage.localized( "Streak"), color: .orange)
                 }
 
@@ -1015,6 +1019,8 @@ struct WordGameView: View {
 
     private func startNewRound() async {
         roundGeneration += 1
+        let generation = roundGeneration
+        roundRewardID = UUID()
         isLoading = true
         roundFinished = false
         graduatedCount = 0
@@ -1027,7 +1033,8 @@ struct WordGameView: View {
         coinsEarnedInRound = 0
         resetCardInputs()
 
-        lexiconStats = (try? await repository.lexiconStats()) ?? .fallback
+        lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
+        guard generation == roundGeneration, !Task.isCancelled else { return }
         let mode = settings.studyMode
         let resolvedRoundSize: Int
         if !hasStartedInitialRound, let explicitSize = roundSize {
@@ -1048,16 +1055,17 @@ struct WordGameView: View {
         let selected: [WordCardCandidate]
         let preferStarter = isStarterRound || completedRoundsCount == 0
         if !priorityCardIds.isEmpty {
-            pool = (try? await repository.learningCandidates(forEntryIds: priorityCardIds, mode: mode)) ?? []
+            pool = (try? await repository?.learningCandidates(forEntryIds: priorityCardIds, mode: mode)) ?? []
             let byId = Dictionary(uniqueKeysWithValues: pool.map { ($0.entryId, $0) })
             let ordered = priorityCardIds.compactMap { byId[$0] }
-            selected = ordered.isEmpty ? Array(pool.prefix(resolvedRoundSize)) : ordered
+            let offset = ordered.isEmpty ? 0 : ((generation - 1) * resolvedRoundSize) % ordered.count
+            selected = Array((ordered.dropFirst(offset) + ordered.prefix(offset)).prefix(resolvedRoundSize))
         } else {
         switch source {
         case .smartMix:
             let studiedOrSkippedIds = Set(progress.filter { $0.isKnownSkipped || $0.lastReviewedAt != nil }.map(\.entryId))
             let startOffset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
-            let frontierPool = (try? await repository.learningCandidates(
+            let frontierPool = (try? await repository?.learningCandidates(
                 topic: nil,
                 mode: mode,
                 startOffset: startOffset,
@@ -1066,7 +1074,7 @@ struct WordGameView: View {
                 limit: 100
             )) ?? []
             let activeIds = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
-            let activeCandidates = (try? await repository.learningCandidates(forEntryIds: activeIds, mode: mode)) ?? []
+            let activeCandidates = (try? await repository?.learningCandidates(forEntryIds: activeIds, mode: mode)) ?? []
             var seen = Set<Int64>()
             var merged: [WordCardCandidate] = []
             for item in activeCandidates + frontierPool {
@@ -1087,7 +1095,7 @@ struct WordGameView: View {
             )
         case .dueReviews:
             let activeIds = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
-            pool = (try? await repository.learningCandidates(forEntryIds: activeIds, mode: mode)) ?? []
+            pool = (try? await repository?.learningCandidates(forEntryIds: activeIds, mode: mode)) ?? []
             selected = WordGameEngine.buildDueRoundQueue(
                 candidates: pool,
                 progressById: progressById,
@@ -1098,14 +1106,14 @@ struct WordGameView: View {
             let weakIds = progress.filter {
                 !$0.isKnownSkipped && ($0.lapses > 0 || ($0.lastReviewedAt != nil && $0.masteryStage <= 1) || $0.stabilityDays < 2.0)
             }.map(\.entryId)
-            pool = (try? await repository.learningCandidates(forEntryIds: weakIds, mode: mode)) ?? []
+            pool = (try? await repository?.learningCandidates(forEntryIds: weakIds, mode: mode)) ?? []
             selected = WordGameEngine.buildWeakRoundQueue(
                 candidates: pool,
                 progressById: progressById,
                 roundSize: resolvedRoundSize
             )
         case .topic(let topic):
-            pool = (try? await repository.learningCandidates(topic: topic, mode: mode, preferCloze: true, limit: 250)) ?? []
+            pool = (try? await repository?.learningCandidates(topic: topic, mode: mode, preferCloze: true, limit: 250)) ?? []
             selected = WordGameEngine.buildRoundQueue(
                 candidates: pool,
                 progressById: progressById,
@@ -1117,7 +1125,7 @@ struct WordGameView: View {
                 priorityHeadwords: focusHeadwords
             )
         case .examPack(let tag, _):
-            pool = (try? await repository.examPackCandidates(examTag: tag, mode: mode, limit: 150)) ?? []
+            pool = (try? await repository?.examPackCandidates(examTag: tag, mode: mode, limit: 150)) ?? []
             selected = WordGameEngine.buildRoundQueue(
                 candidates: pool,
                 progressById: progressById,
@@ -1130,7 +1138,7 @@ struct WordGameView: View {
             )
         case .saved:
             let ids = favorites.map(\.entryId)
-            pool = (try? await repository.learningCandidates(forEntryIds: ids, mode: mode, canonicalizeToTajik: true)) ?? []
+            pool = (try? await repository?.learningCandidates(forEntryIds: ids, mode: mode, canonicalizeToTajik: true)) ?? []
             selected = WordGameEngine.buildRoundQueue(
                 candidates: pool,
                 progressById: progressById,
@@ -1147,7 +1155,7 @@ struct WordGameView: View {
         if pool.count >= 8 {
             distractorPool = pool
         } else {
-            let extra = (try? await repository.learningCandidates(topic: nil, mode: mode, limit: 150)) ?? []
+            let extra = (try? await repository?.learningCandidates(topic: nil, mode: mode, limit: 150)) ?? []
             var seenIds = Set<Int64>()
             distractorPool = (pool + extra).filter { seenIds.insert($0.entryId).inserted }
         }
@@ -1169,6 +1177,7 @@ struct WordGameView: View {
             }
             : rawItems
 
+        guard generation == roundGeneration, !Task.isCancelled else { return }
         queue = items
         initialCount = items.count
         cardPresentedAt = .now
@@ -1581,22 +1590,12 @@ struct WordGameView: View {
 
         let key = WordGameEngine.dateKey(for: now)
         let activeSecs = Int(min(60, max(1, (responseMs + 500) / 1000)))
-        if let today = dailyLogs.first(where: { $0.dateKey == key }) {
+        if let today = try? DailyStudyLog.forDay(key, in: modelContext) {
             today.wordsReviewed += 1
             if newlyLearned { today.wordsLearned += 1 }
             today.xpEarned += xpAwarded
             today.studySeconds += activeSecs
             if isCorrect { today.correctReviews += 1 }
-        } else {
-            modelContext.insert(DailyStudyLog(
-                dateKey: key,
-                wordsReviewed: 1,
-                wordsLearned: newlyLearned ? 1 : 0,
-                xpEarned: xpAwarded,
-                roundsCompleted: 0,
-                studySeconds: activeSecs,
-                correctReviews: isCorrect ? 1 : 0
-            ))
         }
 
         try? modelContext.save()
@@ -1604,23 +1603,17 @@ struct WordGameView: View {
     }
 
     private func markRoundCompleted() {
+        guard let rewardID = roundRewardID else { return }
+        roundRewardID = nil
         let key = WordGameEngine.dateKey(for: .now)
         let bonusXp = 20
         sessionXp += bonusXp
-        if let today = dailyLogs.first(where: { $0.dateKey == key }) {
+        if let today = try? DailyStudyLog.forDay(key, in: modelContext) {
             today.roundsCompleted += 1
             today.xpEarned += bonusXp
-        } else {
-            modelContext.insert(DailyStudyLog(
-                dateKey: key,
-                wordsReviewed: 0,
-                wordsLearned: 0,
-                xpEarned: bonusXp,
-                roundsCompleted: 1
-            ))
         }
         try? modelContext.save()
-        let keyEarned = "round_\(key)_\(Int(Date().timeIntervalSince1970 / 15))"
+        let keyEarned = "round_" + rewardID.uuidString
         if settings.grantLearningCoins(amount: 5, kind: "earn_learning_round", reason: "Completed practice round", idempotencyKey: keyEarned, context: modelContext) {
             coinsEarnedInRound += 5
         }

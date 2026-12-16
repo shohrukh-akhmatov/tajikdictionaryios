@@ -13,6 +13,9 @@ final class SearchViewModel {
 
     var outcome: SearchOutcome = .empty
     var wordOfTheDay: (entry: Entry, preview: String)?
+    private var searchRevision = 0
+    private var wordRevision = 0
+    private var cachedDay: Date?
     private var cachedWordOfTheDay: (entry: Entry, previews: [DictionaryMode: String])?
 
     init(repository: DictionaryRepository) {
@@ -20,12 +23,18 @@ final class SearchViewModel {
     }
 
     func refreshWordOfTheDay(mode: DictionaryMode) async {
-        if let cached = cachedWordOfTheDay {
+        wordRevision += 1
+        let revision = wordRevision
+        let now = Date.now
+        let day = Calendar(identifier: .gregorian).startOfDay(for: now)
+        if cachedDay == day, let cached = cachedWordOfTheDay {
             wordOfTheDay = (cached.entry, cached.previews[mode] ?? "")
             return
         }
         do {
-            guard let entry = try await repository.wordOfTheDay() else {
+            let result = try await repository.wordOfTheDay(date: now)
+            guard revision == wordRevision, !Task.isCancelled else { return }
+            guard let entry = result else {
                 wordOfTheDay = nil
                 return
             }
@@ -33,14 +42,20 @@ final class SearchViewModel {
             for m in DictionaryMode.allCases {
                 previews[m] = (try? await repository.preview(id: entry.id, mode: m)) ?? ""
             }
+            guard revision == wordRevision, !Task.isCancelled else { return }
+            cachedDay = day
             cachedWordOfTheDay = (entry, previews)
             wordOfTheDay = (entry, previews[mode] ?? "")
         } catch {
+            guard revision == wordRevision, !Task.isCancelled else { return }
             wordOfTheDay = nil
         }
     }
 
     func runSearchNow(mode: DictionaryMode) async {
+        guard !Task.isCancelled else { return }
+        searchRevision += 1
+        let revision = searchRevision
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             outcome = .empty
@@ -49,11 +64,11 @@ final class SearchViewModel {
         let activeQuery = query
         do {
             let res = try await repository.search(query: activeQuery, mode: mode)
-            if query == activeQuery {
+            if revision == searchRevision, !Task.isCancelled, query == activeQuery {
                 outcome = res
             }
         } catch {
-            if query == activeQuery {
+            if revision == searchRevision, !Task.isCancelled, query == activeQuery {
                 outcome = .empty
             }
         }
@@ -65,6 +80,7 @@ final class SearchViewModel {
     }
 
     private func scheduleSearch(currentMode: DictionaryMode? = nil) {
+        searchRevision += 1
         searchTask?.cancel()
         let currentQuery = query
         if currentQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

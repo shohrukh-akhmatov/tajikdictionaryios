@@ -546,6 +546,7 @@ final class SettingsStore {
             context: ReviewContext(skill: skill)
         )
         if let existing {
+            existing.masteryStage = min(4, max(0, existing.masteryStage + (knewIt ? 1 : -1)))
             existing.repetitions = res.state.reps
             existing.intervalDays = res.intervalDays
             existing.nextReviewAt = res.nextReviewAt
@@ -587,7 +588,7 @@ final class SettingsStore {
                 overconfidentErrors: res.state.overconfidentErrors
             ))
         }
-        let dk = WordGameEngine.dateKey(now)
+        let dk = WordGameEngine.dateKey(for: now)
         if let log = (try? context.fetch(FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == dk })))?.first {
             log.wordsReviewed += 1
             log.xpEarned += knewIt ? 8 : 3
@@ -600,7 +601,7 @@ final class SettingsStore {
     }
 
     func logGrammarDailyActivity(xpDelta: Int, roundsDelta: Int = 1, context: ModelContext, now: Date = .now) {
-        let dk = WordGameEngine.dateKey(now)
+        let dk = WordGameEngine.dateKey(for: now)
         if let log = (try? context.fetch(FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == dk })))?.first {
             log.xpEarned += xpDelta
             log.roundsCompleted += roundsDelta
@@ -1547,16 +1548,36 @@ final class SettingsStore {
     /// Imports either a multi-profile `ProfileBackup v1` JSON or a legacy single-profile backup (v1/v2).
     /// Returns total number of favorite + flashcard records imported across all profiles.
     @discardableResult
-    func importProfilesBackup(from data: Data) throws -> Int {
+    func importProfilesBackup(
+        from data: Data,
+        resolve: @MainActor (Int64, String, String, String) async throws -> Int64
+    ) async throws -> Int {
+        // Resolve before mutating any profile. An old numeric ID can now belong to another word.
+        @MainActor func resolved(_ favorites: [FavoritesBackup.Record], _ cards: [FavoritesBackup.FlashcardRecord])
+            async throws -> ([FavoritesBackup.Record], [FavoritesBackup.FlashcardRecord]) {
+            var favorites = favorites
+            var cards = cards
+            for i in favorites.indices {
+                let item = favorites[i]
+                favorites[i].entryId = try await resolve(item.entryId, item.lang, item.headword, item.preview)
+            }
+            for i in cards.indices {
+                let item = cards[i]
+                cards[i].entryId = try await resolve(item.entryId, item.lang, item.headword, item.preview)
+            }
+            return (favorites, cards)
+        }
         let jsonText = String(data: data, encoding: .utf8) ?? ""
         let isMultiFormat = jsonText.contains("\"profiles\"")
         if !isMultiFormat {
             let full = try FavoritesBackup.decodeFull(from: data)
             guard let ctx = activeModelContainer?.mainContext else { return 0 }
+            let (favorites, cards) = try await resolved(full.favorites, full.flashcards)
+            try Task.checkCancellation()
             let count = Self.importRecords(
                 into: ctx,
-                favorites: full.favorites,
-                flashcards: full.flashcards,
+                favorites: favorites,
+                flashcards: cards,
                 dailyLogs: full.dailyLogs,
                 weeklyChallenges: []
             )
@@ -1571,8 +1592,14 @@ final class SettingsStore {
         }
 
         let multi = try FavoritesBackup.decodeProfiles(from: data)
-        var totalImported = 0
+        var records: [([FavoritesBackup.Record], [FavoritesBackup.FlashcardRecord])] = []
         for entry in multi.profiles {
+            let live = entry.favorites.filter { !entry.deletedFavoriteIds.contains($0.entryId) }
+            records.append(try await resolved(live, entry.flashcards))
+        }
+        try Task.checkCancellation()
+        var totalImported = 0
+        for (index, entry) in multi.profiles.enumerated() {
             let makeActive = entry.profile.id == multi.activeProfileId
             guard let targetProfile = upsertImportedProfile(
                 entry.profile,
@@ -1587,11 +1614,11 @@ final class SettingsStore {
                     ctx.delete(fav)
                 }
             }
-            let liveFavorites = entry.favorites.filter { !tombstones.contains($0.entryId) }
+            let liveFavorites = records[index].0.filter { !tombstones.contains($0.entryId) }
             totalImported += Self.importRecords(
                 into: ctx,
                 favorites: liveFavorites,
-                flashcards: entry.flashcards,
+                flashcards: records[index].1,
                 dailyLogs: entry.dailyLogs,
                 weeklyChallenges: entry.weeklyChallenges
             )
@@ -1600,6 +1627,12 @@ final class SettingsStore {
         reloadActiveProfileSettings()
         return totalImported
     }
+
+    private static let familyLexicon: LexiconStats = {
+        guard let url = Bundle.main.url(forResource: "dictionary", withExtension: "sqlite"),
+              let database = try? SQLiteDatabase(path: url.path) else { return .fallback }
+        return (try? DictionaryRepository.readLexiconStats(from: database)) ?? .fallback
+    }()
 
     func refreshStats(for profileId: String, context: ModelContext) {
         let cards = (try? context.fetch(FetchDescriptor<FlashcardProgress>())) ?? []
@@ -1610,7 +1643,7 @@ final class SettingsStore {
             progress: cards.map(\.snapshot),
             logs: logs.map(\.snapshot),
             dailyGoal: cfg.dailyGoal,
-            lexiconStats: .fallback,
+            lexiconStats: Self.familyLexicon,
             placementLevel: placementLvl,
             placementBaselineWords: cfg.placementBaselineWords
         )

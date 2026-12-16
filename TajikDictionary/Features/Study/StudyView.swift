@@ -26,6 +26,7 @@ private enum StudyDeck: Hashable {
 }
 
 struct StudyView: View {
+    @ScaledMetric(relativeTo: .title) private var textSize34: CGFloat = 34
     var initialTopic: String? = nil
 
     @Environment(\.dictionaryRepository) private var repository
@@ -34,7 +35,6 @@ struct StudyView: View {
 
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
     @Query private var progress: [FlashcardProgress]
-    @Query private var dailyLogs: [DailyStudyLog]
 
     @State private var selectedDeck: StudyDeck
     @State private var topics: [TopicCount] = []
@@ -122,7 +122,7 @@ struct StudyView: View {
                     }
                     LanguageTag(language: card.language)
                     Text(card.headword)
-                        .font(.system(size: 34 * settings.fontScale.multiplier, weight: .bold))
+                        .font(.system(size: textSize34 * settings.fontScale.multiplier, weight: .bold))
                         .minimumScaleFactor(0.75)
                         .foregroundStyle(AppTheme.textPrimary)
                         .multilineTextAlignment(.center)
@@ -240,7 +240,7 @@ struct StudyView: View {
             }
         }
         .task {
-            topics = (try? await repository.topics()) ?? []
+            topics = (try? await repository?.topics()) ?? []
             await reloadCards()
         }
         .onChange(of: selectedDeck) { _, _ in
@@ -306,7 +306,7 @@ struct StudyView: View {
         switch selectedDeck {
         case .frequency:
             let startOffset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
-            let rows = (try? await repository.learningCandidates(
+            let rows = (try? await repository?.learningCandidates(
                 topic: nil,
                 mode: settings.studyMode,
                 startOffset: startOffset,
@@ -322,7 +322,7 @@ struct StudyView: View {
                 )
             }
         case .illustrated:
-            let rows = (try? await repository.illustratedCandidates(
+            let rows = (try? await repository?.illustratedCandidates(
                 mode: settings.studyMode,
                 limit: 450
             )) ?? []
@@ -339,7 +339,7 @@ struct StudyView: View {
                 )
             }
         case .topic(let topic):
-            let rows = (try? await repository.learningCandidates(
+            let rows = (try? await repository?.learningCandidates(
                 topic: topic,
                 mode: settings.studyMode,
                 limit: 200
@@ -354,7 +354,7 @@ struct StudyView: View {
                 )
             }
         case .saved:
-            let resolved = (try? await repository.learningCandidates(
+            let resolved = (try? await repository?.learningCandidates(
                 forEntryIds: favorites.map(\.entryId),
                 mode: settings.studyMode,
                 canonicalizeToTajik: true
@@ -374,7 +374,7 @@ struct StudyView: View {
                 )
             }
             for fav in favorites where !seen.contains(fav.entryId) && resolvedById[fav.entryId] == nil {
-                let fresh = (try? await repository.preview(id: fav.entryId, mode: settings.studyMode)) ?? ""
+                let fresh = (try? await repository?.preview(id: fav.entryId, mode: settings.studyMode)) ?? ""
                 let p = fresh.isEmpty ? fav.preview : fresh
                 if !p.isEmpty, seen.insert(fav.entryId).inserted {
                     list.append(
@@ -502,22 +502,12 @@ struct StudyView: View {
 
         let key = WordGameEngine.dateKey(for: now)
         let activeSecs = Int(min(60, max(1, (responseMs + 500) / 1000)))
-        if let today = dailyLogs.first(where: { $0.dateKey == key }) {
+        if let today = try? DailyStudyLog.forDay(key, in: modelContext) {
             today.wordsReviewed += 1
             if eval.newlyLearned { today.wordsLearned += 1 }
             today.xpEarned += eval.xpAwarded
             today.studySeconds += activeSecs
             if eval.isCorrect { today.correctReviews += 1 }
-        } else {
-            modelContext.insert(DailyStudyLog(
-                dateKey: key,
-                wordsReviewed: 1,
-                wordsLearned: eval.newlyLearned ? 1 : 0,
-                xpEarned: eval.xpAwarded,
-                roundsCompleted: 0,
-                studySeconds: activeSecs,
-                correctReviews: eval.isCorrect ? 1 : 0
-            ))
         }
         try? modelContext.save()
 
