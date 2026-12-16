@@ -199,45 +199,43 @@ actor DictionaryRepository {
 
     private static let englishPhraseStopwords: Set<String> = ["a", "an", "the", "of", "to"]
 
-    /// Phase D3.5 (Schema v5): Look up exact or stemmed multi-word idioms in `phrasal_expressions`
+    /// Phase D3.5 (Schema v5): Look up exact or prefix-matched multi-word idioms in `phrasal_expressions`
     private func phraseExactAndInflectedSearch(
         key: String,
         languages: Set<Language>,
         mode: DictionaryMode,
         limit: Int
     ) throws -> [SearchResult] {
-        guard key.contains(" ") else { return [] }
-        var results: [SearchResult] = []
-        let orderedLangs = languages.sorted { $0.rawValue < $1.rawValue }
-        let langPlaceholders = orderedLangs.map { _ in "?" }.joined(separator: ",")
+        guard key.contains(" "), languages.contains(.english) else { return [] }
+        let glossCol: String = switch mode.base {
+        case .russian: "p.gloss_ru"
+        case .uzbek: "p.gloss_uz"
+        default: "p.gloss_tg"
+        }
 
-        // Exact phrasal expressions (Schema v5)
         let phSQL = """
-        SELECT e.id, e.lang, e.headword, e.pos,
-               \(Self.previewColumn(entry: "e", limit: 4, baseCode: mode.base.rawValue)) AS preview
+        SELECT p.base_entry_id, p.phrase, p.pos,
+               COALESCE(NULLIF(p.def_en, ''), \(glossCol), '') AS preview
         FROM phrasal_expressions p
-        JOIN entries e ON e.id = p.base_entry_id
-        WHERE p.search_key = ? AND e.lang IN (\(langPlaceholders))
+        WHERE p.search_key = ?
+           OR (length(?) >= 4 AND p.search_key LIKE ? || '%')
+        ORDER BY (p.search_key = ?) DESC, length(p.search_key) ASC
         LIMIT \(limit)
         """
-        var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text(key)]
-        orderedLangs.forEach { bindings.append(.text($0.rawValue)) }
-
+        let bindings: [SQLiteValue] = [.text(key), .text(key), .text(key), .text(key)]
         do {
-            let phrasals = try db.query(phSQL, bindings: bindings) { row in
+            return try db.query(phSQL, bindings: bindings) { row in
                 SearchResult(
                     id: row.int64(0),
-                    language: Language(rawValue: row.string(1)) ?? .english,
-                    headword: row.string(2),
-                    pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
-                    preview: row.stringOrNil(4) ?? ""
+                    language: .english,
+                    headword: row.string(1),
+                    pos: row.stringOrNil(2).flatMap(PartOfSpeech.init(rawValue:)),
+                    preview: row.stringOrNil(3) ?? ""
                 )
             }
-            results.append(contentsOf: phrasals)
         } catch {
-            // table might not exist yet during migration
+            return []
         }
-        return results
     }
 
     /// Matches multi-word entries (`word_count >= 2`) containing every query token (in any order),

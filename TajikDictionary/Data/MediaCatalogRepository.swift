@@ -109,6 +109,8 @@ struct MediaLesson: Decodable, Identifiable, Hashable, Sendable {
     let objective: String
     let cefrLevel: String
     let durationSec: Int
+    let hlsUrl: String?
+    let audioOnlyUrl: String?
     let cues: [MediaCue]
     let questions: [MediaQuestion]
 
@@ -121,6 +123,8 @@ struct MediaLesson: Decodable, Identifiable, Hashable, Sendable {
         case objective
         case cefrLevel = "cefr_level"
         case durationSec = "duration_sec"
+        case hlsUrl = "hls_url"
+        case audioOnlyUrl = "audio_only_url"
         case cues
         case questions
     }

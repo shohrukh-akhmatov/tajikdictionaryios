@@ -1126,6 +1126,62 @@ final class SettingsStore {
         try? context.save()
     }
 
+    @MainActor
+    func saveChunkCard(
+        context: ModelContext,
+        phrase: String,
+        baseEntryId: Int64? = nil,
+        contextSentence: String = "",
+        translationL1: String = "",
+        sourceType: String = "graded_reader",
+        sourceId: String = ""
+    ) {
+        let clean = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let key = TextNormalizer.searchKey(clean)
+        let normKey = key.isEmpty ? clean.lowercased() : key
+        let desc = FetchDescriptor<ChunkCardRecord>(predicate: #Predicate { $0.normalizedKey == normKey })
+        if let existing = try? context.fetch(desc).first {
+            if !contextSentence.isEmpty { existing.contextSentence = contextSentence }
+            if !translationL1.isEmpty { existing.translationL1 = translationL1 }
+            if let eid = baseEntryId { existing.baseEntryId = eid }
+        } else {
+            context.insert(ChunkCardRecord(
+                phrase: clean,
+                normalizedKey: normKey,
+                baseEntryId: baseEntryId,
+                contextSentence: contextSentence,
+                translationL1: translationL1,
+                sourceType: sourceType,
+                sourceId: sourceId
+            ))
+        }
+        try? context.save()
+    }
+
+    @MainActor
+    func saveGradedStoryProgress(
+        context: ModelContext,
+        storyId: String,
+        completed: Bool,
+        comprehensionScore: Int
+    ) {
+        let desc = FetchDescriptor<GradedStoryProgressRecord>(predicate: #Predicate { $0.storyId == storyId })
+        if let existing = try? context.fetch(desc).first {
+            existing.completed = existing.completed || completed
+            existing.comprehensionScore = max(existing.comprehensionScore, comprehensionScore)
+            existing.lastReadAt = .now
+        } else {
+            context.insert(GradedStoryProgressRecord(
+                storyId: storyId,
+                completed: completed,
+                comprehensionScore: comprehensionScore,
+                lastReadAt: .now
+            ))
+        }
+        try? context.save()
+    }
+
     var immersionModeRaw: String {
         get { defaults.string(forKey: "immersion_mode_\(activeProfile.id)") ?? ImmersionMode.support.rawValue }
         set { defaults.set(newValue, forKey: "immersion_mode_\(activeProfile.id)") }
@@ -1362,6 +1418,8 @@ final class SettingsStore {
             ErrorEventRecord.self,
             ReaderDocumentRecord.self,
             MediaLessonProgressRecord.self,
+            ChunkCardRecord.self,
+            GradedStoryProgressRecord.self,
         ])
         let container: ModelContainer
         if profileId == LearnerProfile.defaultProfileId {

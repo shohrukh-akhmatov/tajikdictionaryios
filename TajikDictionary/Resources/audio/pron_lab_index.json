@@ -1,0 +1,771 @@
+{
+ "schema_version": 1,
+ "lang": "en",
+ "generated_by": "tools/generate_en_media_audio.py",
+ "voice": "en-US-AriaNeural",
+ "count": 63,
+ "words": {
+  "think": {
+   "word": "think",
+   "audio": "audio/pron_lab/think.mp3",
+   "ipa": "/θɪŋk/",
+   "module_id": "th_s_z",
+   "contrast_with": "sink",
+   "duration_ms": 1894
+  },
+  "sink": {
+   "word": "sink",
+   "audio": "audio/pron_lab/sink.mp3",
+   "ipa": "/sɪŋk/",
+   "module_id": "th_s_z",
+   "contrast_with": "think",
+   "duration_ms": 1894
+  },
+  "thank": {
+   "word": "thank",
+   "audio": "audio/pron_lab/thank.mp3",
+   "ipa": "/θæŋk/",
+   "module_id": "th_s_z",
+   "contrast_with": "sank",
+   "duration_ms": 1894
+  },
+  "sank": {
+   "word": "sank",
+   "audio": "audio/pron_lab/sank.mp3",
+   "ipa": "/sæŋk/",
+   "module_id": "th_s_z",
+   "contrast_with": "thank",
+   "duration_ms": 1894
+  },
+  "three": {
+   "word": "three",
+   "audio": "audio/pron_lab/three.mp3",
+   "ipa": "/θriː/",
+   "module_id": "th_s_z",
+   "contrast_with": "tree",
+   "duration_ms": 1894
+  },
+  "tree": {
+   "word": "tree",
+   "audio": "audio/pron_lab/tree.mp3",
+   "ipa": "/triː/",
+   "module_id": "th_s_z",
+   "contrast_with": "three",
+   "duration_ms": 1894
+  },
+  "they": {
+   "word": "they",
+   "audio": "audio/pron_lab/they.mp3",
+   "ipa": "/ðeɪ/",
+   "module_id": "th_s_z",
+   "contrast_with": "day",
+   "duration_ms": 1894
+  },
+  "day": {
+   "word": "day",
+   "audio": "audio/pron_lab/day.mp3",
+   "ipa": "/deɪ/",
+   "module_id": "th_s_z",
+   "contrast_with": "they",
+   "duration_ms": 1894
+  },
+  "west": {
+   "word": "west",
+   "audio": "audio/pron_lab/west.mp3",
+   "ipa": "/west/",
+   "module_id": "w_v",
+   "contrast_with": "vest",
+   "duration_ms": 1894
+  },
+  "vest": {
+   "word": "vest",
+   "audio": "audio/pron_lab/vest.mp3",
+   "ipa": "/vest/",
+   "module_id": "w_v",
+   "contrast_with": "west",
+   "duration_ms": 1894
+  },
+  "wine": {
+   "word": "wine",
+   "audio": "audio/pron_lab/wine.mp3",
+   "ipa": "/waɪn/",
+   "module_id": "w_v",
+   "contrast_with": "vine",
+   "duration_ms": 1894
+  },
+  "vine": {
+   "word": "vine",
+   "audio": "audio/pron_lab/vine.mp3",
+   "ipa": "/vaɪn/",
+   "module_id": "w_v",
+   "contrast_with": "wine",
+   "duration_ms": 1894
+  },
+  "wet": {
+   "word": "wet",
+   "audio": "audio/pron_lab/wet.mp3",
+   "ipa": "/wet/",
+   "module_id": "w_v",
+   "contrast_with": "vet",
+   "duration_ms": 1894
+  },
+  "vet": {
+   "word": "vet",
+   "audio": "audio/pron_lab/vet.mp3",
+   "ipa": "/vet/",
+   "module_id": "w_v",
+   "contrast_with": "wet",
+   "duration_ms": 1894
+  },
+  "worse": {
+   "word": "worse",
+   "audio": "audio/pron_lab/worse.mp3",
+   "ipa": "/wɜːs/",
+   "module_id": "w_v",
+   "contrast_with": "verse",
+   "duration_ms": 1894
+  },
+  "verse": {
+   "word": "verse",
+   "audio": "audio/pron_lab/verse.mp3",
+   "ipa": "/vɜːs/",
+   "module_id": "w_v",
+   "contrast_with": "worse",
+   "duration_ms": 1894
+  },
+  "ship": {
+   "word": "ship",
+   "audio": "audio/pron_lab/ship.mp3",
+   "ipa": "/ʃɪp/",
+   "module_id": "short_long_i",
+   "contrast_with": "sheep",
+   "duration_ms": 1894
+  },
+  "sheep": {
+   "word": "sheep",
+   "audio": "audio/pron_lab/sheep.mp3",
+   "ipa": "/ʃiːp/",
+   "module_id": "short_long_i",
+   "contrast_with": "ship",
+   "duration_ms": 1894
+  },
+  "live": {
+   "word": "live",
+   "audio": "audio/pron_lab/live.mp3",
+   "ipa": "/lɪv/",
+   "module_id": "short_long_i",
+   "contrast_with": "leave",
+   "duration_ms": 1894
+  },
+  "leave": {
+   "word": "leave",
+   "audio": "audio/pron_lab/leave.mp3",
+   "ipa": "/liːv/",
+   "module_id": "short_long_i",
+   "contrast_with": "live",
+   "duration_ms": 1894
+  },
+  "sit": {
+   "word": "sit",
+   "audio": "audio/pron_lab/sit.mp3",
+   "ipa": "/sɪt/",
+   "module_id": "short_long_i",
+   "contrast_with": "seat",
+   "duration_ms": 1894
+  },
+  "seat": {
+   "word": "seat",
+   "audio": "audio/pron_lab/seat.mp3",
+   "ipa": "/siːt/",
+   "module_id": "short_long_i",
+   "contrast_with": "sit",
+   "duration_ms": 1894
+  },
+  "bit": {
+   "word": "bit",
+   "audio": "audio/pron_lab/bit.mp3",
+   "ipa": "/bɪt/",
+   "module_id": "short_long_i",
+   "contrast_with": "beat",
+   "duration_ms": 1894
+  },
+  "beat": {
+   "word": "beat",
+   "audio": "audio/pron_lab/beat.mp3",
+   "ipa": "/biːt/",
+   "module_id": "short_long_i",
+   "contrast_with": "bit",
+   "duration_ms": 1894
+  },
+  "bad": {
+   "word": "bad",
+   "audio": "audio/pron_lab/bad.mp3",
+   "ipa": "/bæd/",
+   "module_id": "ae_e",
+   "contrast_with": "bed",
+   "duration_ms": 1894
+  },
+  "bed": {
+   "word": "bed",
+   "audio": "audio/pron_lab/bed.mp3",
+   "ipa": "/bed/",
+   "module_id": "ae_e",
+   "contrast_with": "bad",
+   "duration_ms": 1894
+  },
+  "man": {
+   "word": "man",
+   "audio": "audio/pron_lab/man.mp3",
+   "ipa": "/mæn/",
+   "module_id": "ae_e",
+   "contrast_with": "men",
+   "duration_ms": 1894
+  },
+  "men": {
+   "word": "men",
+   "audio": "audio/pron_lab/men.mp3",
+   "ipa": "/men/",
+   "module_id": "ae_e",
+   "contrast_with": "man",
+   "duration_ms": 1894
+  },
+  "sat": {
+   "word": "sat",
+   "audio": "audio/pron_lab/sat.mp3",
+   "ipa": "/sæt/",
+   "module_id": "ae_e",
+   "contrast_with": "set",
+   "duration_ms": 1894
+  },
+  "set": {
+   "word": "set",
+   "audio": "audio/pron_lab/set.mp3",
+   "ipa": "/set/",
+   "module_id": "ae_e",
+   "contrast_with": "sat",
+   "duration_ms": 1894
+  },
+  "pan": {
+   "word": "pan",
+   "audio": "audio/pron_lab/pan.mp3",
+   "ipa": "/pæn/",
+   "module_id": "ae_e",
+   "contrast_with": "pen",
+   "duration_ms": 1894
+  },
+  "pen": {
+   "word": "pen",
+   "audio": "audio/pron_lab/pen.mp3",
+   "ipa": "/pen/",
+   "module_id": "ae_e",
+   "contrast_with": "pan",
+   "duration_ms": 1894
+  },
+  "full": {
+   "word": "full",
+   "audio": "audio/pron_lab/full.mp3",
+   "ipa": "/fʊl/",
+   "module_id": "u_short_long",
+   "contrast_with": "fool",
+   "duration_ms": 1894
+  },
+  "fool": {
+   "word": "fool",
+   "audio": "audio/pron_lab/fool.mp3",
+   "ipa": "/fuːl/",
+   "module_id": "u_short_long",
+   "contrast_with": "full",
+   "duration_ms": 1894
+  },
+  "pull": {
+   "word": "pull",
+   "audio": "audio/pron_lab/pull.mp3",
+   "ipa": "/pʊl/",
+   "module_id": "u_short_long",
+   "contrast_with": "pool",
+   "duration_ms": 1894
+  },
+  "pool": {
+   "word": "pool",
+   "audio": "audio/pron_lab/pool.mp3",
+   "ipa": "/puːl/",
+   "module_id": "u_short_long",
+   "contrast_with": "pull",
+   "duration_ms": 1894
+  },
+  "look": {
+   "word": "look",
+   "audio": "audio/pron_lab/look.mp3",
+   "ipa": "/lʊk/",
+   "module_id": "u_short_long",
+   "contrast_with": "Luke",
+   "duration_ms": 1894
+  },
+  "luke": {
+   "word": "Luke",
+   "audio": "audio/pron_lab/luke.mp3",
+   "ipa": "/luːk/",
+   "module_id": "u_short_long",
+   "contrast_with": "look",
+   "duration_ms": 1894
+  },
+  "stood": {
+   "word": "stood",
+   "audio": "audio/pron_lab/stood.mp3",
+   "ipa": "/stʊd/",
+   "module_id": "u_short_long",
+   "contrast_with": "stewed",
+   "duration_ms": 1894
+  },
+  "stewed": {
+   "word": "stewed",
+   "audio": "audio/pron_lab/stewed.mp3",
+   "ipa": "/stjuːd/",
+   "module_id": "u_short_long",
+   "contrast_with": "stood",
+   "duration_ms": 1894
+  },
+  "sin": {
+   "word": "sin",
+   "audio": "audio/pron_lab/sin.mp3",
+   "ipa": "/sɪn/",
+   "module_id": "velar_ng",
+   "contrast_with": "sing",
+   "duration_ms": 1894
+  },
+  "sing": {
+   "word": "sing",
+   "audio": "audio/pron_lab/sing.mp3",
+   "ipa": "/sɪŋ/",
+   "module_id": "velar_ng",
+   "contrast_with": "sin",
+   "duration_ms": 1894
+  },
+  "thin": {
+   "word": "thin",
+   "audio": "audio/pron_lab/thin.mp3",
+   "ipa": "/θɪn/",
+   "module_id": "velar_ng",
+   "contrast_with": "thing",
+   "duration_ms": 1894
+  },
+  "thing": {
+   "word": "thing",
+   "audio": "audio/pron_lab/thing.mp3",
+   "ipa": "/θɪŋ/",
+   "module_id": "velar_ng",
+   "contrast_with": "thin",
+   "duration_ms": 1894
+  },
+  "win": {
+   "word": "win",
+   "audio": "audio/pron_lab/win.mp3",
+   "ipa": "/wɪn/",
+   "module_id": "velar_ng",
+   "contrast_with": "wing",
+   "duration_ms": 1894
+  },
+  "wing": {
+   "word": "wing",
+   "audio": "audio/pron_lab/wing.mp3",
+   "ipa": "/wɪŋ/",
+   "module_id": "velar_ng",
+   "contrast_with": "win",
+   "duration_ms": 1894
+  },
+  "ran": {
+   "word": "ran",
+   "audio": "audio/pron_lab/ran.mp3",
+   "ipa": "/ræn/",
+   "module_id": "velar_ng",
+   "contrast_with": "rang",
+   "duration_ms": 1894
+  },
+  "rang": {
+   "word": "rang",
+   "audio": "audio/pron_lab/rang.mp3",
+   "ipa": "/ræŋ/",
+   "module_id": "velar_ng",
+   "contrast_with": "ran",
+   "duration_ms": 1894
+  },
+  "cap": {
+   "word": "cap",
+   "audio": "audio/pron_lab/cap.mp3",
+   "ipa": "/kæp/",
+   "module_id": "aspiration_voicing",
+   "contrast_with": "cab",
+   "duration_ms": 1894
+  },
+  "cab": {
+   "word": "cab",
+   "audio": "audio/pron_lab/cab.mp3",
+   "ipa": "/kæb/",
+   "module_id": "aspiration_voicing",
+   "contrast_with": "cap",
+   "duration_ms": 1894
+  },
+  "back": {
+   "word": "back",
+   "audio": "audio/pron_lab/back.mp3",
+   "ipa": "/bæk/",
+   "module_id": "aspiration_voicing",
+   "contrast_with": "bag",
+   "duration_ms": 1894
+  },
+  "bag": {
+   "word": "bag",
+   "audio": "audio/pron_lab/bag.mp3",
+   "ipa": "/bæɡ/",
+   "module_id": "aspiration_voicing",
+   "contrast_with": "back",
+   "duration_ms": 1894
+  },
+  "bet": {
+   "word": "bet",
+   "audio": "audio/pron_lab/bet.mp3",
+   "ipa": "/bet/",
+   "module_id": "aspiration_voicing",
+   "contrast_with": "bed",
+   "duration_ms": 1894
+  },
+  "coat": {
+   "word": "coat",
+   "audio": "audio/pron_lab/coat.mp3",
+   "ipa": "/kəʊt/",
+   "module_id": "aspiration_voicing",
+   "contrast_with": "code",
+   "duration_ms": 1894
+  },
+  "code": {
+   "word": "code",
+   "audio": "audio/pron_lab/code.mp3",
+   "ipa": "/kəʊd/",
+   "module_id": "aspiration_voicing",
+   "contrast_with": "coat",
+   "duration_ms": 1894
+  },
+  "record": {
+   "word": "record",
+   "audio": "audio/pron_lab/record.mp3",
+   "ipa": "/ˈrekɔːd/",
+   "module_id": "word_stress",
+   "contrast_with": "export",
+   "duration_ms": 1894
+  },
+  "export": {
+   "word": "export",
+   "audio": "audio/pron_lab/export.mp3",
+   "ipa": "/ɪkˈspɔːt/",
+   "module_id": "word_stress",
+   "contrast_with": "record",
+   "duration_ms": 1894
+  },
+  "present": {
+   "word": "present",
+   "audio": "audio/pron_lab/present.mp3",
+   "ipa": "/ˈprezənt/",
+   "module_id": "word_stress",
+   "contrast_with": "permit",
+   "duration_ms": 1894
+  },
+  "permit": {
+   "word": "permit",
+   "audio": "audio/pron_lab/permit.mp3",
+   "ipa": "/pəˈmɪt/",
+   "module_id": "word_stress",
+   "contrast_with": "present",
+   "duration_ms": 1894
+  },
+  "increase": {
+   "word": "increase",
+   "audio": "audio/pron_lab/increase.mp3",
+   "ipa": "/ˈɪnkriːs/",
+   "module_id": "word_stress",
+   "contrast_with": "project",
+   "duration_ms": 1894
+  },
+  "project": {
+   "word": "project",
+   "audio": "audio/pron_lab/project.mp3",
+   "ipa": "/prəˈdʒekt/",
+   "module_id": "word_stress",
+   "contrast_with": "increase",
+   "duration_ms": 1894
+  },
+  "desert": {
+   "word": "desert",
+   "audio": "audio/pron_lab/desert.mp3",
+   "ipa": "/ˈdezət/",
+   "module_id": "word_stress",
+   "contrast_with": "dessert",
+   "duration_ms": 1894
+  },
+  "dessert": {
+   "word": "dessert",
+   "audio": "audio/pron_lab/dessert.mp3",
+   "ipa": "/dɪˈzɜːt/",
+   "module_id": "word_stress",
+   "contrast_with": "desert",
+   "duration_ms": 1894
+  }
+ },
+ "modules": [
+  {
+   "id": "th_s_z",
+   "title": "Interdental /θ/ & /ð/",
+   "contrast_label": "think vs. sink · they vs. day",
+   "tip": "Place the tip of your tongue gently between your teeth — do not press against the ridge like /s/ or /z/.",
+   "pairs": [
+    {
+     "left": "think",
+     "right": "sink",
+     "ipa_left": "/θɪŋk/",
+     "ipa_right": "/sɪŋk/"
+    },
+    {
+     "left": "thank",
+     "right": "sank",
+     "ipa_left": "/θæŋk/",
+     "ipa_right": "/sæŋk/"
+    },
+    {
+     "left": "three",
+     "right": "tree",
+     "ipa_left": "/θriː/",
+     "ipa_right": "/triː/"
+    },
+    {
+     "left": "they",
+     "right": "day",
+     "ipa_left": "/ðeɪ/",
+     "ipa_right": "/deɪ/"
+    }
+   ]
+  },
+  {
+   "id": "w_v",
+   "title": "/w/ vs. /v/",
+   "contrast_label": "west vs. vest · wine vs. vine",
+   "tip": "For /w/, round both lips into a tiny 'u' circle without touching your lower lip to your teeth. Use upper teeth on lower lip only for /v/.",
+   "pairs": [
+    {
+     "left": "west",
+     "right": "vest",
+     "ipa_left": "/west/",
+     "ipa_right": "/vest/"
+    },
+    {
+     "left": "wine",
+     "right": "vine",
+     "ipa_left": "/waɪn/",
+     "ipa_right": "/vaɪn/"
+    },
+    {
+     "left": "wet",
+     "right": "vet",
+     "ipa_left": "/wet/",
+     "ipa_right": "/vet/"
+    },
+    {
+     "left": "worse",
+     "right": "verse",
+     "ipa_left": "/wɜːs/",
+     "ipa_right": "/vɜːs/"
+    }
+   ]
+  },
+  {
+   "id": "short_long_i",
+   "title": "/ɪ/ vs. /iː/",
+   "contrast_label": "ship vs. sheep · live vs. leave",
+   "tip": "Relax your cheeks and keep /ɪ/ short and crisp (ship); smile gently and stretch /iː/ (sheep).",
+   "pairs": [
+    {
+     "left": "ship",
+     "right": "sheep",
+     "ipa_left": "/ʃɪp/",
+     "ipa_right": "/ʃiːp/"
+    },
+    {
+     "left": "live",
+     "right": "leave",
+     "ipa_left": "/lɪv/",
+     "ipa_right": "/liːv/"
+    },
+    {
+     "left": "sit",
+     "right": "seat",
+     "ipa_left": "/sɪt/",
+     "ipa_right": "/siːt/"
+    },
+    {
+     "left": "bit",
+     "right": "beat",
+     "ipa_left": "/bɪt/",
+     "ipa_right": "/biːt/"
+    }
+   ]
+  },
+  {
+   "id": "ae_e",
+   "title": "/æ/ vs. /e/",
+   "contrast_label": "bad vs. bed · man vs. men",
+   "tip": "Drop your jaw lower for /æ/ (bad, man) than Tajik/Russian 'э' (bed, men).",
+   "pairs": [
+    {
+     "left": "bad",
+     "right": "bed",
+     "ipa_left": "/bæd/",
+     "ipa_right": "/bed/"
+    },
+    {
+     "left": "man",
+     "right": "men",
+     "ipa_left": "/mæn/",
+     "ipa_right": "/men/"
+    },
+    {
+     "left": "sat",
+     "right": "set",
+     "ipa_left": "/sæt/",
+     "ipa_right": "/set/"
+    },
+    {
+     "left": "pan",
+     "right": "pen",
+     "ipa_left": "/pæn/",
+     "ipa_right": "/pen/"
+    }
+   ]
+  },
+  {
+   "id": "u_short_long",
+   "title": "/ʊ/ vs. /uː/",
+   "contrast_label": "full vs. fool · pull vs. pool",
+   "tip": "Keep /ʊ/ lax and brief (book, full), unlike rounded long /uː/ (fool, pool).",
+   "pairs": [
+    {
+     "left": "full",
+     "right": "fool",
+     "ipa_left": "/fʊl/",
+     "ipa_right": "/fuːl/"
+    },
+    {
+     "left": "pull",
+     "right": "pool",
+     "ipa_left": "/pʊl/",
+     "ipa_right": "/puːl/"
+    },
+    {
+     "left": "look",
+     "right": "Luke",
+     "ipa_left": "/lʊk/",
+     "ipa_right": "/luːk/"
+    },
+    {
+     "left": "stood",
+     "right": "stewed",
+     "ipa_left": "/stʊd/",
+     "ipa_right": "/stjuːd/"
+    }
+   ]
+  },
+  {
+   "id": "velar_ng",
+   "title": "Velar /ŋ/ (no hard /g/)",
+   "contrast_label": "sin vs. sing · thin vs. thing",
+   "tip": "Let air flow through your nose at the back of your tongue without releasing a hard 'k/g' click at the end of '-ing'.",
+   "pairs": [
+    {
+     "left": "sin",
+     "right": "sing",
+     "ipa_left": "/sɪn/",
+     "ipa_right": "/sɪŋ/"
+    },
+    {
+     "left": "thin",
+     "right": "thing",
+     "ipa_left": "/θɪn/",
+     "ipa_right": "/θɪŋ/"
+    },
+    {
+     "left": "win",
+     "right": "wing",
+     "ipa_left": "/wɪn/",
+     "ipa_right": "/wɪŋ/"
+    },
+    {
+     "left": "ran",
+     "right": "rang",
+     "ipa_left": "/ræn/",
+     "ipa_right": "/ræŋ/"
+    }
+   ]
+  },
+  {
+   "id": "aspiration_voicing",
+   "title": "Aspiration & Final Voicing",
+   "contrast_label": "cap vs. cab · back vs. bag",
+   "tip": "Add a clear puff of air to stressed initial /p, t, k/, and keep final /b, d, g/ voiced without turning into /p, t, k/.",
+   "pairs": [
+    {
+     "left": "cap",
+     "right": "cab",
+     "ipa_left": "/kæp/",
+     "ipa_right": "/kæb/"
+    },
+    {
+     "left": "back",
+     "right": "bag",
+     "ipa_left": "/bæk/",
+     "ipa_right": "/bæɡ/"
+    },
+    {
+     "left": "bet",
+     "right": "bed",
+     "ipa_left": "/bet/",
+     "ipa_right": "/bed/"
+    },
+    {
+     "left": "coat",
+     "right": "code",
+     "ipa_left": "/kəʊt/",
+     "ipa_right": "/kəʊd/"
+    }
+   ]
+  },
+  {
+   "id": "word_stress",
+   "title": "Noun/Verb Word Stress",
+   "contrast_label": "PREsent (noun) vs. preSENT (verb)",
+   "tip": "Two-syllable noun/verb pairs shift stress: nouns stress syllable 1 (REcord, PREsent); verbs stress syllable 2 (reCORD, preSENT).",
+   "pairs": [
+    {
+     "left": "record",
+     "right": "export",
+     "ipa_left": "/ˈrekɔːd/",
+     "ipa_right": "/ɪkˈspɔːt/"
+    },
+    {
+     "left": "present",
+     "right": "permit",
+     "ipa_left": "/ˈprezənt/",
+     "ipa_right": "/pəˈmɪt/"
+    },
+    {
+     "left": "increase",
+     "right": "project",
+     "ipa_left": "/ˈɪnkriːs/",
+     "ipa_right": "/prəˈdʒekt/"
+    },
+    {
+     "left": "desert",
+     "right": "dessert",
+     "ipa_left": "/ˈdezət/",
+     "ipa_right": "/dɪˈzɜːt/"
+    }
+   ]
+  }
+ ]
+}

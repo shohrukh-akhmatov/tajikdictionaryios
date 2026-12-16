@@ -135,7 +135,6 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
                     settings.ignoredNotificationCount = 0
                 }
             }
-            }
             completionHandler()
         }
     }

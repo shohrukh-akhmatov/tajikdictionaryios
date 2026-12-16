@@ -1,22 +1,103 @@
 import SwiftUI
 import SwiftData
 
+struct GradedStoryQuestion: Codable, Identifiable {
+    var id: String
+    var prompt: String
+    var options: [String]
+    var answerIndex: Int
+    var explanation: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, prompt, options, explanation
+        case answerIndex = "answer_index"
+    }
+}
+
+struct GradedStoryToken: Codable {
+    var w: String
+    var id: Int64
+    var freq: Int
+    var lemma: String
+}
+
 struct GradedStory: Codable, Identifiable {
     var id: String
-    var cefrLevel: String
+    var level: String
     var title: String
-    var content: String
-    var translationTg: String?
-    var targetChunks: [String]
-    var audioPackFilename: String?
+    var genre: String
+    var text: String
+    var wordCount: Int
+    var targetWords: [String]
+    var questions: [GradedStoryQuestion]
+    var connectedSpeechNotes: [String]
+    var tokens: [GradedStoryToken]
+
+    enum CodingKeys: String, CodingKey {
+        case id, level, title, genre, text, questions, tokens
+        case wordCount = "word_count"
+        case targetWords = "target_words"
+        case connectedSpeechNotes = "connected_speech_notes"
+    }
+}
+
+private struct GradedReadersEnvelope: Codable {
+    var stories: [GradedStory]
+}
+
+private struct StoryLookupTarget: Identifiable {
+    let id = UUID()
+    let word: String
 }
 
 struct KnownCoverageCalculator {
+    private static let stopWords: Set<String> = [
+        "a", "an", "the", "of", "to", "and", "or", "in", "on", "at", "for", "with", "from", "by",
+        "as", "is", "are", "was", "were", "be", "been", "being", "it", "its", "he", "she", "they",
+        "we", "you", "i", "me", "him", "her", "us", "them", "my", "your", "his", "our", "their",
+        "this", "that", "these", "those", "not", "no", "do", "does", "did", "have", "has", "had",
+        "can", "could", "will", "would", "but", "so", "if", "when", "where", "who", "what", "how",
+    ]
+
+    static func knownKeys(from flashcards: [FlashcardProgress]) -> Set<String> {
+        Set(
+            flashcards.filter {
+                $0.isKnownSkipped || $0.vocabState == "KNOWN" || $0.vocabState == "REVIEW" || $0.stabilityDays >= 5.0 || $0.masteryStage >= 2
+            }.map { TextNormalizer.searchKey($0.headword) }.filter { !$0.isEmpty }
+        )
+    }
+
     static func calculateCoverage(text: String, knownHeadwords: Set<String>) -> Double {
         let tokens = text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
         guard !tokens.isEmpty else { return 1.0 }
-        let knownCount = tokens.filter { knownHeadwords.contains($0) }.count
+        let knownCount = tokens.filter { $0.count <= 2 || stopWords.contains($0) || knownHeadwords.contains($0) }.count
         return Double(knownCount) / Double(tokens.count)
+    }
+
+    static func estimateCoverage(story: GradedStory, knownKeys: Set<String>, vocabFloorRank: Int) -> Int {
+        let rawWords = story.text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .map { TextNormalizer.searchKey($0) }
+            .filter { !$0.isEmpty }
+        guard !rawWords.isEmpty else { return 100 }
+
+        let minFreqCutoff: Int = switch vocabFloorRank {
+        case 4500...: 55
+        case 2500...: 65
+        case 1200...: 75
+        case 500...: 85
+        default: 101
+        }
+        let knownTokenWords = Set(
+            story.tokens.filter { tok in
+                let lemmaKey = TextNormalizer.searchKey(tok.lemma.isEmpty ? tok.w : tok.lemma)
+                return knownKeys.contains(lemmaKey) || tok.freq >= minFreqCutoff
+            }.map { TextNormalizer.searchKey($0.w) }
+        )
+        let knownCount = rawWords.filter { w in
+            w.count <= 2 || stopWords.contains(w) || knownKeys.contains(w) || knownTokenWords.contains(w)
+        }.count
+        return min(100, max(0, Int((Double(knownCount) / Double(rawWords.count) * 100.0).rounded())))
     }
 }
 
@@ -26,15 +107,43 @@ struct GradedReaderView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Query private var flashcards: [FlashcardProgress]
+    @Query private var chunkCards: [ChunkCardRecord]
+    @Query private var storyProgress: [GradedStoryProgressRecord]
 
     @State private var stories: [GradedStory] = []
+    @State private var levelFilter: String = "ALL"
     @State private var selectedStory: GradedStory?
-    @State private var minedChunks: Set<String> = []
-    @State private var showTranslation = false
-    @State private var audioPlayer = BundledSentenceAudioPlayer()
+    @State private var phraseMode = false
+    @State private var spanStart: Int?
+    @State private var spanEnd: Int?
+    @State private var showSpeechNotes = false
+    @State private var selectedAnswers: [String: Int] = [:]
+    @State private var quizSubmitted = false
+    @State private var quizScore = 0
+    @State private var lookupTarget: StoryLookupTarget?
+    @State private var statusBanner: String?
 
-    private var knownWords: Set<String> {
-        Set(flashcards.filter { $0.isKnownSkipped || $0.masteryStage >= 2 || $0.repetitions >= 1 }.map { $0.headword.lowercased() })
+    private var knownKeys: Set<String> {
+        KnownCoverageCalculator.knownKeys(from: flashcards)
+    }
+
+    private var progressByStory: [String: GradedStoryProgressRecord] {
+        Dictionary(uniqueKeysWithValues: storyProgress.map { ($0.storyId, $0) })
+    }
+
+    private var rankedStories: [(story: GradedStory, knownPct: Int, isIdeal: Bool)] {
+        let floorRank = settings.diagnosticVocabFloorRank
+        let mapped = stories.map { story in
+            let pct = KnownCoverageCalculator.estimateCoverage(story: story, knownKeys: knownKeys, vocabFloorRank: floorRank)
+            return (story: story, knownPct: pct, isIdeal: (95...98).contains(pct))
+        }
+        return mapped.sorted { lhs, rhs in
+            if lhs.isIdeal != rhs.isIdeal { return lhs.isIdeal && !rhs.isIdeal }
+            let dL = abs(lhs.knownPct - 96)
+            let dR = abs(rhs.knownPct - 96)
+            if dL != dR { return dL < dR }
+            return lhs.story.id < rhs.story.id
+        }
     }
 
     var body: some View {
@@ -47,14 +156,13 @@ struct GradedReaderView: View {
                 }
             }
             .background(AppTheme.background)
-            .navigationTitle(selectedStory == nil ? AppLanguage.localized("Graded Readers") : (selectedStory?.title ?? ""))
+            .navigationTitle(selectedStory?.title ?? AppLanguage.localized("Graded Stories"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if selectedStory != nil {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Catalog") {
                             selectedStory = nil
-                            audioPlayer.stop()
                             SpeechSpeaker.shared.stop()
                         }
                     }
@@ -64,6 +172,9 @@ struct GradedReaderView: View {
                     }
                 }
             }
+            .sheet(item: $lookupTarget) { target in
+                QuickLookupSheetView(query: target.word) { _ in }
+            }
             .onAppear {
                 loadBundledStories()
             }
@@ -71,33 +182,96 @@ struct GradedReaderView: View {
     }
 
     private var storyListView: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                ForEach(stories) { story in
-                    let coverage = KnownCoverageCalculator.calculateCoverage(text: story.content, knownHeadwords: knownWords)
+        let filtered = levelFilter == "ALL"
+            ? rankedStories
+            : rankedStories.filter { $0.story.level.caseInsensitiveCompare(levelFilter) == .orderedSame }
+
+        return ScrollView {
+            VStack(spacing: 14) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(["ALL", "A1", "A2", "B1", "B2", "C1"], id: \.self) { lvl in
+                            Button {
+                                levelFilter = lvl
+                            } label: {
+                                Text(lvl == "ALL" ? "All (\(stories.count))" : lvl)
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(levelFilter == lvl ? AppTheme.accent : AppTheme.card, in: Capsule())
+                                    .foregroundStyle(levelFilter == lvl ? .white : AppTheme.textPrimary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if !chunkCards.isEmpty {
+                    AppCard(cornerRadius: 14, backgroundColor: AppTheme.accentSoft.opacity(0.45)) {
+                        HStack {
+                            Text("Mined FSRS Phrase Chunks")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            PosBadge(label: "\(chunkCards.count) saved")
+                        }
+                        .padding(12)
+                    }
+                }
+
+                ForEach(filtered, id: \.story.id) { item in
+                    let story = item.story
+                    let prog = progressByStory[story.id]
 
                     Button {
-                        showTranslation = false
+                        phraseMode = false
+                        spanStart = nil
+                        spanEnd = nil
+                        showSpeechNotes = false
+                        selectedAnswers = [:]
+                        quizSubmitted = false
+                        statusBanner = nil
                         selectedStory = story
                     } label: {
-                        AppCard(cornerRadius: 16) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    PosBadge(label: story.cefrLevel)
-                                    Text(story.title)
-                                        .font(.headline)
-                                        .foregroundStyle(AppTheme.textPrimary)
+                        AppCard(cornerRadius: 16, borderColor: item.isIdeal ? Color.green.opacity(0.45) : nil) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    PosBadge(label: story.level)
+                                    PosBadge(label: story.genre)
+                                    if item.isIdeal {
+                                        Text("Ideal i+1 Match")
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Color.green.opacity(0.15), in: Capsule())
+                                            .foregroundStyle(.green)
+                                    }
                                     Spacer()
-                                    Text("\(Int(coverage * 100))% i+1")
+                                    Text("\(item.knownPct)% known")
                                         .font(.caption.bold())
-                                        .foregroundStyle(coverage >= 0.95 ? .green : (coverage >= 0.85 ? .orange : .red))
+                                        .foregroundStyle(item.knownPct >= 95 ? .green : AppTheme.accent)
                                 }
 
-                                Text(story.content)
+                                Text(story.title)
+                                    .font(.headline)
+                                    .foregroundStyle(AppTheme.textPrimary)
+
+                                Text(story.text)
                                     .font(.subheadline)
                                     .foregroundStyle(AppTheme.textSecondary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
+
+                                HStack {
+                                    Text("\(story.wordCount) words · \(story.questions.count) Qs")
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                    Spacer()
+                                    if prog?.completed == true {
+                                        Text("✓ \(prog?.comprehensionScore ?? 100)%")
+                                            .font(.caption2.bold())
+                                            .foregroundStyle(.green)
+                                    }
+                                }
                             }
                             .padding(16)
                         }
@@ -111,191 +285,232 @@ struct GradedReaderView: View {
 
     @ViewBuilder
     private func storyDetailView(_ story: GradedStory) -> some View {
+        let storyWords = story.text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        let selectedPhrase: String = {
+            guard let s = spanStart, let e = spanEnd, !storyWords.isEmpty else { return "" }
+            let lo = min(s, e)
+            let hi = min(max(s, e), storyWords.count - 1)
+            return storyWords[lo...hi].joined(separator: " ")
+                .trimmingCharacters(in: CharacterSet(charactersIn: ",.!?;:\"'"))
+        }()
+
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    PosBadge(label: story.cefrLevel)
-                    Spacer()
-                    Button {
-                        if audioPlayer.isPlaying {
-                            audioPlayer.stop()
-                            SpeechSpeaker.shared.stop()
-                        } else if let audio = story.audioPackFilename {
-                            audioPlayer.play(filename: audio)
-                            if audioPlayer.loadError != nil {
-                                SpeechSpeaker.shared.speak(story.content, language: .english, rate: settings.avSpeechRate)
-                            }
-                        } else {
-                            SpeechSpeaker.shared.speak(story.content, language: .english, rate: settings.avSpeechRate)
-                        }
-                    } label: {
-                        Label(audioPlayer.isPlaying ? "Stop" : "Listen", systemImage: audioPlayer.isPlaying ? "stop.circle.fill" : "play.circle.fill")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(AppTheme.accent)
-                    }
-                }
-
-                Text(story.content)
-                    .font(.body)
-                    .lineSpacing(8)
-                    .foregroundStyle(AppTheme.textPrimary)
-
-                if showTranslation, let tg = story.translationTg {
-                    Divider()
-                    Text(tg)
-                        .font(.subheadline.italic())
-                        .foregroundStyle(AppTheme.accent)
-                }
-
-                Button(showTranslation ? "Hide Translation" : "Show Translation") {
-                    showTranslation.toggle()
-                }
-                .font(.caption.bold())
-                .foregroundStyle(AppTheme.accent)
-
-                if !story.targetChunks.isEmpty {
-                    Divider()
-                    Text("Key Chunks & Idioms")
-                        .font(.headline)
-
-                    FlowLayout(spacing: 8) {
-                        ForEach(story.targetChunks, id: \.self) { chunk in
-                            let isMined = minedChunks.contains(chunk)
+            VStack(alignment: .leading, spacing: 16) {
+                AppCard(cornerRadius: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            PosBadge(label: story.level)
+                            PosBadge(label: story.genre)
+                            PosBadge(label: "\(story.wordCount)w")
+                            Spacer()
                             Button {
-                                Task { await mineChunk(chunk) }
+                                SpeechSpeaker.shared.speak(String(story.text.prefix(450)), language: .english, rate: settings.avSpeechRate)
                             } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: isMined ? "checkmark.circle.fill" : "plus.circle")
-                                    Text(chunk)
+                                Label("Listen", systemImage: "play.circle.fill")
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(AppTheme.accent)
+                            }
+                        }
+
+                        Picker("Tap Mode", selection: $phraseMode) {
+                            Text("Tap Word Lookup").tag(false)
+                            Text("Mine Phrase (2–5w)").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: phraseMode) { _, _ in
+                            spanStart = nil
+                            spanEnd = nil
+                        }
+
+                        if phraseMode {
+                            Text(selectedPhrase.isEmpty ? "Tap the first word, then the last word (2–5 words)." : "Selected: \"\(selectedPhrase)\"")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.accent)
+                            if !selectedPhrase.isEmpty {
+                                Button {
+                                    Task { await savePhraseChunk(selectedPhrase, story: story) }
+                                } label: {
+                                    Label("Save Phrase to FSRS", systemImage: "bookmark.fill")
+                                        .frame(maxWidth: .infinity)
                                 }
+                                .buttonStyle(.borderedProminent)
+                            }
+                        }
+
+                        if let statusBanner {
+                            Text(statusBanner)
                                 .font(.caption.bold())
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(isMined ? Color.green.opacity(0.15) : AppTheme.accentSoft, in: Capsule())
-                                .foregroundStyle(isMined ? .green : AppTheme.accent)
+                                .foregroundStyle(.green)
+                        }
+                    }
+                    .padding(14)
+                }
+
+                AppCard(cornerRadius: 18) {
+                    FlowLayout(spacing: 4) {
+                        ForEach(storyWords.indices, id: \.self) { idx in
+                            let raw = storyWords[idx]
+                            let clean = TextNormalizer.searchKey(raw)
+                            let isKnown = clean.count <= 2 || knownKeys.contains(clean)
+                            let inSpan: Bool = {
+                                guard let s = spanStart else { return false }
+                                guard let e = spanEnd else { return idx == s }
+                                return idx >= min(s, e) && idx <= max(s, e)
+                            }()
+
+                            Button {
+                                if phraseMode {
+                                    if spanStart == nil || spanEnd != nil {
+                                        spanStart = idx
+                                        spanEnd = nil
+                                    } else if let s = spanStart {
+                                        let lo = min(s, idx)
+                                        let hi = min(max(s, idx), lo + 4)
+                                        spanStart = lo
+                                        spanEnd = hi
+                                    }
+                                } else {
+                                    let lookup = raw.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+                                    if !lookup.isEmpty {
+                                        lookupTarget = StoryLookupTarget(word: lookup)
+                                    }
+                                }
+                            } label: {
+                                Text(raw)
+                                    .font(.body)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        inSpan ? AppTheme.accent.opacity(0.25) : (isKnown ? Color.clear : AppTheme.accentSoft.opacity(0.5)),
+                                        in: RoundedRectangle(cornerRadius: 5)
+                                    )
                             }
                             .buttonStyle(.plain)
                         }
+                    }
+                    .padding(16)
+                }
+
+                if !story.connectedSpeechNotes.isEmpty {
+                    DisclosureGroup("Why did it sound like that?", isExpanded: $showSpeechNotes) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(story.connectedSpeechNotes, id: \.self) { note in
+                                Text("• \(note)")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                        }
+                        .padding(.top, 6)
+                    }
+                    .padding(14)
+                    .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 14))
+                }
+
+                if !story.questions.isEmpty {
+                    Text("Comprehension Check")
+                        .font(.headline)
+
+                    ForEach(Array(story.questions.enumerated()), id: \.element.id) { qIdx, q in
+                        AppCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("\(qIdx + 1). \(q.prompt)")
+                                    .font(.subheadline.weight(.semibold))
+                                ForEach(Array(q.options.enumerated()), id: \.offset) { oIdx, opt in
+                                    let picked = selectedAnswers[q.id] == oIdx
+                                    Button {
+                                        guard !quizSubmitted else { return }
+                                        selectedAnswers[q.id] = oIdx
+                                    } label: {
+                                        HStack {
+                                            Image(systemName: picked ? "largecircle.fill.circle" : "circle")
+                                                .foregroundStyle(picked ? AppTheme.accent : AppTheme.textSecondary)
+                                            Text(opt)
+                                                .font(.subheadline)
+                                                .foregroundStyle(AppTheme.textPrimary)
+                                            Spacer()
+                                        }
+                                        .padding(.vertical, 3)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                if quizSubmitted {
+                                    let ok = selectedAnswers[q.id] == q.answerIndex
+                                    Text(ok ? "✓ \(q.explanation)" : "Answer: \(q.options[safe: q.answerIndex] ?? "") — \(q.explanation)")
+                                        .font(.caption)
+                                        .foregroundStyle(ok ? .green : .orange)
+                                }
+                            }
+                            .padding(14)
+                        }
+                    }
+
+                    if quizSubmitted {
+                        AppCard(backgroundColor: Color.green.opacity(0.12)) {
+                            HStack {
+                                Text("Comprehension Score: \(quizScore)%")
+                                    .font(.headline)
+                                Spacer()
+                                Image(systemName: "checkmark.seal.fill")
+                                    .foregroundStyle(.green)
+                            }
+                            .padding(14)
+                        }
+                    } else {
+                        Button {
+                            let correct = story.questions.filter { selectedAnswers[$0.id] == $0.answerIndex }.count
+                            let pct = Int((Double(correct) / Double(max(1, story.questions.count)) * 100.0).rounded())
+                            quizScore = pct
+                            quizSubmitted = true
+                            settings.saveGradedStoryProgress(context: modelContext, storyId: story.id, completed: true, comprehensionScore: pct)
+                        } label: {
+                            Text("Check Answers")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(selectedAnswers.count < story.questions.count)
                     }
                 }
             }
             .padding()
         }
         .onDisappear {
-            audioPlayer.stop()
             SpeechSpeaker.shared.stop()
         }
     }
 
     @MainActor
-    private func mineChunk(_ chunk: String) async {
-        minedChunks.insert(chunk)
-
-        var resolvedId: Int64?
-        var resolvedLang = settings.studyMode.partner.rawValue
-        var resolvedHeadword = chunk
-        var resolvedPreview = "Mined Graded-Reader Chunk"
-
-        if let outcome = try? await repository?.search(query: chunk, mode: settings.studyMode, limit: 1),
-           let hit = outcome.results.first {
-            resolvedId = hit.id
-            resolvedLang = hit.language.rawValue
-            resolvedHeadword = hit.headword
-            resolvedPreview = hit.preview
-        }
-
-        let targetId = resolvedId ?? Self.deterministicNegativeChunkId(chunk)
-        let desc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == targetId })
-        if (try? modelContext.fetch(desc).first) == nil {
-            let card = FlashcardProgress(
-                entryId: targetId,
-                lang: resolvedLang,
-                headword: resolvedHeadword,
-                preview: resolvedPreview,
-                repetitions: 0,
-                intervalDays: 0,
-                easeFactor: 2.5,
-                nextReviewAt: .now
-            )
-            card.vocabState = "LEARNING"
-            modelContext.insert(card)
-            try? modelContext.save()
-        }
-    }
-
-    /// Deterministic negative FNV-1a 64-bit hash so mined chunks never collide with SQLite positive IDs or change across launches.
-    private static func deterministicNegativeChunkId(_ text: String) -> Int64 {
-        var hash: UInt64 = 14695981039346656037
-        for byte in text.lowercased().utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 1099511628211
-        }
-        let positive31 = Int64(hash & 0x7FFF_FFFF) + 1
-        return -positive31
+    private func savePhraseChunk(_ phrase: String, story: GradedStory) async {
+        let hit = try? await repository?.search(query: phrase, mode: settings.studyMode, limit: 1).results.first
+        let sentence = story.text.components(separatedBy: CharacterSet(charactersIn: ".!?"))
+            .first { $0.localizedCaseInsensitiveContains(phrase) }?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        settings.saveChunkCard(
+            context: modelContext,
+            phrase: phrase,
+            baseEntryId: hit?.id,
+            contextSentence: sentence,
+            translationL1: hit?.preview ?? "",
+            sourceType: "graded_reader",
+            sourceId: story.id
+        )
+        statusBanner = "Saved phrase '\(phrase)' to FSRS"
+        spanStart = nil
+        spanEnd = nil
     }
 
     private func loadBundledStories() {
         if let url = Bundle.main.url(forResource: "graded_readers", withExtension: "json"),
            let data = try? Data(contentsOf: url),
-           let decoded = try? JSONDecoder().decode([GradedStory].self, from: data) {
-            stories = decoded
-        } else {
-            stories = [
-                GradedStory(
-                    id: "story_a1_market",
-                    cefrLevel: "A1",
-                    title: "Morning at the Market",
-                    content: "Today is a bright sunny day in Dushanbe. Anvar walks to the green market to buy fresh fruit and warm bread. He greets the friendly baker and buys tea for his family.",
-                    translationTg: "Имрӯз дар Душанбе рӯзи равшани офтобӣ аст. Анвар ба бозори сабз меравад, то меваи тоза ва нони гарм харад.",
-                    targetChunks: ["sunny day", "fresh fruit", "warm bread"],
-                    audioPackFilename: "en_sentence_1.mp3"
-                ),
-                GradedStory(
-                    id: "story_a1_library",
-                    cefrLevel: "A1",
-                    title: "A Quiet Library",
-                    content: "Madina goes to the city library every afternoon. She opens her English notebook, writes five new words, and listens carefully to short sentences on her phone.",
-                    translationTg: "Мадина ҳар нисфирӯзӣ ба китобхонаи шаҳр меравад. Ӯ дафтари англисиашро мекушояд ва панҷ калимаи нав менависад.",
-                    targetChunks: ["every afternoon", "new words", "short sentences"],
-                    audioPackFilename: "en_sentence_2.mp3"
-                ),
-                GradedStory(
-                    id: "story_a2_train",
-                    cefrLevel: "A2",
-                    title: "Catching the Morning Train",
-                    content: "Farhod arrived at the station twenty minutes early so he would not miss the fast train. He checked his return ticket twice, bought a bottle of cold water, and waited on platform three.",
-                    translationTg: "Фарҳод ба истгоҳ бист дақиқа барвақт расид, то аз қатори тез намонад. Ӯ чиптаи рафту баргаштро ду бор санҷид.",
-                    targetChunks: ["arrived at", "fast train", "return ticket"],
-                    audioPackFilename: "en_sentence_3.mp3"
-                ),
-                GradedStory(
-                    id: "story_b1_habit",
-                    cefrLevel: "B1",
-                    title: "Small Habits, Steady Progress",
-                    content: "Many learners give up because they try to study for two hours on a single Sunday instead of practicing ten minutes every day. Consistent review transfers words from short-term memory into active speech.",
-                    translationTg: "Бисёр омӯзандагон даст мекашанд, зеро ба ҷои машқи даҳдақиқаинаи ҳаррӯза мекӯшанд дар як рӯз ду соат хонанд.",
-                    targetChunks: ["give up", "instead of", "short-term memory"],
-                    audioPackFilename: "en_sentence_4.mp3"
-                ),
-                GradedStory(
-                    id: "story_b1_interview",
-                    cefrLevel: "B1",
-                    title: "Preparing for an Interview",
-                    content: "Before an online job interview, prepare concrete examples of problems you have solved. Speaking clearly at a steady pace is much better than rushing through complicated vocabulary.",
-                    translationTg: "Пеш аз мусоҳибаи корӣ мисолҳои мушаххаси масъалаҳои ҳалкардаатонро омода кунед.",
-                    targetChunks: ["job interview", "concrete examples", "steady pace"],
-                    audioPackFilename: "en_sentence_5.mp3"
-                ),
-                GradedStory(
-                    id: "story_b2_bilingual",
-                    cefrLevel: "B2",
-                    title: "Why Context Unlocks Nuance",
-                    content: "Memorizing isolated dictionary translations rarely prepares you for real conversations. Only when you encounter the same expression across stories, dialogues, and writing do you develop an intuitive feel for register.",
-                    translationTg: "Аз ёд кардани тарҷумаҳои алоҳидаи луғат шуморо ба суҳбатҳои воқеӣ кам омода мекунад.",
-                    targetChunks: ["real conversations", "same expression", "intuitive feel"],
-                    audioPackFilename: "en_sentence_6.mp3"
-                ),
-            ]
+           let env = try? JSONDecoder().decode(GradedReadersEnvelope.self, from: data),
+           !env.stories.isEmpty {
+            stories = env.stories
         }
+    }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }

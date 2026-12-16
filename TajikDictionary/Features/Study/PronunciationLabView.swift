@@ -315,8 +315,13 @@ struct PronunciationLabView: View {
     }
 
     private func speakWord(_ word: String) {
-        let rate: Float = slowSpeed ? 0.35 : settings.avSpeechRate
-        SpeechSpeaker.shared.speak(word, language: .english, rate: rate)
+        let rate: Float = slowSpeed ? 0.75 : 1.0
+        audioPlayer.setRate(rate)
+        audioPlayer.play(filename: "audio/pron_lab/\(word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()).mp3")
+        if audioPlayer.loadError != nil {
+            let ttsRate: Float = slowSpeed ? 0.35 : settings.avSpeechRate
+            SpeechSpeaker.shared.speak(word, language: .english, rate: ttsRate)
+        }
     }
 
     private func playCurrentEarTarget(pair: MinimalPairItem) {
@@ -406,5 +411,7 @@ struct PronunciationLabView: View {
         recorder?.stop()
         playbackPlayer?.stop()
         SpeechSpeaker.shared.stop()
+        try? FileManager.default.removeItem(at: recordingURL)
+        hasRecordedClip = false
     }
 }

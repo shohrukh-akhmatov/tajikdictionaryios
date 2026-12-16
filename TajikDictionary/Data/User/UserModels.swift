@@ -506,3 +506,82 @@ final class MediaLessonProgressRecord {
         self.updatedAt = updatedAt
     }
 }
+
+@Model
+final class ChunkCardRecord {
+    @Attribute(.unique) var id: String
+    var phrase: String
+    var normalizedKey: String
+    var baseEntryId: Int64?
+    var contextSentence: String = ""
+    var translationL1: String = ""
+    var sourceType: String = "graded_reader"
+    var sourceId: String = ""
+    var vocabState: String = "LEARNING"
+    var stabilityDays: Double = 0.0
+    var difficulty: Double = 5.0
+    var dueAt: Date = Date.now
+    var reps: Int = 0
+    var lapses: Int = 0
+    var lastReviewedAt: Date? = nil
+    var createdAt: Date = Date.now
+
+    init(
+        id: String = UUID().uuidString,
+        phrase: String,
+        normalizedKey: String,
+        baseEntryId: Int64? = nil,
+        contextSentence: String = "",
+        translationL1: String = "",
+        sourceType: String = "graded_reader",
+        sourceId: String = "",
+        vocabState: String = "LEARNING",
+        stabilityDays: Double = 0.25,
+        difficulty: Double = 5.0,
+        dueAt: Date = .now,
+        reps: Int = 0,
+        lapses: Int = 0,
+        lastReviewedAt: Date? = nil,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.phrase = phrase
+        self.normalizedKey = normalizedKey
+        self.baseEntryId = baseEntryId
+        self.contextSentence = contextSentence
+        self.translationL1 = translationL1
+        self.sourceType = sourceType
+        self.sourceId = sourceId
+        self.vocabState = vocabState
+        self.stabilityDays = stabilityDays
+        self.difficulty = difficulty
+        self.dueAt = dueAt
+        self.reps = reps
+        self.lapses = lapses
+        self.lastReviewedAt = lastReviewedAt
+        self.createdAt = createdAt
+    }
+}
+
+@Model
+final class GradedStoryProgressRecord {
+    @Attribute(.unique) var storyId: String
+    var completed: Bool = false
+    var comprehensionScore: Int = 0
+    var lastReadAt: Date = Date.now
+    var audioDownloaded: Bool = false
+
+    init(
+        storyId: String,
+        completed: Bool = false,
+        comprehensionScore: Int = 0,
+        lastReadAt: Date = .now,
+        audioDownloaded: Bool = false
+    ) {
+        self.storyId = storyId
+        self.completed = completed
+        self.comprehensionScore = comprehensionScore
+        self.lastReadAt = lastReadAt
+        self.audioDownloaded = audioDownloaded
+    }
+}

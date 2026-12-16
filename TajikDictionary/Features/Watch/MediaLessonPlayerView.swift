@@ -23,6 +23,7 @@ struct MediaLessonPlayerView: View {
     @State private var slowSpeed = false
     @State private var dialogueTask: Task<Void, Never>?
     @State private var selectedWordForLookup: MediaLookupWord?
+    @State private var audioPlayer = BundledSentenceAudioPlayer()
 
     // Comprehension check state
     @State private var answers: [String: String] = [:]
@@ -180,6 +181,7 @@ struct MediaLessonPlayerView: View {
 
                     Button {
                         slowSpeed.toggle()
+                        audioPlayer.setRate(slowSpeed ? 0.75 : 1.0)
                     } label: {
                         Text(slowSpeed ? "0.75×" : "1.00×")
                             .font(.caption.monospacedDigit().bold())
@@ -277,6 +279,30 @@ struct MediaLessonPlayerView: View {
     private func startDialogue(_ lesson: MediaLesson) {
         stopDialogue()
         isPlayingDialogue = true
+        let rate: Float = slowSpeed ? 0.75 : 1.0
+        if let audioUrl = lesson.audioOnlyUrl, !audioUrl.isEmpty {
+            let startMs = lesson.cues.indices.contains(activeCueIndex) ? lesson.cues[activeCueIndex].startMs : 0
+            audioPlayer.seekAndPlay(filename: audioUrl, startMs: startMs, rate: rate)
+            if audioPlayer.loadError == nil {
+                dialogueTask = Task { @MainActor in
+                    while !Task.isCancelled && isPlayingDialogue {
+                        if !audioPlayer.isPlaying {
+                            isPlayingDialogue = false
+                            activeCueIndex = 0
+                            persistProgress(lesson: lesson, blindListenDone: true, scorePct: existingRecord?.comprehensionScorePct ?? 0)
+                            break
+                        }
+                        let posMs = audioPlayer.currentTimeMs
+                        if let idx = lesson.cues.lastIndex(where: { posMs >= $0.startMs }) {
+                            activeCueIndex = idx
+                        }
+                        try? await Task.sleep(for: .milliseconds(80))
+                    }
+                }
+                return
+            }
+        }
+        // Fallback when bundled MP3 is unavailable
         dialogueTask = Task { @MainActor in
             for idx in activeCueIndex..<lesson.cues.count {
                 guard !Task.isCancelled && isPlayingDialogue else { break }
@@ -298,7 +324,27 @@ struct MediaLessonPlayerView: View {
     private func playSingleCue(idx: Int, lesson: MediaLesson) {
         stopDialogue()
         activeCueIndex = idx
-        speakText(lesson.cues[idx].text)
+        let cue = lesson.cues[idx]
+        let rate: Float = slowSpeed ? 0.75 : 1.0
+        if let audioUrl = lesson.audioOnlyUrl, !audioUrl.isEmpty {
+            audioPlayer.seekAndPlay(filename: audioUrl, startMs: cue.startMs, rate: rate)
+            if audioPlayer.loadError == nil {
+                isPlayingDialogue = true
+                let stopAtMs = cue.endMs
+                dialogueTask = Task { @MainActor in
+                    while !Task.isCancelled && audioPlayer.isPlaying {
+                        if audioPlayer.currentTimeMs >= stopAtMs {
+                            audioPlayer.stop()
+                            isPlayingDialogue = false
+                            break
+                        }
+                        try? await Task.sleep(for: .milliseconds(60))
+                    }
+                }
+                return
+            }
+        }
+        speakText(cue.text)
     }
 
     private func speakText(_ text: String) {
@@ -310,6 +356,7 @@ struct MediaLessonPlayerView: View {
         dialogueTask?.cancel()
         dialogueTask = nil
         isPlayingDialogue = false
+        audioPlayer.stop()
         SpeechSpeaker.shared.stop()
         SentenceAudioPlayer.shared.stop()
     }

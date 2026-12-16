@@ -10,13 +10,36 @@ final class BundledSentenceAudioPlayer: NSObject, AVAudioPlayerDelegate {
     var playbackRate: Float = 1.0
     var replayCount: Int = 0
     var loadError: String? = nil
+    private var loadedFilename: String? = nil
+
+    var currentTimeMs: Int {
+        Int((audioPlayer?.currentTime ?? 0) * 1000.0)
+    }
 
     override init() {
         super.init()
     }
 
+    func seekAndPlay(filename: String, startMs: Int, rate: Float? = nil) {
+        if let rate { playbackRate = max(0.5, min(2.0, rate)) }
+        if loadedFilename == filename, let player = audioPlayer {
+            loadError = nil
+            player.currentTime = max(0, Double(startMs) / 1000.0)
+            player.enableRate = true
+            player.rate = playbackRate
+            player.play()
+            isPlaying = true
+            return
+        }
+        play(filename: filename)
+        if loadError == nil, let player = audioPlayer, startMs > 0 {
+            player.currentTime = Double(startMs) / 1000.0
+        }
+    }
+
     func play(filename: String) {
         loadError = nil
+        loadedFilename = filename
         let cleanPath = filename.hasPrefix("audio/") ? String(filename.dropFirst(6)) : filename
         let nsClean = cleanPath as NSString
         let relDir = nsClean.deletingLastPathComponent

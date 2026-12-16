@@ -342,6 +342,69 @@ struct EntryDetailView: View {
                     }
                 }
 
+                // Schema v5 Learner Senses (graded EN definition + L1 gloss + aligned example)
+                if let learnerDetail, !learnerDetail.senses.isEmpty {
+                    SectionHeader(title: AppLanguage.localized("Learner Senses"))
+                    AppCard {
+                        ForEach(Array(learnerDetail.senses.enumerated()), id: \.element.id) { idx, sense in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Text("\(sense.order)")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(AppTheme.onAccentSoft)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2)
+                                        .background(AppTheme.accentSoft, in: Capsule())
+                                    if let pat = sense.grammarPattern, !pat.isEmpty {
+                                        PosBadge(label: pat)
+                                    }
+                                    if let cefr = sense.cefrLevel, !cefr.isEmpty {
+                                        PosBadge(label: cefr)
+                                    }
+                                }
+                                if let defEn = sense.defEn, !defEn.isEmpty {
+                                    Text(defEn)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                }
+                                if revealedL1 || settings.immersionMode == .support {
+                                    let gloss = sense.glosses[settings.mode.base.rawValue]?.gloss
+                                        ?? sense.glosses[preferred.rawValue]?.gloss
+                                        ?? sense.glosses.values.first?.gloss
+                                    if let gloss, !gloss.isEmpty {
+                                        Text(gloss)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(AppTheme.accent)
+                                    }
+                                }
+                                if let ex = sense.examples.first?.enText, !ex.isEmpty {
+                                    HStack(spacing: 8) {
+                                        Text("\"\(ex)\"")
+                                            .font(.subheadline.italic())
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        if SpeechSpeaker.shared.canSpeak(.english) {
+                                            Button {
+                                                SpeechSpeaker.shared.speak(ex, language: .english, rate: settings.avSpeechRate)
+                                            } label: {
+                                                Image(systemName: "speaker.wave.2.fill")
+                                                    .font(.caption)
+                                                    .foregroundStyle(AppTheme.accent)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(14)
+
+                            if idx < learnerDetail.senses.count - 1 {
+                                Divider().padding(.horizontal, 14)
+                            }
+                        }
+                    }
+                }
+
                 // Language-Grouped Translations
                 if !languageGroups.isEmpty {
                     AppCard {
@@ -641,7 +704,14 @@ struct EntryDetailView: View {
                         SectionHeader(title: "Word Family")
                         FlowLayout(spacing: 8) {
                             ForEach(learnerDetail.wordFamily) { link in
-                                PosBadge(label: "\(link.headword) (\(link.pos))")
+                                if let targetId = link.entryId, targetId != detail.entry.id {
+                                    NavigationLink(value: targetId) {
+                                        PosBadge(label: "\(link.headword) (\(link.pos))")
+                                    }
+                                    .buttonStyle(.plain)
+                                } else {
+                                    PosBadge(label: "\(link.headword) (\(link.pos))")
+                                }
                             }
                         }
                     }
