@@ -64,7 +64,7 @@ struct FluencySprintView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(AppTheme.textSecondary)
                             Text(item.prompt)
-                                .font(.system(size: 30, weight: .bold))
+                                .font(.title.bold())
                                 .multilineTextAlignment(.center)
                                 .foregroundStyle(AppTheme.textPrimary)
                         }
@@ -93,7 +93,7 @@ struct FluencySprintView: View {
                                             .stroke(AppTheme.border, lineWidth: 1)
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                             .disabled(lastChoiceFeedback != nil)
                         }
                     }
@@ -158,13 +158,13 @@ struct FluencySprintView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.adaptiveBorderedProminent)
             .controlSize(.large)
 
             Button("Done") {
                 dismiss()
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.adaptiveBordered)
             Spacer()
         }
     }

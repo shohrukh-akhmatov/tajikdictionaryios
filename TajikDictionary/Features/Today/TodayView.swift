@@ -21,6 +21,7 @@ struct TodayView: View {
     var onOpenPronunciationLab: () -> Void = {}
     var onOpenFluencySprint: () -> Void = {}
     var onOpenGrammarTopic: (String) -> Void = { _ in }
+    var embeddedInDictionary: Bool = false
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -100,25 +101,66 @@ struct TodayView: View {
 
     var body: some View {
         @Bindable var settings = settings
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Button(action: onOpenSearch) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "magnifyingglass")
-                                .foregroundStyle(AppTheme.accent)
-                            Text(AppLanguage.localized("Search any word…"))
-                                .foregroundStyle(AppTheme.textSecondary)
-                            Spacer()
-                            Text(verbatim: settings.mode.title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(AppTheme.accent)
-                        }
-                        .padding(14)
-                        .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.border.opacity(0.7), lineWidth: 1))
+        if embeddedInDictionary {
+            dashboardStack
+                .task(id: "\(habit.completedDaysThisWeek)-\(habit.goalDays)") {
+                    settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
+                }
+        } else {
+            NavigationStack {
+                ScrollView {
+                    dashboardStack
+                        .padding(16)
+                }
+                .background(AppTheme.background)
+                .navigationTitle(AppLanguage.localized("Today"))
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        ModeSwitcher(mode: $settings.mode)
+                        HeaderProfileActions(onOpenYou: onOpenYou)
                     }
-                    .buttonStyle(.plain)
+                }
+                .sheet(isPresented: $showWallet) {
+                    WalletSheetView()
+                }
+                .task(id: "\(habit.completedDaysThisWeek)-\(habit.goalDays)") {
+                    settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
+                }
+                .task(id: settings.mode) {
+                    revealedWotdL1 = false
+                    if let entry = try? await repository?.illustratedWordOfTheDay() {
+                        let preview = (try? await repository?.preview(id: entry.id, mode: settings.mode)) ?? ""
+                        let imageKey = WordImageCatalog.shared.imageKey(for: entry.language, headword: entry.headword)
+                        wordOfTheDay = TodayWordOfTheDay(entry: entry, preview: preview, imageKey: imageKey)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var dashboardStack: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !embeddedInDictionary {
+                Button(action: onOpenSearch) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(AppTheme.accent)
+                        Text(AppLanguage.localized("Search any word…"))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        Text(verbatim: settings.mode.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                    }
+                    .padding(14)
+                    .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.border.opacity(0.7), lineWidth: 1))
+                }
+                .buttonStyle(.adaptivePlain)
+            }
 
                     // 4-Strand Fluency Recipe Card
                     AppCard(cornerRadius: 20) {
@@ -158,7 +200,7 @@ struct TodayView: View {
                                     }
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
 
                                 Divider()
 
@@ -176,7 +218,7 @@ struct TodayView: View {
                                     }
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
 
                                 Divider()
 
@@ -196,7 +238,7 @@ struct TodayView: View {
                                     }
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
 
                                 Divider()
 
@@ -214,7 +256,7 @@ struct TodayView: View {
                                     }
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
 
                                 Divider()
 
@@ -232,7 +274,7 @@ struct TodayView: View {
                                     }
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
                             }
                         }
                         .padding(16)
@@ -271,14 +313,14 @@ struct TodayView: View {
                                         }
                                         .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.adaptivePlain)
                                 }
                             }
                             .padding(16)
                         }
                     }
 
-                    if let wotd = wordOfTheDay {
+                    if !embeddedInDictionary, let wotd = wordOfTheDay {
                         NavigationLink {
                             EntryDetailView(entryId: wotd.entry.id)
                         } label: {
@@ -292,6 +334,7 @@ struct TodayView: View {
                                             .font(.title3.weight(.bold))
                                             .foregroundStyle(AppTheme.textPrimary)
                                             .lineLimit(1)
+                                            .minimumScaleFactor(0.65)
                                         if wotd.entry.language == .tajik {
                                             let latin = TajikTransliterator.toLatin(wotd.entry.headword)
                                             if !latin.isEmpty {
@@ -299,6 +342,7 @@ struct TodayView: View {
                                                     .font(.caption.italic())
                                                     .foregroundStyle(AppTheme.accent)
                                                     .lineLimit(1)
+                                                    .minimumScaleFactor(0.65)
                                             }
                                         }
                                         if !wotd.preview.isEmpty {
@@ -314,7 +358,7 @@ struct TodayView: View {
                                                         revealedWotdL1 = true
                                                     }
                                                     .font(.caption2.bold())
-                                                    .buttonStyle(.bordered)
+                                                    .buttonStyle(.adaptiveBordered)
                                                 }
                                             }
                                         }
@@ -346,7 +390,7 @@ struct TodayView: View {
                                         onContinuePractice(5, false)
                                     }
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                             }
                             .padding(16)
                         }
@@ -394,7 +438,7 @@ struct TodayView: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 6)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.adaptiveBorderedProminent)
                         }
                         .padding(16)
                     }
@@ -450,12 +494,12 @@ struct TodayView: View {
                                     Button(AppLanguage.localized("Review")) {
                                         onOpenGrammarFsrsReview()
                                     }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(.adaptiveBorderedProminent)
                                 } else if let firstWeak = weakGrammarUnits.first {
                                     Button(AppLanguage.localized("Practice")) {
                                         onOpenGrammarUnit(firstWeak)
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(.adaptiveBordered)
                                 }
                             }
                             .padding(14)
@@ -482,7 +526,7 @@ struct TodayView: View {
                                 .padding(14)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.adaptivePlain)
                     }
 
                     HStack(spacing: 10) {
@@ -491,14 +535,14 @@ struct TodayView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
 
                         Button(action: onOpenReader) {
                             Label(AppLanguage.localized("Contextual Reader"), systemImage: "book")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                     }
 
                     AppCard {
@@ -516,34 +560,7 @@ struct TodayView: View {
                         }
                         .padding(16)
                     }
-                }
-                .padding(16)
             }
-            .background(AppTheme.background)
-            .navigationTitle(AppLanguage.localized("Today"))
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    ModeSwitcher(mode: $settings.mode)
-                    HeaderProfileActions(onOpenYou: onOpenYou)
-                }
-            }
-            .sheet(isPresented: $showWallet) {
-                WalletSheetView()
-            }
-            .task(id: "\(habit.completedDaysThisWeek)-\(habit.goalDays)") {
-                settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
-            }
-            .task(id: settings.mode) {
-                revealedWotdL1 = false
-                if let entry = try? await repository?.illustratedWordOfTheDay() {
-                    let preview = (try? await repository?.preview(id: entry.id, mode: settings.mode)) ?? ""
-                    let imageKey = WordImageCatalog.shared.imageKey(for: entry.language, headword: entry.headword)
-                    wordOfTheDay = TodayWordOfTheDay(entry: entry, preview: preview, imageKey: imageKey)
-                }
-            }
-        }
     }
 
     private func anchorTitle(_ anchor: RoutineAnchor) -> String {

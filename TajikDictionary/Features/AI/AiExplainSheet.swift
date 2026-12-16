@@ -93,7 +93,7 @@ struct AiExplainSheet: View {
                                                     in: Capsule()
                                                 )
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(.adaptivePlain)
                                     }
                                 }
                             }
@@ -105,7 +105,7 @@ struct AiExplainSheet: View {
                                     turnIndex += 1
                                     Task { await runQuery("roleplay") }
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                                 .disabled(roleplayInput.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
                             }
                         }
@@ -118,7 +118,7 @@ struct AiExplainSheet: View {
                             Button("Go") {
                                 Task { await runQuery("compare") }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.adaptiveBorderedProminent)
                             .disabled(compareWith.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
                         }
                     } else if selectedAction == "correct" {
@@ -129,7 +129,7 @@ struct AiExplainSheet: View {
                             Button(AppLanguage.localized("Check my sentence")) {
                                 Task { await runQuery("correct") }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.adaptiveBorderedProminent)
                             .disabled(userInput.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
                         }
                     }

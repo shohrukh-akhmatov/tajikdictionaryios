@@ -241,7 +241,7 @@ struct WordGameView: View {
                                 )
                             }
                             .font(.caption.weight(.semibold))
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.adaptiveBordered)
                             .controlSize(.small)
                         }
                     }
@@ -310,7 +310,7 @@ struct WordGameView: View {
                         Image(systemName: "speaker.wave.2.fill")
                             .font(.subheadline)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .controlSize(.small)
                 }
             }
@@ -430,7 +430,7 @@ struct WordGameView: View {
                     showSentenceTranslation = true
                 }
                 .font(.caption.weight(.semibold))
-                .buttonStyle(.borderless)
+                .buttonStyle(.adaptiveBorderless)
             } else if revealedOrToggled {
                 VStack(alignment: .leading, spacing: 3) {
                     if let cleanBase {
@@ -508,7 +508,7 @@ struct WordGameView: View {
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.adaptivePlain)
                     .disabled(selectedChoice != nil || cardPhase == .revealed)
                 }
             }
@@ -521,7 +521,7 @@ struct WordGameView: View {
                     Text(AppLanguage.localized( "Got it, practice again"))
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.adaptiveBorderedProminent)
                 .controlSize(.large)
             } else {
                 HStack {
@@ -531,7 +531,7 @@ struct WordGameView: View {
                         Label(AppLanguage.localized( "Show answer"), systemImage: "eye")
                             .font(.subheadline.weight(.medium))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     Spacer()
                 }
                 .padding(.top, 4)
@@ -564,7 +564,7 @@ struct WordGameView: View {
                 .padding(14)
                 .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.adaptivePlain)
         } else {
             let hasInput = !typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             VStack(alignment: .leading, spacing: 12) {
@@ -602,24 +602,30 @@ struct WordGameView: View {
                     let placeholder = item.isCollocation
                         ? AppLanguage.localized( "Type the missing phrase")
                         : AppLanguage.localized( "Type the missing word")
-                    TextField(
-                        "",
-                        text: $typedAnswer,
-                        prompt: Text(placeholder).foregroundStyle(.tertiary)
-                    )
-                    .focused($answerFocused)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 24 * settings.fontScale.multiplier, weight: .semibold))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .onSubmit {
-                        guard hasInput else { return }
-                        if cardPhase == .revealed {
-                            submitRevealedSpelling(typedAnswer, item: item)
-                        } else {
-                            submitTextAnswer(typedAnswer, item: item)
+                    ZStack(alignment: .leading) {
+                        if typedAnswer.isEmpty {
+                            Text(placeholder)
+                                .font(.title3.weight(.medium))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .allowsHitTesting(false)
                         }
+                        TextField("", text: $typedAnswer)
+                            .focused($answerFocused)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 24 * settings.fontScale.multiplier, weight: .semibold))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .onSubmit {
+                                guard hasInput else { return }
+                                if cardPhase == .revealed {
+                                    submitRevealedSpelling(typedAnswer, item: item)
+                                } else {
+                                    submitTextAnswer(typedAnswer, item: item)
+                                }
+                            }
                     }
                     .padding(.vertical, 8)
 
@@ -662,7 +668,7 @@ struct WordGameView: View {
                                     .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
                                     .foregroundStyle(selected ? AppTheme.accent : AppTheme.textSecondary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
                         Spacer()
                     }
@@ -679,7 +685,7 @@ struct WordGameView: View {
                             )
                         }
                         .font(.caption2.weight(.semibold))
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
 
                         Button(AppLanguage.localized("Context clue (5 coins)")) {
                             if settings.spendCoins(amount: 5, kind: "spend_hint_2", reason: "Context hint", context: modelContext) {
@@ -693,7 +699,7 @@ struct WordGameView: View {
                             }
                         }
                         .font(.caption2.weight(.semibold))
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                         .disabled(balance < 5)
 
                         Button(AppLanguage.localized("First letter (5 coins)")) {
@@ -708,7 +714,7 @@ struct WordGameView: View {
                             }
                         }
                         .font(.caption2.weight(.semibold))
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                         .disabled(balance < 5)
                     }
                 }
@@ -742,7 +748,7 @@ struct WordGameView: View {
                         }
                     }
                     .font(.caption.weight(.semibold))
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.adaptiveBorderless)
                 }
 
                 let canHint = cardPhase == .answering && WordGameEngine.canUseHint(
@@ -764,7 +770,7 @@ struct WordGameView: View {
                     } label: {
                         Label(AppLanguage.localized( "Hint"), systemImage: "lightbulb")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .controlSize(.large)
                     .disabled(!canHint)
 
@@ -775,7 +781,7 @@ struct WordGameView: View {
                             Label(AppLanguage.localized( "Learn the word"), systemImage: "eye")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .controlSize(.large)
                     } else {
                         Button {
@@ -788,7 +794,7 @@ struct WordGameView: View {
                             Text(AppLanguage.localized( "Check"))
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .controlSize(.large)
                         .disabled(!hasInput)
                     }
@@ -802,7 +808,7 @@ struct WordGameView: View {
                             Text(AppLanguage.localized( "Skip & practice later"))
                                 .font(.subheadline.weight(.medium))
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.adaptiveBorderless)
                     } else if hasInput {
                         Button(role: .destructive) {
                             revealAnswer(item: item)
@@ -810,7 +816,7 @@ struct WordGameView: View {
                             Label(AppLanguage.localized( "Show answer"), systemImage: "eye")
                                 .font(.subheadline.weight(.medium))
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.adaptiveBorderless)
                     }
 
                     Spacer()
@@ -822,7 +828,7 @@ struct WordGameView: View {
                             Text(AppLanguage.localized( "Already know"))
                                 .font(.subheadline)
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.adaptiveBorderless)
                     }
                 }
                 .padding(.top, 2)
@@ -946,7 +952,7 @@ struct WordGameView: View {
                         )
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
 
                     Button {
@@ -959,7 +965,7 @@ struct WordGameView: View {
                         Text(AppLanguage.localized( "Done"))
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .controlSize(.large)
                 }
                 .padding(.top, 8)
@@ -1685,7 +1691,7 @@ struct WordGameView: View {
                 )
             }
             .font(.caption.weight(.semibold))
-            .buttonStyle(.borderless)
+            .buttonStyle(.adaptiveBorderless)
 
             if let mistakeExplanation {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1717,7 +1723,7 @@ struct WordGameView: View {
                         }
                     }
                     .font(.caption.weight(.semibold))
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.adaptiveBorderless)
                     .disabled(mistakeAiLoading)
                 }
                 .padding(10)

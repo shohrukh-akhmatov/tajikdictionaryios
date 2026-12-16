@@ -62,7 +62,7 @@ struct GrammarRoadmapView: View {
                                     let target = dueRecords.count > 1 ? "interleaved" : dueRecords[0].topicId
                                     activeSession = GrammarSessionLaunch(scopeType: "fsrs_review", targetId: target)
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                             }
                             .padding(14)
                         }
@@ -90,7 +90,7 @@ struct GrammarRoadmapView: View {
                                                 Text(unitMeta.map { "\($0.id) · \($0.title)" } ?? uId)
                                                     .font(.caption.weight(.semibold))
                                             }
-                                            .buttonStyle(.bordered)
+                                            .buttonStyle(.adaptiveBordered)
                                         }
                                     }
                                 }
@@ -114,7 +114,7 @@ struct GrammarRoadmapView: View {
                             }
                             Spacer()
                             Button(AppLanguage.localized("Placement")) { onOpenPlacement() }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.adaptiveBordered)
                         }
                         .padding(14)
                     }
@@ -136,7 +136,7 @@ struct GrammarRoadmapView: View {
                                         )
                                         .foregroundStyle(selectedLevel == lvl.id ? .white : AppTheme.textPrimary)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
                             }
                         }
                     }
@@ -182,7 +182,7 @@ struct GrammarRoadmapView: View {
                                 Button(AppLanguage.localized("Start Test")) {
                                     activeSession = GrammarSessionLaunch(scopeType: "level_test", targetId: levelSummary.id)
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                             }
                             .padding(14)
                         }
@@ -253,7 +253,7 @@ struct GrammarRoadmapView: View {
                             .foregroundStyle(AppTheme.textSecondary)
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.adaptivePlain)
 
                 ProgressView(value: ratio)
 
@@ -312,7 +312,7 @@ struct GrammarRoadmapView: View {
                                 Image(systemName: showChecklist ? "chevron.up" : "chevron.down")
                             }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                         if showChecklist {
                             GrammarMarkdownSectionView(markdown: detail.checklistMd)
                         }
@@ -322,13 +322,13 @@ struct GrammarRoadmapView: View {
                         Button(AppLanguage.localized("Unit Review")) {
                             activeSession = GrammarSessionLaunch(scopeType: "unit_review", targetId: unit.id)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                         .frame(maxWidth: .infinity)
 
                         Button(AppLanguage.localized("Unit Test (75%)")) {
                             activeSession = GrammarSessionLaunch(scopeType: "unit_test", targetId: unit.id)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .frame(maxWidth: .infinity)
                     }
                 }

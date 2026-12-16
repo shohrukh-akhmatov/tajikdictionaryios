@@ -36,7 +36,7 @@ struct SentenceExplainerSheet: View {
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(AppTheme.accent)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
                             }
                             Text("\"\(sentenceText)\"")
                                 .font(.title3.bold())
@@ -80,7 +80,7 @@ struct SentenceExplainerSheet: View {
                                         in: RoundedRectangle(cornerRadius: 8)
                                     )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
                             }
                         }
 

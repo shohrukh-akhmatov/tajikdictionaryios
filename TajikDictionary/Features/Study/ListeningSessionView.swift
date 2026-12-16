@@ -157,9 +157,10 @@ struct ListeningSessionView: View {
                 VStack(spacing: 14) {
                     LanguageTag(language: card.language)
                     Text(card.headword)
-                        .font(.system(size: 32, weight: .bold))
+                        .font(.largeTitle.bold())
                         .foregroundStyle(AppTheme.textPrimary)
                         .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.65)
                     if showMeaning {
                         Text(card.preview)
                             .font(.title3.weight(.medium))
@@ -280,7 +281,7 @@ struct ListeningSessionView: View {
                                             typedAnswer = selectedTileIndices.map { tokens[$0] }.joined(separator: " ")
                                         }
                                         .font(.caption.weight(.semibold))
-                                        .buttonStyle(.bordered)
+                                        .buttonStyle(.adaptiveBordered)
                                         .tint(used ? AppTheme.accent : .secondary)
                                     }
                                 }
@@ -374,7 +375,7 @@ struct ListeningSessionView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.adaptiveBorderedProminent)
                 .tint(isCorrect ? .green : AppTheme.accent)
             } else {
                 HStack(spacing: 12) {
@@ -382,7 +383,7 @@ struct ListeningSessionView: View {
                         isCorrect = false
                         isSubmitted = true
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
 
                     Button {
                         checkQuizAnswer(card: card, clozeData: clozeData)
@@ -392,7 +393,7 @@ struct ListeningSessionView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
                     .tint(AppTheme.accent)
                     .disabled(typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }

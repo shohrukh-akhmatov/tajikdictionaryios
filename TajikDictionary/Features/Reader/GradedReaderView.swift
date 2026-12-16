@@ -201,7 +201,7 @@ struct GradedReaderView: View {
                                     .background(levelFilter == lvl ? AppTheme.accent : AppTheme.card, in: Capsule())
                                     .foregroundStyle(levelFilter == lvl ? .white : AppTheme.textPrimary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
                     }
                 }
@@ -276,7 +276,7 @@ struct GradedReaderView: View {
                             .padding(16)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.adaptivePlain)
                 }
             }
             .padding()
@@ -333,7 +333,7 @@ struct GradedReaderView: View {
                                     Label("Save Phrase to FSRS", systemImage: "bookmark.fill")
                                         .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                             }
                         }
 
@@ -347,49 +347,31 @@ struct GradedReaderView: View {
                 }
 
                 AppCard(cornerRadius: 18) {
-                    FlowLayout(spacing: 4) {
-                        ForEach(storyWords.indices, id: \.self) { idx in
-                            let raw = storyWords[idx]
-                            let clean = TextNormalizer.searchKey(raw)
-                            let isKnown = clean.count <= 2 || knownKeys.contains(clean)
-                            let inSpan: Bool = {
-                                guard let s = spanStart else { return false }
-                                guard let e = spanEnd else { return idx == s }
-                                return idx >= min(s, e) && idx <= max(s, e)
-                            }()
-
-                            Button {
-                                if phraseMode {
-                                    if spanStart == nil || spanEnd != nil {
-                                        spanStart = idx
-                                        spanEnd = nil
-                                    } else if let s = spanStart {
-                                        let lo = min(s, idx)
-                                        let hi = min(max(s, idx), lo + 4)
-                                        spanStart = lo
-                                        spanEnd = hi
-                                    }
-                                } else {
-                                    let lookup = raw.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                                    if !lookup.isEmpty {
-                                        lookupTarget = StoryLookupTarget(word: lookup)
-                                    }
+                    BookProseTextView(
+                        rawText: story.text,
+                        spanStart: spanStart,
+                        spanEnd: spanEnd,
+                        fontScale: settings.fontScale.multiplier,
+                        onTokenTap: { idx, raw in
+                            if phraseMode {
+                                if spanStart == nil || spanEnd != nil {
+                                    spanStart = idx
+                                    spanEnd = nil
+                                } else if let s = spanStart {
+                                    let lo = min(s, idx)
+                                    let hi = min(max(s, idx), lo + 4)
+                                    spanStart = lo
+                                    spanEnd = hi
                                 }
-                            } label: {
-                                Text(raw)
-                                    .font(.body)
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 2)
-                                    .background(
-                                        inSpan ? AppTheme.accent.opacity(0.25) : (isKnown ? Color.clear : AppTheme.accentSoft.opacity(0.5)),
-                                        in: RoundedRectangle(cornerRadius: 5)
-                                    )
+                            } else {
+                                let lookup = raw.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+                                if !lookup.isEmpty {
+                                    lookupTarget = StoryLookupTarget(word: lookup)
+                                }
                             }
-                            .buttonStyle(.plain)
                         }
-                    }
-                    .padding(16)
+                    )
+                    .padding(18)
                 }
 
                 if !story.connectedSpeechNotes.isEmpty {
@@ -432,7 +414,7 @@ struct GradedReaderView: View {
                                         }
                                         .padding(.vertical, 3)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.adaptivePlain)
                                 }
                                 if quizSubmitted {
                                     let ok = selectedAnswers[q.id] == q.answerIndex
@@ -467,7 +449,7 @@ struct GradedReaderView: View {
                             Text("Check Answers")
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .disabled(selectedAnswers.count < story.questions.count)
                     }
                 }

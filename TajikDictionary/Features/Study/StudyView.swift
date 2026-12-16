@@ -99,7 +99,7 @@ struct StudyView: View {
                     Button(AppLanguage.localized( "Study Again")) {
                         Task { await reloadCards() }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
                 }
             } else {
                 let card = cards[currentIndex]
@@ -194,7 +194,7 @@ struct StudyView: View {
                         Text(AppLanguage.localized( "Show Answer"))
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
                     .padding(.horizontal)
                 } else {
@@ -205,7 +205,7 @@ struct StudyView: View {
                                 .minimumScaleFactor(0.8)
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
 
                         Button { grade(card, .good) } label: {
                             Text(AppLanguage.localized( "Good"))
@@ -213,7 +213,7 @@ struct StudyView: View {
                                 .minimumScaleFactor(0.8)
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
 
                         Button { grade(card, .easy) } label: {
                             Text(AppLanguage.localized( "Easy"))
@@ -221,7 +221,7 @@ struct StudyView: View {
                                 .minimumScaleFactor(0.8)
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                     }
                     .controlSize(.large)
                     .padding(.horizontal)
@@ -296,7 +296,7 @@ struct StudyView: View {
                 .padding(.vertical, 6)
                 .background(active ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12), in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.adaptivePlain)
     }
 
     private func reloadCards() async {

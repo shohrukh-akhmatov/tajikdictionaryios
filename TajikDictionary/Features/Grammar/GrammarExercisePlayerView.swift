@@ -289,7 +289,7 @@ struct GrammarExercisePlayerView: View {
                                             : AppLanguage.localized("Hint (5 coins)")
                                     )
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.adaptiveBordered)
                                 .disabled(!canPayHint2)
                             }
 
@@ -311,7 +311,7 @@ struct GrammarExercisePlayerView: View {
                                         }
                                     }
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                                 .frame(maxWidth: .infinity)
                             } else {
                                 Button(currentIndex + 1 < session.items.count ? AppLanguage.localized("Next") : AppLanguage.localized("Finish")) {
@@ -340,7 +340,7 @@ struct GrammarExercisePlayerView: View {
                                         persistCompletion(session: session)
                                     }
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                                 .frame(maxWidth: .infinity)
                             }
                         }
@@ -379,7 +379,7 @@ struct GrammarExercisePlayerView: View {
                             in: RoundedRectangle(cornerRadius: 12)
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.adaptivePlain)
                 }
             }
 
@@ -389,7 +389,7 @@ struct GrammarExercisePlayerView: View {
                     Button(textAnswer == val ? "● \(label)" : label) {
                         if lastGrade == nil { textAnswer = val }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .frame(maxWidth: .infinity)
                 }
             }
@@ -411,7 +411,7 @@ struct GrammarExercisePlayerView: View {
                                     selectedLeft = selectedLeft == pair.left ? nil : pair.left
                                 }
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.adaptiveBordered)
                         }
                     }
                 }
@@ -424,7 +424,7 @@ struct GrammarExercisePlayerView: View {
                                 matchedPairs[left] = right
                                 selectedLeft = nil
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.adaptiveBordered)
                             .disabled(used || selectedLeft == nil || lastGrade != nil)
                         }
                     }
@@ -489,7 +489,7 @@ struct GrammarExercisePlayerView: View {
                                 }
                                 textAnswer = orderedIndices.map { item.tokens[$0] }.joined(separator: " ")
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.adaptiveBordered)
                             .opacity(used ? 0.5 : 1.0)
                         }
                     }
@@ -518,7 +518,7 @@ struct GrammarExercisePlayerView: View {
                     Button(showModelAnswer ? AppLanguage.localized("Hide Model Answer") : AppLanguage.localized("Show Model Answer")) {
                         showModelAnswer.toggle()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
 
                     Button {
                         coachLoading = true
@@ -553,7 +553,7 @@ struct GrammarExercisePlayerView: View {
                             Text(coachLoading ? AppLanguage.localized("Getting coach feedback…") : AppLanguage.localized("Ask AI Writing Coach"))
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .disabled(wordCount < 3 || coachLoading)
                 }
 
@@ -587,7 +587,7 @@ struct GrammarExercisePlayerView: View {
                 ForEach(["'", "n't", "'m", "'re", "'s", "'ve", "?"], id: \.self) { token in
                     Button(token) { onTap(token) }
                         .font(.caption.weight(.semibold))
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                 }
             }
         }
@@ -644,11 +644,11 @@ struct GrammarExercisePlayerView: View {
                                     Button(String(format: AppLanguage.localized("%@ · Form"), tId)) {
                                         remediationTopic = GrammarTopicLaunch(topicId: tId, step: 2)
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(.adaptiveBordered)
                                     Button(String(format: AppLanguage.localized("%@ · Notes & P2"), tId)) {
                                         remediationTopic = GrammarTopicLaunch(topicId: tId, step: 3)
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(.adaptiveBordered)
                                 }
                             }
                         }
@@ -667,7 +667,7 @@ struct GrammarExercisePlayerView: View {
                                 scheduleTopicForFsrsSupport(session: session)
                                 dismiss()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.adaptiveBordered)
                             .frame(maxWidth: .infinity)
                         }
                         .padding(14)
@@ -678,11 +678,11 @@ struct GrammarExercisePlayerView: View {
                     Button(AppLanguage.localized("Retake")) {
                         shuffleSeed += 1
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .frame(maxWidth: .infinity)
 
                     Button(AppLanguage.localized("Done")) { dismiss() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .frame(maxWidth: .infinity)
                 }
             }

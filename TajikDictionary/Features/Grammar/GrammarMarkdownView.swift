@@ -340,7 +340,7 @@ private struct NoticingQuestionCardView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.adaptivePlain)
             if let onWordTap {
                 let tokens = question
                     .replacingOccurrences(of: "[*_`>]", with: "", options: .regularExpression)
@@ -410,7 +410,7 @@ private struct CcqRevealCard: View {
             .padding(12)
             .background(AppTheme.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.adaptivePlain)
     }
 }
 
@@ -480,7 +480,7 @@ struct InlineWordLookupSheet: View {
                                     try? modelContext.save()
                                     savedIds.insert(hit.id)
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                             }
                         }
                     }

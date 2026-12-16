@@ -125,7 +125,7 @@ struct EntryDetailView: View {
                                 .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
 
                         Button {
                             toggleFavorite(detail)
@@ -134,7 +134,7 @@ struct EntryDetailView: View {
                                 .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
 
                         Button {
                             queueForPractice(detail)
@@ -143,7 +143,7 @@ struct EntryDetailView: View {
                                 .font(.caption.weight(.bold))
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
 
                         ShareLink(item: shareText(for: detail)) {
                             Image(systemName: "square.and.arrow.up")
@@ -251,7 +251,7 @@ struct EntryDetailView: View {
                                         .padding(.vertical, 8)
                                         .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
 
                                 Button {
                                     SpeechSpeaker.shared.speakSlow(detail.entry.headword, language: detail.entry.language)
@@ -263,7 +263,7 @@ struct EntryDetailView: View {
                                         .padding(.vertical, 8)
                                         .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
                             }
 
                             Button {
@@ -276,7 +276,7 @@ struct EntryDetailView: View {
                                     .padding(.vertical, 8)
                                     .background(AppTheme.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
 
                             Button {
                                 UIPasteboard.general.string = shareText(for: detail)
@@ -292,7 +292,7 @@ struct EntryDetailView: View {
                                 .padding(.vertical, 8)
                                 .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
 
                         if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
@@ -323,6 +323,7 @@ struct EntryDetailView: View {
                                                 .font(.subheadline)
                                                 .foregroundStyle(AppTheme.textSecondary)
                                                 .lineLimit(1)
+                                                .minimumScaleFactor(0.65)
                                         }
                                     }
                                     Spacer()
@@ -391,7 +392,7 @@ struct EntryDetailView: View {
                                                     .font(.caption)
                                                     .foregroundStyle(AppTheme.accent)
                                             }
-                                            .buttonStyle(.plain)
+                                            .buttonStyle(.adaptivePlain)
                                         }
                                     }
                                 }
@@ -484,7 +485,7 @@ struct EntryDetailView: View {
                                                     .foregroundStyle(AppTheme.accent)
                                                     .frame(width: 30, height: 30)
                                             }
-                                            .buttonStyle(.plain)
+                                            .buttonStyle(.adaptivePlain)
                                             .accessibilityLabel(AppLanguage.localized( "Listen"))
                                         }
 
@@ -517,7 +518,7 @@ struct EntryDetailView: View {
                                 .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                     }
                 }
 
@@ -554,7 +555,7 @@ struct EntryDetailView: View {
                                                 .font(.caption)
                                                 .foregroundStyle(AppTheme.accent)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(.adaptivePlain)
                                     }
                                 }
 
@@ -578,7 +579,7 @@ struct EntryDetailView: View {
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(AppTheme.accent)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
                                 .padding(.top, 2)
                             }
                             .padding(16)
@@ -594,7 +595,7 @@ struct EntryDetailView: View {
                         )
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .disabled(exampleSubmitted)
                 }
 
@@ -765,7 +766,7 @@ struct EntryDetailView: View {
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
 
                                 if !isMastered {
                                     Button {
@@ -775,7 +776,7 @@ struct EntryDetailView: View {
                                             .font(.subheadline.weight(.semibold))
                                             .frame(maxWidth: .infinity)
                                     }
-                                    .buttonStyle(.bordered)
+                                    .buttonStyle(.adaptiveBordered)
                                 }
                             }
                         }
@@ -804,7 +805,7 @@ struct EntryDetailView: View {
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.adaptivePlain)
             }
         }
     }

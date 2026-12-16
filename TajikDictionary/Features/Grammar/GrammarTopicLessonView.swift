@@ -45,7 +45,7 @@ struct GrammarTopicLessonView: View {
                                         .background(stepIndex == idx ? AppTheme.accent : AppTheme.card, in: Capsule())
                                         .foregroundStyle(stepIndex == idx ? .white : AppTheme.textPrimary)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
                             }
                         }
                     }
@@ -241,7 +241,7 @@ struct GrammarTopicLessonView: View {
                                                 Text("\(label) (\(ex.items.count))")
                                             }
                                         }
-                                        .buttonStyle(.bordered)
+                                        .buttonStyle(.adaptiveBordered)
                                     }
                                 }
                             }
@@ -249,7 +249,7 @@ struct GrammarTopicLessonView: View {
                                 Button(String(format: AppLanguage.localized("Topic Mastery Test (%d%% pass)"), Int(test.passMark * 100))) {
                                     activeSession = GrammarSessionLaunch(scopeType: "topic_test", targetId: detail.index.id)
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                                 .frame(maxWidth: .infinity)
                             }
                         }
@@ -259,17 +259,17 @@ struct GrammarTopicLessonView: View {
                     HStack {
                         if stepIndex > 0 {
                             Button(AppLanguage.localized("Previous")) { stepIndex -= 1 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.adaptiveBordered)
                         }
                         Spacer()
                         if stepIndex < steps.count - 1 {
                             Button(AppLanguage.localized("Next Step")) { stepIndex += 1 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.adaptiveBorderedProminent)
                         } else if let firstPractice = detail.practice.first {
                             Button(AppLanguage.localized("Start P1 Practice")) {
                                 activeSession = GrammarSessionLaunch(scopeType: "practice", targetId: firstPractice.id)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.adaptiveBorderedProminent)
                         }
                     }
                 }

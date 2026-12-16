@@ -89,7 +89,7 @@ struct WritingStudioView: View {
                                             .padding(.vertical, 5)
                                             .background(timerActive ? Color.orange.opacity(0.2) : AppTheme.card, in: Capsule())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.adaptivePlain)
                                 }
 
                                 Text("FSRS queue words turn green as you write them:")
@@ -163,7 +163,7 @@ struct WritingStudioView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
                     .disabled(userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 

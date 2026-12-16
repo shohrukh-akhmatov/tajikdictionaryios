@@ -42,7 +42,7 @@ struct StudyLanguagePicker: View {
                             )
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.adaptivePlain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -65,7 +65,7 @@ struct StudyLanguagePicker: View {
                             )
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.adaptivePlain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -95,6 +95,7 @@ struct StudyLanguageMenu: View {
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                 HStack(spacing: 3) {
                     Text(verbatim: "\(settings.studyMode.base.tag) ⇄ \(settings.studyMode.partner.tag)")
                     Image(systemName: "chevron.down")

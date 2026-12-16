@@ -13,7 +13,7 @@ struct PlacementTestView: View {
     @State private var report: DiagnosticReport?
 
     // Launcher state
-    @State private var anchor: DiagnosticAnchor = .starter
+    @State private var anchor: DiagnosticAnchor = .basics
     @State private var selectedMode: DiagnosticMode = .quick
     @State private var isLauncher = true
 
@@ -73,7 +73,7 @@ struct PlacementTestView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .tint(anchor == a ? .accentColor : Color.secondary.opacity(0.2))
                         .foregroundStyle(anchor == a ? .white : .primary)
                     }
@@ -87,7 +87,7 @@ struct PlacementTestView: View {
                         Text(AppLanguage.localized("Quick Check (~90s)"))
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
 
                     Button {
@@ -96,7 +96,7 @@ struct PlacementTestView: View {
                         Text(AppLanguage.localized("Full Diagnostic (~8m)"))
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .controlSize(.large)
                 }
                 .padding(.horizontal)
@@ -104,7 +104,7 @@ struct PlacementTestView: View {
                 Button(AppLanguage.localized("Skip Test")) {
                     dismiss()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.adaptivePlain)
                 .foregroundStyle(.secondary)
             }
             .padding(.vertical, 32)
@@ -219,6 +219,23 @@ struct PlacementTestView: View {
                     ProgressView(value: Double(s.recordedResponses().count), total: Double(s.totalTargetItems))
                 }
 
+                HStack {
+                    let domainLabel: String = {
+                        switch item {
+                        case .dualCloze, .morphology: return AppLanguage.localized("Grammar")
+                        case .vocabProbe: return AppLanguage.localized("Vocabulary")
+                        case .listening: return AppLanguage.localized("Listening")
+                        }
+                    }()
+                    Text("\(domainLabel) · \(item.level)")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.accentColor)
+                    Spacer()
+                }
+
                 switch item {
                 case .dualCloze(let data):
                     dualClozeView(data)
@@ -237,7 +254,7 @@ struct PlacementTestView: View {
                         Text(AppLanguage.localized("I don't know"))
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .padding(.top)
                 }
             }
@@ -248,40 +265,50 @@ struct PlacementTestView: View {
 
     private func dualClozeView(_ data: DiagnosticDualClozeItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            FlowLayout(spacing: 8) {
-                let parts = data.prompt.components(separatedBy: "___")
-                ForEach(0..<parts.count, id: \.self) { idx in
-                    Text(parts[idx])
-                        .font(.title3.bold())
+            let numberedPrompt: String = {
+                var n = 0
+                var out = data.prompt
+                while let range = out.range(of: "___") {
+                    n += 1
+                    out.replaceSubrange(range, with: "(\(n)) ____")
+                }
+                return out
+            }()
 
-                    if idx < data.blanks.count {
-                        let blank = data.blanks[idx]
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(blank.localizedCue(languageCode: settings.studyMode.base.rawValue))
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+            Text(numberedPrompt)
+                .font(.title3.bold())
 
-                            TextField("", text: $dualInputs[idx])
-                                .textFieldStyle(.roundedBorder)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                                .focused($answerFocused)
-                                .submitLabel(idx == data.blanks.count - 1 ? .done : .next)
-                                .onSubmit {
-                                    if idx == data.blanks.count - 1 {
-                                        submitDualCloze(data)
-                                    }
-                                }
-                                .frame(minWidth: 80)
+            ForEach(0..<data.blanks.count, id: \.self) { idx in
+                let blank = data.blanks[idx]
+                let cue = blank.localizedCue(languageCode: settings.studyMode.base.rawValue)
+                let labelText = cue.isEmpty
+                    ? "\(idx + 1). \(blank.role == "grammar" ? "Grammar" : "Word")"
+                    : "\(idx + 1). \(cue)"
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(labelText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+
+                    TextField("", text: $dualInputs[idx])
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .focused($answerFocused)
+                        .submitLabel(idx == data.blanks.count - 1 ? .done : .next)
+                        .onSubmit {
+                            if idx == data.blanks.count - 1 {
+                                submitDualCloze(data)
+                            }
                         }
-                    }
                 }
             }
 
             Button("Check") {
                 submitDualCloze(data)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
 
             outcomeBanner
@@ -311,7 +338,7 @@ struct PlacementTestView: View {
             Button("Check") {
                 submitSingle(data.accepted, typoTolerance: false, item: .morphology(data))
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
 
             outcomeBanner
@@ -350,7 +377,7 @@ struct PlacementTestView: View {
             Button("Check") {
                 submitSingle(data.accepted, typoTolerance: data.typoTolerance, item: .vocabProbe(data))
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
 
             outcomeBanner
@@ -405,7 +432,7 @@ struct PlacementTestView: View {
             Button("Check") {
                 submitSingle(data.accepted, typoTolerance: true, item: .listening(data))
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
 
             if checkedOutcome == nil {
@@ -414,7 +441,7 @@ struct PlacementTestView: View {
                     stepper?.skipListening()
                     submitSkip(item: .listening(data))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.adaptiveBorderless)
                 .foregroundStyle(.secondary)
             }
 
@@ -450,7 +477,7 @@ struct PlacementTestView: View {
                             advanceToNext()
                         }
                         .font(.caption.bold())
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                     }
                 }
             }
@@ -547,7 +574,7 @@ struct PlacementTestView: View {
                 Button("Done") {
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.adaptiveBorderedProminent)
                 .controlSize(.large)
                 .frame(maxWidth: .infinity)
 
@@ -556,7 +583,7 @@ struct PlacementTestView: View {
                     stepper = nil
                     report = nil
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.adaptiveBordered)
 
                 Menu("Override Level") {
                     ForEach(CefrLevel.allCases, id: \.self) { level in

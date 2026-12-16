@@ -175,6 +175,7 @@ struct ModeSwitcher: View {
                     .font(.caption.weight(.bold))
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(AppTheme.textSecondary)
@@ -253,7 +254,7 @@ struct SpecialCharKeyboardBar: View {
                                         .stroke(AppTheme.border.opacity(0.7), lineWidth: 1)
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.adaptivePlain)
                     }
                 }
             }
@@ -295,7 +296,7 @@ struct ParentGateSheet: View {
                         wrong = true
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.adaptiveBorderedProminent)
             }
             .padding(24)
             .toolbar {
@@ -332,6 +333,7 @@ struct WordRowView: View {
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.textSecondary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.65)
                 }
             }
             Spacer(minLength: 0)

@@ -63,7 +63,7 @@ struct SettingsView: View {
                         Button(settings.plusActive ? "View" : "Upgrade") {
                             showPlusSheet = true
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                     }
                 }
 

@@ -21,6 +21,7 @@ struct SearchView: View {
     @Binding var deepLinkEntryId: Int64?
     @Binding var requestedSegment: DictionarySegment?
     var onOpenYou: () -> Void = {}
+    var todayDashboard: (() -> AnyView)? = nil
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var recent: [HistoryItem]
     @State private var viewModel: SearchViewModel?
     @State private var query: String = ""
@@ -42,11 +43,13 @@ struct SearchView: View {
     init(
         deepLinkEntryId: Binding<Int64?> = .constant(nil),
         requestedSegment: Binding<DictionarySegment?> = .constant(nil),
-        onOpenYou: @escaping () -> Void = {}
+        onOpenYou: @escaping () -> Void = {},
+        todayDashboard: (() -> AnyView)? = nil
     ) {
         _deepLinkEntryId = deepLinkEntryId
         _requestedSegment = requestedSegment
         self.onOpenYou = onOpenYou
+        self.todayDashboard = todayDashboard
     }
 
     var body: some View {
@@ -74,7 +77,7 @@ struct SearchView: View {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(AppTheme.textSecondary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
 
                         if let locale = voiceLocale {
@@ -92,7 +95,7 @@ struct SearchView: View {
                                 Image(systemName: voice.isListening ? "waveform.circle.fill" : "mic.fill")
                                     .foregroundStyle(voice.isListening ? AppTheme.accent : AppTheme.textSecondary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                             .accessibilityLabel(AppLanguage.localized("Voice search"))
                         }
 
@@ -102,7 +105,7 @@ struct SearchView: View {
                             Image(systemName: "doc.text.viewfinder")
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.adaptivePlain)
                         .accessibilityLabel("Photo OCR Lookup")
                     }
                     .padding(.horizontal, 12)
@@ -225,7 +228,7 @@ struct SearchView: View {
                 Button("Switch to \(suggested.title)") {
                     settings.mode = suggested
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.adaptiveBorderedProminent)
             }
         } else if let outcome = viewModel?.outcome, outcome.results.isEmpty {
             ContentUnavailableView {
@@ -238,7 +241,7 @@ struct SearchView: View {
                 } label: {
                     Label(AppLanguage.localized("Report missing word"), systemImage: "envelope")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.adaptiveBordered)
             }
         } else if let outcome = viewModel?.outcome {
             ScrollView {
@@ -296,7 +299,7 @@ struct SearchView: View {
                                         )
                                         .foregroundStyle(selectedPosFilter == nil ? Color.white : AppTheme.textPrimary)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
 
                                 ForEach(presentPos, id: \.self) { pos in
                                     let isSelected = selectedPosFilter == pos
@@ -313,7 +316,7 @@ struct SearchView: View {
                                             )
                                             .foregroundStyle(isSelected ? Color.white : AppTheme.textPrimary)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.adaptivePlain)
                                 }
                             }
                             .padding(.horizontal, 2)
@@ -403,6 +406,10 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 20) {
                 if let wotd = viewModel?.wordOfTheDay {
                     wordOfTheDayCard(wotd)
+                }
+
+                if let todayDashboard {
+                    todayDashboard()
                 }
 
                 if !recent.isEmpty {
@@ -517,7 +524,7 @@ struct SearchView: View {
                             .padding(.vertical, 8)
                             .background(AppTheme.accentSoft, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.adaptivePlain)
                         .accessibilityLabel(AppLanguage.localized( "Listen"))
                     }
                 }

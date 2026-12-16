@@ -80,7 +80,7 @@ struct ListeningQuizView: View {
                             answer = selectedTiles.joined(separator: " ")
                         }
                         .font(.caption.bold())
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                     }
                 }
                 if !isSubmitted && !selectedTiles.isEmpty {
@@ -165,7 +165,7 @@ struct ListeningQuizView: View {
                         Button("Continue") {
                             onComplete?(isCorrect)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .padding(.top, 4)
                     }
                 }
@@ -183,7 +183,7 @@ struct ListeningQuizView: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.adaptiveBorderedProminent)
                 .controlSize(.large)
                 .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

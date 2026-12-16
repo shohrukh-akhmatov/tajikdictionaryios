@@ -171,7 +171,7 @@ struct DuelMatchView: View {
                                     }
                                 }
                                 .font(.caption)
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.adaptiveBordered)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -395,7 +395,7 @@ struct DuelMatchView: View {
                                 .font(.caption)
                                 .foregroundStyle(saved ? AppTheme.accent : AppTheme.textSecondary)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.adaptivePlain)
                     }
                 }
                 Text(move.displayWord)
@@ -777,11 +777,11 @@ private struct UsedWordsSheetView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         Button("All (\(moves.count))") { selectedLetter = "ALL" }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.adaptiveBorderedProminent)
                             .tint(selectedLetter == "ALL" ? AppTheme.accent : AppTheme.cardSubtle)
                         ForEach(letterCounts, id: \.0) { letter, cnt in
                             Button("\(letter) (\(cnt))") { selectedLetter = letter }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.adaptiveBordered)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -806,7 +806,7 @@ private struct UsedWordsSheetView: View {
                                 Image(systemName: saved ? "star.fill" : "star")
                                     .foregroundStyle(saved ? AppTheme.accent : AppTheme.textSecondary)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
                     }
                 }
@@ -850,7 +850,7 @@ private struct DuelPostMatchSheetView: View {
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                         HStack(spacing: 12) {
-                            Button("Rematch", action: onRematch).buttonStyle(.borderedProminent)
+                            Button("Rematch", action: onRematch).buttonStyle(.adaptiveBorderedProminent)
                             ShareLink(item: "Zabonomuz Word-Chain: \(moves.count) words! Longest: \(longest)") {
                                 Label("Share", systemImage: "square.and.arrow.up")
                             }

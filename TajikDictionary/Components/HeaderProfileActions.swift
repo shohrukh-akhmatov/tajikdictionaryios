@@ -25,14 +25,14 @@ struct HeaderProfileActions: View {
                         .font(.subheadline.bold())
                         .foregroundStyle(AppTheme.accentAmber)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.adaptivePlain)
 
                 Button(action: onOpenYou) {
                     Image(systemName: "person.crop.circle")
                         .font(.title3)
                         .foregroundStyle(AppTheme.textPrimary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.adaptivePlain)
                 .accessibilityLabel(AppLanguage.localized("You"))
             }
             .sheet(isPresented: $showWallet) {

@@ -194,7 +194,7 @@ struct YouView: View {
                                 UIPasteboard.general.string = settings.syncCode
                                 syncStatus = AppLanguage.localized("Copied")
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.adaptiveBorderless)
                         }
                     }
                     HStack {
@@ -243,7 +243,7 @@ struct YouView: View {
                                         .background(active ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
                                         .foregroundStyle(active ? AppTheme.onAccentSoft : AppTheme.textPrimary)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
                             }
                         }
                     }
@@ -275,7 +275,7 @@ struct YouView: View {
                             UIPasteboard.general.string = code
                             buddyFeedback = AppLanguage.localized("Copied")
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.adaptiveBorderless)
                     }
                     if let b = buddyStatus, !b.partnerInstallId.isEmpty {
                         HStack {

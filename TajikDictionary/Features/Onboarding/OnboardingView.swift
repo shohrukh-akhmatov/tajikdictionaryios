@@ -29,7 +29,7 @@ struct OnboardingView: View {
                     .font(.subheadline.weight(.semibold))
             }
             .tint(AppTheme.accent)
-            .frame(height: 44)
+            .frame(minHeight: 44)
             .padding(.horizontal, 20)
 
             TabView(selection: $step) {
@@ -105,7 +105,7 @@ struct OnboardingView: View {
                         settings.mode = option
                         settings.studyMode = option
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .tint(isSelected ? AppTheme.accent : AppTheme.textSecondary)
                 }
             }
@@ -117,7 +117,7 @@ struct OnboardingView: View {
                     Text(anchorLabel(anchor))
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.adaptiveBordered)
                 .tint(selectedAnchor == anchor ? AppTheme.accent : AppTheme.textSecondary)
             }
             Spacer()
@@ -175,7 +175,7 @@ struct OnboardingView: View {
                 .font(.headline)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.adaptiveBorderedProminent)
         .controlSize(.large)
         .tint(AppTheme.accent)
         .padding(.bottom, 8)

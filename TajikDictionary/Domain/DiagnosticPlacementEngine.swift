@@ -425,6 +425,96 @@ enum DiagnosticLoader {
 }
 
 enum DiagnosticPlacementEngine {
+    private static let irtGrid: [Double] = (0..<25).map { -3.0 + Double($0) * 0.25 }
+
+    private final class GrammarIrtEstimator {
+        private var posterior: [Double]
+        private(set) var observations = 0
+
+        init() {
+            let raw = irtGrid.map { t in
+                exp(-0.5 * pow((t + 1.2) / 1.8, 2))
+            }
+            let s = raw.reduce(0, +)
+            self.posterior = s > 0 ? raw.map { $0 / s } : Array(repeating: 1.0 / Double(raw.count), count: raw.count)
+        }
+
+        func update(band: Int, correct: Bool) {
+            observations += 1
+            let b = Double(max(0, min(6, band)) - 3)
+            let a = 1.45
+            for i in irtGrid.indices {
+                let pRaw = 1.0 / (1.0 + exp(-a * (irtGrid[i] - b)))
+                let p = 0.04 + 0.92 * pRaw
+                posterior[i] *= correct ? p : (1.0 - p)
+            }
+            let s = posterior.reduce(0, +)
+            if s > 0 {
+                for i in posterior.indices { posterior[i] /= s }
+            } else {
+                posterior = Array(repeating: 1.0 / Double(posterior.count), count: posterior.count)
+            }
+        }
+
+        func eapTheta() -> Double {
+            zip(irtGrid, posterior).reduce(0.0) { $0 + $1.0 * $1.1 }
+        }
+
+        func standardError() -> Double {
+            let mean = eapTheta()
+            let variance = zip(irtGrid, posterior).reduce(0.0) { $0 + pow($1.0 - mean, 2) * $1.1 }
+            return sqrt(variance)
+        }
+
+        func estimatedBand() -> Int {
+            max(0, min(6, Int((eapTheta() + 3.0).rounded())))
+        }
+
+        func fisherInformation(band: Int) -> Double {
+            let theta = eapTheta()
+            let b = Double(max(0, min(6, band)) - 3)
+            let a = 1.45
+            let p = 1.0 / (1.0 + exp(-a * (theta - b)))
+            return a * a * p * (1.0 - p)
+        }
+    }
+
+    private final class VocabBayesianEstimator {
+        private var posterior: [Double] = [0.16, 0.22, 0.20, 0.16, 0.12, 0.08, 0.06]
+        private(set) var observations = 0
+
+        func update(band: Int, correct: Bool) {
+            observations += 1
+            let b = Double(max(0, min(6, band)))
+            let slope = 1.35
+            for k in 0...6 {
+                let pRaw = 1.0 / (1.0 + exp(-slope * (Double(k) - b)))
+                let p = 0.03 + 0.94 * pRaw
+                posterior[k] *= correct ? p : (1.0 - p)
+            }
+            let s = posterior.reduce(0, +)
+            if s > 0 {
+                for k in posterior.indices { posterior[k] /= s }
+            } else {
+                posterior = Array(repeating: 1.0 / 7.0, count: 7)
+            }
+        }
+
+        func expectedBand() -> Double {
+            posterior.enumerated().reduce(0.0) { $0 + Double($1.offset) * $1.element }
+        }
+
+        func standardDeviation() -> Double {
+            let mean = expectedBand()
+            let variance = posterior.enumerated().reduce(0.0) { $0 + pow(Double($1.offset) - mean, 2) * $1.element }
+            return sqrt(variance)
+        }
+
+        func estimatedBand() -> Int {
+            max(0, min(6, Int(expectedBand().rounded())))
+        }
+    }
+
     static func evaluate(
         payload: DiagnosticPayload,
         mode: DiagnosticMode,
@@ -502,6 +592,10 @@ enum DiagnosticPlacementEngine {
             return highest
         }
 
+        // Reported CEFR bands must stay on the shared golden-vector contract
+        // (shared/spec/placement_vectors.json). The IRT/Bayesian estimators above are
+        // used only by AdaptiveStepper to choose the next item; they must not inflate
+        // the final level for spiky profiles.
         let gBand = highestPassedBand(gCorrect, gTotal)
         let vBand = highestPassedBand(vCorrect, vTotal)
         let listenCount = lTotal.reduce(0, +)
@@ -579,9 +673,15 @@ enum DiagnosticPlacementEngine {
         let mode: DiagnosticMode
         private var answeredIds: Set<String>
         private var responses: [DiagnosticRecordedResponse]
+        private let grammarIrt = GrammarIrtEstimator()
+        private let vocabBayes = VocabBayesianEstimator()
         private var currentBand: Int
-        private var consecutiveCorrect = 0
-        private var pendingSlipBand: Int?
+        private var consecutiveWrongItems = 0
+        private var consecutiveWrongBlanks = 0
+        private var grammarConsecutiveWrong = 0
+        private var vocabConsecutiveWrong = 0
+        private var grammarCapped = false
+        private var vocabCapped = false
         private var stepsTaken = 0
         private var listeningSkipped = false
 
@@ -590,7 +690,7 @@ enum DiagnosticPlacementEngine {
         init(
             payload: DiagnosticPayload,
             mode: DiagnosticMode,
-            anchor: DiagnosticAnchor,
+            anchor: DiagnosticAnchor = .basics,
             initialResponses: [DiagnosticRecordedResponse] = []
         ) {
             self.payload = payload
@@ -603,10 +703,28 @@ enum DiagnosticPlacementEngine {
         func skipListening() { listeningSkipped = true }
         func recordedResponses() -> [DiagnosticRecordedResponse] { responses }
 
+        private func shouldStopEarly() -> Bool {
+            guard stepsTaken >= 3 else { return false }
+            let grammarConverged = grammarCapped || (grammarIrt.observations >= 4 && grammarIrt.standardError() < 0.70)
+            let vocabConverged = vocabCapped || (vocabBayes.observations >= 4 && vocabBayes.standardDeviation() < 0.70)
+            if grammarConverged && vocabConverged && (mode == .quick || listeningSkipped || stepsTaken >= 14) {
+                return true
+            }
+            return false
+        }
+
         func nextItem() -> DiagnosticItemKind? {
-            guard stepsTaken < totalTargetItems else { return nil }
-            let wantVocab = mode == .quick ? (stepsTaken >= 4) : (stepsTaken >= 12 && stepsTaken <= 19)
+            guard stepsTaken < totalTargetItems, !shouldStopEarly() else { return nil }
+            let defaultWantVocab = mode == .quick ? (stepsTaken >= 4) : (stepsTaken >= 12 && stepsTaken <= 19)
             let wantListening = mode == .full && !listeningSkipped && stepsTaken >= 20
+            let wantVocab: Bool
+            if grammarCapped && !vocabCapped {
+                wantVocab = true
+            } else if vocabCapped && !grammarCapped {
+                wantVocab = false
+            } else {
+                wantVocab = defaultWantVocab
+            }
 
             let candidates: [DiagnosticItemKind]
             if wantListening {
@@ -620,14 +738,28 @@ enum DiagnosticPlacementEngine {
             }
 
             let unused = candidates.filter { !answeredIds.contains($0.id) }
-            if unused.isEmpty {
-                let fallback = (payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
-                    + payload.morphologyItems.map(DiagnosticItemKind.morphology)
-                    + payload.examVocabProbes.map(DiagnosticItemKind.vocabProbe))
+            let pool: [DiagnosticItemKind]
+            if !unused.isEmpty {
+                pool = unused
+            } else if wantListening {
+                pool = []
+            } else if wantVocab {
+                pool = payload.examVocabProbes.map(DiagnosticItemKind.vocabProbe).filter { !answeredIds.contains($0.id) }
+            } else {
+                pool = (payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
+                    + payload.morphologyItems.map(DiagnosticItemKind.morphology))
                     .filter { !answeredIds.contains($0.id) }
-                return fallback.min { abs($0.band - currentBand) < abs($1.band - currentBand) }
             }
-            return unused.min { abs($0.band - currentBand) < abs($1.band - currentBand) }
+            guard !pool.isEmpty else { return nil }
+
+            if wantVocab {
+                let targetBand = vocabBayes.expectedBand()
+                return pool.min { abs(Double($0.band) - targetBand) < abs(Double($1.band) - targetBand) }
+            } else if !wantListening {
+                return pool.max { grammarIrt.fisherInformation(band: $0.band) < grammarIrt.fisherInformation(band: $1.band) }
+            } else {
+                return pool.min { abs($0.band - currentBand) < abs($1.band - currentBand) }
+            }
         }
 
         func submitResponse(item: DiagnosticItemKind, response: DiagnosticRecordedResponse) {
@@ -635,38 +767,68 @@ enum DiagnosticPlacementEngine {
             responses.append(response)
             stepsTaken += 1
 
-            let ok: Bool
+            var allCorrect = true
+
             switch item {
             case .dualCloze(let x):
-                ok = x.blanks.indices.allSatisfy { idx in
-                    let b = x.blanks[idx]
+                for (idx, b) in x.blanks.enumerated() {
                     let input = idx < response.blankInputs.count ? response.blankInputs[idx] : ""
-                    return DiagnosticAnswerGrader.gradeBlank(input, accepted: b.accepted, typoTolerance: b.typoTolerance)
+                    let ok = DiagnosticAnswerGrader.gradeBlank(input, accepted: b.accepted, typoTolerance: b.typoTolerance)
+                    if b.role == "grammar" {
+                        grammarIrt.update(band: item.band, correct: ok)
+                    } else {
+                        vocabBayes.update(band: item.band, correct: ok)
+                    }
+                    if ok {
+                        consecutiveWrongBlanks = 0
+                        if b.role == "grammar" { grammarConsecutiveWrong = 0 } else { vocabConsecutiveWrong = 0 }
+                    } else {
+                        allCorrect = false
+                        consecutiveWrongBlanks += 1
+                        if b.role == "grammar" { grammarConsecutiveWrong += 1 } else { vocabConsecutiveWrong += 1 }
+                    }
                 }
             case .morphology(let x):
-                ok = DiagnosticAnswerGrader.gradeBlank(response.singleInput, accepted: x.accepted, typoTolerance: false)
+                let ok = DiagnosticAnswerGrader.gradeBlank(response.singleInput, accepted: x.accepted, typoTolerance: false)
+                grammarIrt.update(band: item.band, correct: ok)
+                if ok {
+                    consecutiveWrongBlanks = 0
+                    grammarConsecutiveWrong = 0
+                } else {
+                    allCorrect = false
+                    consecutiveWrongBlanks += 1
+                    grammarConsecutiveWrong += 1
+                }
             case .vocabProbe(let x):
-                ok = DiagnosticAnswerGrader.gradeBlank(response.singleInput, accepted: x.accepted, typoTolerance: x.typoTolerance)
+                let ok = DiagnosticAnswerGrader.gradeBlank(response.singleInput, accepted: x.accepted, typoTolerance: x.typoTolerance)
+                vocabBayes.update(band: item.band, correct: ok)
+                if ok {
+                    consecutiveWrongBlanks = 0
+                    vocabConsecutiveWrong = 0
+                } else {
+                    allCorrect = false
+                    consecutiveWrongBlanks += 1
+                    vocabConsecutiveWrong += 1
+                }
             case .listening(let x):
-                ok = DiagnosticAnswerGrader.gradeBlank(response.singleInput, accepted: x.accepted, typoTolerance: true)
+                let ok = DiagnosticAnswerGrader.gradeBlank(response.singleInput, accepted: x.accepted, typoTolerance: true)
+                if ok {
+                    consecutiveWrongBlanks = 0
+                } else {
+                    allCorrect = false
+                    consecutiveWrongBlanks += 1
+                }
             }
 
-            if ok {
-                pendingSlipBand = nil
-                consecutiveCorrect += 1
-                if consecutiveCorrect >= 2 || (item.band == 4 && stepsTaken <= 4) {
-                    currentBand = min(6, currentBand + 1)
-                    consecutiveCorrect = 0
-                }
-            } else {
-                consecutiveCorrect = 0
-                if pendingSlipBand == nil && currentBand > 0 {
-                    pendingSlipBand = currentBand
-                } else {
-                    pendingSlipBand = nil
-                    currentBand = max(0, currentBand - 1)
-                }
+            if grammarConsecutiveWrong >= 3 || (grammarIrt.estimatedBand() == 0 && grammarConsecutiveWrong >= 2) {
+                grammarCapped = true
             }
+            if vocabConsecutiveWrong >= 3 || (vocabBayes.estimatedBand() == 0 && vocabConsecutiveWrong >= 2) {
+                vocabCapped = true
+            }
+
+            consecutiveWrongItems = allCorrect ? 0 : consecutiveWrongItems + 1
+            currentBand = max(0, min(6, (grammarIrt.estimatedBand() + vocabBayes.estimatedBand()) / 2))
         }
     }
 }

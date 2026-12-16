@@ -76,6 +76,7 @@ struct VocabularyListView: View {
                                 Text(f.title)
                                     .font(.subheadline.weight(selected ? .semibold : .medium))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.65)
                                     .foregroundStyle(selected ? .white : AppTheme.textPrimary)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 8)
@@ -84,7 +85,7 @@ struct VocabularyListView: View {
                                         in: Capsule()
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
                     }
                     .padding(.vertical, 2)
@@ -113,6 +114,7 @@ struct VocabularyListView: View {
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
+                                        .minimumScaleFactor(0.65)
                                 }
                             }
                             Spacer()

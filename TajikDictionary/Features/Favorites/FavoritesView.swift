@@ -42,7 +42,7 @@ struct FavoritesView: View {
                                             .foregroundStyle(AppTheme.accent)
                                             .frame(width: 32, height: 32)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.adaptivePlain)
                                     .accessibilityLabel(AppLanguage.localized( "Remove"))
                                 }
                                 .padding(.horizontal, 16)

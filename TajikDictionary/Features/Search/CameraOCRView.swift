@@ -81,7 +81,7 @@ struct CameraOCRView: View {
                                             .padding(.vertical, 4)
                                             .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 6))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.adaptivePlain)
                                 }
                             }
                         }

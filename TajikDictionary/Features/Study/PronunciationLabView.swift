@@ -127,7 +127,7 @@ struct PronunciationLabView: View {
                                 .padding()
                                 .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
 
                             Button {
                                 speakWord(item.wordB)
@@ -142,7 +142,7 @@ struct PronunciationLabView: View {
                                 .padding()
                                 .background(Color.blue.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
                     }
                     .padding(14)
@@ -176,7 +176,7 @@ struct PronunciationLabView: View {
                             .padding(.horizontal, 18)
                             .padding(.vertical, 8)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
 
                     HStack(spacing: 12) {
                         Button {
@@ -189,7 +189,7 @@ struct PronunciationLabView: View {
                             .frame(maxWidth: .infinity)
                             .padding()
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                         .disabled(earFeedback != nil)
 
                         Button {
@@ -202,7 +202,7 @@ struct PronunciationLabView: View {
                             .frame(maxWidth: .infinity)
                             .padding()
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                         .disabled(earFeedback != nil)
                     }
 
@@ -217,7 +217,7 @@ struct PronunciationLabView: View {
                             let nextPair = minimalPairs[earIndex]
                             playCurrentEarTarget(pair: nextPair)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                     }
                 }
                 .padding(18)
@@ -244,7 +244,7 @@ struct PronunciationLabView: View {
                         } label: {
                             Image(systemName: "chevron.left")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
 
                         Button {
                             audioPlayer.setRate(slowSpeed ? 0.75 : 1.0)
@@ -253,14 +253,14 @@ struct PronunciationLabView: View {
                             Label("Listen Native", systemImage: "play.circle.fill")
                                 .font(.headline)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
 
                         Button {
                             clipIndex = (clipIndex + 1) % shadowingClips.count
                         } label: {
                             Image(systemName: "chevron.right")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                     }
 
                     if let err = audioPlayer.loadError {
@@ -301,7 +301,7 @@ struct PronunciationLabView: View {
                         Label("Play Back Your Voice", systemImage: "waveform")
                             .font(.subheadline.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                 }
 
                 if let micStatusMessage {

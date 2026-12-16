@@ -16,9 +16,9 @@ extension EnvironmentValues {
 }
 
 private enum AppTab: Hashable {
-    case today
     case dictionary
     case learn
+    case grammar
     case watch
     case duels
 }
@@ -56,40 +56,36 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            if !settings.activeProfile.isChild {
-                TodayView(
-                    onContinuePractice: { _, _ in
-                        comebackCardIds = []
-                        showQuickPractice = true
-                    },
-                    onStartComeback: { ids in
-                        comebackCardIds = ids
-                        showQuickPractice = true
-                    },
-                    onOpenSearch: { selectedTab = .dictionary },
-                    onOpenListening: { showListening = true },
-                    onOpenReader: { showReader = true },
-                    onOpenYou: { showYouSheet = true },
-                    onOpenGrammarFsrsReview: { showGrammarFsrsReview = true },
-                    onOpenGrammarUnit: { unitId in requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId) },
-                    onOpenGradedReader: { showGradedReader = true },
-                    onOpenWritingStudio: { showWritingStudio = true },
-                    onOpenPronunciationLab: { showPronunciationLab = true },
-                    onOpenFluencySprint: { showFluencySprint = true },
-                    onOpenGrammarTopic: { topicId in requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) }
-                )
-                .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .today && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
-                .tabItem {
-                    Label(AppLanguage.localized("Today"), systemImage: "sun.max")
-                }
-                .tag(AppTab.today)
-            }
-
             SearchView(
                 deepLinkEntryId: $deepLinkEntryId,
                 requestedSegment: $requestedSearchSegment,
-                onOpenYou: { showYouSheet = true }
+                onOpenYou: { showYouSheet = true },
+                todayDashboard: settings.activeProfile.isChild ? nil : {
+                    AnyView(
+                        TodayView(
+                            onContinuePractice: { _, _ in
+                                comebackCardIds = []
+                                showQuickPractice = true
+                            },
+                            onStartComeback: { ids in
+                                comebackCardIds = ids
+                                showQuickPractice = true
+                            },
+                            onOpenSearch: {},
+                            onOpenListening: { showListening = true },
+                            onOpenReader: { showReader = true },
+                            onOpenYou: { showYouSheet = true },
+                            onOpenGrammarFsrsReview: { showGrammarFsrsReview = true },
+                            onOpenGrammarUnit: { unitId in requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId) },
+                            onOpenGradedReader: { showGradedReader = true },
+                            onOpenWritingStudio: { showWritingStudio = true },
+                            onOpenPronunciationLab: { showPronunciationLab = true },
+                            onOpenFluencySprint: { showFluencySprint = true },
+                            onOpenGrammarTopic: { topicId in requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) },
+                            embeddedInDictionary: true
+                        )
+                    )
+                }
             )
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .dictionary && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
@@ -105,6 +101,25 @@ struct RootView: View {
                     Label(AppLanguage.localized( "Learn"), systemImage: "graduationcap")
                 }
                 .tag(AppTab.learn)
+
+            if !settings.activeProfile.isChild {
+                NavigationStack {
+                    GrammarRoadmapView(onOpenPlacement: { showPlacementTest = true })
+                        .navigationTitle(AppLanguage.localized("Grammar"))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItemGroup(placement: .topBarTrailing) {
+                                HeaderProfileActions(onOpenYou: { showYouSheet = true })
+                            }
+                        }
+                }
+                .id(settings.activeProfileId)
+                .stickyBannerAd(isActive: selectedTab == .grammar && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
+                .tabItem {
+                    Label(AppLanguage.localized("Grammar"), systemImage: "text.book.closed")
+                }
+                .tag(AppTab.grammar)
+            }
 
             WatchHubView(onOpenYou: { showYouSheet = true })
                 .id(settings.activeProfileId)
@@ -124,6 +139,7 @@ struct RootView: View {
                     .tag(AppTab.duels)
             }
         }
+        .minimumScaleFactor(0.65)
         .preferredColorScheme(settings.theme.colorScheme)
         .environment(\.locale, settings.appLanguage.locale)
         .id(settings.appLanguage)
@@ -286,7 +302,7 @@ struct RootView: View {
             return
         }
         if url.host == "grammar" || url.pathComponents.contains("grammar") {
-            selectedTab = .learn
+            selectedTab = .grammar
             if let id = url.pathComponents.last, id != "grammar", !id.isEmpty {
                 requestedGrammarTopic = GrammarTopicSheetTarget(id: id)
             }
@@ -336,12 +352,6 @@ struct RootView: View {
         defaultTabApplied = true
         if settings.activeProfile.isChild {
             selectedTab = .learn
-            return
-        }
-        let favCount = (try? modelContext.fetchCount(FetchDescriptor<FavoriteItem>())) ?? 0
-        let cardCount = (try? modelContext.fetchCount(FetchDescriptor<FlashcardProgress>())) ?? 0
-        if !settings.learnerGoalTag.isEmpty || (favCount + cardCount) >= 3 {
-            selectedTab = .today
         } else {
             selectedTab = .dictionary
         }

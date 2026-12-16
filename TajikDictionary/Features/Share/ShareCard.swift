@@ -305,7 +305,7 @@ struct ShareCardButton: View {
                     .background(AppTheme.accent, in: Capsule())
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.adaptivePlain)
         .sheet(item: $presented) { content in
             ShareCardSheet(content: content)
         }

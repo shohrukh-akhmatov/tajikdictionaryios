@@ -71,7 +71,7 @@ struct HistoryPane: View {
                                         .foregroundStyle(isSaved ? AppTheme.accent : AppTheme.textSecondary)
                                         .frame(width: 32, height: 32)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
 
                                 Button {
                                     modelContext.delete(item)
@@ -81,7 +81,7 @@ struct HistoryPane: View {
                                         .foregroundStyle(AppTheme.textSecondary)
                                         .frame(width: 32, height: 32)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.adaptivePlain)
                                 .accessibilityLabel(AppLanguage.localized("Remove"))
                             }
                             .padding(.horizontal, 16)

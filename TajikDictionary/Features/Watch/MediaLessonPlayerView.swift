@@ -72,7 +72,7 @@ struct MediaLessonPlayerView: View {
                                                 .font(.caption.weight(.semibold))
                                                 .foregroundStyle(AppTheme.accent)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(.adaptivePlain)
                                     }
 
                                     FlowLayout(spacing: 4) {
@@ -90,7 +90,7 @@ struct MediaLessonPlayerView: View {
                                                     .font(.body.weight(isCurrent ? .bold : .medium))
                                                     .foregroundStyle(AppTheme.textPrimary)
                                             }
-                                            .buttonStyle(.plain)
+                                            .buttonStyle(.adaptivePlain)
                                         }
                                     }
                                 }
@@ -177,7 +177,7 @@ struct MediaLessonPlayerView: View {
                         )
                         .font(.subheadline.bold())
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
 
                     Button {
                         slowSpeed.toggle()
@@ -189,7 +189,7 @@ struct MediaLessonPlayerView: View {
                             .padding(.vertical, 6)
                             .background(AppTheme.card, in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.adaptivePlain)
                 }
             }
             .padding(16)
@@ -225,7 +225,7 @@ struct MediaLessonPlayerView: View {
                                 }
                                 .padding(.vertical, 4)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
                     } else {
                         TextField("Type answer…", text: Binding(
@@ -259,7 +259,7 @@ struct MediaLessonPlayerView: View {
                         .font(.headline)
                     Spacer()
                     Button("Done") { onClose() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                 }
                 .padding(14)
             }
@@ -271,7 +271,7 @@ struct MediaLessonPlayerView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.adaptiveBorderedProminent)
             .controlSize(.large)
         }
     }

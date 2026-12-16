@@ -61,7 +61,7 @@ struct QuickLookupSheetView: View {
                             )
                             .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .disabled(saved)
 
                         Button {
@@ -70,7 +70,7 @@ struct QuickLookupSheetView: View {
                         } label: {
                             Label(AppLanguage.localized("Open full entry"), systemImage: "arrow.up.right.square")
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                     }
                 } else {
                     ContentUnavailableView(AppLanguage.localized("Word not found"), systemImage: "magnifyingglass")

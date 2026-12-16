@@ -119,7 +119,7 @@ struct SavedWordsPane: View {
                         Label(AppLanguage.localized("Study"), systemImage: "play.fill")
                             .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
                 }
                 Spacer()
                 if !rows.isEmpty {
@@ -145,7 +145,7 @@ struct SavedWordsPane: View {
                                 .padding(.vertical, 7)
                                 .background(filter == item ? AppTheme.accent : AppTheme.cardSubtle, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.adaptivePlain)
                     }
                 }
                 .padding(.horizontal, 16)

@@ -61,6 +61,7 @@ struct ProfileHeaderChip: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                 if activeProfile.isChild {
                     Text(AppLanguage.localized( "Kid mode"))
                         .font(.caption2.weight(.bold))
@@ -85,7 +86,7 @@ struct ProfileHeaderChip: View {
                 Capsule().strokeBorder(accent.opacity(0.35), lineWidth: 1)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.adaptivePlain)
     }
 }
 
@@ -170,7 +171,7 @@ struct FamilyLearnersCard: View {
                         Label(AppLanguage.localized( "Add learner"), systemImage: "person.badge.plus")
                             .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.small)
                 }
                 .padding(14)
@@ -227,6 +228,7 @@ struct FamilyLearnersCard: View {
                                             .font(.subheadline.weight(.bold))
                                             .foregroundStyle(AppTheme.textPrimary)
                                             .lineLimit(1)
+                                            .minimumScaleFactor(0.65)
                                         if isCurrent {
                                             Text(AppLanguage.localized( "Active"))
                                                 .font(.caption2.weight(.bold))
@@ -275,7 +277,7 @@ struct FamilyLearnersCard: View {
                                     .strokeBorder(isCurrent ? accent.opacity(0.5) : .clear, lineWidth: 1.5)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.adaptivePlain)
                     }
 
                     if profiles.count < LearnerProfile.maxProfiles {
@@ -284,7 +286,7 @@ struct FamilyLearnersCard: View {
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                     }
                 }
                 .padding(16)
@@ -369,7 +371,7 @@ struct ProfileSwitcherSheet: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
 
                             Button {
                                 editingProfile = profile
@@ -380,7 +382,7 @@ struct ProfileSwitcherSheet: View {
                                     .frame(width: 34, height: 34)
                                     .background(AppTheme.cardSubtle, in: Circle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                             .accessibilityLabel(AppLanguage.localized( "Edit profile"))
                         }
                         .padding(14)
@@ -402,7 +404,7 @@ struct ProfileSwitcherSheet: View {
                                 .font(.headline)
                                 .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .controlSize(.large)
                     } else {
                         Text(AppLanguage.localized( "Limit of \(LearnerProfile.maxProfiles) profiles per phone reached."))
@@ -495,7 +497,7 @@ struct ProfileEditorSheet: View {
                                         Circle().strokeBorder(selected ? accent : .clear, lineWidth: 2)
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
                     }
                     .padding(.vertical, 4)
@@ -520,7 +522,7 @@ struct ProfileEditorSheet: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.adaptivePlain)
                         }
                     }
                     .padding(.vertical, 4)

@@ -211,7 +211,7 @@ struct DuelsHubView: View {
                     Text("Start Practice Bot Duel")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.adaptiveBorderedProminent)
             }
             .padding(16)
         }
@@ -241,7 +241,7 @@ struct DuelsHubView: View {
                                 )
                             }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                         if queueWaitSeconds >= 16 {
                             Button("Play Bot Instead") {
                                 isQueueing = false
@@ -262,7 +262,7 @@ struct DuelsHubView: View {
                                     botDifficulty: botDifficulty
                                 )
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.adaptiveBorderedProminent)
                         }
                     }
                 } else {
@@ -270,13 +270,13 @@ struct DuelsHubView: View {
                         Button("Live 1v1") {
                             Task { await enqueue(timerPolicy: "per_turn_30s", format: selectedFormat) }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.adaptiveBorderedProminent)
                         .frame(maxWidth: .infinity)
 
                         Button("Async 24h") {
                             Task { await enqueue(timerPolicy: "async_24h", format: "async_24h") }
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.adaptiveBordered)
                         .frame(maxWidth: .infinity)
                     }
                 }
@@ -316,7 +316,7 @@ struct DuelsHubView: View {
                         }
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.adaptiveBorderedProminent)
 
                 HStack {
                     TextField("Enter 6-char code", text: $joinCodeInput)
@@ -327,7 +327,7 @@ struct DuelsHubView: View {
                         joinCodeInput = ""
                         Task { await joinFriendInvite(code: code) }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.adaptiveBordered)
                     .disabled(joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).count < 4)
                 }
             }
@@ -442,7 +442,7 @@ struct DuelsHubView: View {
                 Button(AppLanguage.localized("Study")) {
                     showSprint = true
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.adaptiveBorderedProminent)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(18)
@@ -458,7 +458,7 @@ struct DuelsHubView: View {
                 .padding(.vertical, 7)
                 .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.adaptivePlain)
     }
 
     private func enqueue(timerPolicy: String, format: String) async {

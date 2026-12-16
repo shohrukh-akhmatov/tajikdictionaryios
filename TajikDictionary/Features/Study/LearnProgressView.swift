@@ -136,7 +136,7 @@ struct LearnProgressView: View {
                 .font(.subheadline.weight(.medium))
                 .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.adaptiveBordered)
         }
     }
 
@@ -271,6 +271,7 @@ struct LearnProgressView: View {
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textSecondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.65)
             }
             Spacer(minLength: 0)
         }
@@ -292,4 +293,3 @@ struct LearnProgressView: View {
         .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
-

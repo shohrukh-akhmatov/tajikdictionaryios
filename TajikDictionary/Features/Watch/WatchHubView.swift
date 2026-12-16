@@ -112,7 +112,7 @@ struct WatchHubView: View {
                                                 .frame(maxWidth: .infinity)
                                                 .padding(.vertical, 10)
                                         }
-                                        .buttonStyle(.borderedProminent)
+                                        .buttonStyle(.adaptiveBorderedProminent)
                                         .tint(AppTheme.accent)
                                     }
                                     .padding(16)
@@ -130,7 +130,7 @@ struct WatchHubView: View {
                                     Button(AppLanguage.localized("Study")) {
                                         showListening = true
                                     }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(.adaptiveBorderedProminent)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(18)
@@ -146,7 +146,7 @@ struct WatchHubView: View {
                                     Button("Start Sentence Drill") {
                                         showSentenceDictation = true
                                     }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(.adaptiveBorderedProminent)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(18)
@@ -162,7 +162,7 @@ struct WatchHubView: View {
                                     Button("Open Graded Readers") {
                                         showGradedReader = true
                                     }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(.adaptiveBorderedProminent)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(18)
@@ -178,7 +178,7 @@ struct WatchHubView: View {
                                     Button(AppLanguage.localized("Study")) {
                                         showReader = true
                                     }
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(.adaptiveBorderedProminent)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(18)
