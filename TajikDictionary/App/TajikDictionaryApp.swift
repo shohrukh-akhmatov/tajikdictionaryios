@@ -168,7 +168,7 @@ struct RootView: View {
             // On first launch the consent form waits until onboarding (and the optional test) is done.
             if !showOnboarding { await AdsManager.shared.start() }
         }
-        .task(id: "\(settings.notificationsEnabled)-\(settings.routineAnchor.rawValue)-\(settings.lockScreenPrivate)-\(settings.studyMode.rawValue)") {
+        .task(id: "\(settings.notificationsEnabled)-\(settings.routineAnchor.rawValue)-\(settings.lockScreenPrivate)-\(settings.studyMode.rawValue)-\(repository != nil)") {
             await AmbientNotificationManager.shared.scheduleDailyLesson(
                 enabled: settings.notificationsEnabled,
                 anchor: settings.routineAnchor,

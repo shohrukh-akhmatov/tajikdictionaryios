@@ -16,7 +16,7 @@ struct AiExplainSheet: View {
     @State private var turnIndex = 0
     @State private var roleplayInput = ""
 
-    private static let scenarios: [(id: String, label: String)] = [
+    private static let scenarios: [(id: String, label: String.LocalizationValue)] = [
         ("cafe", "Café"),
         ("airport", "Airport"),
         ("job_interview", "Job"),
@@ -212,7 +212,7 @@ struct AiExplainSheet: View {
                 translations: translations,
                 example: firstExample,
                 baseLang: settings.appLanguage.rawValue,
-                learnerLevel: settings.placementLevel?.code ?? "A1",
+                learnerLevel: settings.placementLevel?.rawValue ?? "A1",
                 learnerGoal: goal,
                 userInput: nil,
                 compareWith: action == "compare" ? compareWith : nil,
@@ -230,7 +230,7 @@ struct AiExplainSheet: View {
             pos: detail.entry.pos?.label,
             translations: translations,
             example: firstExample,
-            learnerLevel: settings.placementLevel?.code ?? "A1",
+            learnerLevel: settings.placementLevel?.rawValue ?? "A1",
             learnerGoal: goal,
             userInput: action == "correct" ? userInput : (isRoleplay && turnIndex > 0 ? roleplayInput : nil),
             compareWith: action == "compare" ? compareWith : nil,

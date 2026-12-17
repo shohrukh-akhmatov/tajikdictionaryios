@@ -230,7 +230,7 @@ struct DuelMatchView: View {
                                     secretToken: settings.duelSessionSecret,
                                     action: "resign"
                                 ) {
-                                    let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(m.id)
+                                    let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: m.id)
                                     await applyRemoteState(res, moves: mvs)
                                 }
                             }
@@ -571,7 +571,7 @@ struct DuelMatchView: View {
                     )
                     await MainActor.run { isSubmitting = false }
                     if res.outcome == "ACCEPTED", let updated = res.match {
-                        let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(match.id)
+                        let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: match.id)
                         await applyRemoteState(updated, moves: mvs)
                     } else {
                         await MainActor.run { localError = "Move rejected (\(res.outcome))." }
@@ -652,7 +652,7 @@ struct DuelMatchView: View {
     }
 
     private func runOnlineSyncLoop(matchId: String) async {
-        let initial = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId)
+        let initial = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: matchId)
         if let m = initial.0 { await applyRemoteState(m, moves: initial.1) }
         let isAsync = timerPolicy.hasPrefix("async_")
         while !Task.isCancelled, (activeMatch?.status == "waiting" || activeMatch?.status == "active") {
@@ -660,7 +660,7 @@ struct DuelMatchView: View {
                 : isAsync ? (isMyTurn ? 30.0 : 10.0)
                 : (isMyTurn ? 4.5 : 1.5)
             try? await Task.sleep(for: .seconds(delaySec))
-            let (m, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId)
+            let (m, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: matchId)
             if let m { await applyRemoteState(m, moves: mvs) }
         }
     }
@@ -695,7 +695,7 @@ struct DuelMatchView: View {
                         secretToken: settings.duelSessionSecret,
                         action: "claim_timeout"
                     ) {
-                        let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(m.id)
+                        let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: m.id)
                         await applyRemoteState(claimed, moves: mvs)
                     }
                 }
