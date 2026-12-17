@@ -30,6 +30,9 @@ struct TodayView: View {
     var onOpenGrammarTopic: (String) -> Void = { _ in }
     var embeddedInDictionary: Bool = false
     var nextActionPresentation: NextActionPresentation? = nil
+    #if DEBUG
+    var privateTodayCandidateInput: TodayPreviewCandidateInput? = nil
+    #endif
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -250,7 +253,10 @@ struct TodayView: View {
                                 #if DEBUG
                                 if !settings.activeProfile.isChild {
                                     NavigationLink("Offline learning preview · Text only") {
-                                        TodayLearningPreview(profileID: settings.activeProfileId)
+                                        TodayLearningPreview(
+                                            profileID: settings.activeProfileId,
+                                            privateInput: privateTodayCandidateInput
+                                        )
                                             .id(Data(settings.activeProfileId.utf8))
                                     }
                                     .frame(minHeight: 44)

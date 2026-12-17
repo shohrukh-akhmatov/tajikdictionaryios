@@ -46,6 +46,31 @@ final class TodayCandidateTests: XCTestCase {
         XCTAssertEqual(candidate.rubric.map(\.score), [0, 1, 2])
     }
 
+    #if DEBUG
+    func testPrivatePreviewOnlyExposesVerifiedPrompts() {
+        let valid = TodayPreviewCandidateInput(data: Data(fixture.utf8), expected: expected,
+                                               vettedStories: [story])
+        XCTAssertEqual(valid.prompts?.reader, "R")
+        XCTAssertEqual(valid.prompts?.passage, "alpha")
+        XCTAssertEqual(valid.prompts?.write, "W")
+        XCTAssertEqual(valid.prompts?.supportTg, "S")
+        let oversized = TodayPreviewCandidateInput(data: Data(repeating: 32, count: 32_769),
+                                                   expected: expected, vettedStories: [story])
+        XCTAssertNil(oversized.prompts)
+
+        let wrongReferences = TodayCandidate.References(lessonID: "other", storyID: "story", grammarItemID: "item")
+        let wrong = TodayPreviewCandidateInput(data: Data(fixture.utf8), expected: wrongReferences,
+                                               vettedStories: [story])
+        XCTAssertNil(wrong.prompts)
+
+        let active = fixture.replacingOccurrences(of: #""active": false"#, with: #""active": true"#)
+        XCTAssertNotEqual(active, fixture)
+        let invalid = TodayPreviewCandidateInput(data: Data(active.utf8), expected: expected,
+                                                 vettedStories: [story])
+        XCTAssertNil(invalid.prompts)
+    }
+    #endif
+
     func testRejectsInvalidDocuments() throws {
         for json in ["{", "{}", "null"] {
             XCTAssertThrowsError(try decode(json))

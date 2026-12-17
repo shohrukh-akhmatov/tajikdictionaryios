@@ -1,7 +1,30 @@
 #if DEBUG
+import Foundation
 import SwiftUI
 
-// Synthetic content only. Production needs a vetted graded story and aligned prompts.
+/// Optional local/test input. References and stories must come from independently
+/// verified private preflight, never from the candidate document itself.
+struct TodayPreviewCandidateInput {
+    let data: Data
+    let expected: TodayCandidate.References
+    let vettedStories: [GradedStory]
+
+    struct Prompts {
+        let title, passage, reader, write, supportTg: String
+    }
+
+    var prompts: Prompts? {
+        guard data.count <= 32_768,
+              let candidate = try? TodayCandidate.decode(data, expected: expected, stories: vettedStories),
+              let story = vettedStories.first(where: { $0.id == candidate.references.storyID }),
+              !story.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !story.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return Prompts(title: story.title, passage: story.text, reader: candidate.reader,
+                       write: candidate.write, supportTg: candidate.supportTg)
+    }
+}
+
+// Synthetic progress only; the private display path never enters this reducer.
 @MainActor
 struct PreviewLesson {
     typealias Slot = TodayLearningSlot
@@ -26,6 +49,7 @@ struct PreviewLesson {
 struct TodayLearningPreview: View {
     typealias Slot = TodayLearningSlot
     let profileID: String
+    var privateInput: TodayPreviewCandidateInput? = nil
     @Environment(SettingsStore.self) private var settings
     @Environment(\.scenePhase) private var phase
     @State private var slot: Slot?
@@ -39,6 +63,16 @@ struct TodayLearningPreview: View {
         Form {
             if !active {
                 Text("Profile changed. Reopen from Today.")
+            } else if let prompts = privateInput?.prompts {
+                Section("Private text preview · No progress recorded") {
+                    Text(verbatim: prompts.reader)
+                    Text(verbatim: prompts.title).font(.headline)
+                    Text(verbatim: prompts.passage)
+                }
+                Section("Writing prompt") {
+                    Text(verbatim: prompts.write)
+                    Text(verbatim: prompts.supportTg)
+                }
             } else if failed {
                 Text("Progress changed or could not be saved.")
                 Button("Reload saved work") { send(.resume, nil) }
@@ -67,7 +101,7 @@ struct TodayLearningPreview: View {
     }
 
     private func send(_ action: Slot.Action, _ snapshot: Slot?) {
-        guard active else { return }
+        guard active, privateInput?.prompts == nil else { return }
         let lesson = PreviewLesson(store: settings.todayLearningSlots, profileID: profileID)
         slot = lesson.apply(action, from: snapshot, now: .now)
         failed = slot == nil
