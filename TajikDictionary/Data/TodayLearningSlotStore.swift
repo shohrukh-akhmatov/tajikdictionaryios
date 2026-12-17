@@ -35,6 +35,12 @@ final class TodayLearningSlotStore {
         let firstAttempt: TodayFirstAttempt
     }
 
+    private struct DelayedTransferRecord: Codable, Equatable {
+        let version: Int
+        let scope: DelayedTransfer.Scope
+        let transfer: DelayedTransfer
+    }
+
     private enum PreparedCommit {
         case ready(
             storageKey: String,
@@ -50,6 +56,7 @@ final class TodayLearningSlotStore {
     private let isTokenLiveCheck: @MainActor (ProfileActivationToken) -> Bool
     private let commitHook: CommitHook?
     private var inFlightFirstResponseKeys: Set<String> = []
+    private var inFlightDelayedTransferKeys: Set<String> = []
 
     init(
         defaults: UserDefaults,
@@ -88,11 +95,16 @@ final class TodayLearningSlotStore {
         "today_first_response." + Data(profileID.utf8).base64EncodedString() + "."
     }
 
+    private func delayedTransferPrefix(for profileID: String) -> String {
+        "today_delayed_transfer." + Data(profileID.utf8).base64EncodedString() + "."
+    }
+
     func removeSlots(forDeletedProfile profileID: String) {
         let slotScope = prefix(for: profileID)
         let firstScope = firstResponsePrefix(for: profileID)
+        let delayedScope = delayedTransferPrefix(for: profileID)
         for name in defaults.dictionaryRepresentation().keys
-        where name.hasPrefix(slotScope) || name.hasPrefix(firstScope) {
+        where name.hasPrefix(slotScope) || name.hasPrefix(firstScope) || name.hasPrefix(delayedScope) {
             defaults.removeObject(forKey: name)
         }
     }
@@ -117,6 +129,14 @@ final class TodayLearningSlotStore {
             + Data(scope.revision.utf8).base64EncodedString()
     }
 
+    private func delayedTransferStorageKey(for scope: DelayedTransfer.Scope) -> String? {
+        guard scope.valid else { return nil }
+        return delayedTransferPrefix(for: scope.profileID)
+            + Data(scope.requestID.utf8).base64EncodedString()
+            + "."
+            + Data(scope.revision.utf8).base64EncodedString()
+    }
+
     private func decode(_ value: Any, for name: String) -> TodayLearningSlot? {
         guard let data = value as? Data,
               let record = try? JSONDecoder().decode(Record.self, from: data),
@@ -132,6 +152,18 @@ final class TodayLearningSlotStore {
               record.scope == scope,
               record.scope.isWellFormed,
               record.firstAttempt.isValid else {
+            return nil
+        }
+        return record
+    }
+
+    private func decodeDelayedTransfer(_ value: Any, for scope: DelayedTransfer.Scope) -> DelayedTransferRecord? {
+        guard let data = value as? Data,
+              let record = try? JSONDecoder().decode(DelayedTransferRecord.self, from: data),
+              record.version == 1,
+              record.scope == scope,
+              record.transfer.first.scope == scope,
+              record.transfer.isConsistent else {
             return nil
         }
         return record
@@ -365,6 +397,328 @@ final class TodayLearningSlotStore {
                 return .rejected(.postWriteAuthorizationLost)
             }
             return .committed(attempt)
+        }
+    }
+
+    // MARK: - LU-04 Seven-Day Delayed Transfer Storage & Fencing
+
+    /// Restores a durable D7 delayed transfer record scoped by `(profileID, requestID, revision)`.
+    /// Fails closed on stale tokens, ineligible profiles, or corrupt stored payloads.
+    func loadDelayedTransfer(
+        for scope: DelayedTransfer.Scope,
+        token: ProfileActivationToken? = nil,
+        extraAuthorization: (@MainActor () -> Bool)? = nil
+    ) -> DelayedTransferLoadState {
+        guard isAuthorized(scope: scope.firstResponseScope, token: token, extraAuthorization: extraAuthorization) != nil,
+              let key = delayedTransferStorageKey(for: scope) else {
+            return .unauthorized
+        }
+        guard let existing = defaults.object(forKey: key) else {
+            return .empty
+        }
+        guard let record = decodeDelayedTransfer(existing, for: scope) else {
+            return .corrupt
+        }
+        return .scheduled(record.transfer)
+    }
+
+    /// Creates and persists a deduplicated D7 delayed transfer schedule from Packet 2's saved
+    /// qualifying `TodayFirstAttempt`. Never mutates `today_first_response.*` or overwrites an
+    /// existing schedule's initial timestamp or due date.
+    @discardableResult
+    func scheduleDelayedTransferFromSavedFirstAttempt(
+        for scope: TodayFirstResponseScope,
+        originalContextID: String,
+        attemptID: String? = nil,
+        probe: DelayedTransfer.VettedProbe,
+        token: ProfileActivationToken? = nil,
+        extraAuthorization: (@MainActor () -> Bool)? = nil
+    ) -> DelayedTransferScheduleOutcome {
+        switch loadFirstAttempt(for: scope, token: token, extraAuthorization: extraAuthorization) {
+        case .unauthorized:
+            return .rejected(.unauthorizedOrStaleToken)
+        case .corrupt:
+            return .rejected(.corruptExistingRecord)
+        case .empty:
+            return .rejected(.noSavedFirstAttempt)
+        case .committed(let attempt):
+            guard let first = DelayedTransfer.VettedFirst.fromSavedFirstAttempt(
+                attempt,
+                scope: scope,
+                originalContextID: originalContextID,
+                attemptID: attemptID
+            ) else {
+                return .rejected(.nonQualifyingOrInvalidInput)
+            }
+            return scheduleDelayedTransfer(
+                first: first,
+                probe: probe,
+                token: token,
+                extraAuthorization: extraAuthorization
+            )
+        }
+    }
+
+    /// Creates and persists a deduplicated D7 delayed transfer schedule from a vetted qualifying attempt.
+    /// Retries for the same scope return `.alreadyScheduled` with the original `submittedAtMs` and `dueAtMs` intact.
+    @discardableResult
+    func scheduleDelayedTransfer(
+        first: DelayedTransfer.VettedFirst,
+        probe: DelayedTransfer.VettedProbe,
+        token: ProfileActivationToken? = nil,
+        extraAuthorization: (@MainActor () -> Bool)? = nil
+    ) -> DelayedTransferScheduleOutcome {
+        guard let capturedToken = isAuthorized(
+            scope: first.scope.firstResponseScope,
+            token: token,
+            extraAuthorization: extraAuthorization
+        ), let storageKey = delayedTransferStorageKey(for: first.scope) else {
+            return .rejected(.unauthorizedOrStaleToken)
+        }
+
+        guard let created = DelayedTransfer.create(first: first, probe: probe) else {
+            return .rejected(.nonQualifyingOrInvalidInput)
+        }
+        guard !inFlightDelayedTransferKeys.contains(storageKey) else {
+            return .rejected(.duplicateInFlight)
+        }
+
+        if let existing = defaults.object(forKey: storageKey) {
+            if let existingRecord = decodeDelayedTransfer(existing, for: first.scope) {
+                return .alreadyScheduled(existingRecord.transfer)
+            }
+            return .rejected(.corruptExistingRecord)
+        }
+
+        guard let encodedData = try? JSONEncoder().encode(
+            DelayedTransferRecord(version: 1, scope: first.scope, transfer: created)
+        ) else {
+            return .rejected(.writeFailed)
+        }
+
+        inFlightDelayedTransferKeys.insert(storageKey)
+        defer { inFlightDelayedTransferKeys.remove(storageKey) }
+
+        switch performFencedWrite(
+            storageKey: storageKey,
+            encodedData: encodedData,
+            capturedToken: capturedToken,
+            extraAuthorization: extraAuthorization
+        ) {
+        case .succeeded:
+            return .created(created)
+        case .writeFailed:
+            return .rejected(.writeFailed)
+        case .writeCancelled:
+            return .rejected(.writeCancelled)
+        case .postWriteAuthorizationLost:
+            return .rejected(.postWriteAuthorizationLost)
+        }
+    }
+
+    /// Commits a single immutable, unaided D7 delayed transfer response in a separate durable record.
+    /// Rejects non-unaided, premature, blank, over-limit, duplicate, or stale-token attempts.
+    @discardableResult
+    func commitDelayedTransfer(
+        response: String,
+        scope: DelayedTransfer.Scope,
+        wasUnaided: Bool = true,
+        token: ProfileActivationToken? = nil,
+        extraAuthorization: (@MainActor () -> Bool)? = nil,
+        nowMs: Int64
+    ) -> DelayedTransferCommitOutcome {
+        guard let capturedToken = isAuthorized(
+            scope: scope.firstResponseScope,
+            token: token,
+            extraAuthorization: extraAuthorization
+        ), let storageKey = delayedTransferStorageKey(for: scope) else {
+            return .rejected(.unauthorizedOrStaleToken)
+        }
+
+        guard wasUnaided else {
+            return .rejected(.notUnaided)
+        }
+        guard !inFlightDelayedTransferKeys.contains(storageKey) else {
+            return .rejected(.duplicateInFlight)
+        }
+        guard let existing = defaults.object(forKey: storageKey) else {
+            return .rejected(.notScheduled)
+        }
+        guard let existingRecord = decodeDelayedTransfer(existing, for: scope) else {
+            return .rejected(.corruptExistingRecord)
+        }
+        guard existingRecord.transfer.evidence == nil else {
+            return .rejected(.alreadyCommitted)
+        }
+        guard nowMs >= existingRecord.transfer.dueAtMs else {
+            return .rejected(.notYetDue)
+        }
+        guard DelayedTransfer.nonblank(response) else {
+            return .rejected(.blankInput)
+        }
+        guard response.utf16.count <= DelayedTransfer.responseLimit else {
+            return .rejected(.overLimit)
+        }
+
+        let updated = existingRecord.transfer.submit(
+            currentScope: scope,
+            nowMs: nowMs,
+            response: response,
+            wasUnaided: true
+        )
+        guard updated.evidence != nil,
+              let encodedData = try? JSONEncoder().encode(
+                  DelayedTransferRecord(version: 1, scope: scope, transfer: updated)
+              ) else {
+            return .rejected(.writeFailed)
+        }
+
+        inFlightDelayedTransferKeys.insert(storageKey)
+        defer { inFlightDelayedTransferKeys.remove(storageKey) }
+
+        switch performFencedWrite(
+            storageKey: storageKey,
+            encodedData: encodedData,
+            capturedToken: capturedToken,
+            extraAuthorization: extraAuthorization
+        ) {
+        case .succeeded:
+            return .committed(updated)
+        case .writeFailed:
+            return .rejected(.writeFailed)
+        case .writeCancelled:
+            return .rejected(.writeCancelled)
+        case .postWriteAuthorizationLost:
+            return .rejected(.postWriteAuthorizationLost)
+        }
+    }
+
+    @discardableResult
+    func commitDelayedTransfer(
+        response: String,
+        scope: DelayedTransfer.Scope,
+        wasUnaided: Bool = true,
+        token: ProfileActivationToken? = nil,
+        extraAuthorization: (@MainActor () -> Bool)? = nil,
+        now: Date = .now
+    ) -> DelayedTransferCommitOutcome {
+        commitDelayedTransfer(
+            response: response,
+            scope: scope,
+            wasUnaided: wasUnaided,
+            token: token,
+            extraAuthorization: extraAuthorization,
+            nowMs: DelayedTransfer.epochMs(for: now)
+        )
+    }
+
+    /// Records a guided replay separately from independent unaided delayed transfer evidence.
+    /// Never sets or mutates `evidence` and never reopens an already completed transfer.
+    @discardableResult
+    func recordDelayedTransferGuidedReplay(
+        response: String,
+        scope: DelayedTransfer.Scope,
+        token: ProfileActivationToken? = nil,
+        extraAuthorization: (@MainActor () -> Bool)? = nil,
+        nowMs: Int64
+    ) -> DelayedTransferGuidedReplayOutcome {
+        guard let capturedToken = isAuthorized(
+            scope: scope.firstResponseScope,
+            token: token,
+            extraAuthorization: extraAuthorization
+        ), let storageKey = delayedTransferStorageKey(for: scope) else {
+            return .rejected(.unauthorizedOrStaleToken)
+        }
+
+        guard !inFlightDelayedTransferKeys.contains(storageKey) else {
+            return .rejected(.duplicateInFlight)
+        }
+        guard let existing = defaults.object(forKey: storageKey) else {
+            return .rejected(.notScheduled)
+        }
+        guard let existingRecord = decodeDelayedTransfer(existing, for: scope) else {
+            return .rejected(.corruptExistingRecord)
+        }
+        guard existingRecord.transfer.evidence != nil || nowMs >= existingRecord.transfer.dueAtMs else {
+            return .rejected(.notYetDue)
+        }
+        guard DelayedTransfer.nonblank(response) else {
+            return .rejected(.blankInput)
+        }
+        guard response.utf16.count <= DelayedTransfer.responseLimit else {
+            return .rejected(.overLimit)
+        }
+
+        let updated = existingRecord.transfer.recordGuidedReplay(
+            currentScope: scope,
+            nowMs: nowMs,
+            response: response
+        )
+        guard updated.guidedReplays.count == existingRecord.transfer.guidedReplays.count + 1,
+              updated.evidence == existingRecord.transfer.evidence,
+              let encodedData = try? JSONEncoder().encode(
+                  DelayedTransferRecord(version: 1, scope: scope, transfer: updated)
+              ) else {
+            return .rejected(.writeFailed)
+        }
+
+        inFlightDelayedTransferKeys.insert(storageKey)
+        defer { inFlightDelayedTransferKeys.remove(storageKey) }
+
+        switch performFencedWrite(
+            storageKey: storageKey,
+            encodedData: encodedData,
+            capturedToken: capturedToken,
+            extraAuthorization: extraAuthorization
+        ) {
+        case .succeeded:
+            return .recorded(updated)
+        case .writeFailed:
+            return .rejected(.writeFailed)
+        case .writeCancelled:
+            return .rejected(.writeCancelled)
+        case .postWriteAuthorizationLost:
+            return .rejected(.postWriteAuthorizationLost)
+        }
+    }
+
+    private enum FencedWriteOutcome {
+        case succeeded
+        case writeFailed
+        case writeCancelled
+        case postWriteAuthorizationLost
+    }
+
+    private func performFencedWrite(
+        storageKey: String,
+        encodedData: Data,
+        capturedToken: ProfileActivationToken,
+        extraAuthorization: (@MainActor () -> Bool)?
+    ) -> FencedWriteOutcome {
+        let performAtomicWrite: @MainActor () -> Void = {
+            self.defaults.set(encodedData, forKey: storageKey)
+        }
+        let writeResult: CommitWriteResult
+        if let commitHook {
+            writeResult = commitHook(storageKey, encodedData, performAtomicWrite)
+        } else {
+            performAtomicWrite()
+            writeResult = .written
+        }
+
+        switch writeResult {
+        case .failed:
+            return .writeFailed
+        case .cancelled:
+            return .writeCancelled
+        case .written:
+            guard defaults.data(forKey: storageKey) == encodedData else {
+                return .writeFailed
+            }
+            guard isTokenLiveCheck(capturedToken), extraAuthorization?() ?? true else {
+                return .postWriteAuthorizationLost
+            }
+            return .succeeded
         }
     }
 }

@@ -20,9 +20,16 @@ struct TodayPreviewCandidateInput {
         let feedbackTg: String
     }
 
+    struct DelayedProbe: Hashable {
+        let originalContextID: String
+        let promptID: String
+        let prompt: String
+    }
+
     struct Prompts: Hashable {
         let title, passage, reader, write, supportTg: String
         let selfReview: SelfReview?
+        let delayedProbe: DelayedProbe?
     }
 
     var prompts: Prompts? {
@@ -33,7 +40,20 @@ struct TodayPreviewCandidateInput {
               !story.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return Prompts(title: story.title, passage: story.text, reader: candidate.reader,
                        write: candidate.write, supportTg: candidate.supportTg,
-                       selfReview: selfReview(candidate: candidate))
+                       selfReview: selfReview(candidate: candidate),
+                       delayedProbe: delayedProbe(candidate: candidate))
+    }
+
+    private func delayedProbe(candidate: TodayCandidate) -> DelayedProbe? {
+        guard candidate.probe.delayDays == 7,
+              DelayedTransfer.nonblank(candidate.probe.prompt) else {
+            return nil
+        }
+        return DelayedProbe(
+            originalContextID: "\(candidate.references.lessonID)#write",
+            promptID: "\(candidate.references.lessonID)#probe-d7",
+            prompt: candidate.probe.prompt
+        )
     }
 
     // The base candidate validator has checked the authored rubric order. Optional
@@ -108,6 +128,114 @@ struct TodayPrivateFirstResponse {
     }
 }
 
+/// Debug-only state for the seven-day delayed transfer probe, fenced by `TodayLearningSlotStore`.
+struct TodayPrivateDelayedTransfer {
+    private(set) var transfer: DelayedTransfer?
+
+    var isCompleted: Bool { transfer?.isCompleted ?? false }
+
+    @MainActor
+    mutating func syncFromStore(
+        scope: TodayFirstResponseScope,
+        probe: TodayPreviewCandidateInput.DelayedProbe,
+        store: TodayLearningSlotStore,
+        token: ProfileActivationToken?,
+        extraAuthorization: (@MainActor () -> Bool)? = nil
+    ) -> DelayedTransferLoadState {
+        let transferScope = DelayedTransfer.Scope(scope)
+        let vettedProbe = DelayedTransfer.VettedProbe(
+            scope: transferScope,
+            unseenContextID: probe.promptID,
+            prompt: probe.prompt,
+            sameSkillAndUnseenReviewed: true
+        )
+        let outcome = store.scheduleDelayedTransferFromSavedFirstAttempt(
+            for: scope,
+            originalContextID: probe.originalContextID,
+            probe: vettedProbe,
+            token: token,
+            extraAuthorization: extraAuthorization
+        )
+        switch outcome {
+        case .created(let scheduled), .alreadyScheduled(let scheduled):
+            transfer = scheduled
+            return .scheduled(scheduled)
+        case .rejected(.noSavedFirstAttempt):
+            transfer = nil
+            return .empty
+        case .rejected(.corruptExistingRecord):
+            transfer = nil
+            return .corrupt
+        case .rejected(.unauthorizedOrStaleToken), .rejected(.postWriteAuthorizationLost):
+            transfer = nil
+            return .unauthorized
+        case .rejected:
+            let loaded = store.loadDelayedTransfer(
+                for: transferScope,
+                token: token,
+                extraAuthorization: extraAuthorization
+            )
+            if case .scheduled(let existing) = loaded {
+                transfer = existing
+            } else {
+                transfer = nil
+            }
+            return loaded
+        }
+    }
+
+    func presentation(scope: DelayedTransfer.Scope, now: Date) -> DelayedTransfer.Presentation? {
+        transfer?.presentation(currentScope: scope, nowMs: DelayedTransfer.epochMs(for: now))
+    }
+
+    @MainActor
+    @discardableResult
+    mutating func commitUnaided(
+        _ draft: String,
+        scope: DelayedTransfer.Scope,
+        store: TodayLearningSlotStore,
+        token: ProfileActivationToken?,
+        extraAuthorization: (@MainActor () -> Bool)? = nil,
+        now: Date = .now
+    ) -> DelayedTransferCommitOutcome {
+        let outcome = store.commitDelayedTransfer(
+            response: draft,
+            scope: scope,
+            wasUnaided: true,
+            token: token,
+            extraAuthorization: extraAuthorization,
+            nowMs: DelayedTransfer.epochMs(for: now)
+        )
+        if case .committed(let updated) = outcome {
+            transfer = updated
+        }
+        return outcome
+    }
+
+    @MainActor
+    @discardableResult
+    mutating func recordGuidedReplay(
+        _ draft: String,
+        scope: DelayedTransfer.Scope,
+        store: TodayLearningSlotStore,
+        token: ProfileActivationToken?,
+        extraAuthorization: (@MainActor () -> Bool)? = nil,
+        now: Date = .now
+    ) -> DelayedTransferGuidedReplayOutcome {
+        let outcome = store.recordDelayedTransferGuidedReplay(
+            response: draft,
+            scope: scope,
+            token: token,
+            extraAuthorization: extraAuthorization,
+            nowMs: DelayedTransfer.epochMs(for: now)
+        )
+        if case .recorded(let updated) = outcome {
+            transfer = updated
+        }
+        return outcome
+    }
+}
+
 /// Reject over-limit edits without truncating the last accepted draft.
 struct TodayPrivateDraft {
     private(set) var text = ""
@@ -136,6 +264,7 @@ private struct PrivateTodayWritingSection: View {
     let revision: String
     let prompts: TodayPreviewCandidateInput.Prompts
     let privateAuthorization: (@MainActor () -> Bool)?
+    var onFirstResponseCommitted: () -> Void = {}
 
     @Environment(SettingsStore.self) private var settings
     @State private var draft = TodayPrivateDraft()
@@ -278,6 +407,7 @@ private struct PrivateTodayWritingSection: View {
         case .committed:
             commitMessage = nil
             draft = TodayPrivateDraft()
+            onFirstResponseCommitted()
         case .rejected(.writeFailed), .rejected(.writeCancelled):
             commitMessage = "Could not save your response. Please try again."
         case .rejected(.alreadyCommitted):
@@ -294,12 +424,230 @@ private struct PrivateTodayWritingSection: View {
     }
 }
 
+private struct PrivateDelayedTransferSection: View {
+    let profileID: String
+    let candidateID: String
+    let revision: String
+    let probe: TodayPreviewCandidateInput.DelayedProbe
+    let syncVersion: Int
+    let nowProvider: @MainActor () -> Date
+    let privateAuthorization: (@MainActor () -> Bool)?
+    @Binding var isActiveTransferDue: Bool
+
+    @Environment(SettingsStore.self) private var settings
+    @State private var delayedState = TodayPrivateDelayedTransfer()
+    @State private var draft = TodayPrivateDraft()
+    @State private var guidedDraft = TodayPrivateDraft()
+    @State private var loadFailure = false
+    @State private var statusMessage: String?
+    @State private var isSubmitting = false
+
+    private var firstScope: TodayFirstResponseScope {
+        TodayFirstResponseScope(profileID: profileID, candidateID: candidateID, revision: revision)
+    }
+
+    private var transferScope: DelayedTransfer.Scope {
+        DelayedTransfer.Scope(firstScope)
+    }
+
+    private var identity: String {
+        "\(profileID)|\(candidateID)|\(revision)|\(probe.promptID)|\(syncVersion)"
+    }
+
+    private var isAuthorizedNow: Bool {
+        privateAuthorization?() != false
+            && !settings.activeProfile.isChild
+            && settings.activeProfileId.utf8.elementsEqual(profileID.utf8)
+            && settings.isTokenLive(settings.currentActivationToken)
+    }
+
+    private var draftBinding: Binding<String> {
+        Binding(get: { draft.text }, set: { proposed in
+            guard !loadFailure, !delayedState.isCompleted, isAuthorizedNow else { return }
+            draft.edit(proposed)
+        })
+    }
+
+    private var guidedDraftBinding: Binding<String> {
+        Binding(get: { guidedDraft.text }, set: { proposed in
+            guard !loadFailure, delayedState.isCompleted, isAuthorizedNow else { return }
+            guidedDraft.edit(proposed)
+        })
+    }
+
+    var body: some View {
+        let now = nowProvider()
+        let presentation = delayedState.presentation(scope: transferScope, now: now)
+        let evidence = delayedState.transfer?.committed(currentScope: transferScope)
+        let guidedReplays = delayedState.transfer?.recordedGuidedReplays(currentScope: transferScope) ?? []
+
+        Group {
+            if loadFailure {
+                Section("Delayed transfer") {
+                    Text(statusMessage ?? "Private preview unavailable.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if let presentation {
+                Section("Delayed transfer · Unseen prompt") {
+                    // Render unseen transfer prompt only: no original answer, target, hint, model, or feedback.
+                    Text(verbatim: presentation.prompt)
+                    TextField("Your delayed response", text: draftBinding, axis: .vertical)
+                        .lineLimit(3...6)
+                    Text("Maximum 2,000 UTF-16 units.").font(.caption)
+                    if draft.exceededLimit {
+                        Text("The writing limit is 2,000 UTF-16 units. Your previous draft was kept.")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    if let statusMessage {
+                        Text(verbatim: statusMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                    Button("Submit delayed response") {
+                        submitDelayedResponse(now: nowProvider())
+                    }
+                    .disabled(!draft.canSubmit || isSubmitting)
+                }
+            } else if let evidence {
+                Section("Delayed transfer · Complete") {
+                    Text(verbatim: evidence.originalResponse).textSelection(.enabled)
+                    Text("Saved on this device · Independent delayed transfer complete")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if !guidedReplays.isEmpty {
+                        Text("Guided replays (not independent evidence): \(guidedReplays.count)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    TextField("Optional guided replay", text: guidedDraftBinding, axis: .vertical)
+                        .lineLimit(2...4)
+                    Button("Record guided replay") {
+                        submitGuidedReplay(now: nowProvider())
+                    }
+                    .disabled(!guidedDraft.canSubmit || isSubmitting)
+                }
+            }
+        }
+        .task(id: identity) {
+            syncDelayedTransfer()
+        }
+        .onDisappear {
+            delayedState = TodayPrivateDelayedTransfer()
+            draft = TodayPrivateDraft()
+            guidedDraft = TodayPrivateDraft()
+            statusMessage = nil
+            isSubmitting = false
+            isActiveTransferDue = false
+        }
+    }
+
+    @MainActor
+    private func syncDelayedTransfer() {
+        let token = settings.currentActivationToken
+        switch delayedState.syncFromStore(
+            scope: firstScope,
+            probe: probe,
+            store: settings.todayLearningSlots,
+            token: token,
+            extraAuthorization: { privateAuthorization?() != false }
+        ) {
+        case .empty:
+            loadFailure = false
+            statusMessage = nil
+            isActiveTransferDue = false
+        case .scheduled(let transfer):
+            loadFailure = false
+            statusMessage = nil
+            let nowMs = DelayedTransfer.epochMs(for: nowProvider())
+            isActiveTransferDue = transfer.presentation(currentScope: transferScope, nowMs: nowMs) != nil
+        case .corrupt:
+            loadFailure = true
+            statusMessage = "Private preview unavailable."
+            isActiveTransferDue = false
+        case .unauthorized:
+            loadFailure = true
+            statusMessage = "Profile changed. Reopen from Today."
+            isActiveTransferDue = false
+        }
+    }
+
+    @MainActor
+    private func submitDelayedResponse(now: Date) {
+        guard !isSubmitting, !loadFailure, isAuthorizedNow, draft.canSubmit else { return }
+        let capturedToken = settings.currentActivationToken
+        guard settings.isTokenLive(capturedToken) else {
+            loadFailure = true
+            statusMessage = "Profile changed. Reopen from Today."
+            return
+        }
+        isSubmitting = true
+        defer { isSubmitting = false }
+
+        switch delayedState.commitUnaided(
+            draft.text,
+            scope: transferScope,
+            store: settings.todayLearningSlots,
+            token: capturedToken,
+            extraAuthorization: { privateAuthorization?() != false },
+            now: now
+        ) {
+        case .committed:
+            draft = TodayPrivateDraft()
+            statusMessage = nil
+            isActiveTransferDue = false
+        case .rejected(.writeFailed), .rejected(.writeCancelled):
+            statusMessage = "Could not save your response. Please try again."
+        case .rejected(.alreadyCommitted):
+            syncDelayedTransfer()
+        case .rejected(.corruptExistingRecord):
+            loadFailure = true
+            statusMessage = "Private preview unavailable."
+        case .rejected(.unauthorizedOrStaleToken), .rejected(.postWriteAuthorizationLost):
+            loadFailure = true
+            statusMessage = "Profile changed. Reopen from Today."
+        case .rejected(.notScheduled), .rejected(.notYetDue), .rejected(.notUnaided),
+             .rejected(.blankInput), .rejected(.overLimit), .rejected(.duplicateInFlight):
+            break
+        }
+    }
+
+    @MainActor
+    private func submitGuidedReplay(now: Date) {
+        guard !isSubmitting, !loadFailure, isAuthorizedNow, guidedDraft.canSubmit else { return }
+        let capturedToken = settings.currentActivationToken
+        guard settings.isTokenLive(capturedToken) else {
+            loadFailure = true
+            statusMessage = "Profile changed. Reopen from Today."
+            return
+        }
+        isSubmitting = true
+        defer { isSubmitting = false }
+
+        if case .recorded = delayedState.recordGuidedReplay(
+            guidedDraft.text,
+            scope: transferScope,
+            store: settings.todayLearningSlots,
+            token: capturedToken,
+            extraAuthorization: { privateAuthorization?() != false },
+            now: now
+        ) {
+            guidedDraft = TodayPrivateDraft()
+            statusMessage = nil
+        }
+    }
+}
+
 /// Debug-only private preview boundary for vetted inactive A2 reading and writing prompts.
 struct TodayLearningPreview: View {
     let profileID: String
     var privateInput: TodayPreviewCandidateInput? = nil
     var privateAuthorization: (@MainActor () -> Bool)? = nil
+    var delayedTransferNow: @MainActor () -> Date = { .now }
     @Environment(SettingsStore.self) private var settings
+    @State private var delayedSyncVersion = 0
+    @State private var isDelayedTransferDue = false
 
     private var active: Bool {
         privateAuthorization?() != false && !settings.activeProfile.isChild
@@ -312,24 +660,39 @@ struct TodayLearningPreview: View {
             if !active {
                 Text("Profile changed. Reopen from Today.")
             } else if let input = privateInput, let prompts = input.prompts {
-                Section("Private text preview · No progress recorded") {
-                    Text(verbatim: prompts.reader)
-                    Text(verbatim: prompts.title).font(.headline)
-                    Text(verbatim: prompts.passage)
+                if !isDelayedTransferDue {
+                    Section("Private text preview · No progress recorded") {
+                        Text(verbatim: prompts.reader)
+                        Text(verbatim: prompts.title).font(.headline)
+                        Text(verbatim: prompts.passage)
+                    }
+                    PrivateTodayWritingSection(
+                        profileID: profileID,
+                        candidateID: input.candidateID,
+                        revision: input.revision,
+                        prompts: prompts,
+                        privateAuthorization: privateAuthorization,
+                        onFirstResponseCommitted: { delayedSyncVersion += 1 }
+                    )
+                    .id(PrivateTodayWritingIdentity(
+                        profileID: profileID,
+                        candidateID: input.candidateID,
+                        revision: input.revision,
+                        prompts: prompts
+                    ))
                 }
-                PrivateTodayWritingSection(
-                    profileID: profileID,
-                    candidateID: input.candidateID,
-                    revision: input.revision,
-                    prompts: prompts,
-                    privateAuthorization: privateAuthorization
-                )
-                .id(PrivateTodayWritingIdentity(
-                    profileID: profileID,
-                    candidateID: input.candidateID,
-                    revision: input.revision,
-                    prompts: prompts
-                ))
+                if let probe = prompts.delayedProbe {
+                    PrivateDelayedTransferSection(
+                        profileID: profileID,
+                        candidateID: input.candidateID,
+                        revision: input.revision,
+                        probe: probe,
+                        syncVersion: delayedSyncVersion,
+                        nowProvider: delayedTransferNow,
+                        privateAuthorization: privateAuthorization,
+                        isActiveTransferDue: $isDelayedTransferDue
+                    )
+                }
             } else {
                 Text("Private preview unavailable.")
             }
