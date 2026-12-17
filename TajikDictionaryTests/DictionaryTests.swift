@@ -1,4 +1,5 @@
 import CoreSpotlight
+import SQLite3
 import XCTest
 import SwiftData
 @testable import TajikDictionary
@@ -264,6 +265,87 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(WordGameEngine.checkTypedAnswer(input: "хӯрдан", target: "хӯрдан"), .exact)
         XCTAssertEqual(WordGameEngine.checkTypedAnswer(input: "хурдан", target: "хӯрдан"), .tajikLetterNearMiss(target: "хӯрдан"))
         XCTAssertEqual(WordGameEngine.checkTypedAnswer(input: "китоб", target: "хӯрдан"), .wrong)
+    }
+
+    func testCore07TypedClozeSyntheticAcceptance() {
+        let alternate = ["zeti mu'ra"]
+
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "  ZETI   MU’RA  ", target: "mava", acceptedAnswers: alternate),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "zeti mu'ra", target: "mava", acceptedAnswers: []),
+            .wrong
+        )
+        XCTAssertNotEqual(
+            WordGameEngine.checkTypedAnswer(input: "zeti mu'va", target: "mava", acceptedAnswers: alternate),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "  ", target: "mava", acceptedAnswers: alternate),
+            .wrong
+        )
+    }
+
+    func testCore07SenseScopedAlternateTypedAnswersIsolation() {
+        let sense1 = WordCardCandidate(
+            entryId: 9001,
+            language: .tajik,
+            headword: "дар",
+            preview: "door",
+            pos: .noun,
+            frequency: 95,
+            topic: "home",
+            exampleTg: nil,
+            examplePartner: nil,
+            clozeEn: "Please close the {{door}} behind you.",
+            clozeAcceptedEn: ["gate", "entryway"]
+        )
+        let sense2 = WordCardCandidate(
+            entryId: 9002,
+            language: .tajik,
+            headword: "дар",
+            preview: "in",
+            pos: .preposition,
+            frequency: 98,
+            topic: "grammar",
+            exampleTg: nil,
+            examplePartner: nil,
+            clozeEn: "The book is {{in}} the bag.",
+            clozeAcceptedEn: ["inside", "within"]
+        )
+
+        let items = WordGameEngine.makeRoundItems(
+            selected: [sense1, sense2],
+            allPool: [sense1, sense2],
+            fallbackDistractors: [],
+            progressById: [:],
+            studyMode: .tjEn
+        )
+        XCTAssertEqual(items.count, 2)
+        let sense1Item = items[0]
+        let sense2Item = items[1]
+
+        // Sense 1 alternates accepted on Sense 1, rejected on Sense 2.
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "gate", target: sense1Item.targetAnswer, acceptedAnswers: sense1Item.acceptedAnswers),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "inside", target: sense1Item.targetAnswer, acceptedAnswers: sense1Item.acceptedAnswers),
+            .wrong
+        )
+
+        // Sense 2 alternates accepted on Sense 2, rejected on Sense 1.
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "inside", target: sense2Item.targetAnswer, acceptedAnswers: sense2Item.acceptedAnswers),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "gate", target: sense2Item.targetAnswer, acceptedAnswers: sense2Item.acceptedAnswers),
+            .wrong
+        )
     }
 
     func testWordGameClozeAndSummaryStreak() {
@@ -1016,5 +1098,269 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(uzRuItems.first?.clozePrompt?.translationUz, "Bizning qoʻshnimiz qishki yomgʻirdan oldin singan derazani tuzatdi.")
         XCTAssertNil(uzRuItems.first?.clozePrompt?.translationRu)
         XCTAssertNil(uzRuItems.first?.previewRu)
+    }
+
+    func testCore14SensesOrderSeqAndCrossEntryIsolation() async throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("core14_senses_\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(tempURL.path, &rawDB), SQLITE_OK)
+        let db = try XCTUnwrap(rawDB)
+
+        let ddlAndSeed = """
+        CREATE TABLE entries (
+            id                INTEGER PRIMARY KEY NOT NULL,
+            lang              TEXT    NOT NULL,
+            headword          TEXT    NOT NULL,
+            search_key        TEXT    NOT NULL,
+            pos               TEXT,
+            frequency         INTEGER NOT NULL DEFAULT 0,
+            topic             TEXT,
+            rank              INTEGER,
+            word_count        INTEGER NOT NULL DEFAULT 1,
+            learn_rank_en     INTEGER,
+            learn_rank_ru     INTEGER,
+            learn_rank_uz     INTEGER,
+            stressed_headword TEXT,
+            cefr_level        TEXT,
+            ipa               TEXT,
+            exam_tag          TEXT
+        );
+        CREATE INDEX idx_entries_lang_key ON entries(lang, search_key);
+        CREATE INDEX idx_entries_learn_en ON entries(learn_rank_en);
+        CREATE INDEX idx_entries_learn_ru ON entries(learn_rank_ru);
+        CREATE INDEX idx_entries_learn_uz ON entries(learn_rank_uz);
+        CREATE INDEX idx_entries_exam_tag ON entries(exam_tag);
+        CREATE TABLE senses (
+            id              INTEGER PRIMARY KEY NOT NULL,
+            entry_id        INTEGER NOT NULL REFERENCES entries(id),
+            order_seq       INTEGER NOT NULL,
+            pos             TEXT,
+            register        TEXT,
+            domain          TEXT,
+            cefr_level      TEXT,
+            def_en          TEXT,
+            grammar_pattern TEXT,
+            source_status   TEXT DEFAULT 'verified'
+        );
+        CREATE INDEX idx_senses_entry ON senses(entry_id, order_seq);
+
+        INSERT INTO entries (id, lang, headword, search_key, pos, frequency, topic, word_count, cefr_level)
+        VALUES
+            (1001, 'tg', 'сар', 'сар', 'n', 95, 'body', 1, 'A1'),
+            (1002, 'tg', 'даст', 'даст', 'n', 92, 'body', 1, 'A1');
+
+        -- Insert Entry A (1001) senses out of order: order_seq = 3, 1, 2
+        INSERT INTO senses (id, entry_id, order_seq, pos, register, domain, cefr_level, def_en, grammar_pattern, source_status)
+        VALUES
+            (103, 1001, 3, 'n', 'literary', 'geography', 'B2', 'entryA_sense_3_peak', 'сар + и + кӯҳ', 'verified'),
+            (101, 1001, 1, 'n', 'neutral', 'anatomy', 'A1', 'entryA_sense_1_head', 'сари кас', 'verified'),
+            (102, 1001, 2, 'n', 'formal', 'leadership', 'B1', 'entryA_sense_2_leader', 'сар + кардан', 'verified'),
+            -- Entry B (1002) distinct sense metadata
+            (201, 1002, 2, 'n', 'slang', 'sport', 'C1', 'entryB_sense_2_attempt', 'даст + додан', 'verified'),
+            (202, 1002, 1, 'n', 'colloquial', 'everyday', 'A2', 'entryB_sense_1_hand', 'дасти рост', 'verified');
+        """
+        var errMsg: UnsafeMutablePointer<CChar>?
+        let execRC = sqlite3_exec(db, ddlAndSeed, nil, nil, &errMsg)
+        if let errMsg {
+            let message = String(cString: errMsg)
+            sqlite3_free(errMsg)
+            XCTFail("SQLite seed failed: \(message)")
+        }
+        XCTAssertEqual(execRC, SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(db), SQLITE_OK)
+
+        let repo = try DictionaryRepository(databaseURL: tempURL)
+
+        let detailA = try XCTUnwrap(try await repo.fetchLearnerDetail(entryId: 1001, baseLang: .english))
+        XCTAssertEqual(detailA.entry.id, 1001)
+        XCTAssertEqual(detailA.senses.map(\.order), [1, 2, 3])
+        XCTAssertEqual(detailA.senses.map(\.id), [101, 102, 103])
+        XCTAssertEqual(detailA.senses.map(\.defEn), [
+            "entryA_sense_1_head",
+            "entryA_sense_2_leader",
+            "entryA_sense_3_peak"
+        ])
+        XCTAssertEqual(detailA.senses.map(\.register), ["neutral", "formal", "literary"])
+        XCTAssertEqual(detailA.senses.map(\.domain), ["anatomy", "leadership", "geography"])
+        XCTAssertEqual(detailA.senses.map(\.cefrLevel), ["A1", "B1", "B2"])
+        XCTAssertEqual(detailA.senses.map(\.grammarPattern), [
+            "сари кас",
+            "сар + кардан",
+            "сар + и + кӯҳ"
+        ])
+        XCTAssertFalse(detailA.senses.contains { $0.id == 201 || $0.id == 202 || ($0.defEn?.contains("entryB_") ?? false) })
+
+        let detailB = try XCTUnwrap(try await repo.fetchLearnerDetail(entryId: 1002, baseLang: .english))
+        XCTAssertEqual(detailB.entry.id, 1002)
+        XCTAssertEqual(detailB.senses.map(\.order), [1, 2])
+        XCTAssertEqual(detailB.senses.map(\.id), [202, 201])
+        XCTAssertEqual(detailB.senses.map(\.defEn), ["entryB_sense_1_hand", "entryB_sense_2_attempt"])
+        XCTAssertFalse(detailB.senses.contains { $0.id == 101 || $0.id == 102 || $0.id == 103 || ($0.defEn?.contains("entryA_") ?? false) })
+    }
+
+    @MainActor
+    func testCore22FreeCategoryHintParity() throws {
+        // 1. Free category hint stays free at zero coins and records assistance once.
+        let container = try ModelContainer(
+            for: CoinTransactionRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let suite = "test.core22.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let initialCoins = try context.fetch(FetchDescriptor<CoinTransactionRecord>()).reduce(0) { $0 + $1.amount }
+        XCTAssertEqual(initialCoins, 0)
+        XCTAssertFalse(store.spendCoins(amount: 5, kind: "spend_hint_2", reason: "Context hint", context: context))
+
+        let cardExerciseId = UUID()
+        var progressiveHintText: String? = nil
+        var usedHint = false
+        let validContext = ZeroWillpowerEngine.CategoryHintContext(
+            roundFinished: false,
+            isAnsweringPhase: true,
+            expectedEntryId: 42,
+            activeEntryId: 42,
+            expectedChallengeKind: .typing,
+            activeChallengeKind: .typing,
+            capturedExerciseId: cardExerciseId,
+            currentExerciseId: cardExerciseId
+        )
+
+        let applied = ZeroWillpowerEngine.applyFreeCategoryHint(
+            context: validContext,
+            progressiveHintText: &progressiveHintText,
+            usedHint: &usedHint,
+            posLabel: "Noun",
+            topic: "education",
+            contextSentence: "Read a ___ daily.",
+            targetAnswer: "book"
+        )
+        XCTAssertTrue(applied)
+        XCTAssertTrue(usedHint)
+        XCTAssertEqual(progressiveHintText, "Noun · education")
+        let coinsAfter = try context.fetch(FetchDescriptor<CoinTransactionRecord>()).reduce(0) { $0 + $1.amount }
+        XCTAssertEqual(coinsAfter, 0)
+
+        // 2. Repeat invocation on the same card is rejected and does not alter state.
+        let repeatApplied = ZeroWillpowerEngine.applyFreeCategoryHint(
+            context: validContext,
+            progressiveHintText: &progressiveHintText,
+            usedHint: &usedHint,
+            posLabel: "Verb",
+            topic: "other",
+            contextSentence: nil,
+            targetAnswer: "book"
+        )
+        XCTAssertFalse(repeatApplied)
+        XCTAssertEqual(progressiveHintText, "Noun · education")
+
+        // 3. Paid clue already active cannot be overwritten by free category hint.
+        var paidClueText: String? = ZeroWillpowerEngine.buildProgressiveHint(
+            tier: .collocation,
+            posLabel: "Noun",
+            topic: "education",
+            contextSentence: "Read a ___ daily.",
+            targetAnswer: "book"
+        )
+        var paidUsedHint = false
+        let overwritePaid = ZeroWillpowerEngine.applyFreeCategoryHint(
+            context: validContext,
+            progressiveHintText: &paidClueText,
+            usedHint: &paidUsedHint,
+            posLabel: "Noun",
+            topic: "education",
+            contextSentence: "Read a ___ daily.",
+            targetAnswer: "book"
+        )
+        XCTAssertFalse(overwritePaid)
+        XCTAssertEqual(paidClueText, "Read a ___ daily.")
+        XCTAssertFalse(paidUsedHint)
+
+        // 4. Stale exercise ID, non-answering phase, finished round, or card mismatch are rejected.
+        var staleHintText: String? = nil
+        var staleUsedHint = false
+        let staleExercise = ZeroWillpowerEngine.CategoryHintContext(
+            roundFinished: false,
+            isAnsweringPhase: true,
+            expectedEntryId: 42,
+            activeEntryId: 42,
+            expectedChallengeKind: .typing,
+            activeChallengeKind: .typing,
+            capturedExerciseId: cardExerciseId,
+            currentExerciseId: UUID()
+        )
+        XCTAssertFalse(ZeroWillpowerEngine.applyFreeCategoryHint(
+            context: staleExercise,
+            progressiveHintText: &staleHintText,
+            usedHint: &staleUsedHint,
+            posLabel: "Noun",
+            topic: "education",
+            contextSentence: nil,
+            targetAnswer: "book"
+        ))
+        let wrongPhase = ZeroWillpowerEngine.CategoryHintContext(
+            roundFinished: false,
+            isAnsweringPhase: false,
+            expectedEntryId: 42,
+            activeEntryId: 42,
+            expectedChallengeKind: .typing,
+            activeChallengeKind: .typing,
+            capturedExerciseId: cardExerciseId,
+            currentExerciseId: cardExerciseId
+        )
+        XCTAssertFalse(ZeroWillpowerEngine.applyFreeCategoryHint(
+            context: wrongPhase,
+            progressiveHintText: &staleHintText,
+            usedHint: &staleUsedHint,
+            posLabel: "Noun",
+            topic: "education",
+            contextSentence: nil,
+            targetAnswer: "book"
+        ))
+        let finishedRound = ZeroWillpowerEngine.CategoryHintContext(
+            roundFinished: true,
+            isAnsweringPhase: true,
+            expectedEntryId: 42,
+            activeEntryId: 42,
+            expectedChallengeKind: .typing,
+            activeChallengeKind: .typing,
+            capturedExerciseId: cardExerciseId,
+            currentExerciseId: cardExerciseId
+        )
+        XCTAssertFalse(ZeroWillpowerEngine.applyFreeCategoryHint(
+            context: finishedRound,
+            progressiveHintText: &staleHintText,
+            usedHint: &staleUsedHint,
+            posLabel: "Noun",
+            topic: "education",
+            contextSentence: nil,
+            targetAnswer: "book"
+        ))
+        let mismatchedCard = ZeroWillpowerEngine.CategoryHintContext(
+            roundFinished: false,
+            isAnsweringPhase: true,
+            expectedEntryId: 42,
+            activeEntryId: 99,
+            expectedChallengeKind: .typing,
+            activeChallengeKind: .typing,
+            capturedExerciseId: cardExerciseId,
+            currentExerciseId: cardExerciseId
+        )
+        XCTAssertFalse(ZeroWillpowerEngine.applyFreeCategoryHint(
+            context: mismatchedCard,
+            progressiveHintText: &staleHintText,
+            usedHint: &staleUsedHint,
+            posLabel: "Noun",
+            topic: "education",
+            contextSentence: nil,
+            targetAnswer: "book"
+        ))
+        XCTAssertNil(staleHintText)
+        XCTAssertFalse(staleUsedHint)
     }
 }

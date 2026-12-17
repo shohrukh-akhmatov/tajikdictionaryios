@@ -69,6 +69,7 @@ struct WordGameView: View {
     @State private var wrongAttemptCountOnCard: Int = 0
     @State private var feedbackBanner: (text: String, isPositive: Bool)?
     @State private var progressiveHintText: String? = nil
+    @State private var categoryHintExercise = UUID()
     @State private var appealSent: Bool = false
     @State private var coinsEarnedInRound: Int = 0
     @State private var consecutiveMisses: Int = 0
@@ -678,10 +679,22 @@ struct WordGameView: View {
                     }
 
                     let balance = coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
+                    let hintExercise = categoryHintExercise
                     HStack(spacing: 6) {
                         Button(AppLanguage.localized("Free hint (Category)")) {
-                            progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
-                                tier: .category,
+                            ZeroWillpowerEngine.applyFreeCategoryHint(
+                                context: ZeroWillpowerEngine.CategoryHintContext(
+                                    roundFinished: roundFinished,
+                                    isAnsweringPhase: cardPhase == .answering,
+                                    expectedEntryId: item.id,
+                                    activeEntryId: currentItem?.id,
+                                    expectedChallengeKind: item.challengeKind,
+                                    activeChallengeKind: currentItem?.challengeKind,
+                                    capturedExerciseId: hintExercise,
+                                    currentExerciseId: categoryHintExercise
+                                ),
+                                progressiveHintText: &progressiveHintText,
+                                usedHint: &usedHint,
                                 posLabel: item.card.pos?.label,
                                 topic: item.card.topic,
                                 contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
@@ -690,6 +703,7 @@ struct WordGameView: View {
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
+                        .disabled(progressiveHintText != nil)
 
                         Button(AppLanguage.localized("Context clue (5 coins)")) {
                             if settings.spendCoins(amount: 5, kind: "spend_hint_2", reason: "Context hint", context: modelContext) {
@@ -1651,6 +1665,7 @@ struct WordGameView: View {
         wrongAttemptCountOnCard = 0
         feedbackBanner = nil
         progressiveHintText = nil
+        categoryHintExercise = UUID()
         appealSent = false
         mistakeExplanation = nil
         mistakeAiLoading = false
