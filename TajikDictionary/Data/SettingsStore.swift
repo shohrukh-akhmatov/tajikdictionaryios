@@ -623,14 +623,32 @@ final class SettingsStore {
 
     var profiles: [LearnerProfile] {
         didSet {
+            #if DEBUG
+            let previousKind = oldValue.first { $0.id.utf8.elementsEqual(activeProfileId.utf8) }?.kind
+            let currentKind = profiles.first { $0.id.utf8.elementsEqual(activeProfileId.utf8) }?.kind
+            // An unregistered fallback is never eligible, even with the same ID and kind.
+            if previousKind != currentKind {
+                privateTodayActivation = UUID()
+            }
+            #endif
             if let data = try? JSONEncoder().encode(profiles) {
                 defaults.set(data, forKey: Keys.profilesData)
             }
         }
     }
 
+    #if DEBUG
+    // In-memory identity for the owner-local private preview only, never exported.
+    private(set) var privateTodayActivation = UUID()
+    #endif
+
     var activeProfileId: String {
         didSet {
+            #if DEBUG
+            if !oldValue.utf8.elementsEqual(activeProfileId.utf8) {
+                privateTodayActivation = UUID()
+            }
+            #endif
             defaults.set(activeProfileId, forKey: Keys.activeProfileId)
         }
     }
