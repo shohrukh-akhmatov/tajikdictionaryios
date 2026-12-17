@@ -150,7 +150,7 @@ struct YouView: View {
                     }
                 }
 
-                Section("Rewards & Plus") {
+                Section(AppLanguage.localized("Rewards & Plus")) {
                     Button {
                         showWallet = true
                     } label: {
