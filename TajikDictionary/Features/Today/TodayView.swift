@@ -43,6 +43,7 @@ struct TodayView: View {
     @Query private var grammarProgress: [GrammarTopicProgressRecord]
     @Query(sort: \ErrorEventRecord.createdAt, order: .reverse) private var errorEvents: [ErrorEventRecord]
 
+    @State private var nextActionChoices = TodayActionChoices()
     @State private var selectedCards = 5
     @State private var showWallet = false
     @State private var wordOfTheDay: TodayWordOfTheDay?
@@ -56,6 +57,76 @@ struct TodayView: View {
               !settings.activeProfile.isChild,
               snapshot.activeScope.profileID == settings.activeProfileId else { return nil }
         return snapshot
+    }
+
+    @MainActor
+    private var nextActionCard: some View {
+        let presentation = nextActionPresentation
+        let offer = presentation.flatMap {
+            TodayActionBinding.render(currentNextActionSnapshot($0), nowMs: $0.nowMs())
+        }
+        let identity = offer.map { TodayActionChoices.Identity($0.route) }
+        return Group {
+            if let presentation, let offer, let identity {
+                switch nextActionChoices.visibility(for: identity) {
+                case .start:
+                    AppCard(cornerRadius: 20) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(verbatim: nextActionRationale(offer)).font(.subheadline)
+                            Button {
+                                guard let route = authorizedNextAction(offer, presentation),
+                                      nextActionChoices.canStart(identity) else { return }
+                                presentation.dispatch(route)
+                            } label: {
+                                Text(verbatim: TodayActionLabel.start.text(settings.appLanguage))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            Button {
+                                guard authorizedNextAction(offer, presentation) != nil else { return }
+                                nextActionChoices.deferOffer(identity)
+                            } label: {
+                                Text(verbatim: TodayActionLabel.later.text(settings.appLanguage))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            Button {
+                                guard authorizedNextAction(offer, presentation) != nil else { return }
+                                nextActionChoices.skip(identity)
+                            } label: {
+                                Text(verbatim: TodayActionLabel.skip.text(settings.appLanguage))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                        }
+                    }
+                case .later:
+                    Button {
+                        guard authorizedNextAction(offer, presentation) != nil else { return }
+                        nextActionChoices.showAgain(identity)
+                    } label: {
+                        Text(verbatim: TodayActionLabel.showAgain.text(settings.appLanguage))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                case .skipped, nil:
+                    EmptyView()
+                }
+            }
+        }
+        .onChange(of: identity, initial: true) { _, newest in
+            nextActionChoices.observe(newest)
+        }
+    }
+
+    @MainActor
+    private func authorizedNextAction(
+        _ offer: TodayActionBinding.Offer, _ presentation: NextActionPresentation
+    ) -> TodayActionBinding.Route? {
+        guard let route = TodayActionBinding.authorize(
+            offer, latest: currentNextActionSnapshot(presentation), nowMs: presentation.nowMs()
+        ), TodayActionChoices.Identity(route) == TodayActionChoices.Identity(offer.route) else { return nil }
+        return route
     }
 
     private func nextActionRationale(_ offer: TodayActionBinding.Offer) -> String {
@@ -206,25 +277,7 @@ struct TodayView: View {
                 .buttonStyle(.adaptivePlain)
             }
 
-            if let presentation = nextActionPresentation,
-               let offer = TodayActionBinding.render(
-                   currentNextActionSnapshot(presentation), nowMs: presentation.nowMs()
-               ) {
-                AppCard(cornerRadius: 20) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(verbatim: nextActionRationale(offer))
-                            .font(.subheadline)
-                        Button(AppLanguage.localized("Continue")) {
-                            guard let route = TodayActionBinding.authorize(
-                                offer, latest: currentNextActionSnapshot(presentation),
-                                nowMs: presentation.nowMs()
-                            ) else { return }
-                            presentation.dispatch(route)
-                        }
-                        .frame(minHeight: 44)
-                    }
-                }
-            }
+            nextActionCard
 
                     // 4-Strand Fluency Recipe Card
                     AppCard(cornerRadius: 20) {
