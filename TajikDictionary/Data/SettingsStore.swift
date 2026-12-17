@@ -1287,7 +1287,7 @@ final class SettingsStore {
     func exportAllProfilesData() throws -> Data {
         var entries: [FavoritesBackup.ProfileEntryBackup] = []
         for profile in profiles {
-            let ctx = modelContainer(for: profile.id).mainContext
+            let ctx = try modelContainer(for: profile.id).mainContext
             let favs = (try? ctx.fetch(FetchDescriptor<FavoriteItem>())) ?? []
             let cards = (try? ctx.fetch(FetchDescriptor<FlashcardProgress>())) ?? []
             let logs = (try? ctx.fetch(FetchDescriptor<DailyStudyLog>())) ?? []
@@ -1427,7 +1427,7 @@ final class SettingsStore {
                 settingsBackup: entry.settings,
                 makeActive: makeActive
             ) else { continue }
-            let ctx = modelContainer(for: targetProfile.id).mainContext
+            let ctx = try modelContainer(for: targetProfile.id).mainContext
             let tombstones = mergeDeletedFavoriteIds(entry.deletedFavoriteIds, profileId: targetProfile.id)
             if !tombstones.isEmpty {
                 let existingFavs = (try? ctx.fetch(FetchDescriptor<FavoriteItem>())) ?? []

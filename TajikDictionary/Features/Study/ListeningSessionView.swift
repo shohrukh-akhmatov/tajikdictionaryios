@@ -404,7 +404,7 @@ struct ListeningSessionView: View {
         }
     }
 
-    private func playCardAudio(card: WordCardCandidate, clozeData: (WordGameEngine.ClozePrompt, [String])?) {
+    private func playCardAudio(card: WordCardCandidate, clozeData: (ClozePrompt, [String])?) {
         let targetSentence = clozeData?.0.fullSentence.trimmingCharacters(in: .whitespacesAndNewlines)
         let textToPlay = (targetSentence?.isEmpty == false ? targetSentence! : card.headword)
         let targetLang = (targetSentence?.isEmpty == false) ? settings.studyMode.partner : card.language
@@ -417,7 +417,7 @@ struct ListeningSessionView: View {
         }
     }
 
-    private func checkQuizAnswer(card: WordCardCandidate, clozeData: (WordGameEngine.ClozePrompt, [String])?) {
+    private func checkQuizAnswer(card: WordCardCandidate, clozeData: (ClozePrompt, [String])?) {
         let userAttempt = typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !userAttempt.isEmpty else { return }
 

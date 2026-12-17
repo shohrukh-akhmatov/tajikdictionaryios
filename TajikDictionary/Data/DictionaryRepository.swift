@@ -837,9 +837,10 @@ actor DictionaryRepository {
         let headwords = Array(Set(imageCatalog.headwords(for: mode.base).map { $0.lowercased() }))
         guard !headwords.isEmpty else { return [] }
 
+        let chunkSize = 400
         var bestIdByHeadword: [String: Int64] = [:]
-        for start in stride(from: 0, to: headwords.count, by: Self.detailChunkSize) {
-            let chunk = Array(headwords[start..<min(start + Self.detailChunkSize, headwords.count)])
+        for start in stride(from: 0, to: headwords.count, by: chunkSize) {
+            let chunk = Array(headwords[start..<min(start + chunkSize, headwords.count)])
             let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
             var bindings: [SQLiteValue] = [.text(mode.base.rawValue)]
             bindings.append(contentsOf: chunk.map { .text($0) })

@@ -63,14 +63,15 @@ actor SupabaseSyncClient {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    @MainActor
     func fetchRemoteConfigCached(settings: SettingsStore) async -> RemoteEconomyConfig {
         let now = Date().timeIntervalSince1970
-        let cachedRaw = settings.remoteConfigCacheJson
+        let (cachedRaw, fetchedAt) = await MainActor.run {
+            (settings.remoteConfigCacheJson, settings.remoteConfigFetchedAtEpoch)
+        }
         if !cachedRaw.isEmpty, let data = cachedRaw.data(using: .utf8),
            let parsed = parseRemoteConfigData(data) {
             cachedConfig = parsed
-            if now - settings.remoteConfigFetchedAtEpoch < 86_400 {
+            if now - fetchedAt < 86_400 {
                 return parsed
             }
         }
@@ -80,8 +81,10 @@ actor SupabaseSyncClient {
             return cachedConfig
         }
         cachedConfig = parsed
-        settings.remoteConfigCacheJson = rawStr
-        settings.remoteConfigFetchedAtEpoch = now
+        await MainActor.run {
+            settings.remoteConfigCacheJson = rawStr
+            settings.remoteConfigFetchedAtEpoch = now
+        }
         return parsed
     }
 

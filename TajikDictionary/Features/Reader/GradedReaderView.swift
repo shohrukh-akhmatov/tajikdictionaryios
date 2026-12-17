@@ -232,7 +232,7 @@ struct GradedReaderView: View {
                         statusBanner = nil
                         selectedStory = story
                     } label: {
-                        AppCard(cornerRadius: 16, borderColor: item.isIdeal ? Color.green.opacity(0.45) : nil) {
+                        AppCard(cornerRadius: 16, borderColor: item.isIdeal ? Color.green.opacity(0.45) : AppTheme.border.opacity(0.7)) {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 6) {
                                     PosBadge(label: story.level)

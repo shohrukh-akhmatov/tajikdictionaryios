@@ -1686,7 +1686,7 @@ struct WordGameView: View {
                         let example = item.clozePrompt?.fullSentence ?? item.card.examplePartner
                         let targetLang = settings.studyMode.partner.rawValue
                         let baseLang = settings.appLanguage.rawValue
-                        let level = settings.placementLevel?.code ?? "A2"
+                        let level = settings.placementLevel?.rawValue ?? "A2"
                         Task {
                             let resp = await SupabaseSyncClient.shared.askAiAssistant(
                                 action: "explain_mistake",
