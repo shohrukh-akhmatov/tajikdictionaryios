@@ -69,6 +69,7 @@ struct WordGameView: View {
     @State private var wrongAttemptCountOnCard: Int = 0
     @State private var feedbackBanner: (text: String, isPositive: Bool)?
     @State private var progressiveHintText: String? = nil
+    @State private var categoryHintExercise = UUID()
     @State private var appealSent: Bool = false
     @State private var coinsEarnedInRound: Int = 0
     @State private var consecutiveMisses: Int = 0
@@ -678,8 +679,16 @@ struct WordGameView: View {
                     }
 
                     let balance = coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
+                    let hintExercise = categoryHintExercise
                     HStack(spacing: 6) {
                         Button(AppLanguage.localized("Free hint (Category)")) {
+                            guard !roundFinished,
+                                  cardPhase == .answering,
+                                  currentItem?.id == item.id,
+                                  currentItem?.challengeKind == item.challengeKind,
+                                  categoryHintExercise == hintExercise,
+                                  progressiveHintText == nil else { return }
+                            usedHint = true
                             progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
                                 tier: .category,
                                 posLabel: item.card.pos?.label,
@@ -690,6 +699,7 @@ struct WordGameView: View {
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
+                        .disabled(progressiveHintText != nil)
 
                         Button(AppLanguage.localized("Context clue (5 coins)")) {
                             if settings.spendCoins(amount: 5, kind: "spend_hint_2", reason: "Context hint", context: modelContext) {
@@ -1651,6 +1661,7 @@ struct WordGameView: View {
         wrongAttemptCountOnCard = 0
         feedbackBanner = nil
         progressiveHintText = nil
+        categoryHintExercise = UUID()
         appealSent = false
         mistakeExplanation = nil
         mistakeAiLoading = false
