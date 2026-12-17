@@ -419,6 +419,28 @@ final class DictionaryTests: XCTestCase {
         XCTAssertTrue(withHit.preview.hasPrefix("бо"))
     }
 
+    func testLearnerDetailReturnsOrderedSensesScopedToEntry() async throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "dictionary", withExtension: "sqlite"))
+        let repo = try DictionaryRepository(databaseURL: url)
+        let oracle = try SQLiteDatabase(path: url.path)
+
+        // Shared dictionary pin 7455d707: both fixture entries have three senses.
+        let entryIDs: [Int64] = [23, 26]
+        for entryID in entryIDs {
+            let result = try await repo.fetchLearnerDetail(entryId: entryID, baseLang: .tajik)
+            let detail = try XCTUnwrap(result)
+            XCTAssertEqual(detail.entry.id, entryID)
+            XCTAssertEqual(detail.senses.map(\.order), [1, 2, 3])
+
+            let expectedIDs = try oracle.query(
+                "SELECT id FROM senses WHERE entry_id = ?",
+                bindings: [.int64(entryID)]
+            ) { $0.int64(0) }
+            XCTAssertEqual(expectedIDs.count, 3)
+            XCTAssertEqual(Set(detail.senses.map(\.id)), Set(expectedIDs))
+        }
+    }
+
     func testLingvistTargetLanguageTrainerAndRussianEntryResolution() async throws {
         let repo = try DictionaryRepository()
         let domOutcome = try await repo.search(query: "дом", mode: .tjRu)
