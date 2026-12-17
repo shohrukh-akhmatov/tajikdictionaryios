@@ -266,6 +266,87 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(WordGameEngine.checkTypedAnswer(input: "китоб", target: "хӯрдан"), .wrong)
     }
 
+    func testCore07TypedClozeSyntheticAcceptance() {
+        let alternate = ["zeti mu'ra"]
+
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "  ZETI   MU’RA  ", target: "mava", acceptedAnswers: alternate),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "zeti mu'ra", target: "mava", acceptedAnswers: []),
+            .wrong
+        )
+        XCTAssertNotEqual(
+            WordGameEngine.checkTypedAnswer(input: "zeti mu'va", target: "mava", acceptedAnswers: alternate),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "  ", target: "mava", acceptedAnswers: alternate),
+            .wrong
+        )
+    }
+
+    func testCore07SenseScopedAlternateTypedAnswersIsolation() {
+        let sense1 = WordCardCandidate(
+            entryId: 9001,
+            language: .tajik,
+            headword: "дар",
+            preview: "door",
+            pos: .noun,
+            frequency: 95,
+            topic: "home",
+            exampleTg: nil,
+            examplePartner: nil,
+            clozeEn: "Please close the {{door}} behind you.",
+            clozeAcceptedEn: ["gate", "entryway"]
+        )
+        let sense2 = WordCardCandidate(
+            entryId: 9002,
+            language: .tajik,
+            headword: "дар",
+            preview: "in",
+            pos: .preposition,
+            frequency: 98,
+            topic: "grammar",
+            exampleTg: nil,
+            examplePartner: nil,
+            clozeEn: "The book is {{in}} the bag.",
+            clozeAcceptedEn: ["inside", "within"]
+        )
+
+        let items = WordGameEngine.makeRoundItems(
+            selected: [sense1, sense2],
+            allPool: [sense1, sense2],
+            fallbackDistractors: [],
+            progressById: [:],
+            studyMode: .tjEn
+        )
+        XCTAssertEqual(items.count, 2)
+        let sense1Item = items[0]
+        let sense2Item = items[1]
+
+        // Sense 1 alternates accepted on Sense 1, rejected on Sense 2.
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "gate", target: sense1Item.targetAnswer, acceptedAnswers: sense1Item.acceptedAnswers),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "inside", target: sense1Item.targetAnswer, acceptedAnswers: sense1Item.acceptedAnswers),
+            .wrong
+        )
+
+        // Sense 2 alternates accepted on Sense 2, rejected on Sense 1.
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "inside", target: sense2Item.targetAnswer, acceptedAnswers: sense2Item.acceptedAnswers),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "gate", target: sense2Item.targetAnswer, acceptedAnswers: sense2Item.acceptedAnswers),
+            .wrong
+        )
+    }
+
     func testWordGameClozeAndSummaryStreak() {
         let cloze = WordGameEngine.makeClozeSentence(exampleTg: "Салом, дӯстам!", targetHeadword: "салом")
         XCTAssertEqual(cloze, "____, дӯстам!")
