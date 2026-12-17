@@ -686,6 +686,10 @@ final class SettingsStore {
     #if DEBUG
     // In-memory identity for the owner-local private preview only, never exported.
     private(set) var privateTodayActivation = UUID()
+
+    // Separate from profile activation: changing dictionary mode must not reset
+    // the deadline memory tied to this profile/candidate.
+    private(set) var privateTodayDictionaryModeEpoch = UUID()
     #endif
 
     var activeProfileId: String {
@@ -730,7 +734,12 @@ final class SettingsStore {
     }
 
     var mode: DictionaryMode {
-        didSet { defaults.set(mode.rawValue, forKey: Keys.mode) }
+        didSet {
+            #if DEBUG
+            if oldValue != mode { privateTodayDictionaryModeEpoch = UUID() }
+            #endif
+            defaults.set(mode.rawValue, forKey: Keys.mode)
+        }
     }
 
     var appLanguage: AppLanguage {

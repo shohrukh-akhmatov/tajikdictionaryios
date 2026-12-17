@@ -89,5 +89,32 @@ final class TodayPrivateRouteEpochTests: XCTestCase {
                                               candidateRevision: Data([2]))
         XCTAssertNotEqual(one, two)
     }
+
+    @MainActor
+    func testPrivateLookupDirectionAwayAndBackCannotReviveAnOldRoute() throws {
+        let suite = "TodayPrivateRouteEpochTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.mode = .tjEn
+        let oldDirection = try XCTUnwrap(TodayPrivateLookup.directionEpoch(settings: settings))
+        let profileActivation = settings.privateTodayActivation
+        let token = settings.currentActivationToken
+
+        settings.mode = .tjEn
+        XCTAssertEqual(TodayPrivateLookup.directionEpoch(settings: settings), oldDirection)
+        settings.studyMode = .tjRu
+        XCTAssertEqual(TodayPrivateLookup.directionEpoch(settings: settings), oldDirection)
+
+        settings.mode = .tjRu
+        XCTAssertNil(TodayPrivateLookup.directionEpoch(settings: settings))
+        settings.mode = .tjEn
+        let newDirection = try XCTUnwrap(TodayPrivateLookup.directionEpoch(settings: settings))
+        XCTAssertNotEqual(newDirection, oldDirection)
+        // D7 memory and profile-only capabilities must not be reset by a dictionary-mode switch.
+        XCTAssertEqual(settings.privateTodayActivation, profileActivation)
+        XCTAssertTrue(settings.isTokenLive(token))
+    }
+
 }
 #endif

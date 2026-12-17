@@ -12,6 +12,7 @@ enum TodayPrivateLookup {
     struct Scope: Equatable {
         let profileBytes: Data
         let activation: UUID
+        let directionEpoch: UUID
     }
 
     struct Document: Decodable {
@@ -23,15 +24,22 @@ enum TodayPrivateLookup {
         let lesson_id, lesson_sha256: String
     }
 
+    // English-to-Tajik fixture is available within the English/Tajik dictionary
+    // pair only. The separate learning-game studyMode is not this lookup mode.
+    static func directionEpoch(settings: SettingsStore) -> UUID? {
+        settings.mode == .tjEn ? settings.privateTodayDictionaryModeEpoch : nil
+    }
+
     static func currentScope(settings: SettingsStore) -> Scope? {
         let id = settings.activeProfileId
-        guard settings.mode == .tjEn,
+        guard let directionEpoch = Self.directionEpoch(settings: settings),
               settings.activeProfile.id.utf8.elementsEqual(id.utf8),
               settings.profiles.contains(where: { $0.id.utf8.elementsEqual(id.utf8) }),
               let candidate = TodayPrivateDebugInput.load(profileID: id, isChild: settings.activeProfile.isChild),
               digest(candidate.data) == lessonSHA,
               candidate.expected.lessonID == approved?.lesson_id else { return nil }
-        return Scope(profileBytes: Data(id.utf8), activation: settings.privateTodayActivation)
+        return Scope(profileBytes: Data(id.utf8), activation: settings.privateTodayActivation,
+                     directionEpoch: directionEpoch)
     }
 
     static func match(_ query: String, settings: SettingsStore) -> Scope? {

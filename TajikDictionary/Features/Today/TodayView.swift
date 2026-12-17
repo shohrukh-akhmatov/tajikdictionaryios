@@ -47,6 +47,7 @@ struct TodayView: View {
     private struct PrivatePreviewRoute: Identifiable {
         let profileID: String
         let activation: UUID
+        let directionEpoch: UUID
         let input: TodayPreviewCandidateInput
         var id: TodayActionChoices.Identity {
             .init(privateProfile: profileID, activation: activation, candidateRevision: input.data)
@@ -148,19 +149,22 @@ struct TodayView: View {
     #if DEBUG
     @MainActor
     private var privatePreviewRoute: PrivatePreviewRoute? {
-        guard settings.profiles.contains(where: { $0.id.utf8.elementsEqual(settings.activeProfileId.utf8) }),
+        guard let directionEpoch = TodayPrivateLookup.directionEpoch(settings: settings),
+              settings.profiles.contains(where: { $0.id.utf8.elementsEqual(settings.activeProfileId.utf8) }),
               settings.activeProfile.id.utf8.elementsEqual(settings.activeProfileId.utf8),
               let input = privateTodayCandidateInput,
               let current = TodayPrivateDebugInput.load(
                   profileID: settings.activeProfileId, isChild: settings.activeProfile.isChild
               ), current.data == input.data else { return nil }
         return PrivatePreviewRoute(profileID: settings.activeProfileId,
-                                   activation: settings.privateTodayActivation, input: current)
+                                   activation: settings.privateTodayActivation, directionEpoch: directionEpoch,
+                                   input: current)
     }
 
     @MainActor
     private func isPrivatePreviewCurrent(_ route: PrivatePreviewRoute) -> Bool {
-        privatePreviewRoute?.id == route.id
+        guard let current = privatePreviewRoute else { return false }
+        return current.id == route.id && current.directionEpoch == route.directionEpoch
     }
 
     @MainActor
@@ -226,6 +230,9 @@ struct TodayView: View {
         .onChange(of: identity, initial: true) { _, latest in
             privateChoices.observe(latest)
             if privatePreview?.route.id != latest { privatePreview = nil }
+        }
+        .onChange(of: route.directionEpoch, initial: true) { _, newest in
+            if let opened = privatePreview, opened.route.directionEpoch != newest { privatePreview = nil }
         }
         .sheet(item: $privatePreview) { opened in
             NavigationStack {
