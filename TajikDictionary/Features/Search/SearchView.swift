@@ -18,6 +18,7 @@ enum DictionarySegment: String, CaseIterable, Identifiable {
 struct SearchView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
     @Environment(SettingsStore.self) private var settings
 
     @Binding var deepLinkEntryId: Int64?
@@ -224,6 +225,7 @@ struct SearchView: View {
                     homeScrollView
                 case .saved:
                     SavedWordsPane(embeddedInSearch: true)
+                        .id(savedWordOrigin)
                 case .history:
                     HistoryPane()
                 }

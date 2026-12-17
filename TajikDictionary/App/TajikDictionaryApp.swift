@@ -527,11 +527,18 @@ struct TajikDictionaryApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let repository, let container = try? settings.modelContainer(for: settings.activeProfile.id) {
+            let profileID = settings.activeProfile.id
+            if let repository, let container = try? settings.modelContainer(for: profileID) {
+                let origin = SavedWordProfileOrigin(
+                    profileID: profileID,
+                    activation: settings.savedWordActivation,
+                    containerID: ObjectIdentifier(container)
+                )
                 RootView()
                     .environment(settings)
                     .environment(\.dictionaryRepository, repository)
                     .environment(\.locale, settings.appLanguage.locale)
+                    .environment(\.savedWordProfileOrigin, origin)
                     .modelContainer(container)
             } else {
                 VStack(spacing: 16) {

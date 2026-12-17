@@ -629,10 +629,18 @@ final class SettingsStore {
         }
     }
 
+    private(set) var savedWordActivation = UUID()
+
     var activeProfileId: String {
         didSet {
+            if activeProfileId != oldValue { invalidateSavedWordRoutes() }
             defaults.set(activeProfileId, forKey: Keys.activeProfileId)
         }
+    }
+
+    /// Invalidate old row callbacks and open saved snapshots, including when restore keeps the same profile.
+    func invalidateSavedWordRoutes() {
+        savedWordActivation = UUID()
     }
 
     var activeProfile: LearnerProfile {
@@ -1401,6 +1409,7 @@ final class SettingsStore {
             guard let ctx = activeModelContainer?.mainContext else { return 0 }
             let (favorites, cards) = try await resolved(full.favorites, full.flashcards)
             try Task.checkCancellation()
+            invalidateSavedWordRoutes()
             let count = Self.importRecords(
                 into: ctx,
                 favorites: favorites,
@@ -1419,6 +1428,7 @@ final class SettingsStore {
             records.append(try await resolved(live, entry.flashcards))
         }
         try Task.checkCancellation()
+        invalidateSavedWordRoutes()
         var totalImported = 0
         for (index, entry) in multi.profiles.enumerated() {
             let makeActive = entry.profile.id == multi.activeProfileId
