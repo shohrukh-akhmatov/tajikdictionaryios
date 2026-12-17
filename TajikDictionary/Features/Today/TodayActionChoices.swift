@@ -7,6 +7,9 @@ struct TodayActionChoices {
         private let profile, target, route: Data
         private let activationGeneration: Int64
         private let action: String
+        #if DEBUG
+        private let privateActivation: UUID?
+        #endif
 
         init(_ bound: TodayActionBinding.Route) {
             profile = Data(bound.scope.profileID.utf8)
@@ -14,7 +17,21 @@ struct TodayActionChoices {
             target = Data(bound.targetID.utf8)
             route = Data(bound.routeKey.utf8)
             action = bound.action.rawValue
+            #if DEBUG
+            privateActivation = nil
+            #endif
         }
+
+        #if DEBUG
+        init(privateProfile: String, activation: UUID, candidateRevision: Data) {
+            profile = Data(privateProfile.utf8)
+            privateActivation = activation
+            activationGeneration = 0
+            target = candidateRevision
+            route = Data()
+            action = ""
+        }
+        #endif
     }
 
     enum Visibility: Equatable { case start, later, skipped }

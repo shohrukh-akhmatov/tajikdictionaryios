@@ -91,6 +91,7 @@ private struct PrivateTodayWritingIdentity: Hashable {
 private struct PrivateTodayWritingSection: View {
     let profileID: String
     let prompts: TodayPreviewCandidateInput.Prompts
+    let privateAuthorization: (@MainActor () -> Bool)?
 
     @Environment(SettingsStore.self) private var settings
     @State private var draft = TodayPrivateDraft()
@@ -98,7 +99,7 @@ private struct PrivateTodayWritingSection: View {
 
     private var draftBinding: Binding<String> {
         Binding(get: { draft.text }, set: { proposed in
-            guard response.first == nil, !settings.activeProfile.isChild,
+            guard response.first == nil, privateAuthorization?() != false, !settings.activeProfile.isChild,
                   settings.activeProfileId.utf8.elementsEqual(profileID.utf8) else { return }
             let wasRejected = draft.exceededLimit
             draft.edit(proposed)
@@ -125,7 +126,7 @@ private struct PrivateTodayWritingSection: View {
                     Text("Ҷавоби дигар ҳам метавонад дуруст бошад.").font(.caption)
                 } else if let authored = prompts.selfReview {
                     Button("Кушодани намуна барои худсанҷӣ") {
-                        guard !settings.activeProfile.isChild,
+                        guard privateAuthorization?() != false, !settings.activeProfile.isChild,
                               settings.activeProfileId.utf8.elementsEqual(profileID.utf8) else { return }
                         response.revealSelfReview(authored)
                     }
@@ -141,7 +142,7 @@ private struct PrivateTodayWritingSection: View {
                         .foregroundStyle(.red)
                 }
                 Button("Submit first response") {
-                    guard !settings.activeProfile.isChild,
+                    guard privateAuthorization?() != false, !settings.activeProfile.isChild,
                           settings.activeProfileId.utf8.elementsEqual(profileID.utf8),
                           draft.canSubmit, response.submit(draft.text) else { return }
                     draft = TodayPrivateDraft()
@@ -182,13 +183,15 @@ struct TodayLearningPreview: View {
     typealias Slot = TodayLearningSlot
     let profileID: String
     var privateInput: TodayPreviewCandidateInput? = nil
+    var privateAuthorization: (@MainActor () -> Bool)? = nil
     @Environment(SettingsStore.self) private var settings
     @Environment(\.scenePhase) private var phase
     @State private var slot: Slot?
     @State private var failed = false
 
     private var active: Bool {
-        !settings.activeProfile.isChild && settings.activeProfileId.utf8.elementsEqual(profileID.utf8)
+        privateAuthorization?() != false && !settings.activeProfile.isChild
+            && settings.activeProfileId.utf8.elementsEqual(profileID.utf8)
     }
 
     var body: some View {
@@ -201,8 +204,12 @@ struct TodayLearningPreview: View {
                     Text(verbatim: prompts.title).font(.headline)
                     Text(verbatim: prompts.passage)
                 }
-                PrivateTodayWritingSection(profileID: profileID, prompts: prompts)
+                PrivateTodayWritingSection(
+                    profileID: profileID, prompts: prompts, privateAuthorization: privateAuthorization
+                )
                     .id(PrivateTodayWritingIdentity(profileID: profileID, revision: input.data, prompts: prompts))
+            } else if privateInput != nil {
+                Text("Private preview unavailable.")
             } else if failed {
                 Text("Progress changed or could not be saved.")
                 Button("Reload saved work") { send(.resume, nil) }
@@ -231,7 +238,7 @@ struct TodayLearningPreview: View {
     }
 
     private func send(_ action: Slot.Action, _ snapshot: Slot?) {
-        guard active, privateInput?.prompts == nil else { return }
+        guard active, privateInput == nil else { return }
         let lesson = PreviewLesson(store: settings.todayLearningSlots, profileID: profileID)
         slot = lesson.apply(action, from: snapshot, now: .now)
         failed = slot == nil

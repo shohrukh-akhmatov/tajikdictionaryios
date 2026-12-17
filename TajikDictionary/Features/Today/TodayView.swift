@@ -43,6 +43,19 @@ struct TodayView: View {
     @Query private var grammarProgress: [GrammarTopicProgressRecord]
     @Query(sort: \ErrorEventRecord.createdAt, order: .reverse) private var errorEvents: [ErrorEventRecord]
 
+    #if DEBUG
+    private struct PrivatePreviewRoute: Identifiable {
+        let profileID: String
+        let activation: UUID
+        let input: TodayPreviewCandidateInput
+        var id: TodayActionChoices.Identity {
+            .init(privateProfile: profileID, activation: activation, candidateRevision: input.data)
+        }
+    }
+
+    @State private var privateChoices = TodayActionChoices()
+    @State private var privatePreview: PrivatePreviewRoute?
+    #endif
     @State private var nextActionChoices = TodayActionChoices()
     @State private var selectedCards = 5
     @State private var showWallet = false
@@ -118,6 +131,83 @@ struct TodayView: View {
             nextActionChoices.observe(newest)
         }
     }
+
+    #if DEBUG
+    @MainActor
+    private var privatePreviewRoute: PrivatePreviewRoute? {
+        guard settings.profiles.contains(where: { $0.id.utf8.elementsEqual(settings.activeProfileId.utf8) }),
+              settings.activeProfile.id.utf8.elementsEqual(settings.activeProfileId.utf8),
+              let input = privateTodayCandidateInput,
+              let current = TodayPrivateDebugInput.load(
+                  profileID: settings.activeProfileId, isChild: settings.activeProfile.isChild
+              ), current.data == input.data else { return nil }
+        return PrivatePreviewRoute(profileID: settings.activeProfileId,
+                                   activation: settings.privateTodayActivation, input: current)
+    }
+
+    @MainActor
+    private func isPrivatePreviewCurrent(_ route: PrivatePreviewRoute) -> Bool {
+        privatePreviewRoute?.id == route.id
+    }
+
+    @MainActor
+    private func privatePreviewCard(_ route: PrivatePreviewRoute) -> some View {
+        let identity = route.id
+        return Group {
+            switch privateChoices.visibility(for: identity) {
+            case .start:
+                AppCard(cornerRadius: 20) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Private A2 text preview · Not graded").font(.subheadline)
+                        privateChoiceButton(.start) {
+                            guard privatePreview == nil,
+                                  privateChoices.canStart(identity), isPrivatePreviewCurrent(route) else { return }
+                            privatePreview = route
+                        }
+                        privateChoiceButton(.later) {
+                            guard isPrivatePreviewCurrent(route) else { return }
+                            privateChoices.deferOffer(identity)
+                        }
+                        privateChoiceButton(.skip) {
+                            guard isPrivatePreviewCurrent(route) else { return }
+                            privateChoices.skip(identity)
+                        }
+                    }
+                }
+            case .later:
+                privateChoiceButton(.showAgain) {
+                    guard isPrivatePreviewCurrent(route) else { return }
+                    privateChoices.showAgain(identity)
+                }
+            case .skipped, nil:
+                EmptyView()
+            }
+        }
+        .onChange(of: identity, initial: true) { _, latest in
+            privateChoices.observe(latest)
+            if privatePreview?.id != latest { privatePreview = nil }
+        }
+        .sheet(item: $privatePreview) { opened in
+            NavigationStack {
+                TodayLearningPreview(profileID: opened.profileID, privateInput: opened.input,
+                                     privateAuthorization: { isPrivatePreviewCurrent(opened) })
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { privatePreview = nil }
+                        }
+                    }
+            }
+        }
+    }
+
+    private func privateChoiceButton(_ label: TodayActionLabel, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: label.text(settings.appLanguage))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+    }
+    #endif
 
     @MainActor
     private func authorizedNextAction(
@@ -277,7 +367,15 @@ struct TodayView: View {
                 .buttonStyle(.adaptivePlain)
             }
 
+            #if DEBUG
+            if let privateRoute = privatePreviewRoute {
+                privatePreviewCard(privateRoute)
+            } else {
+                nextActionCard
+            }
+            #else
             nextActionCard
+            #endif
 
                     // 4-Strand Fluency Recipe Card
                     AppCard(cornerRadius: 20) {
@@ -304,12 +402,9 @@ struct TodayView: View {
 
                             VStack(spacing: 8) {
                                 #if DEBUG
-                                if !settings.activeProfile.isChild {
+                                if !settings.activeProfile.isChild && privateTodayCandidateInput == nil {
                                     NavigationLink("Offline learning preview · Text only") {
-                                        TodayLearningPreview(
-                                            profileID: settings.activeProfileId,
-                                            privateInput: privateTodayCandidateInput
-                                        )
+                                        TodayLearningPreview(profileID: settings.activeProfileId)
                                             .id(Data(settings.activeProfileId.utf8))
                                     }
                                     .frame(minHeight: 44)
