@@ -19195,6 +19195,412 @@
           }
         }
       }
+    },
+    "Saved Word Snapshot": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved Word Snapshot"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённый снимок слова"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нусхаи калимаи захирашуда"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saqlangan so‘z nusxasi"
+          }
+        }
+      }
+    },
+    "Dictionary entry changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictionary entry changed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Словарная статья изменилась"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мақолаи луғат тағйир ёфт"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lug‘at yozuvi o‘zgardi"
+          }
+        }
+      }
+    },
+    "This saved word no longer matches the live dictionary entry for its original meaning. Your saved word and study progress are preserved here safely without opening a different word.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This saved word no longer matches the live dictionary entry for its original meaning. Your saved word and study progress are preserved here safely without opening a different word."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Это сохранённое слово больше не соответствует текущей словарной статье с прежним значением. Ваше слово и прогресс обучения бережно сохранены здесь, чтобы не открыть другое слово."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ин калимаи захирашуда дигар ба мақолаи кунунии луғат бо маънои аввалааш мувофиқ нест. Калима ва пешрафти омӯзиши шумо бехатар нигоҳ дошта мешаванд, то калимаи дигар кушода нашавад."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu saqlangan so‘z endi avvalgi ma’nosi bilan joriy lug‘at yozuviga mos kelmaydi. Boshqa so‘z ochilib ketmasligi uchun saqlangan so‘z va o‘quv natijalaringiz shu yerda xavfsiz saqlanadi."
+          }
+        }
+      }
+    },
+    "Multiple dictionary entries share this spelling and meaning, so it cannot be matched automatically. Your saved word and study progress are preserved here safely.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Multiple dictionary entries share this spelling and meaning, so it cannot be matched automatically. Your saved word and study progress are preserved here safely."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Несколько словарных статей имеют одинаковое написание и значение, поэтому точное совпадение невозможно определить автоматически. Ваше слово и прогресс обучения сохранены здесь."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Якчанд мақолаи луғат чунин имло ва маъно доранд, бинобар ин мувофиқат худкор муайян намешавад. Калима ва пешрафти шумо бехатар нигоҳ дошта мешаванд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir nechta lug‘at yozuvlari bir xil yozilish va ma’noga ega bo‘lgani uchun uni avtomatik aniqlab bo‘lmaydi. Saqlangan so‘zingiz va natijalaringiz shu yerda xavfsiz saqlanadi."
+          }
+        }
+      }
+    },
+    "This saved word does not have enough saved meaning details to verify its dictionary entry safely. Your saved record and study progress remain intact.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This saved word does not have enough saved meaning details to verify its dictionary entry safely. Your saved record and study progress remain intact."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У этого сохранённого слова недостаточно данных о значении для безопасной проверки словарной статьи. Ваша запись и прогресс обучения сохранены без изменений."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дар ин калимаи захирашуда маълумоти кофии маъно барои санҷиши бехатари луғат мавҷуд нест. Сабт ва пешрафти омӯзиши шумо бетағйир нигоҳ дошта мешаванд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ushbu saqlangan so‘zda lug‘at yozuvini xavfsiz tekshirish uchun yetarli ma’no ma’lumoti yo‘q. Saqlangan yozuv va o‘quv natijalaringiz o‘zgarishsiz qoladi."
+          }
+        }
+      }
+    },
+    "Saved meaning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved meaning"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённое значение"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Маънои захирашуда"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saqlangan ma’no"
+          }
+        }
+      }
+    },
+    "No saved meaning recorded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No saved meaning recorded"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённое значение не указано"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Маънои захирашуда сабт нашудааст"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saqlangan ma’no yozilmagan"
+          }
+        }
+      }
+    },
+    "Preserved Study Progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preserved Study Progress"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённый прогресс изучения"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пешрафти нигоҳдошташудаи омӯзиш"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saqlangan o‘quv natijalari"
+          }
+        }
+      }
+    },
+    "Reviews": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reviews"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повторения"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Такрорҳо"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Takrorlashlar"
+          }
+        }
+      }
+    },
+    "Interval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interval"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Интервал"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фосила"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oraliq"
+          }
+        }
+      }
+    },
+    "days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "days"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "дн."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "рӯз"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kun"
+          }
+        }
+      }
+    },
+    "Next review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next review"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Следующее повторение"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Такрори навбатӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keyingi takrorlash"
+          }
+        }
+      }
+    },
+    "Mastery": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mastery"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Усвоение"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Азхудкунӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O‘zlashtirish"
+          }
+        }
+      }
+    },
+    "No flashcard review progress recorded yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No flashcard review progress recorded yet."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прогресс повторений по карточкам пока не записан."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пешрафти такрор бо кортҳо ҳанӯз сабт нашудааст."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kartochkalar bo‘yicha takrorlash natijalari hali yozilmagan."
+          }
+        }
+      }
     }
   },
   "version": "1.1"

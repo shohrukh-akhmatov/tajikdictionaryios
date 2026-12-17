@@ -70,6 +70,33 @@ final class SettingsStore {
     private var containersByProfile: [String: ModelContainer] = [:]
     private var isReloadingProfileSettings = false
 
+    let storeInstanceID: String = UUID().uuidString
+    @ObservationIgnored private let activationGenerationLock = NSLock()
+    @ObservationIgnored private var atomicProfileActivationGeneration: Int = 1
+    private(set) var profileActivationGeneration: Int = 1
+
+    var currentActivationToken: ProfileActivationToken {
+        ProfileActivationToken(
+            storeInstanceID: storeInstanceID,
+            profileID: activeProfile.id,
+            generation: profileActivationGeneration
+        )
+    }
+
+    func isTokenLive(_ token: ProfileActivationToken) -> Bool {
+        token.storeInstanceID == storeInstanceID
+            && token.profileID == activeProfile.id
+            && token.generation == profileActivationGeneration
+    }
+
+    private func bumpProfileActivationGeneration() {
+        activationGenerationLock.lock()
+        atomicProfileActivationGeneration &+= 1
+        let next = atomicProfileActivationGeneration
+        activationGenerationLock.unlock()
+        profileActivationGeneration = next
+    }
+
     private enum Keys {
         static let mode = "dictionary_mode"
         static let studyMode = "study_mode"
@@ -367,17 +394,35 @@ final class SettingsStore {
 
     var plusActive: Bool {
         get { defaults.bool(forKey: Keys.plusActive) }
-        set { defaults.set(newValue, forKey: Keys.plusActive) }
+        set {
+            let previous = plusActive
+            defaults.set(newValue, forKey: Keys.plusActive)
+            if newValue != previous {
+                bumpProfileActivationGeneration()
+            }
+        }
     }
 
     var adsRemoved: Bool {
         get { defaults.bool(forKey: Keys.adsRemoved) || plusActive }
-        set { defaults.set(newValue, forKey: Keys.adsRemoved) }
+        set {
+            let previous = defaults.bool(forKey: Keys.adsRemoved)
+            defaults.set(newValue, forKey: Keys.adsRemoved)
+            if newValue != previous {
+                bumpProfileActivationGeneration()
+            }
+        }
     }
 
     var adFreeUntilEpoch: TimeInterval {
         get { defaults.double(forKey: Keys.adFreeUntilEpoch) }
-        set { defaults.set(newValue, forKey: Keys.adFreeUntilEpoch) }
+        set {
+            let previous = adFreeUntilEpoch
+            defaults.set(newValue, forKey: Keys.adFreeUntilEpoch)
+            if newValue != previous {
+                bumpProfileActivationGeneration()
+            }
+        }
     }
 
     var adsRemovedEffective: Bool {
@@ -1044,6 +1089,8 @@ final class SettingsStore {
         profiles.append(profile)
         if switchToNew {
             switchProfile(to: newId, now: now)
+        } else {
+            bumpProfileActivationGeneration()
         }
         return profile
     }
@@ -1055,6 +1102,7 @@ final class SettingsStore {
         colorHex: String,
         kind: ProfileKind
     ) {
+        guard profiles.contains(where: { $0.id == id }) else { return }
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
         let cleanName = trimmed.isEmpty ? LearnerProfile.defaultName : trimmed
         profiles = profiles.map { existing in
@@ -1068,12 +1116,14 @@ final class SettingsStore {
                 createdAtMs: existing.createdAtMs
             )
         }
+        bumpProfileActivationGeneration()
     }
 
     func switchProfile(to id: String, now: Date = .now) {
         guard profiles.contains(where: { $0.id == id }) else { return }
         activeProfileId = id
         lastProfileSwitchEpoch = now.timeIntervalSince1970
+        bumpProfileActivationGeneration()
         reloadActiveProfileSettings()
     }
 
@@ -1094,6 +1144,7 @@ final class SettingsStore {
             lastProfileSwitchEpoch = now.timeIntervalSince1970
             reloadActiveProfileSettings()
         }
+        bumpProfileActivationGeneration()
         return true
     }
 
@@ -1173,6 +1224,7 @@ final class SettingsStore {
             activeProfileId = target.id
         }
         ensureSenderTag(for: target.id)
+        bumpProfileActivationGeneration()
         reloadActiveProfileSettings()
         return target
     }
@@ -1409,6 +1461,7 @@ final class SettingsStore {
                 weeklyChallenges: []
             )
             refreshStats(for: activeProfile.id, context: ctx)
+            bumpProfileActivationGeneration()
             return count
         }
 
@@ -1446,6 +1499,7 @@ final class SettingsStore {
             refreshStats(for: targetProfile.id, context: ctx)
         }
         reloadActiveProfileSettings()
+        bumpProfileActivationGeneration()
         return totalImported
     }
 
