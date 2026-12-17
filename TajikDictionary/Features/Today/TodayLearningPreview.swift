@@ -9,7 +9,7 @@ struct TodayPreviewCandidateInput {
     let expected: TodayCandidate.References
     let vettedStories: [GradedStory]
 
-    struct Prompts {
+    struct Prompts: Hashable {
         let title, passage, reader, write, supportTg: String
     }
 
@@ -21,6 +21,62 @@ struct TodayPreviewCandidateInput {
               !story.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return Prompts(title: story.title, passage: story.text, reader: candidate.reader,
                        write: candidate.write, supportTg: candidate.supportTg)
+    }
+}
+
+/// One non-durable first response. Deliberately no persistence hooks or scoring.
+struct TodayPrivateFirstResponse {
+    static let maxUTF16 = 2_000
+    private(set) var first: String?
+
+    @discardableResult
+    mutating func submit(_ draft: String) -> Bool {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard first == nil, !trimmed.isEmpty, draft.utf16.count <= Self.maxUTF16 else { return false }
+        first = draft
+        return true
+    }
+}
+
+private struct PrivateTodayWritingIdentity: Hashable {
+    let profileID: String
+    let revision: Data
+    let prompts: TodayPreviewCandidateInput.Prompts
+}
+
+private struct PrivateTodayWritingSection: View {
+    let profileID: String
+    let prompts: TodayPreviewCandidateInput.Prompts
+
+    @Environment(SettingsStore.self) private var settings
+    @State private var draft = ""
+    @State private var response = TodayPrivateFirstResponse()
+
+    var body: some View {
+        Section("Writing prompt") {
+            Text(verbatim: prompts.write)
+            Text(verbatim: prompts.supportTg)
+            if let first = response.first {
+                Text(verbatim: first).textSelection(.enabled)
+                Text("Not saved · No score or credit").foregroundStyle(.secondary)
+            } else {
+                TextField("Your first response", text: $draft, axis: .vertical)
+                    .lineLimit(3...6)
+                Button("Submit first response") {
+                    guard !settings.activeProfile.isChild,
+                          settings.activeProfileId.utf8.elementsEqual(profileID.utf8),
+                          response.submit(draft) else { return }
+                    draft = ""
+                }
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                          || draft.utf16.count
+                          > TodayPrivateFirstResponse.maxUTF16)
+            }
+        }
+        .onDisappear {
+            draft = ""
+            response = TodayPrivateFirstResponse()
+        }
     }
 }
 
@@ -63,16 +119,14 @@ struct TodayLearningPreview: View {
         Form {
             if !active {
                 Text("Profile changed. Reopen from Today.")
-            } else if let prompts = privateInput?.prompts {
+            } else if let input = privateInput, let prompts = input.prompts {
                 Section("Private text preview · No progress recorded") {
                     Text(verbatim: prompts.reader)
                     Text(verbatim: prompts.title).font(.headline)
                     Text(verbatim: prompts.passage)
                 }
-                Section("Writing prompt") {
-                    Text(verbatim: prompts.write)
-                    Text(verbatim: prompts.supportTg)
-                }
+                PrivateTodayWritingSection(profileID: profileID, prompts: prompts)
+                    .id(PrivateTodayWritingIdentity(profileID: profileID, revision: input.data, prompts: prompts))
             } else if failed {
                 Text("Progress changed or could not be saved.")
                 Button("Reload saved work") { send(.resume, nil) }

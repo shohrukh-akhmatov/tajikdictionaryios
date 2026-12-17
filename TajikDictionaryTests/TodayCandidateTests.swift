@@ -47,6 +47,23 @@ final class TodayCandidateTests: XCTestCase {
     }
 
     #if DEBUG
+    func testPrivateFirstResponseIsBoundedImmutableAndStartsEmpty() {
+        var response = TodayPrivateFirstResponse()
+        XCTAssertNil(response.first)
+        XCTAssertFalse(response.submit("  \n"))
+        XCTAssertFalse(response.submit(String(repeating: "😀", count: 1_001)))
+        let valid = String(repeating: "😀", count: 1_000)
+        XCTAssertFalse(response.submit("  " + valid))
+        XCTAssertTrue(response.submit(valid))
+        XCTAssertEqual(response.first, valid)
+        XCTAssertFalse(response.submit("replacement"))
+        XCTAssertEqual(response.first, valid)
+        var fresh = TodayPrivateFirstResponse()
+        XCTAssertNil(fresh.first)
+        XCTAssertTrue(fresh.submit("  original  "))
+        XCTAssertEqual(fresh.first, "  original  ")
+    }
+
     func testPrivatePreviewOnlyExposesVerifiedPrompts() {
         let valid = TodayPreviewCandidateInput(data: Data(fixture.utf8), expected: expected,
                                                vettedStories: [story])
