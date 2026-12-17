@@ -609,6 +609,9 @@ final class DelayedTransferTests: XCTestCase {
             )
 
             var previewState = TodayPrivateDelayedTransfer()
+            let dueDate = Date(timeIntervalSince1970: Double(dueAtMs) / 1000.0)
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: dueDate, authorized: true), .checking)
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: dueDate, authorized: false), .unavailable)
             XCTAssertEqual(
                 previewState.syncFromStore(
                     scope: firstScope,
@@ -620,7 +623,7 @@ final class DelayedTransferTests: XCTestCase {
             )
 
             let initialDate = Date(timeIntervalSince1970: Double(initialQualifyingAtMs) / 1000.0)
-            let dueDate = Date(timeIntervalSince1970: Double(dueAtMs) / 1000.0)
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: dueDate, authorized: true), .original)
             XCTAssertEqual(
                 settings.todayLearningSlots.commitFirstAttempt(
                     text: "Original answer",
@@ -640,10 +643,44 @@ final class DelayedTransferTests: XCTestCase {
                 return XCTFail("Expected scheduled D7 state")
             }
 
-            XCTAssertNil(previewState.presentation(scope: transferScope, now: dueDate.addingTimeInterval(-0.001)))
+            let beforeDue = dueDate.addingTimeInterval(-0.001)
+            XCTAssertNil(previewState.presentation(scope: transferScope, now: beforeDue))
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: beforeDue, authorized: true), .original)
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: beforeDue, authorized: false), .unavailable)
+            XCTAssertEqual(previewState.admission(scope: scope, now: beforeDue, authorized: true), .unavailable)
             let openPresentation = try XCTUnwrap(previewState.presentation(scope: transferScope, now: dueDate))
             XCTAssertEqual(openPresentation.prompt, "Unseen D7 probe prompt")
             XCTAssertFalse(openPresentation.hasAnyHintOrModelOrOriginalAnswer)
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: dueDate, authorized: true), .observeDeadline)
+            XCTAssertFalse(previewState.observeDeadline(scope: transferScope, now: dueDate, authorized: false))
+            XCTAssertTrue(previewState.observeDeadline(scope: transferScope, now: dueDate, authorized: true))
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: dueDate, authorized: true), .due(openPresentation))
+
+            // A forward-to-due then backward wall-clock adjustment cannot show the
+            // original exercise or authorize an early response.
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: beforeDue, authorized: true), .clockAdjusted)
+            XCTAssertEqual(
+                previewState.commitUnaided(
+                    "Too early after clock rollback", scope: transferScope, store: settings.todayLearningSlots,
+                    token: settings.currentActivationToken, now: beforeDue
+                ),
+                .rejected(.notYetDue)
+            )
+            previewState.beginCheck()
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: beforeDue, authorized: true), .checking)
+            guard case .scheduled = previewState.syncFromStore(
+                scope: firstScope, probe: probe, store: settings.todayLearningSlots, token: settings.currentActivationToken
+            ) else { return XCTFail("Expected persisted schedule after rollback") }
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: beforeDue, authorized: true), .clockAdjusted)
+
+            var reopened = TodayPrivateDelayedTransfer()
+            guard case .scheduled = reopened.syncFromStore(
+                scope: firstScope, probe: probe, store: settings.todayLearningSlots, token: settings.currentActivationToken
+            ) else { return XCTFail("Expected persisted schedule on reopened preview") }
+            XCTAssertEqual(
+                reopened.admission(scope: transferScope, now: beforeDue, authorized: true, observedInActivation: true),
+                .clockAdjusted
+            )
 
             let outcome = previewState.commitUnaided(
                 "Delayed response",
@@ -657,6 +694,39 @@ final class DelayedTransferTests: XCTestCase {
             }
             XCTAssertTrue(previewState.isCompleted)
             XCTAssertNil(previewState.presentation(scope: transferScope, now: dueDate))
+            XCTAssertEqual(previewState.admission(scope: transferScope, now: beforeDue, authorized: true), .complete)
+        }
+    }
+
+    @MainActor
+    func testDebugPreviewFailedScheduleNeverReadmitsOriginal() throws {
+        try withDefaults { defaults in
+            let token = ProfileActivationToken(storeInstanceID: UUID(), profileID: scope.profileID, generation: 1)
+            let store = TodayLearningSlotStore(
+                defaults: defaults,
+                currentToken: { token },
+                isTokenLive: { _ in true },
+                commitHook: { key, _, write in
+                    if key.hasPrefix("today_delayed_transfer.") { return .failed }
+                    write()
+                    return .written
+                }
+            )
+            let firstScope = scope.firstResponseScope
+            let start = Date(timeIntervalSince1970: Double(initialQualifyingAtMs) / 1000.0)
+            guard case .committed = store.commitFirstAttempt(text: "Original response", scope: firstScope, token: token, now: start) else {
+                return XCTFail("Expected a saved first response")
+            }
+
+            var previewState = TodayPrivateDelayedTransfer()
+            let probe = TodayPreviewCandidateInput.DelayedProbe(
+                originalContextID: originalPromptID,
+                promptID: transferPromptID,
+                prompt: unseenPromptText
+            )
+            XCTAssertEqual(previewState.syncFromStore(scope: firstScope, probe: probe, store: store, token: token), .unavailable)
+            XCTAssertEqual(store.loadDelayedTransfer(for: scope, token: token), .empty)
+            XCTAssertEqual(previewState.admission(scope: scope, now: start, authorized: true), .unavailable)
         }
     }
     #endif

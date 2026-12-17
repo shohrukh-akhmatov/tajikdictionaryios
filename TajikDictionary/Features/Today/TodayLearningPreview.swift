@@ -1,7 +1,9 @@
 #if DEBUG
+import Combine
 import CryptoKit
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Optional local/test input. References and stories must come from independently
 /// verified private preflight, never from the candidate document itself.
@@ -130,9 +132,74 @@ struct TodayPrivateFirstResponse {
 
 /// Debug-only state for the seven-day delayed transfer probe, fenced by `TodayLearningSlotStore`.
 struct TodayPrivateDelayedTransfer {
-    private(set) var transfer: DelayedTransfer?
+    enum SyncOutcome: Equatable {
+        case empty
+        case scheduled(DelayedTransfer)
+        case unavailable
+        case unauthorized
+    }
+
+    enum Admission: Equatable {
+        case checking
+        case original
+        case observeDeadline
+        case clockAdjusted
+        case due(DelayedTransfer.Presentation)
+        case complete
+        case unavailable
+    }
+
+    private(set) var resolution: SyncOutcome?
+    private var resolvedScope: DelayedTransfer.Scope?
+    private var observedDueScope: DelayedTransfer.Scope?
+
+    var transfer: DelayedTransfer? {
+        if case .scheduled(let value) = resolution { return value }
+        return nil
+    }
 
     var isCompleted: Bool { transfer?.isCompleted ?? false }
+
+    func admission(
+        scope: DelayedTransfer.Scope,
+        now: Date,
+        authorized: Bool,
+        observedInActivation: Bool = false
+    ) -> Admission {
+        guard authorized else { return .unavailable }
+        guard resolution == nil || resolvedScope == scope else { return .unavailable }
+        let observed = observedInActivation || observedDueScope == scope
+        switch resolution {
+        case nil:
+            return .checking
+        case .empty:
+            return observed ? .unavailable : .original
+        case .unavailable, .unauthorized:
+            return .unavailable
+        case .scheduled(let transfer):
+            guard transfer.first.scope == scope else { return .unavailable }
+            if transfer.isCompleted { return .complete }
+            let nowMs = DelayedTransfer.epochMs(for: now)
+            if nowMs < transfer.dueAtMs { return observed ? .clockAdjusted : .original }
+            guard observed else { return .observeDeadline }
+            return transfer.presentation(currentScope: scope, nowMs: nowMs).map(Admission.due) ?? .unavailable
+        }
+    }
+
+    /// Record the first authorized due observation before showing the unseen prompt.
+    /// A later clock rollback can neither expose the original nor make submitting early valid.
+    @discardableResult
+    mutating func observeDeadline(scope: DelayedTransfer.Scope, now: Date, authorized: Bool) -> Bool {
+        guard authorized, observedDueScope != scope, let transfer,
+              transfer.presentation(currentScope: scope, nowMs: DelayedTransfer.epochMs(for: now)) != nil else {
+            return false
+        }
+        observedDueScope = scope
+        return true
+    }
+
+    mutating func beginCheck() { resolution = nil }
+    mutating func makeUnavailable() { resolution = .unavailable }
 
     @MainActor
     mutating func syncFromStore(
@@ -141,7 +208,7 @@ struct TodayPrivateDelayedTransfer {
         store: TodayLearningSlotStore,
         token: ProfileActivationToken?,
         extraAuthorization: (@MainActor () -> Bool)? = nil
-    ) -> DelayedTransferLoadState {
+    ) -> SyncOutcome {
         let transferScope = DelayedTransfer.Scope(scope)
         let vettedProbe = DelayedTransfer.VettedProbe(
             scope: transferScope,
@@ -156,32 +223,27 @@ struct TodayPrivateDelayedTransfer {
             token: token,
             extraAuthorization: extraAuthorization
         )
+        let result: SyncOutcome
         switch outcome {
         case .created(let scheduled), .alreadyScheduled(let scheduled):
-            transfer = scheduled
-            return .scheduled(scheduled)
+            result = .scheduled(scheduled)
         case .rejected(.noSavedFirstAttempt):
-            transfer = nil
-            return .empty
-        case .rejected(.corruptExistingRecord):
-            transfer = nil
-            return .corrupt
-        case .rejected(.unauthorizedOrStaleToken), .rejected(.postWriteAuthorizationLost):
-            transfer = nil
-            return .unauthorized
-        case .rejected:
-            let loaded = store.loadDelayedTransfer(
-                for: transferScope,
-                token: token,
-                extraAuthorization: extraAuthorization
-            )
-            if case .scheduled(let existing) = loaded {
-                transfer = existing
-            } else {
-                transfer = nil
+            // An unexpected or unreadable retained schedule is not a clean first visit.
+            switch store.loadDelayedTransfer(for: transferScope, token: token, extraAuthorization: extraAuthorization) {
+            case .empty: result = .empty
+            case .unauthorized: result = .unauthorized
+            case .corrupt, .scheduled: result = .unavailable
             }
-            return loaded
+        case .rejected(.unauthorizedOrStaleToken), .rejected(.postWriteAuthorizationLost):
+            result = .unauthorized
+        case .rejected:
+            // A failed write, in-flight writer, or invalid existing record cannot
+            // become permission to show the original exercise.
+            result = .unavailable
         }
+        resolvedScope = transferScope
+        resolution = result
+        return result
     }
 
     func presentation(scope: DelayedTransfer.Scope, now: Date) -> DelayedTransfer.Presentation? {
@@ -207,7 +269,8 @@ struct TodayPrivateDelayedTransfer {
             nowMs: DelayedTransfer.epochMs(for: now)
         )
         if case .committed(let updated) = outcome {
-            transfer = updated
+            resolvedScope = scope
+            resolution = .scheduled(updated)
         }
         return outcome
     }
@@ -230,7 +293,8 @@ struct TodayPrivateDelayedTransfer {
             nowMs: DelayedTransfer.epochMs(for: now)
         )
         if case .recorded(let updated) = outcome {
-            transfer = updated
+            resolvedScope = scope
+            resolution = .scheduled(updated)
         }
         return outcome
     }
@@ -412,6 +476,7 @@ private struct PrivateTodayWritingSection: View {
             commitMessage = "Could not save your response. Please try again."
         case .rejected(.alreadyCommitted):
             restoreCommittedResponse()
+            if response.first != nil { onFirstResponseCommitted() }
         case .rejected(.corruptExistingRecord):
             loadFailure = true
             commitMessage = "Private preview unavailable."
@@ -424,73 +489,115 @@ private struct PrivateTodayWritingSection: View {
     }
 }
 
-private struct PrivateDelayedTransferSection: View {
+private struct PrivateTodayCandidateSections: View {
     let profileID: String
     let candidateID: String
     let revision: String
-    let probe: TodayPreviewCandidateInput.DelayedProbe
-    let syncVersion: Int
+    let prompts: TodayPreviewCandidateInput.Prompts
+    let token: ProfileActivationToken
     let nowProvider: @MainActor () -> Date
     let privateAuthorization: (@MainActor () -> Bool)?
-    @Binding var isActiveTransferDue: Bool
+    let observedDelayedDeadline: (@MainActor () -> Bool)?
+    let onDelayedDeadlineObserved: (@MainActor () -> Void)?
 
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.scenePhase) private var scenePhase
     @State private var delayedState = TodayPrivateDelayedTransfer()
     @State private var draft = TodayPrivateDraft()
     @State private var guidedDraft = TodayPrivateDraft()
-    @State private var loadFailure = false
     @State private var statusMessage: String?
     @State private var isSubmitting = false
+    @State private var clockRevision = UUID()
+
+    private struct DeadlineRefresh: Equatable {
+        let dueAtMs: Int64?
+        let clockRevision: UUID
+    }
 
     private var firstScope: TodayFirstResponseScope {
         TodayFirstResponseScope(profileID: profileID, candidateID: candidateID, revision: revision)
     }
 
-    private var transferScope: DelayedTransfer.Scope {
-        DelayedTransfer.Scope(firstScope)
-    }
-
-    private var identity: String {
-        "\(profileID)|\(candidateID)|\(revision)|\(probe.promptID)|\(syncVersion)"
-    }
+    private var transferScope: DelayedTransfer.Scope { DelayedTransfer.Scope(firstScope) }
 
     private var isAuthorizedNow: Bool {
         privateAuthorization?() != false
             && !settings.activeProfile.isChild
             && settings.activeProfileId.utf8.elementsEqual(profileID.utf8)
-            && settings.isTokenLive(settings.currentActivationToken)
+            && settings.isTokenLive(token)
+    }
+
+    private func admission(at now: Date) -> TodayPrivateDelayedTransfer.Admission {
+        guard isAuthorizedNow else { return .unavailable }
+        guard prompts.delayedProbe != nil else { return .original }
+        return delayedState.admission(
+            scope: transferScope,
+            now: now,
+            authorized: true,
+            observedInActivation: observedDelayedDeadline?() == true
+        )
     }
 
     private var draftBinding: Binding<String> {
         Binding(get: { draft.text }, set: { proposed in
-            guard !loadFailure, !delayedState.isCompleted, isAuthorizedNow else { return }
+            guard case .due = admission(at: nowProvider()) else { return }
             draft.edit(proposed)
         })
     }
 
     private var guidedDraftBinding: Binding<String> {
         Binding(get: { guidedDraft.text }, set: { proposed in
-            guard !loadFailure, delayedState.isCompleted, isAuthorizedNow else { return }
+            guard admission(at: nowProvider()) == .complete else { return }
             guidedDraft.edit(proposed)
         })
     }
 
     var body: some View {
-        let now = nowProvider()
-        let presentation = delayedState.presentation(scope: transferScope, now: now)
-        let evidence = delayedState.transfer?.committed(currentScope: transferScope)
-        let guidedReplays = delayedState.transfer?.recordedGuidedReplays(currentScope: transferScope) ?? []
-
-        Group {
-            if loadFailure {
+        let currentAdmission = admission(at: nowProvider())
+        let refresh = DeadlineRefresh(
+            dueAtMs: currentAdmission == .original || currentAdmission == .clockAdjusted
+                ? delayedState.transfer?.dueAtMs : nil,
+            clockRevision: clockRevision
+        )
+        Form {
+            switch currentAdmission {
+            case .checking, .observeDeadline:
                 Section("Delayed transfer") {
-                    Text(statusMessage ?? "Private preview unavailable.")
+                    ProgressView("Checking practice…")
+                }
+            case .clockAdjusted:
+                Section("Delayed transfer") {
+                    Text("Check your device time. This practice will be available when it is due.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            } else if let presentation {
+            case .unavailable:
+                Section("Delayed transfer") {
+                    Text(isAuthorizedNow ? (statusMessage ?? "Private preview unavailable.")
+                         : "Profile changed. Reopen from Today.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if isAuthorizedNow, prompts.delayedProbe != nil {
+                        Button("Retry") { syncDelayedTransfer() }
+                    }
+                }
+            case .original:
+                Section("Private text preview · No progress recorded") {
+                    Text(verbatim: prompts.reader)
+                    Text(verbatim: prompts.title).font(.headline)
+                    Text(verbatim: prompts.passage)
+                }
+                PrivateTodayWritingSection(
+                    profileID: profileID,
+                    candidateID: candidateID,
+                    revision: revision,
+                    prompts: prompts,
+                    privateAuthorization: { admission(at: nowProvider()) == .original },
+                    onFirstResponseCommitted: { syncDelayedTransfer() }
+                )
+            case .due(let presentation):
                 Section("Delayed transfer · Unseen prompt") {
-                    // Render unseen transfer prompt only: no original answer, target, hint, model, or feedback.
+                    // No original answer, target, hint, model, or feedback in this branch.
                     Text(verbatim: presentation.prompt)
                     TextField("Your delayed response", text: draftBinding, axis: .vertical)
                         .lineLimit(3...6)
@@ -501,21 +608,20 @@ private struct PrivateDelayedTransferSection: View {
                             .foregroundStyle(.red)
                     }
                     if let statusMessage {
-                        Text(verbatim: statusMessage)
-                            .font(.caption)
-                            .foregroundStyle(.red)
+                        Text(verbatim: statusMessage).font(.caption).foregroundStyle(.red)
                     }
-                    Button("Submit delayed response") {
-                        submitDelayedResponse(now: nowProvider())
-                    }
-                    .disabled(!draft.canSubmit || isSubmitting)
+                    Button("Submit delayed response") { submitDelayedResponse(now: nowProvider()) }
+                        .disabled(!draft.canSubmit || isSubmitting)
                 }
-            } else if let evidence {
+            case .complete:
                 Section("Delayed transfer · Complete") {
-                    Text(verbatim: evidence.originalResponse).textSelection(.enabled)
+                    if let evidence = delayedState.transfer?.committed(currentScope: transferScope) {
+                        Text(verbatim: evidence.originalResponse).textSelection(.enabled)
+                    }
                     Text("Saved on this device · Independent delayed transfer complete")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    let guidedReplays = delayedState.transfer?.recordedGuidedReplays(currentScope: transferScope) ?? []
                     if !guidedReplays.isEmpty {
                         Text("Guided replays (not independent evidence): \(guidedReplays.count)")
                             .font(.caption)
@@ -523,65 +629,75 @@ private struct PrivateDelayedTransferSection: View {
                     }
                     TextField("Optional guided replay", text: guidedDraftBinding, axis: .vertical)
                         .lineLimit(2...4)
-                    Button("Record guided replay") {
-                        submitGuidedReplay(now: nowProvider())
-                    }
-                    .disabled(!guidedDraft.canSubmit || isSubmitting)
+                    Button("Record guided replay") { submitGuidedReplay(now: nowProvider()) }
+                        .disabled(!guidedDraft.canSubmit || isSubmitting)
                 }
             }
         }
-        .task(id: identity) {
-            syncDelayedTransfer()
+        .task { syncDelayedTransfer() }
+        .task(id: refresh) {
+            guard let dueAtMs = refresh.dueAtMs else { return }
+            let nowMs = DelayedTransfer.epochMs(for: nowProvider())
+            let (remaining, overflow) = dueAtMs.subtractingReportingOverflow(nowMs)
+            // Limit a single wait after a pathological clock jump; avoid a spin at an expired deadline.
+            let delay = overflow ? DelayedTransfer.sevenDaysMs : max(1, min(remaining, DelayedTransfer.sevenDaysMs))
+            do {
+                try await Task.sleep(for: .milliseconds(delay))
+            } catch { return }
+            guard !Task.isCancelled else { return }
+            observeCurrentDeadline()
+            clockRevision = UUID()
+        }
+        .onChange(of: currentAdmission, initial: true) { _, admission in
+            if admission == .observeDeadline {
+                observeCurrentDeadline()
+                clockRevision = UUID()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                syncDelayedTransfer()
+                clockRevision = UUID()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            observeCurrentDeadline()
+            clockRevision = UUID()
         }
         .onDisappear {
-            delayedState = TodayPrivateDelayedTransfer()
+            delayedState.beginCheck()
             draft = TodayPrivateDraft()
             guidedDraft = TodayPrivateDraft()
             statusMessage = nil
             isSubmitting = false
-            isActiveTransferDue = false
+        }
+    }
+
+    @MainActor
+    private func observeCurrentDeadline() {
+        if delayedState.observeDeadline(scope: transferScope, now: nowProvider(), authorized: isAuthorizedNow) {
+            onDelayedDeadlineObserved?()
         }
     }
 
     @MainActor
     private func syncDelayedTransfer() {
-        let token = settings.currentActivationToken
-        switch delayedState.syncFromStore(
+        guard isAuthorizedNow, let probe = prompts.delayedProbe else { return }
+        statusMessage = nil
+        delayedState.beginCheck()
+        _ = delayedState.syncFromStore(
             scope: firstScope,
             probe: probe,
             store: settings.todayLearningSlots,
             token: token,
-            extraAuthorization: { privateAuthorization?() != false }
-        ) {
-        case .empty:
-            loadFailure = false
-            statusMessage = nil
-            isActiveTransferDue = false
-        case .scheduled(let transfer):
-            loadFailure = false
-            statusMessage = nil
-            let nowMs = DelayedTransfer.epochMs(for: nowProvider())
-            isActiveTransferDue = transfer.presentation(currentScope: transferScope, nowMs: nowMs) != nil
-        case .corrupt:
-            loadFailure = true
-            statusMessage = "Private preview unavailable."
-            isActiveTransferDue = false
-        case .unauthorized:
-            loadFailure = true
-            statusMessage = "Profile changed. Reopen from Today."
-            isActiveTransferDue = false
-        }
+            extraAuthorization: { isAuthorizedNow }
+        )
+        observeCurrentDeadline()
     }
 
     @MainActor
     private func submitDelayedResponse(now: Date) {
-        guard !isSubmitting, !loadFailure, isAuthorizedNow, draft.canSubmit else { return }
-        let capturedToken = settings.currentActivationToken
-        guard settings.isTokenLive(capturedToken) else {
-            loadFailure = true
-            statusMessage = "Profile changed. Reopen from Today."
-            return
-        }
+        guard !isSubmitting, draft.canSubmit, case .due = admission(at: now) else { return }
         isSubmitting = true
         defer { isSubmitting = false }
 
@@ -589,39 +705,34 @@ private struct PrivateDelayedTransferSection: View {
             draft.text,
             scope: transferScope,
             store: settings.todayLearningSlots,
-            token: capturedToken,
-            extraAuthorization: { privateAuthorization?() != false },
+            token: token,
+            extraAuthorization: { isAuthorizedNow },
             now: now
         ) {
         case .committed:
             draft = TodayPrivateDraft()
             statusMessage = nil
-            isActiveTransferDue = false
         case .rejected(.writeFailed), .rejected(.writeCancelled):
             statusMessage = "Could not save your response. Please try again."
         case .rejected(.alreadyCommitted):
             syncDelayedTransfer()
-        case .rejected(.corruptExistingRecord):
-            loadFailure = true
+        case .rejected(.corruptExistingRecord), .rejected(.notScheduled):
+            delayedState.makeUnavailable()
             statusMessage = "Private preview unavailable."
         case .rejected(.unauthorizedOrStaleToken), .rejected(.postWriteAuthorizationLost):
-            loadFailure = true
+            delayedState.makeUnavailable()
             statusMessage = "Profile changed. Reopen from Today."
-        case .rejected(.notScheduled), .rejected(.notYetDue), .rejected(.notUnaided),
-             .rejected(.blankInput), .rejected(.overLimit), .rejected(.duplicateInFlight):
+        case .rejected(.notYetDue):
+            clockRevision = UUID()
+        case .rejected(.notUnaided), .rejected(.blankInput), .rejected(.overLimit),
+             .rejected(.duplicateInFlight):
             break
         }
     }
 
     @MainActor
     private func submitGuidedReplay(now: Date) {
-        guard !isSubmitting, !loadFailure, isAuthorizedNow, guidedDraft.canSubmit else { return }
-        let capturedToken = settings.currentActivationToken
-        guard settings.isTokenLive(capturedToken) else {
-            loadFailure = true
-            statusMessage = "Profile changed. Reopen from Today."
-            return
-        }
+        guard !isSubmitting, guidedDraft.canSubmit, admission(at: now) == .complete else { return }
         isSubmitting = true
         defer { isSubmitting = false }
 
@@ -629,8 +740,8 @@ private struct PrivateDelayedTransferSection: View {
             guidedDraft.text,
             scope: transferScope,
             store: settings.todayLearningSlots,
-            token: capturedToken,
-            extraAuthorization: { privateAuthorization?() != false },
+            token: token,
+            extraAuthorization: { isAuthorizedNow },
             now: now
         ) {
             guidedDraft = TodayPrivateDraft()
@@ -645,9 +756,18 @@ struct TodayLearningPreview: View {
     var privateInput: TodayPreviewCandidateInput? = nil
     var privateAuthorization: (@MainActor () -> Bool)? = nil
     var delayedTransferNow: @MainActor () -> Date = { .now }
+    var observedDelayedDeadline: (@MainActor () -> Bool)? = nil
+    var onDelayedDeadlineObserved: (@MainActor () -> Void)? = nil
     @Environment(SettingsStore.self) private var settings
-    @State private var delayedSyncVersion = 0
-    @State private var isDelayedTransferDue = false
+
+    private struct CandidateIdentity: Hashable {
+        let profileID: String
+        let storeID: UUID
+        let generation: Int64
+        let candidateID: String
+        let revision: String
+        let prompts: TodayPreviewCandidateInput.Prompts
+    }
 
     private var active: Bool {
         privateAuthorization?() != false && !settings.activeProfile.isChild
@@ -656,45 +776,31 @@ struct TodayLearningPreview: View {
     }
 
     var body: some View {
-        Form {
+        Group {
             if !active {
-                Text("Profile changed. Reopen from Today.")
+                Form { Text("Profile changed. Reopen from Today.") }
             } else if let input = privateInput, let prompts = input.prompts {
-                if !isDelayedTransferDue {
-                    Section("Private text preview · No progress recorded") {
-                        Text(verbatim: prompts.reader)
-                        Text(verbatim: prompts.title).font(.headline)
-                        Text(verbatim: prompts.passage)
-                    }
-                    PrivateTodayWritingSection(
-                        profileID: profileID,
-                        candidateID: input.candidateID,
-                        revision: input.revision,
-                        prompts: prompts,
-                        privateAuthorization: privateAuthorization,
-                        onFirstResponseCommitted: { delayedSyncVersion += 1 }
-                    )
-                    .id(PrivateTodayWritingIdentity(
-                        profileID: profileID,
-                        candidateID: input.candidateID,
-                        revision: input.revision,
-                        prompts: prompts
-                    ))
-                }
-                if let probe = prompts.delayedProbe {
-                    PrivateDelayedTransferSection(
-                        profileID: profileID,
-                        candidateID: input.candidateID,
-                        revision: input.revision,
-                        probe: probe,
-                        syncVersion: delayedSyncVersion,
-                        nowProvider: delayedTransferNow,
-                        privateAuthorization: privateAuthorization,
-                        isActiveTransferDue: $isDelayedTransferDue
-                    )
-                }
+                PrivateTodayCandidateSections(
+                    profileID: profileID,
+                    candidateID: input.candidateID,
+                    revision: input.revision,
+                    prompts: prompts,
+                    token: settings.currentActivationToken,
+                    nowProvider: delayedTransferNow,
+                    privateAuthorization: privateAuthorization,
+                    observedDelayedDeadline: observedDelayedDeadline,
+                    onDelayedDeadlineObserved: onDelayedDeadlineObserved
+                )
+                .id(CandidateIdentity(
+                    profileID: profileID,
+                    storeID: settings.storeInstanceID,
+                    generation: settings.profileActivationGeneration,
+                    candidateID: input.candidateID,
+                    revision: input.revision,
+                    prompts: prompts
+                ))
             } else {
-                Text("Private preview unavailable.")
+                Form { Text("Private preview unavailable.") }
             }
         }
         .navigationTitle("Offline preview")

@@ -53,8 +53,21 @@ struct TodayView: View {
         }
     }
 
+    private struct PresentedPrivatePreview: Identifiable {
+        let id = UUID()
+        let route: PrivatePreviewRoute
+        let token: ProfileActivationToken
+    }
+
+    private struct PrivateDeadlineMemory {
+        let storeID: UUID
+        let generation: Int64
+        var routes: Set<TodayActionChoices.Identity> = []
+    }
+
     @State private var privateChoices = TodayActionChoices()
-    @State private var privatePreview: PrivatePreviewRoute?
+    @State private var privatePreview: PresentedPrivatePreview?
+    @State private var privateDeadlineMemory: PrivateDeadlineMemory?
     #endif
     @State private var nextActionChoices = TodayActionChoices()
     @State private var selectedCards = 5
@@ -151,6 +164,33 @@ struct TodayView: View {
     }
 
     @MainActor
+    private func isPrivatePreviewPresented(_ opened: PresentedPrivatePreview) -> Bool {
+        privatePreview?.id == opened.id && settings.isTokenLive(opened.token)
+            && isPrivatePreviewCurrent(opened.route)
+    }
+
+    @MainActor
+    private func hasObservedDeadline(_ opened: PresentedPrivatePreview) -> Bool {
+        guard isPrivatePreviewPresented(opened), let memory = privateDeadlineMemory,
+              memory.storeID == settings.storeInstanceID,
+              memory.generation == settings.profileActivationGeneration else { return false }
+        return memory.routes.contains(opened.route.id)
+    }
+
+    @MainActor
+    private func noteObservedDeadline(_ opened: PresentedPrivatePreview) {
+        guard isPrivatePreviewPresented(opened) else { return }
+        let storeID = settings.storeInstanceID
+        let generation = settings.profileActivationGeneration
+        var memory = privateDeadlineMemory ?? PrivateDeadlineMemory(storeID: storeID, generation: generation)
+        if memory.storeID != storeID || memory.generation != generation {
+            memory = PrivateDeadlineMemory(storeID: storeID, generation: generation)
+        }
+        memory.routes.insert(opened.route.id)
+        privateDeadlineMemory = memory
+    }
+
+    @MainActor
     private func privatePreviewCard(_ route: PrivatePreviewRoute) -> some View {
         let identity = route.id
         return Group {
@@ -162,7 +202,7 @@ struct TodayView: View {
                         privateChoiceButton(.start) {
                             guard privatePreview == nil,
                                   privateChoices.canStart(identity), isPrivatePreviewCurrent(route) else { return }
-                            privatePreview = route
+                            privatePreview = PresentedPrivatePreview(route: route, token: settings.currentActivationToken)
                         }
                         privateChoiceButton(.later) {
                             guard isPrivatePreviewCurrent(route) else { return }
@@ -185,15 +225,22 @@ struct TodayView: View {
         }
         .onChange(of: identity, initial: true) { _, latest in
             privateChoices.observe(latest)
-            if privatePreview?.id != latest { privatePreview = nil }
+            if privatePreview?.route.id != latest { privatePreview = nil }
         }
         .sheet(item: $privatePreview) { opened in
             NavigationStack {
-                TodayLearningPreview(profileID: opened.profileID, privateInput: opened.input,
-                                     privateAuthorization: { isPrivatePreviewCurrent(opened) })
+                TodayLearningPreview(
+                    profileID: opened.route.profileID,
+                    privateInput: opened.route.input,
+                    privateAuthorization: { isPrivatePreviewPresented(opened) },
+                    observedDelayedDeadline: { hasObservedDeadline(opened) },
+                    onDelayedDeadlineObserved: { noteObservedDeadline(opened) }
+                )
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { privatePreview = nil }
+                            Button("Close") {
+                                if privatePreview?.id == opened.id { privatePreview = nil }
+                            }
                         }
                     }
             }
