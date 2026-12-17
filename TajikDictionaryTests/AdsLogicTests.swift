@@ -88,7 +88,14 @@ final class AdsAvailabilityTests: XCTestCase {
 }
 
 final class BannerWaterfallTests: XCTestCase {
-    private let reduce = BannerWaterfall.reduce
+    private func reduce(_ state: BannerWaterfallState, _ event: BannerWaterfallEvent) -> BannerWaterfallState {
+        BannerWaterfall.reduce(state, event, hasGoogleUnit: true)
+    }
+
+    func testYandexFailureWithoutGoogleUnitExhausts() {
+        let next = BannerWaterfall.reduce(BannerWaterfallState(), .yandexFailed(attemptId: 0), hasGoogleUnit: false)
+        XCTAssertEqual(next, BannerWaterfallState(provider: .exhausted, attemptId: 1))
+    }
 
     func testStartsAtYandexOrSkipsToGoogle() {
         XCTAssertEqual(BannerWaterfallState.initial(tryYandex: true), BannerWaterfallState(provider: .yandex, attemptId: 0))
