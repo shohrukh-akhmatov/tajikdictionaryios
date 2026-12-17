@@ -43,7 +43,8 @@ final class AccountFreeFlowVerificationTests: XCTestCase {
         let hit = try XCTUnwrap(outcome.results.first { $0.headword == "китоб" && $0.language == .tajik })
 
         // 2. Entry detail + learner detail + history log (no account/login required).
-        let detail = try XCTUnwrap(try await repo.detail(id: hit.id, mode: .tjEn))
+        let fetchedDetail = try await repo.detail(id: hit.id, mode: .tjEn)
+        let detail = try XCTUnwrap(fetchedDetail)
         XCTAssertEqual(detail.entry.id, hit.id)
         XCTAssertEqual(detail.entry.headword, "китоб")
         let englishTranslations = detail.translations[.english] ?? []

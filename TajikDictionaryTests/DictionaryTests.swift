@@ -1174,7 +1174,8 @@ final class DictionaryTests: XCTestCase {
 
         let repo = try DictionaryRepository(databaseURL: tempURL)
 
-        let detailA = try XCTUnwrap(try await repo.fetchLearnerDetail(entryId: 1001, baseLang: .english))
+        let fetchedDetailA = try await repo.fetchLearnerDetail(entryId: 1001, baseLang: .english)
+        let detailA = try XCTUnwrap(fetchedDetailA)
         XCTAssertEqual(detailA.entry.id, 1001)
         XCTAssertEqual(detailA.senses.map(\.order), [1, 2, 3])
         XCTAssertEqual(detailA.senses.map(\.id), [101, 102, 103])
@@ -1193,7 +1194,8 @@ final class DictionaryTests: XCTestCase {
         ])
         XCTAssertFalse(detailA.senses.contains { $0.id == 201 || $0.id == 202 || ($0.defEn?.contains("entryB_") ?? false) })
 
-        let detailB = try XCTUnwrap(try await repo.fetchLearnerDetail(entryId: 1002, baseLang: .english))
+        let fetchedDetailB = try await repo.fetchLearnerDetail(entryId: 1002, baseLang: .english)
+        let detailB = try XCTUnwrap(fetchedDetailB)
         XCTAssertEqual(detailB.entry.id, 1002)
         XCTAssertEqual(detailB.senses.map(\.order), [1, 2])
         XCTAssertEqual(detailB.senses.map(\.id), [202, 201])
