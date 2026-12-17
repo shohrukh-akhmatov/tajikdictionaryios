@@ -32,6 +32,26 @@ private enum CardPhase: Equatable {
     }
 }
 
+/// Captures one rendered exercise, even when the next exercise uses the same word ID.
+struct BasicCategoryHintScope: Equatable {
+    struct Learner: Equatable {
+        let profileID: String
+        let practiceSessionID: UUID
+        let studyMode: DictionaryMode
+    }
+
+    let exerciseID: UUID
+    let entryID: Int64
+    let challenge: ChallengeKind
+    let learner: Learner
+
+    func canPresent(current: Self, roundLearner: Learner?, viewVisible: Bool, loading: Bool,
+                    answering: Bool, roundFinished: Bool, existingHint: String?) -> Bool {
+        self == current && roundLearner == learner && viewVisible && !loading
+            && answering && !roundFinished && existingHint == nil
+    }
+}
+
 struct WordGameView: View {
     @ScaledMetric(relativeTo: .title) private var textSize24: CGFloat = 24
     @ScaledMetric(relativeTo: .title) private var textSize26: CGFloat = 26
@@ -69,6 +89,9 @@ struct WordGameView: View {
     @State private var wrongAttemptCountOnCard: Int = 0
     @State private var feedbackBanner: (text: String, isPositive: Bool)?
     @State private var progressiveHintText: String? = nil
+    @State private var categoryHintExercise = UUID()
+    @State private var categoryHintViewVisible = false
+    @State private var categoryHintRoundLearner: BasicCategoryHintScope.Learner?
     @State private var appealSent: Bool = false
     @State private var coinsEarnedInRound: Int = 0
     @State private var consecutiveMisses: Int = 0
@@ -93,6 +116,11 @@ struct WordGameView: View {
     @State private var lexiconStats: LexiconStats = .fallback
 
     private var currentItem: GameRoundItem? { queue.first }
+
+    private var currentCategoryHintLearner: BasicCategoryHintScope.Learner {
+        .init(profileID: settings.activeProfile.id, practiceSessionID: settings.practiceSessionID,
+              studyMode: settings.studyMode)
+    }
 
     private var completedRoundsCount: Int {
         dailyLogs.reduce(0) { $0 + $1.roundsCompleted }
@@ -120,6 +148,8 @@ struct WordGameView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
+                        categoryHintViewVisible = false
+                        categoryHintExercise = UUID()
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
@@ -150,11 +180,18 @@ struct WordGameView: View {
         .task {
             await startNewRound()
         }
+        .onAppear {
+            categoryHintViewVisible = true
+        }
         .onChange(of: settings.studyMode) { _, _ in
+            categoryHintExercise = UUID()
+            categoryHintRoundLearner = nil
             SpeechSpeaker.shared.stop()
             Task { await startNewRound() }
         }
         .onDisappear {
+            categoryHintViewVisible = false
+            categoryHintExercise = UUID()
             SpeechSpeaker.shared.stop()
         }
     }
@@ -678,8 +715,22 @@ struct WordGameView: View {
                     }
 
                     let balance = coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
+                    let renderedHint = BasicCategoryHintScope(
+                        exerciseID: categoryHintExercise, entryID: item.id, challenge: item.challengeKind,
+                        learner: currentCategoryHintLearner
+                    )
                     HStack(spacing: 6) {
                         Button(AppLanguage.localized("Free hint (Category)")) {
+                            guard let current = currentItem,
+                                  renderedHint.canPresent(
+                                    current: BasicCategoryHintScope(
+                                        exerciseID: categoryHintExercise, entryID: current.id, challenge: current.challengeKind,
+                                        learner: currentCategoryHintLearner
+                                    ),
+                                    roundLearner: categoryHintRoundLearner, viewVisible: categoryHintViewVisible,
+                                    loading: isLoading, answering: cardPhase == .answering, roundFinished: roundFinished,
+                                    existingHint: progressiveHintText
+                                  ) else { return }
                             progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
                                 tier: .category,
                                 posLabel: item.card.pos?.label,
@@ -690,6 +741,8 @@ struct WordGameView: View {
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
+                        .disabled(progressiveHintText != nil || !categoryHintViewVisible || isLoading
+                                  || categoryHintRoundLearner != renderedHint.learner)
 
                         Button(AppLanguage.localized("Context clue (5 coins)")) {
                             if settings.spendCoins(amount: 5, kind: "spend_hint_2", reason: "Context hint", context: modelContext) {
@@ -1012,6 +1065,7 @@ struct WordGameView: View {
         let generation = roundGeneration
         roundRewardID = UUID()
         isLoading = true
+        categoryHintRoundLearner = nil
         roundFinished = false
         graduatedCount = 0
         comboCount = 0
@@ -1025,7 +1079,8 @@ struct WordGameView: View {
 
         lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
         guard generation == roundGeneration, !Task.isCancelled else { return }
-        let mode = settings.studyMode
+        let hintRoundLearner = currentCategoryHintLearner
+        let mode = hintRoundLearner.studyMode
         let resolvedRoundSize: Int
         if !hasStartedInitialRound, let explicitSize = roundSize {
             resolvedRoundSize = explicitSize
@@ -1171,6 +1226,7 @@ struct WordGameView: View {
         queue = items
         initialCount = items.count
         cardPresentedAt = .now
+        categoryHintRoundLearner = hintRoundLearner
         isLoading = false
     }
 
@@ -1651,6 +1707,7 @@ struct WordGameView: View {
         wrongAttemptCountOnCard = 0
         feedbackBanner = nil
         progressiveHintText = nil
+        categoryHintExercise = UUID()
         appealSent = false
         mistakeExplanation = nil
         mistakeAiLoading = false
