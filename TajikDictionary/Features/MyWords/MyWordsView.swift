@@ -38,6 +38,7 @@ struct MyWordsView: View {
 /// Reusable Saved / Learning / Known / Looked-up pane embedded inside Dictionary -> Saved.
 struct SavedWordsPane: View {
     var embeddedInSearch: Bool = true
+    @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
@@ -48,6 +49,9 @@ struct SavedWordsPane: View {
     @State private var searchText = ""
     @State private var studyIds: [Int64] = []
     @State private var showStudy = false
+    @State private var selectedEntryId: Int64?
+    @State private var unresolvedSnapshot: UnresolvedSavedWordSnapshot?
+    @State private var tapTask: Task<Void, Never>?
 
     private var rows: [MyWordDisplayRow] {
         let base: [MyWordDisplayRow]
@@ -182,14 +186,23 @@ struct SavedWordsPane: View {
             } else {
                 List {
                     ForEach(rows) { row in
-                        NavigationLink(value: row.id) {
-                            WordRowView(
-                                language: row.language,
-                                headword: row.badge != nil ? "\(row.headword) · \(row.badge!)" : row.headword,
-                                pos: nil,
-                                preview: row.preview
-                            )
+                        Button {
+                            openRow(row)
+                        } label: {
+                            HStack(spacing: 8) {
+                                WordRowView(
+                                    language: row.language,
+                                    headword: row.badge != nil ? "\(row.headword) · \(row.badge!)" : row.headword,
+                                    pos: nil,
+                                    preview: row.preview
+                                )
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textSecondary.opacity(0.6))
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .swipeActions(edge: .trailing) {
                             if row.hasCard {
                                 Button(row.isSuspended ? "Resume" : "Pause") {
@@ -212,9 +225,56 @@ struct SavedWordsPane: View {
         .fullScreenCover(isPresented: $showStudy) {
             WordGameView(source: filter == .saved ? .saved : .smartMix, priorityCardIds: studyIds)
         }
+        .navigationDestination(item: $selectedEntryId) { entryId in
+            EntryDetailView(entryId: entryId)
+        }
+        .sheet(item: $unresolvedSnapshot) { snapshot in
+            UnresolvedSavedWordSheet(snapshot: snapshot)
+        }
+        .onChange(of: settings.profileActivationGeneration) { _, _ in
+            tapTask?.cancel()
+            tapTask = nil
+            selectedEntryId = nil
+            unresolvedSnapshot = nil
+        }
+        .onDisappear {
+            tapTask?.cancel()
+            tapTask = nil
+        }
+    }
+
+    private func openRow(_ row: MyWordDisplayRow) {
+        let capturedToken = settings.currentActivationToken
+        let reviewSummary = FavoritesView.reviewSummary(for: row.id, in: modelContext)
+        let input = SavedWordSnapshotInput(
+            entryID: row.id,
+            lang: row.language.rawValue,
+            headword: row.headword,
+            preview: row.preview,
+            reviewSummary: reviewSummary
+        )
+        tapTask?.cancel()
+        tapTask = Task { @MainActor in
+            let decision = await FavoritesView.evaluateSavedWordTap(
+                input: input,
+                capturedToken: capturedToken,
+                settings: settings,
+                repository: repository
+            )
+            switch decision {
+            case .openVerified(let entryID):
+                selectedEntryId = entryID
+            case .showUnresolvedSnapshot(let snapshot):
+                unresolvedSnapshot = snapshot
+            case .rejectedStaleProfile:
+                break
+            }
+        }
     }
 
     private func toggleSuspended(entryId: Int64) {
+        let capturedToken = settings.currentActivationToken
+        guard settings.isTokenLive(capturedToken) else { return }
         let desc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == entryId })
         guard let card = try? modelContext.fetch(desc).first else { return }
         card.isSuspended.toggle()
@@ -223,6 +283,8 @@ struct SavedWordsPane: View {
     }
 
     private func removeFavorite(entryId: Int64) {
+        let capturedToken = settings.currentActivationToken
+        guard settings.isTokenLive(capturedToken) else { return }
         let desc = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == entryId })
         if let item = try? modelContext.fetch(desc).first {
             modelContext.delete(item)

@@ -900,6 +900,59 @@ actor DictionaryRepository {
         return DictionaryInfo(dataVersion: dict["data_version"] ?? "", stats: dict["stats"] ?? "")
     }
 
+    /// Fetches live candidate entries for saved-word identity verification, including the row at `entryID`
+    /// and any entries sharing `(lang, headword)` / `search_key` so homograph collisions can be detected.
+    func savedWordCandidates(
+        entryID: Int64,
+        lang: String,
+        headword: String,
+        mode: DictionaryMode = .tjRu
+    ) throws -> [SavedWordCandidate] {
+        let trimmedHeadword = headword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedKey = TextNormalizer.searchKey(trimmedHeadword)
+        let rows = try db.query(
+            """
+            SELECT DISTINCT e.id, e.lang, e.headword
+            FROM entries e
+            WHERE e.id = ?
+               OR (e.lang = ? AND (LOWER(e.headword) = LOWER(?) OR (? != '' AND e.search_key = ?)))
+            ORDER BY e.id ASC
+            """,
+            bindings: [
+                .int64(entryID),
+                .text(lang),
+                .text(trimmedHeadword),
+                .text(normalizedKey),
+                .text(normalizedKey),
+            ]
+        ) { row in
+            (row.int64(0), row.string(1), row.string(2))
+        }
+
+        return try rows.map { id, candLang, candHeadword in
+            let meanings = try db.query(
+                """
+                SELECT t2.headword
+                FROM translations t
+                JOIN entries t2 ON t2.id = t.to_id
+                WHERE t.from_id = ?
+                ORDER BY t.position ASC, t.id ASC
+                """,
+                bindings: [.int64(id)]
+            ) { $0.string(0) }
+            let previewText = (try? preview(id: id, mode: mode))
+                .flatMap { $0.isEmpty ? nil : $0 }
+                ?? meanings.prefix(4).joined(separator: ", ")
+            return SavedWordCandidate(
+                entryID: id,
+                lang: candLang,
+                headword: candHeadword,
+                preview: previewText,
+                meanings: meanings
+            )
+        }
+    }
+
     /// Resolves the current entry ID for `(lang, headword)` after a `dictionary.sqlite` update.
     func backupEntryID(_ id: Int64, _ lang: String, _ headword: String, _ preview: String) throws -> Int64 {
         if let current = try entry(id: id), current.language.rawValue == lang,
