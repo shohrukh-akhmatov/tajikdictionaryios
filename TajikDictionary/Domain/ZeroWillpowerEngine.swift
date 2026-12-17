@@ -246,6 +246,48 @@ enum ZeroWillpowerEngine {
         )
     }
 
+    struct CategoryHintContext: Equatable, Sendable {
+        let roundFinished: Bool
+        let isAnsweringPhase: Bool
+        let expectedEntryId: Int64
+        let activeEntryId: Int64?
+        let expectedChallengeKind: ChallengeKind
+        let activeChallengeKind: ChallengeKind?
+        let capturedExerciseId: UUID
+        let currentExerciseId: UUID
+    }
+
+    /// Applies the free category hint at most once per active card exercise,
+    /// recording assistance once and preventing repeat, stale, or paid-clue overwrites.
+    @discardableResult
+    static func applyFreeCategoryHint(
+        context: CategoryHintContext,
+        progressiveHintText: inout String?,
+        usedHint: inout Bool,
+        posLabel: String?,
+        topic: String?,
+        contextSentence: String?,
+        targetAnswer: String
+    ) -> Bool {
+        guard !context.roundFinished,
+              context.isAnsweringPhase,
+              context.activeEntryId == context.expectedEntryId,
+              context.activeChallengeKind == context.expectedChallengeKind,
+              context.capturedExerciseId == context.currentExerciseId,
+              progressiveHintText == nil else {
+            return false
+        }
+        usedHint = true
+        progressiveHintText = buildProgressiveHint(
+            tier: .category,
+            posLabel: posLabel,
+            topic: topic,
+            contextSentence: contextSentence,
+            targetAnswer: targetAnswer
+        )
+        return true
+    }
+
     static func buildProgressiveHint(
         tier: ProgressiveHintTier,
         posLabel: String?,
