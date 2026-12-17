@@ -2,10 +2,14 @@ import Foundation
 
 /// Authoritative snapshot of the active learner profile generation in `SettingsStore`.
 /// Used to fence asynchronous and UI saved-word actions against profile switches (including `A -> B -> A`).
-struct ProfileActivationToken: Equatable, Sendable {
+struct ProfileActivationToken: Codable, Equatable, Hashable, Sendable {
     let storeInstanceID: String
     let profileID: String
-    let generation: Int
+    let generation: Int64
+
+    var isWellFormed: Bool {
+        generation > 0 && !profileID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 /// Candidate row from the live dictionary database evaluated against a saved word snapshot.

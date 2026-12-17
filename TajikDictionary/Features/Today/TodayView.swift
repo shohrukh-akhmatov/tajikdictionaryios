@@ -2,6 +2,13 @@ import SwiftData
 import SwiftUI
 
 struct TodayView: View {
+    /// Only an approved provider can supply this seam; no default enrollments.
+    struct NextActionPresentation {
+        let snapshot: @MainActor () -> TodayActionBinding.Snapshot?
+        let nowMs: @MainActor () -> Int64
+        let dispatch: @MainActor (TodayActionBinding.Route) -> Void
+    }
+
     private struct TodayWordOfTheDay {
         let entry: Entry
         let preview: String
@@ -22,6 +29,10 @@ struct TodayView: View {
     var onOpenFluencySprint: () -> Void = {}
     var onOpenGrammarTopic: (String) -> Void = { _ in }
     var embeddedInDictionary: Bool = false
+    var nextActionPresentation: NextActionPresentation? = nil
+    #if DEBUG
+    var privateTodayCandidateInput: TodayPreviewCandidateInput? = nil
+    #endif
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -32,10 +43,204 @@ struct TodayView: View {
     @Query private var grammarProgress: [GrammarTopicProgressRecord]
     @Query(sort: \ErrorEventRecord.createdAt, order: .reverse) private var errorEvents: [ErrorEventRecord]
 
+    #if DEBUG
+    private struct PrivatePreviewRoute: Identifiable {
+        let profileID: String
+        let activation: UUID
+        let input: TodayPreviewCandidateInput
+        var id: TodayActionChoices.Identity {
+            .init(privateProfile: profileID, activation: activation, candidateRevision: input.data)
+        }
+    }
+
+    @State private var privateChoices = TodayActionChoices()
+    @State private var privatePreview: PrivatePreviewRoute?
+    #endif
+    @State private var nextActionChoices = TodayActionChoices()
     @State private var selectedCards = 5
     @State private var showWallet = false
     @State private var wordOfTheDay: TodayWordOfTheDay?
     @State private var revealedWotdL1 = false
+
+    @MainActor
+    private func currentNextActionSnapshot(
+        _ presentation: NextActionPresentation
+    ) -> TodayActionBinding.Snapshot? {
+        guard let snapshot = presentation.snapshot(),
+              !settings.activeProfile.isChild,
+              snapshot.activeScope.profileID == settings.activeProfileId else { return nil }
+        return snapshot
+    }
+
+    @MainActor
+    private var nextActionCard: some View {
+        let presentation = nextActionPresentation
+        let offer = presentation.flatMap {
+            TodayActionBinding.render(currentNextActionSnapshot($0), nowMs: $0.nowMs())
+        }
+        let identity = offer.map { TodayActionChoices.Identity($0.route) }
+        return Group {
+            if let presentation, let offer, let identity {
+                switch nextActionChoices.visibility(for: identity) {
+                case .start:
+                    AppCard(cornerRadius: 20) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(verbatim: nextActionRationale(offer)).font(.subheadline)
+                            Button {
+                                guard let route = authorizedNextAction(offer, presentation),
+                                      nextActionChoices.canStart(identity) else { return }
+                                presentation.dispatch(route)
+                            } label: {
+                                Text(verbatim: TodayActionLabel.start.text(settings.appLanguage))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            Button {
+                                guard authorizedNextAction(offer, presentation) != nil else { return }
+                                nextActionChoices.deferOffer(identity)
+                            } label: {
+                                Text(verbatim: TodayActionLabel.later.text(settings.appLanguage))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            Button {
+                                guard authorizedNextAction(offer, presentation) != nil else { return }
+                                nextActionChoices.skip(identity)
+                            } label: {
+                                Text(verbatim: TodayActionLabel.skip.text(settings.appLanguage))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                        }
+                    }
+                case .later:
+                    Button {
+                        guard authorizedNextAction(offer, presentation) != nil else { return }
+                        nextActionChoices.showAgain(identity)
+                    } label: {
+                        Text(verbatim: TodayActionLabel.showAgain.text(settings.appLanguage))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                case .skipped, nil:
+                    EmptyView()
+                }
+            }
+        }
+        .onChange(of: identity, initial: true) { _, newest in
+            nextActionChoices.observe(newest)
+        }
+    }
+
+    #if DEBUG
+    @MainActor
+    private var privatePreviewRoute: PrivatePreviewRoute? {
+        guard settings.profiles.contains(where: { $0.id.utf8.elementsEqual(settings.activeProfileId.utf8) }),
+              settings.activeProfile.id.utf8.elementsEqual(settings.activeProfileId.utf8),
+              let input = privateTodayCandidateInput,
+              let current = TodayPrivateDebugInput.load(
+                  profileID: settings.activeProfileId, isChild: settings.activeProfile.isChild
+              ), current.data == input.data else { return nil }
+        return PrivatePreviewRoute(profileID: settings.activeProfileId,
+                                   activation: settings.privateTodayActivation, input: current)
+    }
+
+    @MainActor
+    private func isPrivatePreviewCurrent(_ route: PrivatePreviewRoute) -> Bool {
+        privatePreviewRoute?.id == route.id
+    }
+
+    @MainActor
+    private func privatePreviewCard(_ route: PrivatePreviewRoute) -> some View {
+        let identity = route.id
+        return Group {
+            switch privateChoices.visibility(for: identity) {
+            case .start:
+                AppCard(cornerRadius: 20) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Private A2 text preview · Not graded").font(.subheadline)
+                        privateChoiceButton(.start) {
+                            guard privatePreview == nil,
+                                  privateChoices.canStart(identity), isPrivatePreviewCurrent(route) else { return }
+                            privatePreview = route
+                        }
+                        privateChoiceButton(.later) {
+                            guard isPrivatePreviewCurrent(route) else { return }
+                            privateChoices.deferOffer(identity)
+                        }
+                        privateChoiceButton(.skip) {
+                            guard isPrivatePreviewCurrent(route) else { return }
+                            privateChoices.skip(identity)
+                        }
+                    }
+                }
+            case .later:
+                privateChoiceButton(.showAgain) {
+                    guard isPrivatePreviewCurrent(route) else { return }
+                    privateChoices.showAgain(identity)
+                }
+            case .skipped, nil:
+                EmptyView()
+            }
+        }
+        .onChange(of: identity, initial: true) { _, latest in
+            privateChoices.observe(latest)
+            if privatePreview?.id != latest { privatePreview = nil }
+        }
+        .sheet(item: $privatePreview) { opened in
+            NavigationStack {
+                TodayLearningPreview(profileID: opened.profileID, privateInput: opened.input,
+                                     privateAuthorization: { isPrivatePreviewCurrent(opened) })
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { privatePreview = nil }
+                        }
+                    }
+            }
+        }
+    }
+
+    private func privateChoiceButton(_ label: TodayActionLabel, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: label.text(settings.appLanguage))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+    }
+    #endif
+
+    @MainActor
+    private func authorizedNextAction(
+        _ offer: TodayActionBinding.Offer, _ presentation: NextActionPresentation
+    ) -> TodayActionBinding.Route? {
+        guard let route = TodayActionBinding.authorize(
+            offer, latest: currentNextActionSnapshot(presentation), nowMs: presentation.nowMs()
+        ), TodayActionChoices.Identity(route) == TodayActionChoices.Identity(offer.route) else { return nil }
+        return route
+    }
+
+    private func nextActionRationale(_ offer: TodayActionBinding.Offer) -> String {
+        if settings.appLanguage == .tajik { return offer.rationaleTg }
+        let copy: (en: String, ru: String, uz: String)
+        switch offer.route.action {
+        case .delayedRecall:
+            copy = ("It’s time for a delayed review.", "Пора повторить материал после паузы.", "Oraliqdan keyin takrorlash vaqti keldi.")
+        case .recall:
+            copy = ("It’s time to recall the word.", "Пора вспомнить слово.", "Soʻzni eslash vaqti keldi.")
+        case .authenticTask:
+            copy = ("Use the word in context.", "Используйте слово в контексте.", "Soʻzni kontekstda ishlating.")
+        case .reviewedStarter:
+            copy = ("Reviewed starter material is ready.", "Проверенный материал для начала готов.", "Tekshirilgan boshlangʻich material tayyor.")
+        case .none:
+            return ""
+        }
+        switch settings.appLanguage {
+        case .tajik: return offer.rationaleTg
+        case .english: return copy.en
+        case .russian: return copy.ru
+        case .uzbek: return copy.uz
+        }
+    }
 
     private var recurringPatterns: [ZeroWillpowerEngine.RecurringErrorRemediation] {
         let snapshots = errorEvents.map {
@@ -161,6 +366,16 @@ struct TodayView: View {
                 }
                 .buttonStyle(.adaptivePlain)
             }
+
+            #if DEBUG
+            if let privateRoute = privatePreviewRoute {
+                privatePreviewCard(privateRoute)
+            } else {
+                nextActionCard
+            }
+            #else
+            nextActionCard
+            #endif
 
                     // 4-Strand Fluency Recipe Card
                     AppCard(cornerRadius: 20) {

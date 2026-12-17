@@ -72,8 +72,27 @@ final class SettingsStore {
 
     let storeInstanceID: String = UUID().uuidString
     @ObservationIgnored private let activationGenerationLock = NSLock()
-    @ObservationIgnored private var atomicProfileActivationGeneration: Int = 1
-    private(set) var profileActivationGeneration: Int = 1
+    @ObservationIgnored private var atomicProfileActivationGeneration: Int64 = 1
+    private(set) var profileActivationGeneration: Int64 = 1
+    @ObservationIgnored
+    private var _todayLearningSlots: TodayLearningSlotStore?
+
+    var todayLearningSlots: TodayLearningSlotStore {
+        if let existing = _todayLearningSlots { return existing }
+        let store = TodayLearningSlotStore(
+            defaults: defaults,
+            currentToken: { [weak self] in self?.currentActivationToken },
+            isTokenLive: { [weak self] token in self?.isTodayTokenLive(token) ?? false }
+        )
+        _todayLearningSlots = store
+        return store
+    }
+
+    var isActiveProfileEligibleForToday: Bool {
+        profiles.contains {
+            $0.id.utf8.elementsEqual(activeProfileId.utf8) && !$0.isChild
+        }
+    }
 
     var currentActivationToken: ProfileActivationToken {
         ProfileActivationToken(
@@ -85,8 +104,13 @@ final class SettingsStore {
 
     func isTokenLive(_ token: ProfileActivationToken) -> Bool {
         token.storeInstanceID == storeInstanceID
-            && token.profileID == activeProfile.id
+            && token.generation > 0
             && token.generation == profileActivationGeneration
+            && token.profileID.utf8.elementsEqual(activeProfile.id.utf8)
+    }
+
+    func isTodayTokenLive(_ token: ProfileActivationToken) -> Bool {
+        isTokenLive(token) && isActiveProfileEligibleForToday
     }
 
     private func bumpProfileActivationGeneration() {
@@ -668,14 +692,36 @@ final class SettingsStore {
 
     var profiles: [LearnerProfile] {
         didSet {
+            let previousMatch = oldValue.first { $0.id.utf8.elementsEqual(activeProfileId.utf8) }
+            let currentMatch = profiles.first { $0.id.utf8.elementsEqual(activeProfileId.utf8) }
+            let fallbackChanged = previousMatch == nil && currentMatch == nil
+                && (oldValue.first?.id != profiles.first?.id || oldValue.first?.kind != profiles.first?.kind)
+            // An unregistered fallback is never eligible, even with the same ID and kind.
+            if previousMatch?.kind != currentMatch?.kind || fallbackChanged {
+                bumpProfileActivationGeneration()
+                #if DEBUG
+                privateTodayActivation = UUID()
+                #endif
+            }
             if let data = try? JSONEncoder().encode(profiles) {
                 defaults.set(data, forKey: Keys.profilesData)
             }
         }
     }
 
+    #if DEBUG
+    // In-memory identity for the owner-local private preview only, never exported.
+    private(set) var privateTodayActivation = UUID()
+    #endif
+
     var activeProfileId: String {
         didSet {
+            if !oldValue.utf8.elementsEqual(activeProfileId.utf8) {
+                bumpProfileActivationGeneration()
+                #if DEBUG
+                privateTodayActivation = UUID()
+                #endif
+            }
             defaults.set(activeProfileId, forKey: Keys.activeProfileId)
         }
     }
@@ -1086,10 +1132,14 @@ final class SettingsStore {
         defaults.set(kind.defaultDailyGoal, forKey: Keys.dailyGoal(for: newId))
         defaults.set(DictionaryMode.tjEn.rawValue, forKey: Keys.studyMode(for: newId))
         ensureSenderTag(for: newId)
+        let priorGeneration = profileActivationGeneration
         profiles.append(profile)
         if switchToNew {
             switchProfile(to: newId, now: now)
         } else {
+            bumpProfileActivationGeneration()
+        }
+        if profileActivationGeneration == priorGeneration {
             bumpProfileActivationGeneration()
         }
         return profile
@@ -1134,6 +1184,7 @@ final class SettingsStore {
     @discardableResult
     func deleteProfile(id: String, now: Date = .now) -> Bool {
         guard profiles.count > 1, profiles.contains(where: { $0.id == id }) else { return false }
+        let priorGeneration = profileActivationGeneration
         profiles.removeAll { $0.id == id }
         clearScopedKeys(for: id)
         profileStats.removeValue(forKey: id)
@@ -1144,7 +1195,9 @@ final class SettingsStore {
             lastProfileSwitchEpoch = now.timeIntervalSince1970
             reloadActiveProfileSettings()
         }
-        bumpProfileActivationGeneration()
+        if profileActivationGeneration == priorGeneration {
+            bumpProfileActivationGeneration()
+        }
         return true
     }
 
@@ -1180,6 +1233,7 @@ final class SettingsStore {
         settingsBackup: FavoritesBackup.ProfileSettingsBackup,
         makeActive: Bool = false
     ) -> LearnerProfile? {
+        let priorGeneration = profileActivationGeneration
         let target: LearnerProfile
         if let idx = profiles.firstIndex(where: {
             $0.id == incoming.id || $0.name.caseInsensitiveCompare(incoming.name) == .orderedSame
@@ -1226,10 +1280,14 @@ final class SettingsStore {
         ensureSenderTag(for: target.id)
         bumpProfileActivationGeneration()
         reloadActiveProfileSettings()
+        if profileActivationGeneration == priorGeneration {
+            bumpProfileActivationGeneration()
+        }
         return target
     }
 
     private func clearScopedKeys(for profileId: String) {
+        todayLearningSlots.removeSlots(forDeletedProfile: profileId)
         defaults.removeObject(forKey: Keys.studyMode(for: profileId))
         defaults.removeObject(forKey: Keys.dailyGoal(for: profileId))
         defaults.removeObject(forKey: Keys.placementLevel(for: profileId))
