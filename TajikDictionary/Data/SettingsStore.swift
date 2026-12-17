@@ -1178,6 +1178,7 @@ final class SettingsStore {
     }
 
     private func clearScopedKeys(for profileId: String) {
+        todayLearningSlots.removeSlots(forDeletedProfile: profileId)
         defaults.removeObject(forKey: Keys.studyMode(for: profileId))
         defaults.removeObject(forKey: Keys.dailyGoal(for: profileId))
         defaults.removeObject(forKey: Keys.placementLevel(for: profileId))
@@ -1669,5 +1670,11 @@ final class SettingsStore {
             let cloudURL = docs.appendingPathComponent("tajik-dictionary-profiles.json")
             try? data.write(to: cloudURL, options: .atomic)
         }
+    }
+}
+
+extension SettingsStore {
+    var todayLearningSlots: TodayLearningSlotStore {
+        TodayLearningSlotStore(defaults: defaults) { self.activeProfileId }
     }
 }
