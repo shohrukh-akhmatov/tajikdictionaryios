@@ -12635,6 +12635,62 @@
         }
       }
     },
+    "Welcome back!": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welcome back!"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "С возвращением!"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Хуш омадед!"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xush kelibsiz!"
+          }
+        }
+      }
+    },
+    "Continue with a short practice.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue with a short practice."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжите с короткого упражнения."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бо як машқи кӯтоҳ идома диҳед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qisqa mashq bilan davom eting."
+          }
+        }
+      }
+    },
     "Welcome back! Nothing was lost.": {
       "extractionState": "manual",
       "localizations": {

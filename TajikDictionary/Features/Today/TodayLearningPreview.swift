@@ -67,6 +67,39 @@ struct TodayPrivateFirstResponse {
     }
 }
 
+/// One answer per live Today owner-preview session and exact route identity.
+struct TodayPrivateScopedResponse {
+    private var identity: TodayActionChoices.Identity?
+    private var response = TodayPrivateFirstResponse()
+
+    mutating func open(_ route: TodayActionChoices.Identity) {
+        if identity != route {
+            identity = route
+            response = TodayPrivateFirstResponse()
+        }
+    }
+
+    func current(_ route: TodayActionChoices.Identity) -> TodayPrivateFirstResponse? {
+        identity == route ? response : nil
+    }
+
+    @discardableResult
+    mutating func submit(_ draft: String, route: TodayActionChoices.Identity) -> Bool {
+        guard identity == route else { return false }
+        return response.submit(draft)
+    }
+
+    mutating func clear() {
+        identity = nil
+        response = TodayPrivateFirstResponse()
+    }
+}
+
+struct TodayPrivateResponseAccess {
+    let current: @MainActor () -> TodayPrivateFirstResponse?
+    let submit: @MainActor (String) -> Bool
+}
+
 /// Reject over-limit edits without truncating the last accepted draft.
 struct TodayPrivateDraft {
     private(set) var text = ""
@@ -88,18 +121,41 @@ private struct PrivateTodayWritingIdentity: Hashable {
     let prompts: TodayPreviewCandidateInput.Prompts
 }
 
+private enum PrivateWritingStatus {
+    case locked, reviewOpened
+
+    func text(_ language: AppLanguage) -> String {
+        let copy: (tg: String, ru: String, en: String, uz: String)
+        switch self {
+        case .locked:
+            copy = ("Ҷавоби аввал дигар тағйир намеёбад.", "Первый ответ зафиксирован.",
+                    "First response locked.", "Birinchi javobni endi oʻzgartirib boʻlmaydi.")
+        case .reviewOpened:
+            copy = ("Худсанҷӣ кушода шуд.", "Самопроверка открыта.",
+                    "Self-review opened.", "Oʻzini tekshirish ochildi.")
+        }
+        switch language {
+        case .tajik: return copy.tg
+        case .russian: return copy.ru
+        case .english: return copy.en
+        case .uzbek: return copy.uz
+        }
+    }
+}
+
 private struct PrivateTodayWritingSection: View {
     let profileID: String
     let prompts: TodayPreviewCandidateInput.Prompts
-    let privateAuthorization: (@MainActor () -> Bool)?
+    let privateAuthorization: @MainActor () -> Bool
+    let access: TodayPrivateResponseAccess
 
     @Environment(SettingsStore.self) private var settings
     @State private var draft = TodayPrivateDraft()
-    @State private var response = TodayPrivateFirstResponse()
+    @State private var revealedReview: TodayPreviewCandidateInput.SelfReview?
 
     private var draftBinding: Binding<String> {
         Binding(get: { draft.text }, set: { proposed in
-            guard response.first == nil, privateAuthorization?() != false, !settings.activeProfile.isChild,
+            guard let response = access.current(), response.first == nil, privateAuthorization(), !settings.activeProfile.isChild,
                   settings.activeProfileId.utf8.elementsEqual(profileID.utf8) else { return }
             let wasRejected = draft.exceededLimit
             draft.edit(proposed)
@@ -115,20 +171,29 @@ private struct PrivateTodayWritingSection: View {
         Section("Writing prompt") {
             Text(verbatim: prompts.write)
             Text(verbatim: prompts.supportTg)
-            if let first = response.first {
+            if let response = access.current(), let first = response.first {
+                Text(verbatim: PrivateWritingStatus.locked.text(settings.appLanguage))
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
                 Text(verbatim: first).textSelection(.enabled)
-                Text("Not saved · No score or credit").foregroundStyle(.secondary)
-                if let review = response.revealedReview {
-                    Text("Худсанҷӣ · намуна, на баҳо").font(.headline)
+                Text("Kept only in this Today view · No score or credit").foregroundStyle(.secondary)
+                if let review = revealedReview {
+                    Text("Худсанҷӣ · намуна, на баҳо")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
                     Text(verbatim: review.example)
                     Text("Шарҳ ба ин намуна аст, на ба ҷавоби шумо.").font(.caption)
                     Text(verbatim: review.feedbackTg)
                     Text("Ҷавоби дигар ҳам метавонад дуруст бошад.").font(.caption)
                 } else if let authored = prompts.selfReview {
                     Button("Кушодани намуна барои худсанҷӣ") {
-                        guard privateAuthorization?() != false, !settings.activeProfile.isChild,
-                              settings.activeProfileId.utf8.elementsEqual(profileID.utf8) else { return }
-                        response.revealSelfReview(authored)
+                        guard privateAuthorization(), !settings.activeProfile.isChild,
+                              settings.activeProfileId.utf8.elementsEqual(profileID.utf8),
+                              revealedReview == nil, access.current()?.first != nil else { return }
+                        revealedReview = authored
+                        AccessibilityNotification.Announcement(
+                            PrivateWritingStatus.reviewOpened.text(settings.appLanguage)
+                        ).post()
                     }
                 }
             } else {
@@ -142,17 +207,20 @@ private struct PrivateTodayWritingSection: View {
                         .foregroundStyle(.red)
                 }
                 Button("Submit first response") {
-                    guard privateAuthorization?() != false, !settings.activeProfile.isChild,
+                    guard privateAuthorization(), !settings.activeProfile.isChild,
                           settings.activeProfileId.utf8.elementsEqual(profileID.utf8),
-                          draft.canSubmit, response.submit(draft.text) else { return }
+                          draft.canSubmit, access.submit(draft.text) else { return }
                     draft = TodayPrivateDraft()
+                    AccessibilityNotification.Announcement(
+                        PrivateWritingStatus.locked.text(settings.appLanguage)
+                    ).post()
                 }
                 .disabled(!draft.canSubmit)
             }
         }
         .onDisappear {
             draft = TodayPrivateDraft()
-            response = TodayPrivateFirstResponse()
+            revealedReview = nil
         }
     }
 }
@@ -184,13 +252,14 @@ struct TodayLearningPreview: View {
     let profileID: String
     var privateInput: TodayPreviewCandidateInput? = nil
     var privateAuthorization: (@MainActor () -> Bool)? = nil
+    var privateResponseAccess: TodayPrivateResponseAccess? = nil
     @Environment(SettingsStore.self) private var settings
     @Environment(\.scenePhase) private var phase
     @State private var slot: Slot?
     @State private var failed = false
 
     private var active: Bool {
-        privateAuthorization?() != false && !settings.activeProfile.isChild
+        (privateInput == nil || privateAuthorization?() == true) && !settings.activeProfile.isChild
             && settings.activeProfileId.utf8.elementsEqual(profileID.utf8)
     }
 
@@ -198,14 +267,16 @@ struct TodayLearningPreview: View {
         Form {
             if !active {
                 Text("Profile changed. Reopen from Today.")
-            } else if let input = privateInput, let prompts = input.prompts {
+            } else if let input = privateInput, let prompts = input.prompts,
+                      let authorization = privateAuthorization, let access = privateResponseAccess,
+                      access.current() != nil {
                 Section("Private text preview · No progress recorded") {
                     Text(verbatim: prompts.reader)
                     Text(verbatim: prompts.title).font(.headline)
                     Text(verbatim: prompts.passage)
                 }
                 PrivateTodayWritingSection(
-                    profileID: profileID, prompts: prompts, privateAuthorization: privateAuthorization
+                    profileID: profileID, prompts: prompts, privateAuthorization: authorization, access: access
                 )
                     .id(PrivateTodayWritingIdentity(profileID: profileID, revision: input.data, prompts: prompts))
             } else if privateInput != nil {

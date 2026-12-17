@@ -36,6 +36,7 @@ struct TodayView: View {
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query private var flashcards: [FlashcardProgress]
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var history: [HistoryItem]
     @Query private var dailyLogs: [DailyStudyLog]
@@ -54,7 +55,13 @@ struct TodayView: View {
     }
 
     @State private var privateChoices = TodayActionChoices()
-    @State private var privatePreview: PrivatePreviewRoute?
+    private struct OpenedPrivatePreview: Identifiable {
+        let id = UUID()
+        let route: PrivatePreviewRoute
+    }
+
+    @State private var privatePreview: OpenedPrivatePreview?
+    @State private var privateFirstResponse = TodayPrivateScopedResponse()
     #endif
     @State private var nextActionChoices = TodayActionChoices()
     @State private var selectedCards = 5
@@ -162,7 +169,8 @@ struct TodayView: View {
                         privateChoiceButton(.start) {
                             guard privatePreview == nil,
                                   privateChoices.canStart(identity), isPrivatePreviewCurrent(route) else { return }
-                            privatePreview = route
+                            privateFirstResponse.open(identity)
+                            privatePreview = OpenedPrivatePreview(route: route)
                         }
                         privateChoiceButton(.later) {
                             guard isPrivatePreviewCurrent(route) else { return }
@@ -185,19 +193,35 @@ struct TodayView: View {
         }
         .onChange(of: identity, initial: true) { _, latest in
             privateChoices.observe(latest)
-            if privatePreview?.id != latest { privatePreview = nil }
+            if privatePreview?.route.id != latest { privatePreview = nil }
+            if privateFirstResponse.current(latest) == nil { privateFirstResponse.clear() }
         }
-        .sheet(item: $privatePreview) { opened in
+        .sheet(item: $privatePreview) { presentation in
+            let opened = presentation.route
             NavigationStack {
                 TodayLearningPreview(profileID: opened.profileID, privateInput: opened.input,
-                                     privateAuthorization: { isPrivatePreviewCurrent(opened) })
+                                     privateAuthorization: {
+                                         privatePreview?.id == presentation.id && isPrivatePreviewCurrent(opened)
+                                     },
+                                     privateResponseAccess: TodayPrivateResponseAccess(current: {
+                                         guard privatePreview?.id == presentation.id, isPrivatePreviewCurrent(opened) else { return nil }
+                                         return privateFirstResponse.current(opened.id)
+                                     }, submit: { draft in
+                                         guard privatePreview?.id == presentation.id, isPrivatePreviewCurrent(opened) else { return false }
+                                         return privateFirstResponse.submit(draft, route: opened.id)
+                                     }))
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { privatePreview = nil }
+                            Button("Close") { if privatePreview?.id == presentation.id { privatePreview = nil } }
                         }
                     }
             }
         }
+    }
+
+    private func clearPrivatePreviewSession() {
+        privatePreview = nil
+        privateFirstResponse.clear()
     }
 
     private func privateChoiceButton(_ label: TodayActionLabel, _ action: @escaping () -> Void) -> some View {
@@ -240,6 +264,34 @@ struct TodayView: View {
         case .russian: return copy.ru
         case .uzbek: return copy.uz
         }
+    }
+
+    private func recipeActionRow(_ title: Text, icon: String, tint: Color,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: icon)
+                    .foregroundStyle(tint)
+                    .accessibilityHidden(true)
+                title
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.adaptivePlain)
     }
 
     private var recurringPatterns: [ZeroWillpowerEngine.RecurringErrorRemediation] {
@@ -311,6 +363,9 @@ struct TodayView: View {
                 .task(id: "\(habit.completedDaysThisWeek)-\(habit.goalDays)") {
                     settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
                 }
+                #if DEBUG
+                .onDisappear { clearPrivatePreviewSession() }
+                #endif
         } else {
             NavigationStack {
                 ScrollView {
@@ -342,6 +397,9 @@ struct TodayView: View {
                     }
                 }
             }
+            #if DEBUG
+            .onDisappear { clearPrivatePreviewSession() }
+            #endif
         }
     }
 
@@ -371,7 +429,7 @@ struct TodayView: View {
             if let privateRoute = privatePreviewRoute {
                 privatePreviewCard(privateRoute)
             } else {
-                nextActionCard
+                nextActionCard.onAppear { privateFirstResponse.clear() }
             }
             #else
             nextActionCard
@@ -410,95 +468,22 @@ struct TodayView: View {
                                     .frame(minHeight: 44)
                                 }
                                 #endif
-                                Button(action: onOpenGradedReader) {
-                                    HStack {
-                                        Image(systemName: "book.fill")
-                                            .foregroundStyle(.blue)
-                                        Text("1. Input: Graded Reader (i+1)")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptivePlain)
-
+                                recipeActionRow(Text("1. Input: Graded Reader (i+1)"),
+                                                icon: "book.fill", tint: .blue, action: onOpenGradedReader)
                                 Divider()
-
-                                Button(action: onOpenWritingStudio) {
-                                    HStack {
-                                        Image(systemName: "square.and.pencil")
-                                            .foregroundStyle(.purple)
-                                        Text("2. Output: Writing Studio Synthesis")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptivePlain)
-
+                                recipeActionRow(Text("2. Output: Writing Studio Synthesis"),
+                                                icon: "square.and.pencil", tint: .purple, action: onOpenWritingStudio)
                                 Divider()
-
-                                Button {
+                                recipeActionRow(Text("3. Language: FSRS (\(cappedDue.count) Due)"),
+                                                icon: "brain.head.profile", tint: .orange) {
                                     onContinuePractice(selectedCards, false)
-                                } label: {
-                                    HStack {
-                                        Image(systemName: "brain.head.profile")
-                                            .foregroundStyle(.orange)
-                                        Text("3. Language: FSRS (\(cappedDue.count) Due)")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.adaptivePlain)
-
                                 Divider()
-
-                                Button(action: onOpenFluencySprint) {
-                                    HStack {
-                                        Image(systemName: "hare.fill")
-                                            .foregroundStyle(.green)
-                                        Text("4. Fluency: 45s Recall Sprint")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptivePlain)
-
+                                recipeActionRow(Text("4. Fluency: 45s Recall Sprint"),
+                                                icon: "hare.fill", tint: .green, action: onOpenFluencySprint)
                                 Divider()
-
-                                Button(action: onOpenPronunciationLab) {
-                                    HStack {
-                                        Image(systemName: "waveform")
-                                            .foregroundStyle(AppTheme.accent)
-                                        Text("Pronunciation & 4s Shadowing Lab")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptivePlain)
+                                recipeActionRow(Text("Pronunciation & 4s Shadowing Lab"),
+                                                icon: "waveform", tint: AppTheme.accent, action: onOpenPronunciationLab)
                             }
                         }
                         .padding(16)
@@ -601,10 +586,10 @@ struct TodayView: View {
                     if let comeback = comebackPlan {
                         AppCard(backgroundColor: AppTheme.success.opacity(0.12), borderColor: AppTheme.success.opacity(0.3)) {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(AppLanguage.localized("Welcome back! Nothing was lost."))
+                                Text(AppLanguage.localized("Welcome back!"))
                                     .font(.headline)
                                     .foregroundStyle(AppTheme.textPrimary)
-                                Text("You still know ~\(comeback.retainedPercentEstimate)% of your words. Let's start with 5 easy wins.")
+                                Text(AppLanguage.localized("Continue with a short practice."))
                                     .font(.subheadline)
                                     .foregroundStyle(AppTheme.textSecondary)
                                 Button(AppLanguage.localized("Continue")) {
@@ -685,7 +670,7 @@ struct TodayView: View {
                             if habit.isPausedThisWeek {
                                 Text(AppLanguage.localized("Paused safely — pick up anytime"))
                                     .font(.caption)
-                                    .foregroundStyle(AppTheme.success)
+                                    .foregroundStyle(AppTheme.textSecondary)
                             }
                         }
                         .padding(16)
