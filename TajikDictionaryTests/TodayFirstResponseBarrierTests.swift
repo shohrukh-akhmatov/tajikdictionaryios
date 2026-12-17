@@ -390,5 +390,212 @@ final class TodayFirstResponseBarrierTests: XCTestCase {
             XCTAssertTrue(settings.isTokenLive(settings.currentActivationToken))
         }
     }
+
+    @MainActor
+    func testOptInFirstResponseFilesAcknowledgeOnlyPublishedBytesAndRestoreFromAnotherStore() throws {
+        try withDefaults { defaults in
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let files = TodayLearningSlotStore.FirstResponseFiles(root: root)
+            let profile = "synthetic-profile"
+            let token = ProfileActivationToken(storeInstanceID: UUID(), profileID: profile, generation: 1)
+            let scope = TodayFirstResponseScope(profileID: profile, candidateID: "candidate", revision: "r1")
+
+            let falselyAcknowledged = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
+                isTokenLive: { _ in true }, commitHook: { _, _, _ in .written }, firstResponseFiles: files)
+            XCTAssertEqual(falselyAcknowledged.commitFirstAttempt(text: "Not written", scope: scope, now: start),
+                           .rejected(.writeFailed))
+            XCTAssertEqual(falselyAcknowledged.loadFirstAttempt(for: scope), .empty)
+
+            let writer = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
+                isTokenLive: { _ in true }, firstResponseFiles: files)
+            let expected = TodayFirstAttempt(text: "First response", submittedAt: start)
+            XCTAssertEqual(writer.commitFirstAttempt(text: expected.text, scope: scope, now: start), .committed(expected))
+            let reader = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
+                isTokenLive: { _ in true }, firstResponseFiles: files)
+            XCTAssertEqual(reader.loadFirstAttempt(for: scope), .committed(expected))
+            XCTAssertEqual(reader.commitFirstAttempt(text: "Replacement", scope: scope, now: start),
+                           .rejected(.alreadyCommitted))
+        }
+    }
+
+    @MainActor
+    func testOptInFirstResponseImportsLegacyOnlyWhenAbsentAndRetainsLegacyBytes() throws {
+        try withDefaults { defaults in
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let files = TodayLearningSlotStore.FirstResponseFiles(root: root)
+            let profile = "synthetic-profile"
+            let token = ProfileActivationToken(storeInstanceID: UUID(), profileID: profile, generation: 1)
+            let scope = TodayFirstResponseScope(profileID: profile, candidateID: "candidate", revision: "r1")
+            let key = "today_first_response."
+                + [scope.profileID, scope.candidateID, scope.revision].map { Data($0.utf8).base64EncodedString() }.joined(separator: ".")
+            let legacy = TodayLearningSlotStore(defaults: defaults, currentToken: { token }, isTokenLive: { _ in true })
+            let expected = TodayFirstAttempt(text: "Saved legacy response", submittedAt: start)
+            XCTAssertEqual(legacy.commitFirstAttempt(text: expected.text, scope: scope, now: start), .committed(expected))
+            let original = try XCTUnwrap(defaults.data(forKey: key))
+            let reader = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
+                isTokenLive: { _ in true }, firstResponseFiles: files)
+
+            // A non-directory storage root cannot accept migration. No legacy bytes may be deleted.
+            try Data([0x01]).write(to: root)
+            XCTAssertEqual(reader.loadFirstAttempt(for: scope), .corrupt)
+            XCTAssertEqual(defaults.data(forKey: key), original)
+            try FileManager.default.removeItem(at: root)
+
+            XCTAssertEqual(reader.loadFirstAttempt(for: scope), .committed(expected))
+            XCTAssertEqual(files.read(profileID: profile, key: key), .bytes(original))
+            XCTAssertEqual(defaults.data(forKey: key), original)
+            let invalid = Data([0x02])
+            try invalid.write(to: files.location(profileID: profile, key: key), options: .atomic)
+            XCTAssertEqual(reader.loadFirstAttempt(for: scope), .corrupt)
+            XCTAssertEqual(files.read(profileID: profile, key: key), .bytes(invalid))
+            XCTAssertEqual(defaults.data(forKey: key), original)
+        }
+    }
+
+
+    @MainActor
+    func testCompetingFirstResponsePublishCannotReplaceWinner() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = TodayLearningSlotStore.FirstResponseFiles(root: root)
+        let second = TodayLearningSlotStore.FirstResponseFiles(root: root)
+        let winner = Data([0x01]), loser = Data([0x02])
+        // Two writers observed absence; only the first namespace publication owns this slot.
+        XCTAssertEqual(first.read(profileID: "A", key: "same"), .missing)
+        XCTAssertEqual(second.read(profileID: "A", key: "same"), .missing)
+        try first.write(winner, profileID: "A", key: "same")
+        XCTAssertThrowsError(try second.write(loser, profileID: "A", key: "same"))
+        XCTAssertEqual(second.read(profileID: "A", key: "same"), .bytes(winner))
+    }
+
+    @MainActor
+    func testOptInFileCleanupOnlyRemovesInactiveProfileAndItsPendingFiles() throws {
+        try withDefaults { defaults in
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let files = TodayLearningSlotStore.FirstResponseFiles(root: root)
+            let token = ProfileActivationToken(storeInstanceID: UUID(), profileID: "AB", generation: 1)
+            let store = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
+                isTokenLive: { _ in true }, firstResponseFiles: files)
+            let a = Data([0x01]), b = Data([0x02])
+            try files.write(a, profileID: "A", key: "same")
+            try files.write(b, profileID: "AB", key: "same")
+            let pendingA = files.location(profileID: "A", key: "same").deletingLastPathComponent().appendingPathComponent(".pending-a")
+            let pendingB = files.location(profileID: "AB", key: "same").deletingLastPathComponent().appendingPathComponent(".pending-b")
+            try a.write(to: pendingA)
+            try b.write(to: pendingB)
+            defaults.set(a, forKey: "today_first_response.QQ==.legacy")
+
+            XCTAssertEqual(files.read(profileID: "A", key: "same"), .bytes(a))
+            XCTAssertEqual(files.read(profileID: "AB", key: "same"), .bytes(b))
+            XCTAssertEqual(store.removeOptInFirstResponseFiles(forRetiredProfile: " "), .invalidProfile)
+            XCTAssertEqual(store.removeOptInFirstResponseFiles(forRetiredProfile: "AB"), .profileStillActive)
+            XCTAssertEqual(store.removeOptInFirstResponseFiles(forRetiredProfile: "A"), .removedOrAbsent)
+            XCTAssertEqual(store.removeOptInFirstResponseFiles(forRetiredProfile: "A"), .removedOrAbsent)
+            XCTAssertEqual(files.read(profileID: "A", key: "same"), .missing)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: pendingA.path))
+            XCTAssertEqual(files.read(profileID: "AB", key: "same"), .bytes(b))
+            XCTAssertEqual(try Data(contentsOf: pendingB), b)
+            XCTAssertEqual(defaults.data(forKey: "today_first_response.QQ==.legacy"), a)
+        }
+    }
+
+    @MainActor
+    func testFinishedAsyncHookCannotMakeLatePublication() throws {
+        try withDefaults { defaults in
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let files = TodayLearningSlotStore.FirstResponseFiles(root: root)
+            let profile = "synthetic-profile"
+            let token = ProfileActivationToken(storeInstanceID: UUID(), profileID: profile, generation: 1)
+            let scope = TodayFirstResponseScope(profileID: profile, candidateID: "candidate", revision: "r1")
+            let store = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
+                isTokenLive: { _ in true }, firstResponseFiles: files)
+            var delayedWrite: (@MainActor () -> Void)?
+            var completions: [TodayFirstAttemptCommitOutcome] = []
+            store.commitFirstAttempt(text: "Late response", scope: scope, now: start, asyncHook: { _, _, write, finish in
+                delayedWrite = write
+                finish(.written)
+                finish(.written)
+            }) { completions.append($0) }
+            XCTAssertEqual(completions, [.rejected(.writeFailed)])
+
+            let late = try XCTUnwrap(delayedWrite)
+            late()
+            XCTAssertEqual(completions, [.rejected(.writeFailed)])
+            XCTAssertEqual(store.loadFirstAttempt(for: scope), .empty)
+            let expected = TodayFirstAttempt(text: "Actual first response", submittedAt: start)
+            XCTAssertEqual(store.commitFirstAttempt(text: expected.text, scope: scope, now: start), .committed(expected))
+            late()
+            XCTAssertEqual(store.loadFirstAttempt(for: scope), .committed(expected))
+        }
+    }
+
+    @MainActor
+    func testOptInCleanupDefersRetiredProfileWithOutstandingCommit() throws {
+        try withDefaults { defaults in
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let files = TodayLearningSlotStore.FirstResponseFiles(root: root)
+            let storeID = UUID()
+            let a = ProfileActivationToken(storeInstanceID: storeID, profileID: "A", generation: 1)
+            let b = ProfileActivationToken(storeInstanceID: storeID, profileID: "B", generation: 2)
+            var current = a
+            let store = TodayLearningSlotStore(defaults: defaults, currentToken: { current },
+                isTokenLive: { $0.generation == current.generation }, firstResponseFiles: files)
+            let scope = TodayFirstResponseScope(profileID: "A", candidateID: "candidate", revision: "r1")
+            var finishWrite: (@MainActor (TodayLearningSlotStore.CommitWriteResult) -> Void)?
+            var lateWrite: (@MainActor () -> Void)?
+            store.commitFirstAttempt(text: "Old profile response", scope: scope, now: start, asyncHook: { _, _, write, finish in
+                finishWrite = finish
+                lateWrite = write
+            }) { _ in }
+            current = b
+            XCTAssertEqual(store.removeOptInFirstResponseFiles(forRetiredProfile: "A"), .writeInFlight)
+            try XCTUnwrap(finishWrite)(.cancelled)
+            XCTAssertEqual(store.removeOptInFirstResponseFiles(forRetiredProfile: "A"), .removedOrAbsent)
+            try XCTUnwrap(lateWrite)()
+            current = ProfileActivationToken(storeInstanceID: storeID, profileID: "A", generation: 3)
+            XCTAssertEqual(store.loadFirstAttempt(for: scope), .empty)
+        }
+    }
+
+
+    @MainActor
+    func testOptInStorageRequiresExactUTF8ScopeIncludingCanonicalVariants() throws {
+        try withDefaults { defaults in
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let files = TodayLearningSlotStore.FirstResponseFiles(root: root)
+            let token = ProfileActivationToken(storeInstanceID: UUID(), profileID: "A", generation: 1)
+            let writer = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
+                isTokenLive: { _ in true }, firstResponseFiles: files)
+            let first = TodayFirstResponseScope(profileID: "A", candidateID: "\u{00E9}", revision: "r1")
+            let variant = TodayFirstResponseScope(profileID: "A", candidateID: "e\u{0301}", revision: "r1")
+            func key(_ scope: TodayFirstResponseScope) -> String {
+                "today_first_response." + [scope.profileID, scope.candidateID, scope.revision]
+                    .map { Data($0.utf8).base64EncodedString() }.joined(separator: ".")
+            }
+            XCTAssertEqual(first.candidateID, variant.candidateID)
+            XCTAssertNotEqual(key(first), key(variant))
+            let expected = TodayFirstAttempt(text: "First response", submittedAt: start)
+            XCTAssertEqual(writer.commitFirstAttempt(text: expected.text, scope: first, now: start), .committed(expected))
+            XCTAssertEqual(writer.loadFirstAttempt(for: variant), .empty)
+
+            // Seed a well-formed record for the other byte-exact scope at this slot.
+            let original = try Data(contentsOf: files.location(profileID: "A", key: key(first)))
+            defaults.set(original, forKey: key(variant))
+            XCTAssertEqual(writer.commitFirstAttempt(text: "New response", scope: variant, now: start),
+                           .rejected(.corruptExistingRecord))
+            XCTAssertEqual(writer.loadFirstAttempt(for: variant), .corrupt)
+            XCTAssertEqual(files.read(profileID: "A", key: key(variant)), .missing)
+            try files.write(original, profileID: "A", key: key(variant))
+            XCTAssertEqual(writer.loadFirstAttempt(for: variant), .corrupt)
+            XCTAssertEqual(writer.loadFirstAttempt(for: first), .committed(expected))
+        }
+    }
+
 }
 #endif

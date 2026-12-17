@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Shares SettingsStore's defaults and serializes local read/check/write operations.
@@ -41,6 +42,96 @@ final class TodayLearningSlotStore {
         let transfer: DelayedTransfer
     }
 
+    /// Explicitly injected private backend. Existing production initialization does not opt in.
+    /// Files are immutable and published by one same-directory link after the protected write.
+    struct FirstResponseFiles {
+        enum Read: Equatable {
+            case missing
+            case bytes(Data)
+            case unavailable
+        }
+
+        let root: URL
+
+        private static func digest(_ value: String) -> String {
+            SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+
+        private func profileDirectory(_ profileID: String) -> URL {
+            root.appendingPathComponent(Self.digest(profileID), isDirectory: true)
+        }
+
+        func location(profileID: String, key: String) -> URL {
+            profileDirectory(profileID).appendingPathComponent(Self.digest(key) + ".json")
+        }
+
+        func read(profileID: String, key: String) -> Read {
+            do {
+                return .bytes(try Data(contentsOf: location(profileID: profileID, key: key)))
+            } catch let error as NSError {
+                if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+                    return .missing
+                }
+                return .unavailable
+            }
+        }
+
+        fileprivate func removeProfileFiles(_ profileID: String) throws {
+            do {
+                // Only the exact digest directory; includes crash-left staging files, never sibling profiles.
+                try FileManager.default.removeItem(at: profileDirectory(profileID))
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain
+                && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) {
+                return  // Idempotent if this profile has no file-backed responses.
+            }
+        }
+
+        func write(_ data: Data, profileID: String, key: String) throws {
+            let files = FileManager.default
+            let attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700, .protectionKey: FileProtectionType.complete]
+            try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: attributes)
+            var privateRoot = root
+            var excluded = URLResourceValues()
+            excluded.isExcludedFromBackup = true
+            try privateRoot.setResourceValues(excluded)
+            let directory = profileDirectory(profileID)
+            try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: attributes)
+            let staging = directory.appendingPathComponent(".pending-" + UUID().uuidString)
+            defer { try? files.removeItem(at: staging) }
+            try data.write(to: staging, options: .completeFileProtection)
+            // A single namespace operation makes the complete bytes visible, if nobody
+            // else already owns this slot. No fsync/power-loss guarantee is claimed.
+            try files.linkItem(at: staging, to: location(profileID: profileID, key: key))
+        }
+    }
+
+    enum FirstResponseFileCleanup: Equatable {
+        case removedOrAbsent
+        case notConfigured
+        case invalidProfile
+        case profileStillActive
+        case writeInFlight
+        case ioFailure
+    }
+
+    /// Opt-in disk cleanup only. The caller must retire the profile and fence other store
+    /// instances before use. This does not remove any legacy or shared defaults records.
+    @discardableResult
+    func removeOptInFirstResponseFiles(forRetiredProfile profileID: String) -> FirstResponseFileCleanup {
+        guard let firstResponseFiles else { return .notConfigured }
+        guard !profileID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .invalidProfile }
+        if let current = currentTokenProvider(), isTokenLiveCheck(current),
+           current.profileID.utf8.elementsEqual(profileID.utf8) {
+            return .profileStillActive
+        }
+        let prefix = firstResponsePrefix(for: profileID)
+        guard !inFlightFirstResponseKeys.contains(where: { $0.hasPrefix(prefix) }) else { return .writeInFlight }
+        do {
+            try firstResponseFiles.removeProfileFiles(profileID)
+            return .removedOrAbsent
+        } catch { return .ioFailure }
+    }
+
     private enum PreparedCommit {
         case ready(
             storageKey: String,
@@ -55,6 +146,7 @@ final class TodayLearningSlotStore {
     private let currentTokenProvider: @MainActor () -> ProfileActivationToken?
     private let isTokenLiveCheck: @MainActor (ProfileActivationToken) -> Bool
     private let commitHook: CommitHook?
+    private let firstResponseFiles: FirstResponseFiles?
     private var inFlightFirstResponseKeys: Set<String> = []
     private var inFlightDelayedTransferKeys: Set<String> = []
 
@@ -62,12 +154,14 @@ final class TodayLearningSlotStore {
         defaults: UserDefaults,
         currentToken: @escaping @MainActor () -> ProfileActivationToken?,
         isTokenLive: @escaping @MainActor (ProfileActivationToken) -> Bool,
-        commitHook: CommitHook? = nil
+        commitHook: CommitHook? = nil,
+        firstResponseFiles: FirstResponseFiles? = nil
     ) {
         self.defaults = defaults
         self.currentTokenProvider = currentToken
         self.isTokenLiveCheck = isTokenLive
         self.commitHook = commitHook
+        self.firstResponseFiles = firstResponseFiles
     }
 
     convenience init(defaults: UserDefaults, activeProfileID: @escaping @MainActor () -> String) {
@@ -145,11 +239,17 @@ final class TodayLearningSlotStore {
         return record.slot
     }
 
-    private func decodeFirstResponse(_ value: Any, for scope: TodayFirstResponseScope) -> FirstResponseRecord? {
+    private func decodeFirstResponse(
+        _ value: Any, for scope: TodayFirstResponseScope, strictScopeBytes: Bool = false
+    ) -> FirstResponseRecord? {
         guard let data = value as? Data,
               let record = try? JSONDecoder().decode(FirstResponseRecord.self, from: data),
               record.version == 1,
-              record.scope == scope,
+              (strictScopeBytes
+                  ? record.scope.profileID.utf8.elementsEqual(scope.profileID.utf8)
+                    && record.scope.candidateID.utf8.elementsEqual(scope.candidateID.utf8)
+                    && record.scope.revision.utf8.elementsEqual(scope.revision.utf8)
+                  : record.scope == scope),
               record.scope.isWellFormed,
               record.firstAttempt.isValid else {
             return nil
@@ -204,16 +304,38 @@ final class TodayLearningSlotStore {
         token: ProfileActivationToken? = nil,
         extraAuthorization: (@MainActor () -> Bool)? = nil
     ) -> TodayFirstAttemptLoadState {
-        guard isAuthorized(scope: scope, token: token, extraAuthorization: extraAuthorization) != nil,
+        guard let captured = isAuthorized(scope: scope, token: token, extraAuthorization: extraAuthorization),
               let key = firstResponseStorageKey(for: scope) else {
             return .unauthorized
         }
-        guard let existing = defaults.object(forKey: key) else {
-            return .empty
+        if let firstResponseFiles {
+            switch firstResponseFiles.read(profileID: scope.profileID, key: key) {
+            case .bytes(let data):
+                guard let record = decodeFirstResponse(data, for: scope, strictScopeBytes: true) else { return .corrupt }
+                return isAuthorized(scope: scope, token: captured, extraAuthorization: extraAuthorization) == nil
+                    ? .unauthorized : .committed(record.firstAttempt)
+            case .unavailable:
+                return .corrupt  // Existing outward failure state; never treated as empty.
+            case .missing:
+                guard let legacy = defaults.object(forKey: key) else { return .empty }
+                guard !inFlightFirstResponseKeys.contains(key),
+                      let bytes = legacy as? Data, let record = decodeFirstResponse(bytes, for: scope, strictScopeBytes: true) else {
+                    return .corrupt
+                }
+                guard isAuthorized(scope: scope, token: captured, extraAuthorization: extraAuthorization) != nil else {
+                    return .unauthorized
+                }
+                do { try firstResponseFiles.write(bytes, profileID: scope.profileID, key: key) }
+                catch { return .corrupt }  // Keep original legacy bytes for a later retry.
+                guard firstResponseFiles.read(profileID: scope.profileID, key: key) == .bytes(bytes) else {
+                    return .corrupt
+                }
+                return isAuthorized(scope: scope, token: captured, extraAuthorization: extraAuthorization) == nil
+                    ? .unauthorized : .committed(record.firstAttempt)
+            }
         }
-        guard let record = decodeFirstResponse(existing, for: scope) else {
-            return .corrupt
-        }
+        guard let existing = defaults.object(forKey: key) else { return .empty }
+        guard let record = decodeFirstResponse(existing, for: scope) else { return .corrupt }
         return .committed(record.firstAttempt)
     }
 
@@ -240,8 +362,13 @@ final class TodayLearningSlotStore {
             inFlightFirstResponseKeys.insert(storageKey)
             defer { inFlightFirstResponseKeys.remove(storageKey) }
 
+            var attemptedWrite = false
+            var didWrite = false
             let performAtomicWrite: @MainActor () -> Void = {
-                self.defaults.set(encodedData, forKey: storageKey)
+                guard !attemptedWrite else { return }
+                attemptedWrite = true
+                didWrite = self.writeFirstResponse(encodedData, key: storageKey, scope: scope,
+                                                   token: capturedToken, extraAuthorization: extraAuthorization)
             }
             let writeResult: CommitWriteResult
             if let commitHook {
@@ -252,7 +379,8 @@ final class TodayLearningSlotStore {
             }
 
             return finalizePostWrite(
-                writeResult: writeResult,
+                writeResult: writeResult == .written && !didWrite ? .failed : writeResult,
+                scope: scope,
                 storageKey: storageKey,
                 encodedData: encodedData,
                 attempt: attempt,
@@ -285,8 +413,13 @@ final class TodayLearningSlotStore {
             inFlightFirstResponseKeys.insert(storageKey)
             var didFinish = false
 
+            var attemptedWrite = false
+            var didWrite = false
             let performAtomicWrite: @MainActor () -> Void = {
-                self.defaults.set(encodedData, forKey: storageKey)
+                guard !didFinish, !attemptedWrite else { return }
+                attemptedWrite = true
+                didWrite = self.writeFirstResponse(encodedData, key: storageKey, scope: scope,
+                                                   token: capturedToken, extraAuthorization: extraAuthorization)
             }
 
             asyncHook(storageKey, encodedData, performAtomicWrite) { writeResult in
@@ -298,7 +431,8 @@ final class TodayLearningSlotStore {
                 self.inFlightFirstResponseKeys.remove(storageKey)
 
                 let outcome = self.finalizePostWrite(
-                    writeResult: writeResult,
+                    writeResult: writeResult == .written && !didWrite ? .failed : writeResult,
+                    scope: scope,
                     storageKey: storageKey,
                     encodedData: encodedData,
                     attempt: attempt,
@@ -351,8 +485,16 @@ final class TodayLearningSlotStore {
             return .failure(.duplicateInFlight)
         }
 
+        if let firstResponseFiles {
+            switch firstResponseFiles.read(profileID: scope.profileID, key: storageKey) {
+            case .missing: break
+            case .unavailable: return .failure(.writeFailed)
+            case .bytes(let data):
+                return .failure(decodeFirstResponse(data, for: scope, strictScopeBytes: true) == nil ? .corruptExistingRecord : .alreadyCommitted)
+            }
+        }
         if let existing = defaults.object(forKey: storageKey) {
-            if decodeFirstResponse(existing, for: scope) != nil {
+            if decodeFirstResponse(existing, for: scope, strictScopeBytes: firstResponseFiles != nil) != nil {
                 return .failure(.alreadyCommitted)
             }
             return .failure(.corruptExistingRecord)
@@ -374,8 +516,27 @@ final class TodayLearningSlotStore {
         )
     }
 
+    private func writeFirstResponse(
+        _ bytes: Data,
+        key: String,
+        scope: TodayFirstResponseScope,
+        token: ProfileActivationToken,
+        extraAuthorization: (@MainActor () -> Bool)?
+    ) -> Bool {
+        guard isAuthorized(scope: scope, token: token, extraAuthorization: extraAuthorization) != nil else { return false }
+        if let firstResponseFiles {
+            do {
+                try firstResponseFiles.write(bytes, profileID: scope.profileID, key: key)
+                return true
+            } catch { return false }
+        }
+        defaults.set(bytes, forKey: key)
+        return true
+    }
+
     private func finalizePostWrite(
         writeResult: CommitWriteResult,
+        scope: TodayFirstResponseScope,
         storageKey: String,
         encodedData: Data,
         attempt: TodayFirstAttempt,
@@ -388,7 +549,10 @@ final class TodayLearningSlotStore {
         case .cancelled:
             return .rejected(.writeCancelled)
         case .written:
-            guard defaults.data(forKey: storageKey) == encodedData else {
+            let matches = firstResponseFiles.map {
+                $0.read(profileID: scope.profileID, key: storageKey) == .bytes(encodedData)
+            } ?? (defaults.data(forKey: storageKey) == encodedData)
+            guard matches else {
                 return .rejected(.writeFailed)
             }
             // Post-write authorization recheck: if the epoch/generation rotated or eligibility
