@@ -396,7 +396,14 @@ final class DictionaryTests: XCTestCase {
         let detail = try XCTUnwrap(loadedDetail)
 
         XCTAssertFalse(detail.homographs.isEmpty)
-        XCTAssertTrue(detail.homographs.contains { $0.pos == .adjective })
+        let adjectiveTarget = try XCTUnwrap(detail.homographs.first {
+            $0.headword == nounHit.headword && $0.language == nounHit.language && $0.pos == .adjective
+        })
+        XCTAssertNotEqual(adjectiveTarget.id, nounHit.id)
+        let followedTarget = try await repo.detail(id: adjectiveTarget.id, mode: .tjRu)
+        let adjective = try XCTUnwrap(followedTarget)
+        XCTAssertEqual(adjective.entry.id, adjectiveTarget.id)
+        XCTAssertEqual(adjective.entry.pos, .adjective)
         XCTAssertFalse(detail.synonyms.isEmpty)
         XCTAssertFalse(detail.relatedWords.isEmpty)
 
