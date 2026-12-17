@@ -19195,6 +19195,673 @@
           }
         }
       }
+    },
+    "Rewards & Plus": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rewards & Plus"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Награды и Plus"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мукофотҳо ва Plus"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mukofotlar va Plus"
+          }
+        }
+      }
+    },
+    "Pending rewards & referrals": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending rewards & referrals"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидаемые награды и приглашения"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мукофотҳо ва даъватҳои интизорӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kutilayotgan mukofotlar va takliflar"
+          }
+        }
+      }
+    },
+    "Pending sync: %lld coins": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending sync: %lld coins"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидает синхронизации: %lld монет"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дар интизори ҳамоҳангсозӣ: %lld танга"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sinxronlash kutilmoqda: %lld tanga"
+          }
+        }
+      }
+    },
+    "No pending coin sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No pending coin sync"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет монет, ожидающих синхронизации"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тангаҳои интизорӣ нестанд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kutilayotgan tangalar yoʻq"
+          }
+        }
+      }
+    },
+    "No pending rewards yet. Complete a practice round or invite a friend.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No pending rewards yet. Complete a practice round or invite a friend."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока нет ожидаемых наград. Завершите раунд практики или пригласите друга."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳоло мукофоти интизорӣ нест. Як даври машқро анҷом диҳед ё дӯстеро даъват кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hozircha kutilayotgan mukofotlar yoʻq. Mashq davrasini tugating yoki doʻstingizni taklif qiling."
+          }
+        }
+      }
+    },
+    "Optional Coin Perks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional Coin Perks"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дополнительные бонусы за монеты"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имтиёзҳои иловагӣ бо танга"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tangalar uchun qoʻshimcha imtiyozlar"
+          }
+        }
+      }
+    },
+    "Hints 2 & 3 cost 5 coins during drills. Hint 1 and explanations are always free.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hints 2 & 3 cost 5 coins during drills. Hint 1 and explanations are always free."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подсказки 2 и 3 стоят 5 монет в упражнениях. Подсказка 1 и объяснения всегда бесплатны."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Маслиҳатҳои 2 ва 3 дар машқҳо 5 танга меистанд. Маслиҳати 1 ва тавзеҳот ҳамеша ройгонанд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mashqlarda 2- va 3-ishoralar 5 tanga turadi. 1-ishora va tushuntirishlar doimo bepul."
+          }
+        }
+      }
+    },
+    "24h Ad-Free Pass (40 coins)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24h Ad-Free Pass (40 coins)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 часа без рекламы (40 монет)"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 соат бе реклама (40 танга)"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 soat reklamasiz (40 tanga)"
+          }
+        }
+      }
+    },
+    "Ad-Free Active ✓": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad-Free Active ✓"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Без рекламы активно ✓"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бе реклама фаъол аст ✓"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reklamasiz rejim faol ✓"
+          }
+        }
+      }
+    },
+    "Ad-Free unlocked!": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad-Free unlocked!"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Режим без рекламы включён!"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бе реклама фаъол шуд!"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reklamasiz rejim yoqildi!"
+          }
+        }
+      }
+    },
+    "Need 40 coins": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Need 40 coins"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нужно 40 монет"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "40 танга лозим аст"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "40 tanga kerak"
+          }
+        }
+      }
+    },
+    "Recent activity": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent activity"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Недавняя активность"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фаъолияти охирин"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soʻnggi harakatlar"
+          }
+        }
+      }
+    },
+    "Finish a practice round or invite a learner to see coin activity.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish a practice round or invite a learner to see coin activity."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершите раунд практики или пригласите друга, чтобы увидеть историю монет."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои дидани таърихи тангаҳо як даври машқро анҷом диҳед ё дӯстеро даъват кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tanga tarixini koʻrish uchun mashq davrasini tugating yoki doʻstingizni taklif qiling."
+          }
+        }
+      }
+    },
+    "Pending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидает"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дар интизорӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kutilmoqda"
+          }
+        }
+      }
+    },
+    "Credited": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Credited"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Начислено"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳисоб шуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qoʻshildi"
+          }
+        }
+      }
+    },
+    "Rejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rejected"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отклонено"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рад шуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rad etildi"
+          }
+        }
+      }
+    },
+    "Reversed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reversed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отменено"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бекор шуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekor qilindi"
+          }
+        }
+      }
+    },
+    "Qualifies within 14 days · Up to 5 rewarded invites per month.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qualifies within 14 days · Up to 5 rewarded invites per month."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Засчитывается в течение 14 дней · До 5 наград за приглашения в месяц."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дар давоми 14 рӯз ба ҳисоб меравад · То 5 мукофоти даъват дар як моҳ."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "14 kun ichida hisobga olinadi · Oyiga 5 tagacha mukofotli taklif."
+          }
+        }
+      }
+    },
+    "Qualified invites: %lld · Pending: %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qualified invites: %lld · Pending: %lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подтверждено приглашений: %lld · Ожидает: %lld"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Даъватҳои тасдиқшуда: %lld · Дар интизорӣ: %lld"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasdiqlangan takliflar: %lld · Kutilmoqda: %lld"
+          }
+        }
+      }
+    },
+    "Have a friend's invite code?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Have a friend's invite code?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Есть код приглашения от друга?"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рамзи даъвати дӯст доред?"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doʻstingizning taklif kodi bormi?"
+          }
+        }
+      }
+    },
+    "Enter a friend's code to receive 30 coins after completing 5 practice prompts within 14 days (up to 5 rewarded invites/month).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a friend's code to receive 30 coins after completing 5 practice prompts within 14 days (up to 5 rewarded invites/month)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Введите код друга, чтобы получить 30 монет после 5 учебных заданий в течение 14 дней (до 5 наград в месяц)."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рамзи дӯстро ворид кунед, то пас аз анҷоми 5 машқ дар давоми 14 рӯз 30 танга гиред (то 5 мукофот дар моҳ)."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doʻstingiz kodini kiriting va 14 kun ichida 5 ta mashqni tugatgandan soʻng 30 tanga oling (oyiga 5 tagacha mukofot)."
+          }
+        }
+      }
+    },
+    "Linked: %@ — finish %lld/5 prompts within 14 days to receive 30 coins.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Linked: %@ — finish %lld/5 prompts within 14 days to receive 30 coins."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Привязано: %@ — выполните %lld/5 заданий за 14 дней, чтобы получить 30 монет."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пайваст шуд: %@ — барои гирифтани 30 танга дар 14 рӯз %lld/5 машқро анҷом диҳед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ulandi: %@ — 30 tanga olish uchun 14 kun ichida %lld/5 mashqni bajaring."
+          }
+        }
+      }
+    },
+    "Invite code linked! Complete 5 prompts within 14 days to receive 30 coins.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite code linked! Complete 5 prompts within 14 days to receive 30 coins."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Код приглашения привязан! Выполните 5 заданий за 14 дней, чтобы получить 30 монет."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рамзи даъват пайваст шуд! Барои гирифтани 30 танга дар 14 рӯз 5 машқро анҷом диҳед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taklif kodi ulandi! 30 tanga olish uchun 14 kun ichida 5 ta mashqni bajaring."
+          }
+        }
+      }
     }
   },
   "version": "1.1"

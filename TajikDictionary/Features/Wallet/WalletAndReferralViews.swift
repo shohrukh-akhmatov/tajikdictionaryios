@@ -1,15 +1,143 @@
 import SwiftData
 import SwiftUI
 
+struct WalletTransactionSnapshot: Identifiable, Equatable, Sendable {
+    let id: String
+    let amount: Int
+    let kind: String
+    let reason: String
+    let status: String
+    let createdAt: Date
+
+    init(
+        id: String,
+        amount: Int,
+        kind: String,
+        reason: String,
+        status: String,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.amount = amount
+        self.kind = kind
+        self.reason = reason
+        self.status = status
+        self.createdAt = createdAt
+    }
+
+    init(record: CoinTransactionRecord) {
+        self.id = record.id
+        self.amount = record.amount
+        self.kind = record.kind
+        self.reason = record.reason
+        self.status = record.status
+        self.createdAt = record.createdAt
+    }
+}
+
+/// Pure view-state snapshot for the Coin Wallet (CORE-20), testable without SwiftUI hosting.
+struct WalletSummaryState: Equatable, Sendable {
+    static let adFreePassCost = 40
+    static let hintTier2And3Cost = 5
+
+    let balance: Int
+    let pendingCoins: Int
+    let pendingReferralInvitesCount: Int
+    let qualifiedReferralInvitesCount: Int
+    let referredByCode: String
+    let referralPromptsCompleted: Int
+    let hasPendingInviteeReferral: Bool
+    let transactions: [WalletTransactionSnapshot]
+
+    var earningRuleKey: String {
+        "Earn coins by hitting weekly goals, delayed recall & qualified invites. Core learning is always free."
+    }
+
+    var redemptionRuleKey: String {
+        "Hints 2 & 3 cost 5 coins during drills. Hint 1 and explanations are always free."
+    }
+
+    func canRedeemAdFreePass(adsRemovedEffective: Bool) -> Bool {
+        !adsRemovedEffective && balance >= Self.adFreePassCost
+    }
+
+    static func build(
+        transactions: [WalletTransactionSnapshot],
+        referralSummary: ReferralSummary? = nil,
+        referredByCode: String = "",
+        referralPromptCount: Int = 0
+    ) -> WalletSummaryState {
+        let active = transactions.filter { $0.status != "reversed" && $0.status != "rejected" }
+        let balance = active.reduce(0) { $0 + $1.amount }
+        let pendingCoins = active
+            .filter { $0.status == "pending" && $0.amount > 0 }
+            .reduce(0) { $0 + $1.amount }
+        let cleanReferredBy = referredByCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let hasCreditedReferral = active.contains { $0.kind == "earn_referral" }
+        let clampedPrompts = min(ReferralDisclosure.requiredPrompts, max(0, referralPromptCount))
+
+        return WalletSummaryState(
+            balance: balance,
+            pendingCoins: pendingCoins,
+            pendingReferralInvitesCount: max(0, referralSummary?.pendingCount ?? 0),
+            qualifiedReferralInvitesCount: max(0, referralSummary?.qualifiedCount ?? 0),
+            referredByCode: cleanReferredBy,
+            referralPromptsCompleted: clampedPrompts,
+            hasPendingInviteeReferral: !cleanReferredBy.isEmpty && !hasCreditedReferral,
+            transactions: transactions
+        )
+    }
+}
+
+/// Shared referral disclosure parameters matching `RemoteEconomyConfig` defaults (CORE-18).
+struct ReferralDisclosure: Equatable, Sendable {
+    static let requiredPrompts = 5
+    static let `default` = ReferralDisclosure(
+        inviterRewardCoins: 30,
+        inviteeRewardCoins: 30,
+        requiredPrompts: requiredPrompts,
+        attributionWindowDays: 14,
+        monthlyReferralCap: 5
+    )
+
+    let inviterRewardCoins: Int
+    let inviteeRewardCoins: Int
+    let requiredPrompts: Int
+    let attributionWindowDays: Int
+    let monthlyReferralCap: Int
+
+    var titleKey: String {
+        "Invite a Learner (30 + 30 Coins)"
+    }
+
+    var inviterRuleKey: String {
+        "You and your friend each receive 30 coins after they finish their first 5-prompt session. Raw link clicks earn 0 coins."
+    }
+
+    var qualificationWindowRuleKey: String {
+        "Qualifies within 14 days · Up to 5 rewarded invites per month."
+    }
+
+    var inviteePreApplyRuleKey: String {
+        "Enter a friend's code to receive 30 coins after completing 5 practice prompts within 14 days (up to 5 rewarded invites/month)."
+    }
+}
+
 struct WalletSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Query(sort: \CoinTransactionRecord.createdAt, order: .reverse) private var transactions: [CoinTransactionRecord]
     @State private var passMessage: String?
+    @State private var referralSummary: ReferralSummary?
 
-    private var balance: Int {
-        transactions.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
+    private var walletState: WalletSummaryState {
+        WalletSummaryState.build(
+            transactions: transactions.map(WalletTransactionSnapshot.init(record:)),
+            referralSummary: referralSummary,
+            referredByCode: settings.referredByCode,
+            referralPromptCount: settings.referralPromptCount
+        )
     }
 
     var body: some View {
@@ -21,7 +149,7 @@ struct WalletSheetView: View {
                             .font(.largeTitle)
                             .foregroundStyle(AppTheme.accentAmber)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(balance) coins")
+                            Text(AppLanguage.localized("\(walletState.balance) coins"))
                                 .font(.title2.bold())
                             Text(AppLanguage.localized("Earn coins by hitting weekly goals, delayed recall & qualified invites. Core learning is always free."))
                                 .font(.caption)
@@ -31,33 +159,79 @@ struct WalletSheetView: View {
                     .padding(.vertical, 6)
                 }
 
-                Section("Optional Coin Perks") {
+                Section(AppLanguage.localized("Pending rewards & referrals")) {
+                    if walletState.pendingCoins > 0 {
+                        Label(
+                            AppLanguage.localized("Pending sync: \(walletState.pendingCoins) coins"),
+                            systemImage: "clock.arrow.circlepath"
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.accentAmber)
+                    } else {
+                        Text(AppLanguage.localized("No pending coin sync"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+
+                    if walletState.hasPendingInviteeReferral {
+                        let code = walletState.referredByCode
+                        let done = walletState.referralPromptsCompleted
+                        Text(AppLanguage.localized("Linked: \(code) — finish \(done)/5 prompts within 14 days to receive 30 coins."))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.accent)
+                    }
+
+                    if let summary = referralSummary {
+                        Text(AppLanguage.localized("Qualified invites: \(summary.qualifiedCount) · Pending: \(summary.pendingCount)"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.accent)
+                    } else if walletState.pendingCoins == 0 && !walletState.hasPendingInviteeReferral {
+                        Text(AppLanguage.localized("No pending rewards yet. Complete a practice round or invite a friend."))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+
+                Section(AppLanguage.localized("Optional Coin Perks")) {
+                    Text(AppLanguage.localized("Hints 2 & 3 cost 5 coins during drills. Hint 1 and explanations are always free."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+
                     Button {
                         if StoreKitManager.shared.redeem24hAdFreeWithCoins(settings: settings, context: modelContext) {
-                            passMessage = "Ad-Free unlocked!"
+                            passMessage = AppLanguage.localized("Ad-Free unlocked!")
                         } else {
-                            passMessage = "Need 40 coins"
+                            passMessage = AppLanguage.localized("Need 40 coins")
                         }
                     } label: {
-                        Label(settings.adsRemovedEffective ? "Ad-Free Active ✓" : "24h Ad-Free Pass (40 coins)", systemImage: "nosign")
+                        Label(
+                            AppLanguage.localized(settings.adsRemovedEffective ? "Ad-Free Active ✓" : "24h Ad-Free Pass (40 coins)"),
+                            systemImage: "nosign"
+                        )
                     }
-                    .disabled(settings.adsRemovedEffective || balance < 40)
+                    .disabled(!walletState.canRedeemAdFreePass(adsRemovedEffective: settings.adsRemovedEffective))
 
                     if let passMessage {
                         Text(passMessage).font(.caption).foregroundStyle(AppTheme.accent)
                     }
                 }
 
-                Section("Recent activity") {
-                    if transactions.isEmpty {
-                        Text("Finish a practice round or invite a learner to see coin activity.")
+                Section(AppLanguage.localized("Recent activity")) {
+                    if walletState.transactions.isEmpty {
+                        Text(AppLanguage.localized("Finish a practice round or invite a learner to see coin activity."))
                             .foregroundStyle(AppTheme.textSecondary)
                     } else {
-                        ForEach(transactions) { tx in
+                        ForEach(walletState.transactions) { tx in
                             HStack {
-                                VStack(alignment: .leading) {
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(tx.reason).font(.subheadline.weight(.medium))
-                                    Text(tx.kind).font(.caption2).foregroundStyle(AppTheme.textSecondary)
+                                    HStack(spacing: 6) {
+                                        Text(tx.kind).font(.caption2).foregroundStyle(AppTheme.textSecondary)
+                                        Text("·").font(.caption2).foregroundStyle(AppTheme.textSecondary)
+                                        Text(localizedStatus(tx.status))
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(tx.status == "pending" ? AppTheme.accentAmber : AppTheme.textSecondary)
+                                    }
                                 }
                                 Spacer()
                                 Text(tx.amount >= 0 ? "+\(tx.amount)" : "\(tx.amount)")
@@ -75,6 +249,21 @@ struct WalletSheetView: View {
                     Button(AppLanguage.localized("Done")) { dismiss() }
                 }
             }
+        }
+        .task {
+            if let remote = await SupabaseSyncClient.shared.getOrCreateReferralCode(installId: settings.installId) {
+                referralSummary = remote
+            }
+        }
+    }
+
+    private func localizedStatus(_ raw: String) -> String {
+        switch raw {
+        case "pending": return AppLanguage.localized("Pending")
+        case "credited": return AppLanguage.localized("Credited")
+        case "rejected": return AppLanguage.localized("Rejected")
+        case "reversed": return AppLanguage.localized("Reversed")
+        default: return raw
         }
     }
 }
@@ -102,8 +291,11 @@ struct ReferralSheetView: View {
                     Text(AppLanguage.localized("You and your friend each receive 30 coins after they finish their first 5-prompt session. Raw link clicks earn 0 coins."))
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
+                    Text(AppLanguage.localized("Qualifies within 14 days · Up to 5 rewarded invites per month."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
                     if let summary {
-                        Text("Qualified invites: \(summary.qualifiedCount) · Pending: \(summary.pendingCount)")
+                        Text(AppLanguage.localized("Qualified invites: \(summary.qualifiedCount) · Pending: \(summary.pendingCount)"))
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(AppTheme.accent)
                     }
@@ -112,23 +304,29 @@ struct ReferralSheetView: View {
                     }
                 }
 
-                Section("Have a friend's invite code?") {
+                Section(AppLanguage.localized("Have a friend's invite code?")) {
+                    Text(AppLanguage.localized("Enter a friend's code to receive 30 coins after completing 5 practice prompts within 14 days (up to 5 rewarded invites/month)."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+
                     if !settings.referredByCode.isEmpty {
-                        Text("Linked: \(settings.referredByCode) — finish 5 prompts to qualify.")
+                        let code = settings.referredByCode
+                        let done = min(ReferralDisclosure.requiredPrompts, max(0, settings.referralPromptCount))
+                        Text(AppLanguage.localized("Linked: \(code) — finish \(done)/5 prompts within 14 days to receive 30 coins."))
                             .foregroundStyle(AppTheme.success)
                     } else {
+                        let trimmedCode = friendCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                         TextField("ZAB-XXXXXX", text: $friendCode)
                             .textInputAutocapitalization(.characters)
                         Button(AppLanguage.localized("Submit")) {
-                            let clean = friendCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                            guard clean.count >= 4, clean != activeCode else { return }
-                            settings.referredByCode = clean
-                            statusMessage = "Invite code linked! Complete 5 prompts to receive 30 coins."
+                            guard trimmedCode.count >= 4, trimmedCode != activeCode else { return }
+                            settings.referredByCode = trimmedCode
+                            statusMessage = AppLanguage.localized("Invite code linked! Complete 5 prompts within 14 days to receive 30 coins.")
                             Task {
-                                _ = await SupabaseSyncClient.shared.trackReferralEvent(code: clean, actorInstallId: settings.installId, eventType: "pending_install")
+                                _ = await SupabaseSyncClient.shared.trackReferralEvent(code: trimmedCode, actorInstallId: settings.installId, eventType: "pending_install")
                             }
                         }
-                        .disabled(friendCode.trimmingCharacters(in: .whitespaces).count < 4)
+                        .disabled(trimmedCode.count < 4 || trimmedCode == activeCode)
                     }
                     if let statusMessage {
                         Text(statusMessage).font(.caption).foregroundStyle(AppTheme.accent)
