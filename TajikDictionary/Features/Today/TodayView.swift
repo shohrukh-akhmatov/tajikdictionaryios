@@ -2,6 +2,13 @@ import SwiftData
 import SwiftUI
 
 struct TodayView: View {
+    /// Only an approved provider can supply this seam; no default enrollments.
+    struct NextActionPresentation {
+        let snapshot: @MainActor () -> TodayActionBinding.Snapshot?
+        let nowMs: @MainActor () -> Int64
+        let dispatch: @MainActor (TodayActionBinding.Route) -> Void
+    }
+
     private struct TodayWordOfTheDay {
         let entry: Entry
         let preview: String
@@ -22,6 +29,7 @@ struct TodayView: View {
     var onOpenFluencySprint: () -> Void = {}
     var onOpenGrammarTopic: (String) -> Void = { _ in }
     var embeddedInDictionary: Bool = false
+    var nextActionPresentation: NextActionPresentation? = nil
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -36,6 +44,39 @@ struct TodayView: View {
     @State private var showWallet = false
     @State private var wordOfTheDay: TodayWordOfTheDay?
     @State private var revealedWotdL1 = false
+
+    @MainActor
+    private func currentNextActionSnapshot(
+        _ presentation: NextActionPresentation
+    ) -> TodayActionBinding.Snapshot? {
+        guard let snapshot = presentation.snapshot(),
+              !settings.activeProfile.isChild,
+              snapshot.activeScope.profileID == settings.activeProfileId else { return nil }
+        return snapshot
+    }
+
+    private func nextActionRationale(_ offer: TodayActionBinding.Offer) -> String {
+        if settings.appLanguage == .tajik { return offer.rationaleTg }
+        let copy: (en: String, ru: String, uz: String)
+        switch offer.route.action {
+        case .delayedRecall:
+            copy = ("It’s time for a delayed review.", "Пора повторить материал после паузы.", "Oraliqdan keyin takrorlash vaqti keldi.")
+        case .recall:
+            copy = ("It’s time to recall the word.", "Пора вспомнить слово.", "Soʻzni eslash vaqti keldi.")
+        case .authenticTask:
+            copy = ("Use the word in context.", "Используйте слово в контексте.", "Soʻzni kontekstda ishlating.")
+        case .reviewedStarter:
+            copy = ("Reviewed starter material is ready.", "Проверенный материал для начала готов.", "Tekshirilgan boshlangʻich material tayyor.")
+        case .none:
+            return ""
+        }
+        switch settings.appLanguage {
+        case .tajik: return offer.rationaleTg
+        case .english: return copy.en
+        case .russian: return copy.ru
+        case .uzbek: return copy.uz
+        }
+    }
 
     private var recurringPatterns: [ZeroWillpowerEngine.RecurringErrorRemediation] {
         let snapshots = errorEvents.map {
@@ -160,6 +201,26 @@ struct TodayView: View {
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppTheme.border.opacity(0.7), lineWidth: 1))
                 }
                 .buttonStyle(.adaptivePlain)
+            }
+
+            if let presentation = nextActionPresentation,
+               let offer = TodayActionBinding.render(
+                   currentNextActionSnapshot(presentation), nowMs: presentation.nowMs()
+               ) {
+                AppCard(cornerRadius: 20) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: nextActionRationale(offer))
+                            .font(.subheadline)
+                        Button(AppLanguage.localized("Continue")) {
+                            guard let route = TodayActionBinding.authorize(
+                                offer, latest: currentNextActionSnapshot(presentation),
+                                nowMs: presentation.nowMs()
+                            ) else { return }
+                            presentation.dispatch(route)
+                        }
+                        .frame(minHeight: 44)
+                    }
+                }
             }
 
                     // 4-Strand Fluency Recipe Card
