@@ -253,15 +253,15 @@ final class WalletReferralParityTests: XCTestCase {
         let repo = try openRepository()
 
         // 1. Core dictionary search works at 0 coins.
-        let searchOutcome = try repo.search(query: "об", mode: .tjEn)
+        let searchOutcome = try await repo.search(query: "об", mode: .tjEn)
         let entry = try XCTUnwrap(searchOutcome.results.first, "Dictionary search must remain accessible at 0 coins")
 
         // 2. Entry detail lookup works at 0 coins.
-        let detail = try repo.detail(id: entry.id, mode: .tjEn)
+        let detail = try await repo.detail(id: entry.id, mode: .tjEn)
         XCTAssertNotNil(detail, "Entry detail must remain accessible at 0 coins")
 
         // 3. Saving favorites works at 0 coins.
-        let favorite = FavoriteItem(entryId: entry.id, lang: entry.lang, headword: entry.headword, preview: entry.preview)
+        let favorite = FavoriteItem(entryId: entry.id, lang: entry.language.rawValue, headword: entry.headword, preview: entry.preview)
         context.insert(favorite)
         try context.save()
         let savedFavorites = try context.fetch(FetchDescriptor<FavoriteItem>())
@@ -270,7 +270,7 @@ final class WalletReferralParityTests: XCTestCase {
         // 4. Flashcard / SRS review works at 0 coins.
         store.recordAmbientReview(
             entryId: entry.id,
-            lang: entry.lang,
+            lang: entry.language.rawValue,
             headword: entry.headword,
             preview: entry.preview,
             knewIt: true,
@@ -282,7 +282,7 @@ final class WalletReferralParityTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(flashcards.first?.repetitions ?? 0, 1)
 
         // 5. Core word-game practice & Tier 1 hint remain accessible at 0 coins; only Tiers 2 & 3 cost coins.
-        let candidates = try repo.learningCandidates(topic: nil, mode: .tjEn, limit: 30)
+        let candidates = try await repo.learningCandidates(topic: nil, mode: .tjEn, limit: 30)
         XCTAssertFalse(candidates.isEmpty, "Learning candidates must be available at 0 coins")
         let selected = WordGameEngine.buildRoundQueue(candidates: candidates, progressById: [:], roundSize: 5)
         XCTAssertEqual(selected.count, 5)
