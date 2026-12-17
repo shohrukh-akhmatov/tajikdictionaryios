@@ -81,6 +81,56 @@ final class TodayPrivateRouteEpochTests: XCTestCase {
         XCTAssertNotEqual(settings.privateTodayActivation, removed)
     }
 
+    @MainActor
+    func testSameIDBackupMergeRevokesPrivateOfferAndPreservesFirstResponse() throws {
+        let suite = "TodayPrivateRouteEpochTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.mode = .tjEn
+        let profile = settings.activeProfile
+        XCTAssertFalse(profile.isChild)
+        let direction = try XCTUnwrap(TodayPrivateLookup.directionEpoch(settings: settings))
+        let oldToken = settings.currentActivationToken
+        let scope = TodayFirstResponseScope(profileID: profile.id, candidateID: "candidate", revision: "r1")
+        let response = TodayFirstAttempt(text: "I would like a book.", submittedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertEqual(
+            settings.todayLearningSlots.commitFirstAttempt(
+                text: response.text, scope: scope, token: oldToken, now: response.submittedAt
+            ),
+            .committed(response)
+        )
+
+        func routeIdentity() -> TodayActionChoices.Identity {
+            .init(privateProfile: settings.activeProfileId, activation: settings.privateTodayActivation,
+                  candidateRevision: Data([1]))
+        }
+        let oldOffer = routeIdentity()
+        var choices = TodayActionChoices()
+        choices.observe(oldOffer)
+        XCTAssertTrue(choices.canStart(oldOffer))
+
+        let imported = settings.upsertImportedProfile(
+            profile, settingsBackup: .init(), makeActive: false
+        )
+        XCTAssertEqual(imported?.id, profile.id)
+        XCTAssertEqual(settings.activeProfileId, profile.id)
+        XCTAssertEqual(settings.activeProfile.kind, profile.kind)
+        XCTAssertEqual(TodayPrivateLookup.directionEpoch(settings: settings), direction)
+        let currentOffer = routeIdentity()
+        XCTAssertNotEqual(currentOffer, oldOffer)
+        choices.observe(currentOffer)
+        XCTAssertFalse(choices.canStart(oldOffer))
+        XCTAssertTrue(choices.canStart(currentOffer))
+        XCTAssertFalse(settings.isTokenLive(oldToken))
+        XCTAssertTrue(settings.isTokenLive(settings.currentActivationToken))
+        XCTAssertEqual(settings.todayLearningSlots.loadFirstAttempt(for: scope, token: oldToken), .unauthorized)
+        XCTAssertEqual(
+            settings.todayLearningSlots.loadFirstAttempt(for: scope, token: settings.currentActivationToken),
+            .committed(response)
+        )
+    }
+
     func testNewCandidateBytesChangePrivateIdentity() {
         let epoch = UUID()
         let one = TodayActionChoices.Identity(privateProfile: "adult", activation: epoch,

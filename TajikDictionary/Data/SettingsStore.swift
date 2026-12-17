@@ -111,6 +111,10 @@ final class SettingsStore {
 
     private func bumpProfileActivationGeneration() {
         profileActivationGeneration += 1
+        #if DEBUG
+        // Also expire retained lookup and Today offers after same-ID restores.
+        privateTodayActivation = UUID()
+        #endif
     }
 
     private enum Keys {
@@ -673,9 +677,6 @@ final class SettingsStore {
             // An unregistered fallback is never eligible, even with the same ID and kind.
             if previousMatch?.kind != currentMatch?.kind || fallbackChanged {
                 bumpProfileActivationGeneration()
-                #if DEBUG
-                privateTodayActivation = UUID()
-                #endif
             }
             if let data = try? JSONEncoder().encode(profiles) {
                 defaults.set(data, forKey: Keys.profilesData)
@@ -696,9 +697,6 @@ final class SettingsStore {
         didSet {
             if !oldValue.utf8.elementsEqual(activeProfileId.utf8) {
                 bumpProfileActivationGeneration()
-                #if DEBUG
-                privateTodayActivation = UUID()
-                #endif
             }
             defaults.set(activeProfileId, forKey: Keys.activeProfileId)
         }
