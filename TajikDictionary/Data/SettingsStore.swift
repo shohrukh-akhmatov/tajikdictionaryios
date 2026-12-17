@@ -70,6 +70,49 @@ final class SettingsStore {
     private var containersByProfile: [String: ModelContainer] = [:]
     private var isReloadingProfileSettings = false
 
+    @ObservationIgnored
+    let storeInstanceID = UUID()
+    private(set) var profileActivationGeneration: Int64 = 1
+    @ObservationIgnored
+    private var _todayLearningSlots: TodayLearningSlotStore?
+
+    var todayLearningSlots: TodayLearningSlotStore {
+        if let existing = _todayLearningSlots { return existing }
+        let store = TodayLearningSlotStore(
+            defaults: defaults,
+            currentToken: { [weak self] in self?.currentActivationToken },
+            isTokenLive: { [weak self] token in self?.isTokenLive(token) ?? false }
+        )
+        _todayLearningSlots = store
+        return store
+    }
+
+    var isActiveProfileEligibleForToday: Bool {
+        profiles.contains {
+            $0.id.utf8.elementsEqual(activeProfileId.utf8) && !$0.isChild
+        }
+    }
+
+    var currentActivationToken: ProfileActivationToken {
+        ProfileActivationToken(
+            storeInstanceID: storeInstanceID,
+            profileID: activeProfileId,
+            generation: profileActivationGeneration
+        )
+    }
+
+    func isTokenLive(_ token: ProfileActivationToken) -> Bool {
+        token.storeInstanceID == storeInstanceID
+            && token.generation > 0
+            && token.generation == profileActivationGeneration
+            && token.profileID.utf8.elementsEqual(activeProfileId.utf8)
+            && isActiveProfileEligibleForToday
+    }
+
+    private func bumpProfileActivationGeneration() {
+        profileActivationGeneration += 1
+    }
+
     private enum Keys {
         static let mode = "dictionary_mode"
         static let studyMode = "study_mode"
@@ -623,14 +666,17 @@ final class SettingsStore {
 
     var profiles: [LearnerProfile] {
         didSet {
-            #if DEBUG
-            let previousKind = oldValue.first { $0.id.utf8.elementsEqual(activeProfileId.utf8) }?.kind
-            let currentKind = profiles.first { $0.id.utf8.elementsEqual(activeProfileId.utf8) }?.kind
+            let previousMatch = oldValue.first { $0.id.utf8.elementsEqual(activeProfileId.utf8) }
+            let currentMatch = profiles.first { $0.id.utf8.elementsEqual(activeProfileId.utf8) }
+            let fallbackChanged = previousMatch == nil && currentMatch == nil
+                && (oldValue.first?.id != profiles.first?.id || oldValue.first?.kind != profiles.first?.kind)
             // An unregistered fallback is never eligible, even with the same ID and kind.
-            if previousKind != currentKind {
+            if previousMatch?.kind != currentMatch?.kind || fallbackChanged {
+                bumpProfileActivationGeneration()
+                #if DEBUG
                 privateTodayActivation = UUID()
+                #endif
             }
-            #endif
             if let data = try? JSONEncoder().encode(profiles) {
                 defaults.set(data, forKey: Keys.profilesData)
             }
@@ -644,11 +690,12 @@ final class SettingsStore {
 
     var activeProfileId: String {
         didSet {
-            #if DEBUG
             if !oldValue.utf8.elementsEqual(activeProfileId.utf8) {
+                bumpProfileActivationGeneration()
+                #if DEBUG
                 privateTodayActivation = UUID()
+                #endif
             }
-            #endif
             defaults.set(activeProfileId, forKey: Keys.activeProfileId)
         }
     }
@@ -1059,9 +1106,13 @@ final class SettingsStore {
         defaults.set(kind.defaultDailyGoal, forKey: Keys.dailyGoal(for: newId))
         defaults.set(DictionaryMode.tjEn.rawValue, forKey: Keys.studyMode(for: newId))
         ensureSenderTag(for: newId)
+        let priorGeneration = profileActivationGeneration
         profiles.append(profile)
         if switchToNew {
             switchProfile(to: newId, now: now)
+        }
+        if profileActivationGeneration == priorGeneration {
+            bumpProfileActivationGeneration()
         }
         return profile
     }
@@ -1102,6 +1153,7 @@ final class SettingsStore {
     @discardableResult
     func deleteProfile(id: String, now: Date = .now) -> Bool {
         guard profiles.count > 1, profiles.contains(where: { $0.id == id }) else { return false }
+        let priorGeneration = profileActivationGeneration
         profiles.removeAll { $0.id == id }
         clearScopedKeys(for: id)
         profileStats.removeValue(forKey: id)
@@ -1111,6 +1163,9 @@ final class SettingsStore {
             activeProfileId = profiles[0].id
             lastProfileSwitchEpoch = now.timeIntervalSince1970
             reloadActiveProfileSettings()
+        }
+        if profileActivationGeneration == priorGeneration {
+            bumpProfileActivationGeneration()
         }
         return true
     }
@@ -1147,6 +1202,7 @@ final class SettingsStore {
         settingsBackup: FavoritesBackup.ProfileSettingsBackup,
         makeActive: Bool = false
     ) -> LearnerProfile? {
+        let priorGeneration = profileActivationGeneration
         let target: LearnerProfile
         if let idx = profiles.firstIndex(where: {
             $0.id == incoming.id || $0.name.caseInsensitiveCompare(incoming.name) == .orderedSame
@@ -1192,10 +1248,14 @@ final class SettingsStore {
         }
         ensureSenderTag(for: target.id)
         reloadActiveProfileSettings()
+        if profileActivationGeneration == priorGeneration {
+            bumpProfileActivationGeneration()
+        }
         return target
     }
 
     private func clearScopedKeys(for profileId: String) {
+        todayLearningSlots.removeSlots(forDeletedProfile: profileId)
         defaults.removeObject(forKey: Keys.studyMode(for: profileId))
         defaults.removeObject(forKey: Keys.dailyGoal(for: profileId))
         defaults.removeObject(forKey: Keys.placementLevel(for: profileId))
@@ -1427,6 +1487,7 @@ final class SettingsStore {
                 weeklyChallenges: []
             )
             refreshStats(for: activeProfile.id, context: ctx)
+            bumpProfileActivationGeneration()
             return count
         }
 

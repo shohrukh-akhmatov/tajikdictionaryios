@@ -1,4 +1,5 @@
 #if DEBUG
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -8,6 +9,11 @@ struct TodayPreviewCandidateInput {
     let data: Data
     let expected: TodayCandidate.References
     let vettedStories: [GradedStory]
+
+    var candidateID: String { expected.lessonID }
+    var revision: String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
 
     struct SelfReview: Hashable {
         let example: String
@@ -47,9 +53,9 @@ struct TodayPreviewCandidateInput {
     }
 }
 
-/// One non-durable first response. Deliberately no persistence hooks or scoring.
+/// First-response state for the private Today preview, gated by a durable commit-before-reveal barrier.
 struct TodayPrivateFirstResponse {
-    static let maxUTF16 = 2_000
+    static let maxUTF16 = TodayLearningSlot.maxResponseUTF16
     private(set) var first: String?
     private(set) var revealedReview: TodayPreviewCandidateInput.SelfReview?
 
@@ -58,12 +64,47 @@ struct TodayPrivateFirstResponse {
         revealedReview = authored
     }
 
+    /// Restores an already-committed durable response while keeping self-review locked until tapped.
+    mutating func restoreCommitted(_ committedText: String) {
+        let trimmed = committedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard first == nil, !trimmed.isEmpty, committedText.utf16.count <= Self.maxUTF16 else { return }
+        first = committedText
+    }
+
     @discardableResult
     mutating func submit(_ draft: String) -> Bool {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard first == nil, !trimmed.isEmpty, draft.utf16.count <= Self.maxUTF16 else { return false }
         first = draft
         return true
+    }
+
+    /// Executes the commit-before-reveal barrier: durable write plus post-write token
+    /// liveness recheck must both succeed before unlocking self-review.
+    @MainActor
+    @discardableResult
+    mutating func commitAndUnlock(
+        _ draft: String,
+        scope: TodayFirstResponseScope,
+        store: TodayLearningSlotStore,
+        token: ProfileActivationToken?,
+        extraAuthorization: (@MainActor () -> Bool)? = nil,
+        now: Date = .now
+    ) -> TodayFirstAttemptCommitOutcome {
+        guard first == nil else {
+            return .rejected(.alreadyCommitted)
+        }
+        let outcome = store.commitFirstAttempt(
+            text: draft,
+            scope: scope,
+            token: token,
+            extraAuthorization: extraAuthorization,
+            now: now
+        )
+        if case .committed(let attempt) = outcome {
+            first = attempt.text
+        }
+        return outcome
     }
 }
 
@@ -84,23 +125,43 @@ struct TodayPrivateDraft {
 
 private struct PrivateTodayWritingIdentity: Hashable {
     let profileID: String
-    let revision: Data
+    let candidateID: String
+    let revision: String
     let prompts: TodayPreviewCandidateInput.Prompts
 }
 
 private struct PrivateTodayWritingSection: View {
     let profileID: String
+    let candidateID: String
+    let revision: String
     let prompts: TodayPreviewCandidateInput.Prompts
     let privateAuthorization: (@MainActor () -> Bool)?
 
     @Environment(SettingsStore.self) private var settings
     @State private var draft = TodayPrivateDraft()
     @State private var response = TodayPrivateFirstResponse()
+    @State private var loadFailure = false
+    @State private var commitMessage: String?
+    @State private var isSubmitting = false
+
+    private var scope: TodayFirstResponseScope {
+        TodayFirstResponseScope(profileID: profileID, candidateID: candidateID, revision: revision)
+    }
+
+    private var identity: PrivateTodayWritingIdentity {
+        PrivateTodayWritingIdentity(profileID: profileID, candidateID: candidateID, revision: revision, prompts: prompts)
+    }
+
+    private var isAuthorizedNow: Bool {
+        privateAuthorization?() != false
+            && !settings.activeProfile.isChild
+            && settings.activeProfileId.utf8.elementsEqual(profileID.utf8)
+            && settings.isTokenLive(settings.currentActivationToken)
+    }
 
     private var draftBinding: Binding<String> {
         Binding(get: { draft.text }, set: { proposed in
-            guard response.first == nil, privateAuthorization?() != false, !settings.activeProfile.isChild,
-                  settings.activeProfileId.utf8.elementsEqual(profileID.utf8) else { return }
+            guard !loadFailure, response.first == nil, isAuthorizedNow else { return }
             let wasRejected = draft.exceededLimit
             draft.edit(proposed)
             if !wasRejected && draft.exceededLimit {
@@ -115,9 +176,13 @@ private struct PrivateTodayWritingSection: View {
         Section("Writing prompt") {
             Text(verbatim: prompts.write)
             Text(verbatim: prompts.supportTg)
-            if let first = response.first {
+            if loadFailure {
+                Text(commitMessage ?? "Private preview unavailable.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let first = response.first {
                 Text(verbatim: first).textSelection(.enabled)
-                Text("Not saved · No score or credit").foregroundStyle(.secondary)
+                Text("Saved on this device · No score or credit").foregroundStyle(.secondary)
                 if let review = response.revealedReview {
                     Text("Худсанҷӣ · намуна, на баҳо").font(.headline)
                     Text(verbatim: review.example)
@@ -126,8 +191,7 @@ private struct PrivateTodayWritingSection: View {
                     Text("Ҷавоби дигар ҳам метавонад дуруст бошад.").font(.caption)
                 } else if let authored = prompts.selfReview {
                     Button("Кушодани намуна барои худсанҷӣ") {
-                        guard privateAuthorization?() != false, !settings.activeProfile.isChild,
-                              settings.activeProfileId.utf8.elementsEqual(profileID.utf8) else { return }
+                        guard isAuthorizedNow else { return }
                         response.revealSelfReview(authored)
                     }
                 }
@@ -141,18 +205,91 @@ private struct PrivateTodayWritingSection: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
-                Button("Submit first response") {
-                    guard privateAuthorization?() != false, !settings.activeProfile.isChild,
-                          settings.activeProfileId.utf8.elementsEqual(profileID.utf8),
-                          draft.canSubmit, response.submit(draft.text) else { return }
-                    draft = TodayPrivateDraft()
+                if let commitMessage {
+                    Text(verbatim: commitMessage)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
-                .disabled(!draft.canSubmit)
+                Button("Submit first response") {
+                    submitFirstResponse()
+                }
+                .disabled(!draft.canSubmit || isSubmitting)
             }
+        }
+        .task(id: identity) {
+            restoreCommittedResponse()
         }
         .onDisappear {
             draft = TodayPrivateDraft()
             response = TodayPrivateFirstResponse()
+            commitMessage = nil
+            isSubmitting = false
+        }
+    }
+
+    @MainActor
+    private func restoreCommittedResponse() {
+        let token = settings.currentActivationToken
+        switch settings.todayLearningSlots.loadFirstAttempt(
+            for: scope,
+            token: token,
+            extraAuthorization: { privateAuthorization?() != false }
+        ) {
+        case .empty:
+            loadFailure = false
+            commitMessage = nil
+        case .committed(let attempt):
+            loadFailure = false
+            commitMessage = nil
+            response.restoreCommitted(attempt.text)
+            draft = TodayPrivateDraft()
+        case .corrupt:
+            loadFailure = true
+            response = TodayPrivateFirstResponse()
+            commitMessage = "Private preview unavailable."
+        case .unauthorized:
+            loadFailure = true
+            response = TodayPrivateFirstResponse()
+            commitMessage = "Profile changed. Reopen from Today."
+        }
+    }
+
+    @MainActor
+    private func submitFirstResponse() {
+        guard !isSubmitting, !loadFailure, isAuthorizedNow, draft.canSubmit else { return }
+        let capturedToken = settings.currentActivationToken
+        guard settings.isTokenLive(capturedToken) else {
+            loadFailure = true
+            commitMessage = "Profile changed. Reopen from Today."
+            return
+        }
+
+        isSubmitting = true
+        defer { isSubmitting = false }
+
+        let outcome = response.commitAndUnlock(
+            draft.text,
+            scope: scope,
+            store: settings.todayLearningSlots,
+            token: capturedToken,
+            extraAuthorization: { privateAuthorization?() != false }
+        )
+        switch outcome {
+        case .committed:
+            commitMessage = nil
+            draft = TodayPrivateDraft()
+        case .rejected(.writeFailed), .rejected(.writeCancelled):
+            commitMessage = "Could not save your response. Please try again."
+        case .rejected(.alreadyCommitted):
+            restoreCommittedResponse()
+        case .rejected(.corruptExistingRecord):
+            loadFailure = true
+            commitMessage = "Private preview unavailable."
+        case .rejected(.unauthorizedOrStaleToken), .rejected(.postWriteAuthorizationLost):
+            loadFailure = true
+            commitMessage = "Profile changed. Reopen from Today."
+        case .rejected(.blankInput), .rejected(.overLimit), .rejected(.duplicateInFlight):
+            break
         }
     }
 }
@@ -167,6 +304,7 @@ struct TodayLearningPreview: View {
     private var active: Bool {
         privateAuthorization?() != false && !settings.activeProfile.isChild
             && settings.activeProfileId.utf8.elementsEqual(profileID.utf8)
+            && settings.isTokenLive(settings.currentActivationToken)
     }
 
     var body: some View {
@@ -180,9 +318,18 @@ struct TodayLearningPreview: View {
                     Text(verbatim: prompts.passage)
                 }
                 PrivateTodayWritingSection(
-                    profileID: profileID, prompts: prompts, privateAuthorization: privateAuthorization
+                    profileID: profileID,
+                    candidateID: input.candidateID,
+                    revision: input.revision,
+                    prompts: prompts,
+                    privateAuthorization: privateAuthorization
                 )
-                    .id(PrivateTodayWritingIdentity(profileID: profileID, revision: input.data, prompts: prompts))
+                .id(PrivateTodayWritingIdentity(
+                    profileID: profileID,
+                    candidateID: input.candidateID,
+                    revision: input.revision,
+                    prompts: prompts
+                ))
             } else {
                 Text("Private preview unavailable.")
             }

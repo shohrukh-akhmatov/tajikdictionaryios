@@ -63,6 +63,60 @@ final class TodayLearningPreviewTests: XCTestCase {
         XCTAssertEqual(view.profileID, "adult")
         XCTAssertNotNil(view.privateInput?.prompts)
         XCTAssertEqual(view.privateAuthorization?(), false)
+        XCTAssertEqual(input.candidateID, "sample")
+        XCTAssertFalse(input.revision.isEmpty)
+        XCTAssertEqual(input.revision, TodayPreviewCandidateInput(
+            data: Data(fixture.utf8), expected: expected, vettedStories: [makeStory()]
+        ).revision)
+    }
+
+    @MainActor
+    func testPreviewDurableBarrierRequiresCommitAndPostWriteRecheckBeforeSelfReview() throws {
+        let suite = "TodayLearningPreviewTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = SettingsStore(defaults: defaults)
+        let input = TodayPreviewCandidateInput(
+            data: Data(fixture.utf8), expected: expected, vettedStories: [makeStory()]
+        )
+        let prompts = try XCTUnwrap(input.prompts)
+        let selfReview = try XCTUnwrap(prompts.selfReview)
+        let scope = TodayFirstResponseScope(
+            profileID: settings.activeProfileId,
+            candidateID: input.candidateID,
+            revision: input.revision
+        )
+
+        var response = TodayPrivateFirstResponse()
+        // Extra authorization denied fails closed and keeps self-review locked.
+        let denied = response.commitAndUnlock(
+            "My answer",
+            scope: scope,
+            store: settings.todayLearningSlots,
+            token: settings.currentActivationToken,
+            extraAuthorization: { false }
+        )
+        XCTAssertEqual(denied, .rejected(.unauthorizedOrStaleToken))
+        XCTAssertNil(response.first)
+        response.revealSelfReview(selfReview)
+        XCTAssertNil(response.revealedReview)
+
+        // Authorized durable commit unlocks explicit self-review without auto-revealing it.
+        let committed = response.commitAndUnlock(
+            "My answer",
+            scope: scope,
+            store: settings.todayLearningSlots,
+            token: settings.currentActivationToken,
+            extraAuthorization: { true }
+        )
+        guard case .committed = committed else {
+            return XCTFail("Expected committed outcome, got \(committed)")
+        }
+        XCTAssertEqual(response.first, "My answer")
+        XCTAssertNil(response.revealedReview)
+        response.revealSelfReview(selfReview)
+        XCTAssertEqual(response.revealedReview, selfReview)
     }
 }
 #endif
