@@ -153,7 +153,7 @@ struct RootView: View {
             AdsManager.shared.isChildProfileActive = settings.activeProfile.isChild
             AdsManager.shared.isAdsSuppressed = settings.adsRemovedEffective || settings.plusActive
             AdsManager.shared.installTimestampEpoch = settings.installTimestampEpoch
-            await relinkUserDataIfNeeded()
+            // Preserve saved data until a dictionary upgrade can prove sense identity.
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
             checkOnboarding()
             applyAdaptiveDefaultTab()
