@@ -478,17 +478,7 @@ final class DictionaryTests: XCTestCase {
         // Configure Profile #1
         store.studyMode = .tjRu
         store.dailyGoal = 15
-        store.applyPlacement(
-            PlacementResult(
-                cefrLevel: .b1,
-                correctCount: 12,
-                totalCount: 16,
-                estimatedKnownWords: 1800,
-                textRecognitionPercent: 78.0,
-                knownEntryIds: [],
-                focusEntryIds: []
-            )
-        )
+        XCTAssertFalse(store.savePractice(PracticeState(report: DiagnosticReport()), sessionID: store.practiceSessionID))
 
         // Add Child Profile #2 (defaults to 5 dailyGoal, 6-word round)
         let p2 = store.addProfile(name: "Zarina", avatar: "🦁", colorHex: "#1E6F9F", kind: .child)
@@ -516,7 +506,7 @@ final class DictionaryTests: XCTestCase {
         store.switchProfile(to: LearnerProfile.defaultProfileId)
         XCTAssertEqual(store.studyMode, .tjRu)
         XCTAssertEqual(store.dailyGoal, 15)
-        XCTAssertEqual(store.placementLevel, .b1)
+        XCTAssertNil(store.placementLevel)
 
         // Delete Profile #2 and #3; cannot delete last remaining profile
         XCTAssertTrue(store.deleteProfile(id: p2!.id))

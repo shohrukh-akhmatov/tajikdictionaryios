@@ -96,7 +96,7 @@ struct LearnProgressView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                             .foregroundStyle(AppTheme.textPrimary)
-                        Text(summary.cefrLevel.rawValue)
+                        Text("Estimate")
                             .font(.caption2.weight(.bold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
@@ -109,7 +109,7 @@ struct LearnProgressView: View {
                     Text(AppLanguage.localized( "Everyday Tajik recognized"))
                         .font(.headline)
                         .foregroundStyle(AppTheme.textPrimary)
-                    Text("\(summary.cefrLevel.rawValue) · \(summary.cefrLevel.title)")
+                    Text("Vocabulary practice estimate")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.accent)
                     Text("\(summary.estimatedKnownWords) / \(summary.totalLexiconCount) \(AppLanguage.localized( "words"))")
@@ -149,7 +149,7 @@ struct LearnProgressView: View {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 analyticsTile(
                     value: "\(summary.estimatedKnownWords)",
-                    label: AppLanguage.localized( "Words known"),
+                    label: AppLanguage.localized("Estimated words known"),
                     icon: "text.book.closed.fill",
                     color: AppTheme.accent
                 )

@@ -1,43 +1,28 @@
 import Foundation
+import CryptoKit
 
-enum DiagnosticMode: String {
+enum DiagnosticMode: String, Codable {
     case quick = "QUICK"
     case full = "FULL"
 }
 
-enum DiagnosticAnchor: String, CaseIterable, Identifiable {
-    case starter
-    case basics
-    case intermediate
-    case advanced
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .starter: return "Just starting (A0)"
-        case .basics: return "Basics (A1–A2)"
-        case .intermediate: return "Intermediate (B1–B2)"
-        case .advanced: return "Advanced / IELTS 7+ (B2–C1)"
-        }
-    }
-
-    var startBand: Int {
-        switch self {
-        case .starter: return 0
-        case .basics: return 1
-        case .intermediate: return 3
-        case .advanced: return 4
-        }
-    }
+extension DictionaryMode {
+    var supportsEnglishPractice: Bool { partner == .english }
 }
 
-enum DiagnosticFieldStatus: String {
-    case strong = "STRONG"
-    case needsReview = "NEEDS_REVIEW"
-    case weakPoint = "WEAK_POINT"
-    case assumedMastered = "ASSUMED_MASTERED"
-    case notTested = "NOT_TESTED"
+private func safePracticeCue(_ cue: String, answers: [String]) -> String {
+    func tokens(_ value: String) -> String {
+        DiagnosticAnswerGrader.normalize(value)
+            .components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'")).inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+    let words = " " + tokens(cue) + " "
+    guard !answers.contains(where: {
+        let answer = tokens($0)
+        return !answer.isEmpty && words.contains(" " + answer + " ")
+    }) else { return "" }
+    return cue
 }
 
 struct DiagnosticGrammarField: Identifiable, Hashable {
@@ -65,12 +50,14 @@ struct DiagnosticBlankSpec: Hashable {
     let typoTolerance: Bool
 
     func localizedCue(languageCode: String) -> String {
+        let cue: String
         switch languageCode.lowercased() {
-        case "tg": return cueTg.isEmpty ? cueEn : cueTg
-        case "ru": return cueRu.isEmpty ? cueEn : cueRu
-        case "uz": return cueUz.isEmpty ? cueEn : cueUz
-        default: return cueEn.isEmpty ? cueTg : cueEn
+        case "tg": cue = cueTg
+        case "ru": cue = cueRu
+        case "uz": cue = cueUz
+        default: return ""
         }
+        return safePracticeCue(cue, answers: accepted)
     }
 }
 
@@ -133,12 +120,14 @@ struct DiagnosticVocabProbe: Identifiable, Hashable {
     let collocationLocked: Bool
 
     func localizedCue(languageCode: String) -> String {
+        let cue: String
         switch languageCode.lowercased() {
-        case "tg": return cueTg
-        case "ru": return cueRu
-        case "uz": return cueUz
-        default: return cueTg.isEmpty ? cueRu : cueTg
+        case "tg": cue = cueTg
+        case "ru": cue = cueRu
+        case "uz": cue = cueUz
+        default: return ""
         }
+        return safePracticeCue(cue, answers: accepted)
     }
 }
 
@@ -154,16 +143,19 @@ struct DiagnosticListeningItem: Identifiable, Hashable {
     let accepted: [String]
 
     func localizedCue(languageCode: String) -> String {
+        let cue: String
         switch languageCode.lowercased() {
-        case "tg": return cueTg
-        case "ru": return cueRu
-        case "uz": return cueUz
-        default: return cueTg.isEmpty ? cueRu : cueTg
+        case "tg": cue = cueTg
+        case "ru": cue = cueRu
+        case "uz": cue = cueUz
+        default: return ""
         }
+        return safePracticeCue(cue, answers: accepted)
     }
 }
 
 struct DiagnosticPayload {
+    let fingerprint: String
     let schemaVersion: Int
     let grammarFields: [DiagnosticGrammarField]
     let dualClozeItems: [DiagnosticDualClozeItem]
@@ -177,40 +169,55 @@ struct DiagnosticPayload {
     let listeningById: [String: DiagnosticListeningItem]
 }
 
-struct DiagnosticRecordedResponse: Hashable {
+struct DiagnosticRecordedResponse: Hashable, Codable {
     let itemId: String
     var singleInput: String = ""
     var blankInputs: [String] = []
 }
 
-struct DiagnosticFieldAssessment: Identifiable {
-    let field: DiagnosticGrammarField
-    let correct: Int
-    let total: Int
-    let status: DiagnosticFieldStatus
-    var id: String { field.id }
+struct PracticeEvidence: Codable, Equatable {
+    private(set) var correct = 0
+    private(set) var answered = 0
+    private(set) var offered = 0
+    var measured: Bool { answered >= 3 }
+
+    mutating func add(_ answer: String, accepted: [String]) {
+        offered += 1
+        guard !DiagnosticAnswerGrader.normalize(answer).isEmpty else { return }
+        answered += 1
+        if DiagnosticAnswerGrader.gradeBlank(answer, accepted: accepted, typoTolerance: false) {
+            correct += 1
+        }
+    }
+
+    var guidance: String {
+        guard measured else { return "Not measured (\(answered) answered)" }
+        return "\(correct)/\(answered) correct · " + (correct == answered ? "Try harder practice" : "Review missed items")
+    }
 }
 
-struct DiagnosticReport {
-    let grammarLevel: CefrLevel
-    let vocabLevel: CefrLevel
-    let listeningLevel: CefrLevel?
-    let listeningSkipped: Bool
-    let ieltsHigh: Bool
-    let highCeilingReached: Bool
-    let fieldAssessments: [DiagnosticFieldAssessment]
-    let weakFields: [String]
-    let weakGrammarUnitIds: [String]
-    let testedOutGrammarUnitIds: [String]
-    let vocabFloorRank: Int
+struct DiagnosticReport: Codable, Equatable {
+    var grammar = PracticeEvidence()
+    var vocabulary = PracticeEvidence()
+    var listening = PracticeEvidence()
+    var listeningSkipped = false
 
-    var grammarHeadline: String {
-        grammarLevel >= .c1 ? "Wide Grammar Command (\(grammarLevel.rawValue))" : "\(grammarLevel.rawValue) · Grammar Foundation"
+    var listeningGuidance: String {
+        if listeningSkipped { return "Not measured · skipped (\(listening.answered) answered)" }
+        if listening.offered == 0 { return "Not measured · not offered" }
+        return listening.guidance
     }
+}
 
-    var vocabHeadline: String {
-        ieltsHigh ? "High / Exam-Level Vocabulary (IELTS & TOEFL breadth)" : "\(vocabLevel.rawValue) · Vocabulary Breadth"
-    }
+struct PracticeDraft: Codable {
+    let fingerprint: String
+    let mode: DiagnosticMode
+    var responses: [DiagnosticRecordedResponse]
+}
+
+struct PracticeState: Codable {
+    var draft: PracticeDraft?
+    var report: DiagnosticReport?
 }
 
 enum DiagnosticBand {
@@ -409,7 +416,26 @@ enum DiagnosticLoader {
                 accepted: o["accepted"] as? [String] ?? []
             )
         }
+        let ids = duals.map(\.id) + morphs.map(\.id) + vocabs.map(\.id) + listens.map(\.id)
+        let levels = duals.map(\.level) + morphs.map(\.level) + vocabs.map(\.level) + listens.map(\.level)
+        func valid(_ values: [String]) -> Bool {
+            !values.isEmpty && values.allSatisfy { !DiagnosticAnswerGrader.normalize($0).isEmpty }
+        }
+        guard (root["schema_version"] as? NSNumber)?.intValue == 1,
+              valid(ids), Set(ids).count == ids.count,
+              levels.allSatisfy({ ["A0","A1","A2","B1","B2","C1","C2"].contains($0) }),
+              duals.count >= 8, morphs.count >= 4, vocabs.count >= 8, listens.count >= 3,
+              duals.allSatisfy({ item in
+                  item.prompt.contains("___") && item.blanks.map(\.role).sorted() == ["grammar","vocab"]
+                    && item.blanks.allSatisfy { valid($0.accepted) }
+              }),
+              morphs.allSatisfy({ !$0.prompt.isEmpty && valid($0.accepted) }),
+              vocabs.allSatisfy({ !$0.prompt.isEmpty && valid($0.accepted) }),
+              Set(listens.map(\.audioFile)).count == listens.count,
+              listens.allSatisfy({ !$0.audioFile.isEmpty && !$0.promptWithBlank.isEmpty && valid($0.accepted) })
+        else { throw CocoaError(.fileReadCorruptFile) }
         return DiagnosticPayload(
+            fingerprint: Data(SHA256.hash(data: data)).base64EncodedString(),
             schemaVersion: (root["schema_version"] as? NSNumber)?.intValue ?? 1,
             grammarFields: fields,
             dualClozeItems: duals,
@@ -515,320 +541,102 @@ enum DiagnosticPlacementEngine {
         }
     }
 
-    static func evaluate(
-        payload: DiagnosticPayload,
-        mode: DiagnosticMode,
-        responses: [DiagnosticRecordedResponse],
-        skipListening: Bool
-    ) -> DiagnosticReport {
-        var gCorrect = Array(repeating: 0, count: 7)
-        var gTotal = Array(repeating: 0, count: 7)
-        var vCorrect = Array(repeating: 0, count: 7)
-        var vTotal = Array(repeating: 0, count: 7)
-        var lCorrect = Array(repeating: 0, count: 7)
-        var lTotal = Array(repeating: 0, count: 7)
-        var fieldCorrect: [String: Int] = [:]
-        var fieldTotal: [String: Int] = [:]
-        var examCorrect = 0
-        var examTotal = 0
-
-        for resp in responses {
-            if let it = payload.dualById[resp.itemId] {
-                let band = DiagnosticBand.band(for: it.level)
-                for (idx, blank) in it.blanks.enumerated() {
-                    let ans = idx < resp.blankInputs.count ? resp.blankInputs[idx] : ""
-                    let ok = DiagnosticAnswerGrader.gradeBlank(ans, accepted: blank.accepted, typoTolerance: blank.typoTolerance)
+    static func evaluate(payload: DiagnosticPayload, mode: DiagnosticMode,
+                         responses: [DiagnosticRecordedResponse], skipListening: Bool) -> DiagnosticReport {
+        var result = DiagnosticReport()
+        result.listeningSkipped = skipListening
+        var seen = Set<String>()
+        for response in responses where seen.insert(response.itemId).inserted {
+            let id = response.itemId
+            if let item = payload.dualById[id] {
+                for (index, blank) in item.blanks.enumerated() {
+                    let answer = response.blankInputs.indices.contains(index) ? response.blankInputs[index] : ""
                     if blank.role == "grammar" {
-                        gTotal[band] += 1
-                        if ok { gCorrect[band] += 1 }
-                        if let fid = blank.fieldId {
-                            fieldTotal[fid, default: 0] += 1
-                            if ok { fieldCorrect[fid, default: 0] += 1 }
-                        }
+                        result.grammar.add(answer, accepted: blank.accepted)
                     } else {
-                        vTotal[band] += 1
-                        if ok { vCorrect[band] += 1 }
-                        if !blank.examTags.isEmpty {
-                            examTotal += 1
-                            if ok { examCorrect += 1 }
-                        }
+                        result.vocabulary.add(answer, accepted: blank.accepted)
                     }
                 }
-            } else if let it = payload.morphById[resp.itemId] {
-                let band = DiagnosticBand.band(for: it.level)
-                let ok = DiagnosticAnswerGrader.gradeBlank(resp.singleInput, accepted: it.accepted, typoTolerance: false)
-                gTotal[band] += 1
-                if ok { gCorrect[band] += 1 }
-                fieldTotal[it.fieldId, default: 0] += 1
-                if ok { fieldCorrect[it.fieldId, default: 0] += 1 }
-            } else if let it = payload.vocabById[resp.itemId] {
-                let band = DiagnosticBand.band(for: it.level)
-                let ok = DiagnosticAnswerGrader.gradeBlank(resp.singleInput, accepted: it.accepted, typoTolerance: it.typoTolerance)
-                vTotal[band] += 1
-                if ok { vCorrect[band] += 1 }
-                if !it.examTags.isEmpty {
-                    examTotal += 1
-                    if ok { examCorrect += 1 }
-                }
-            } else if let it = payload.listeningById[resp.itemId] {
-                let band = DiagnosticBand.band(for: it.level)
-                let ok = DiagnosticAnswerGrader.gradeBlank(resp.singleInput, accepted: it.accepted, typoTolerance: true)
-                lTotal[band] += 1
-                if ok { lCorrect[band] += 1 }
+            } else if let item = payload.morphById[id] {
+                result.grammar.add(response.singleInput, accepted: item.accepted)
+            } else if let item = payload.vocabById[id] {
+                result.vocabulary.add(response.singleInput, accepted: item.accepted)
+            } else if mode == .full, let item = payload.listeningById[id] {
+                result.listening.add(response.singleInput, accepted: item.accepted)
             }
         }
-
-        func highestPassedBand(_ correct: [Int], _ total: [Int]) -> Int {
-            var highest = 0
-            for b in 0...6 {
-                let t = total[b]
-                if t == 0 { continue }
-                let c = correct[b]
-                let threshold = (b >= 5 && t >= 2) ? 0.6 : 0.5
-                if c > 0 && Double(c) / Double(t) >= threshold {
-                    highest = b
-                }
-            }
-            return highest
-        }
-
-        // Reported CEFR bands must stay on the shared golden-vector contract
-        // (shared/spec/placement_vectors.json). The IRT/Bayesian estimators above are
-        // used only by AdaptiveStepper to choose the next item; they must not inflate
-        // the final level for spiky profiles.
-        let gBand = highestPassedBand(gCorrect, gTotal)
-        let vBand = highestPassedBand(vCorrect, vTotal)
-        let listenCount = lTotal.reduce(0, +)
-        let actuallySkipped = skipListening || listenCount == 0
-        let listeningLevel: CefrLevel? = actuallySkipped ? nil : DiagnosticBand.cefr(for: max(1, highestPassedBand(lCorrect, lTotal)))
-
-        let ieltsHigh = (examTotal >= 3 && Double(examCorrect) / Double(examTotal) >= 0.75) || (vBand >= 5 && examCorrect >= 2)
-        let highCeiling = gBand >= 5 || vBand >= 5
-
-        var assessments: [DiagnosticFieldAssessment] = []
-        var weakFields: [String] = []
-        var weakUnits: [String] = []
-        var testedOutUnits: [String] = []
-
-        for field in payload.grammarFields {
-            let c = fieldCorrect[field.id] ?? 0
-            let t = fieldTotal[field.id] ?? 0
-            let status: DiagnosticFieldStatus
-            if t > 0 {
-                let ratio = Double(c) / Double(t)
-                if c == t || (t >= 3 && ratio >= 0.75) {
-                    status = .strong
-                } else if ratio >= 0.50 {
-                    status = .needsReview
-                } else {
-                    status = .weakPoint
-                }
-            } else if mode == .full && gBand >= 2 && field.maxBand < gBand {
-                status = .assumedMastered
-            } else {
-                status = .notTested
-            }
-            assessments.append(DiagnosticFieldAssessment(field: field, correct: c, total: t, status: status))
-            if status == .weakPoint {
-                weakFields.append(field.id)
-                weakUnits.append(contentsOf: field.units.filter {
-                    DiagnosticBand.band(for: String($0.split(separator: "-").first ?? "A0")) <= max(1, gBand)
-                })
-            } else if status == .strong || status == .assumedMastered {
-                testedOutUnits.append(contentsOf: field.units.filter {
-                    DiagnosticBand.band(for: String($0.split(separator: "-").first ?? "A0")) < gBand
-                })
-            }
-        }
-
-        let vocabCefr = DiagnosticBand.cefr(for: vBand)
-        let floorRank: Int
-        switch vocabCefr {
-        case .a0: floorRank = 1
-        case .a1: floorRank = 250
-        case .a2: floorRank = 800
-        case .b1: floorRank = 1800
-        case .b2: floorRank = 3200
-        case .c1: floorRank = 5000
-        case .c2: floorRank = 6500
-        }
-
-        return DiagnosticReport(
-            grammarLevel: DiagnosticBand.cefr(for: gBand),
-            vocabLevel: vocabCefr,
-            listeningLevel: listeningLevel,
-            listeningSkipped: actuallySkipped,
-            ieltsHigh: ieltsHigh,
-            highCeilingReached: highCeiling,
-            fieldAssessments: assessments,
-            weakFields: weakFields,
-            weakGrammarUnitIds: Array(Set(weakUnits)),
-            testedOutGrammarUnitIds: Array(Set(testedOutUnits)),
-            vocabFloorRank: floorRank
-        )
+        return result
     }
 
+    // Adapt difficulty within a fixed section budget. Convergence in one
+    // skill must never remove another skill from the session.
     final class AdaptiveStepper {
         private let payload: DiagnosticPayload
         let mode: DiagnosticMode
-        private var answeredIds: Set<String>
-        private var responses: [DiagnosticRecordedResponse]
+        private var answeredIds = Set<String>()
+        private var responses: [DiagnosticRecordedResponse] = []
         private let grammarIrt = GrammarIrtEstimator()
         private let vocabBayes = VocabBayesianEstimator()
-        private var currentBand: Int
-        private var consecutiveWrongItems = 0
-        private var consecutiveWrongBlanks = 0
-        private var grammarConsecutiveWrong = 0
-        private var vocabConsecutiveWrong = 0
-        private var grammarCapped = false
-        private var vocabCapped = false
-        private var stepsTaken = 0
-        private var listeningSkipped = false
+        private(set) var listeningSkipped = false
+        var totalTargetItems: Int { mode == .quick ? 9 : 23 }
 
-        var totalTargetItems: Int { mode == .quick ? 9 : 26 }
-
-        init(
-            payload: DiagnosticPayload,
-            mode: DiagnosticMode,
-            anchor: DiagnosticAnchor = .basics,
-            initialResponses: [DiagnosticRecordedResponse] = []
-        ) {
+        init(payload: DiagnosticPayload, mode: DiagnosticMode) {
             self.payload = payload
             self.mode = mode
-            self.answeredIds = Set(initialResponses.map(\.itemId))
-            self.responses = initialResponses
-            self.currentBand = max(0, min(6, anchor.startBand))
         }
 
-        func skipListening() { listeningSkipped = true }
+        convenience init?(payload: DiagnosticPayload, draft: PracticeDraft) {
+            guard payload.fingerprint == draft.fingerprint else { return nil }
+            self.init(payload: payload, mode: draft.mode)
+            for response in draft.responses {
+                guard let item = nextItem(), item.id == response.itemId else { return nil }
+                submitResponse(item: item, response: response)
+            }
+        }
+
+        var draft: PracticeDraft {
+            PracticeDraft(fingerprint: payload.fingerprint, mode: mode, responses: responses)
+        }
+
+        func skipListening() {
+            if case .listening? = nextItem() { listeningSkipped = true }
+        }
+
         func recordedResponses() -> [DiagnosticRecordedResponse] { responses }
 
-        private func shouldStopEarly() -> Bool {
-            guard stepsTaken >= 3 else { return false }
-            let grammarConverged = grammarCapped || (grammarIrt.observations >= 4 && grammarIrt.standardError() < 0.70)
-            let vocabConverged = vocabCapped || (vocabBayes.observations >= 4 && vocabBayes.standardDeviation() < 0.70)
-            if grammarConverged && vocabConverged && (mode == .quick || listeningSkipped || stepsTaken >= 14) {
-                return true
-            }
-            return false
-        }
-
         func nextItem() -> DiagnosticItemKind? {
-            guard stepsTaken < totalTargetItems, !shouldStopEarly() else { return nil }
-            let defaultWantVocab = mode == .quick ? (stepsTaken >= 4) : (stepsTaken >= 12 && stepsTaken <= 19)
-            let wantListening = mode == .full && !listeningSkipped && stepsTaken >= 20
-            let wantVocab: Bool
-            if grammarCapped && !vocabCapped {
-                wantVocab = true
-            } else if vocabCapped && !grammarCapped {
-                wantVocab = false
-            } else {
-                wantVocab = defaultWantVocab
-            }
-
-            let candidates: [DiagnosticItemKind]
-            if wantListening {
-                candidates = payload.listeningItems.map(DiagnosticItemKind.listening)
-            } else if wantVocab {
-                candidates = payload.examVocabProbes.map(DiagnosticItemKind.vocabProbe)
-            } else if stepsTaken % 3 == 2 {
-                candidates = payload.morphologyItems.map(DiagnosticItemKind.morphology)
-            } else {
-                candidates = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
-            }
-
-            let unused = candidates.filter { !answeredIds.contains($0.id) }
+            let step = responses.count
+            guard step < totalTargetItems, !listeningSkipped else { return nil }
             let pool: [DiagnosticItemKind]
-            if !unused.isEmpty {
-                pool = unused
-            } else if wantListening {
-                pool = []
-            } else if wantVocab {
-                pool = payload.examVocabProbes.map(DiagnosticItemKind.vocabProbe).filter { !answeredIds.contains($0.id) }
+            if step >= 20 {
+                pool = payload.listeningItems.map(DiagnosticItemKind.listening)
+            } else if step >= (mode == .quick ? 4 : 12) {
+                pool = payload.examVocabProbes.map(DiagnosticItemKind.vocabProbe)
+            } else if step % 3 == 2 {
+                pool = payload.morphologyItems.map(DiagnosticItemKind.morphology)
             } else {
-                pool = (payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
-                    + payload.morphologyItems.map(DiagnosticItemKind.morphology))
-                    .filter { !answeredIds.contains($0.id) }
+                pool = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
             }
-            guard !pool.isEmpty else { return nil }
-
-            if wantVocab {
-                let targetBand = vocabBayes.expectedBand()
-                return pool.min { abs(Double($0.band) - targetBand) < abs(Double($1.band) - targetBand) }
-            } else if !wantListening {
-                return pool.max { grammarIrt.fisherInformation(band: $0.band) < grammarIrt.fisherInformation(band: $1.band) }
-            } else {
-                return pool.min { abs($0.band - currentBand) < abs($1.band - currentBand) }
+            let available = pool.filter { !answeredIds.contains($0.id) }
+            if step < (mode == .quick ? 4 : 12) {
+                return available.max { grammarIrt.fisherInformation(band: $0.band) < grammarIrt.fisherInformation(band: $1.band) }
             }
+            let target = step >= 20 ? 3.0 : vocabBayes.expectedBand()
+            return available.min { abs(Double($0.band) - target) < abs(Double($1.band) - target) }
         }
 
         func submitResponse(item: DiagnosticItemKind, response: DiagnosticRecordedResponse) {
+            guard item.id == response.itemId, nextItem()?.id == item.id else { return }
             answeredIds.insert(item.id)
             responses.append(response)
-            stepsTaken += 1
-
-            var allCorrect = true
-
-            switch item {
-            case .dualCloze(let x):
-                for (idx, b) in x.blanks.enumerated() {
-                    let input = idx < response.blankInputs.count ? response.blankInputs[idx] : ""
-                    let ok = DiagnosticAnswerGrader.gradeBlank(input, accepted: b.accepted, typoTolerance: b.typoTolerance)
-                    if b.role == "grammar" {
-                        grammarIrt.update(band: item.band, correct: ok)
-                    } else {
-                        vocabBayes.update(band: item.band, correct: ok)
-                    }
-                    if ok {
-                        consecutiveWrongBlanks = 0
-                        if b.role == "grammar" { grammarConsecutiveWrong = 0 } else { vocabConsecutiveWrong = 0 }
-                    } else {
-                        allCorrect = false
-                        consecutiveWrongBlanks += 1
-                        if b.role == "grammar" { grammarConsecutiveWrong += 1 } else { vocabConsecutiveWrong += 1 }
-                    }
-                }
-            case .morphology(let x):
-                let ok = DiagnosticAnswerGrader.gradeBlank(response.singleInput, accepted: x.accepted, typoTolerance: false)
-                grammarIrt.update(band: item.band, correct: ok)
-                if ok {
-                    consecutiveWrongBlanks = 0
-                    grammarConsecutiveWrong = 0
-                } else {
-                    allCorrect = false
-                    consecutiveWrongBlanks += 1
-                    grammarConsecutiveWrong += 1
-                }
-            case .vocabProbe(let x):
-                let ok = DiagnosticAnswerGrader.gradeBlank(response.singleInput, accepted: x.accepted, typoTolerance: x.typoTolerance)
-                vocabBayes.update(band: item.band, correct: ok)
-                if ok {
-                    consecutiveWrongBlanks = 0
-                    vocabConsecutiveWrong = 0
-                } else {
-                    allCorrect = false
-                    consecutiveWrongBlanks += 1
-                    vocabConsecutiveWrong += 1
-                }
-            case .listening(let x):
-                let ok = DiagnosticAnswerGrader.gradeBlank(response.singleInput, accepted: x.accepted, typoTolerance: true)
-                if ok {
-                    consecutiveWrongBlanks = 0
-                } else {
-                    allCorrect = false
-                    consecutiveWrongBlanks += 1
-                }
+            let observation = DiagnosticPlacementEngine.evaluate(payload: payload, mode: mode,
+                                                               responses: [response], skipListening: false)
+            if observation.grammar.answered > 0 {
+                grammarIrt.update(band: item.band, correct: observation.grammar.correct == 1)
             }
-
-            if grammarConsecutiveWrong >= 3 || (grammarIrt.estimatedBand() == 0 && grammarConsecutiveWrong >= 2) {
-                grammarCapped = true
+            if observation.vocabulary.answered > 0 {
+                vocabBayes.update(band: item.band, correct: observation.vocabulary.correct == 1)
             }
-            if vocabConsecutiveWrong >= 3 || (vocabBayes.estimatedBand() == 0 && vocabConsecutiveWrong >= 2) {
-                vocabCapped = true
-            }
-
-            consecutiveWrongItems = allCorrect ? 0 : consecutiveWrongItems + 1
-            currentBand = max(0, min(6, (grammarIrt.estimatedBand() + vocabBayes.estimatedBand()) / 2))
         }
     }
 }

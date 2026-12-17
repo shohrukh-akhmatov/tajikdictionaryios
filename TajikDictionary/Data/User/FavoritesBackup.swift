@@ -171,6 +171,7 @@ enum FavoritesBackup {
         var placementCeilingFreq: Int = 100
         var placementBaselineWords: Int = 0
         var diagnosticPlacement: DiagnosticReportBackup? = nil
+        var practiceReports: [String: Data]? = nil
 
         init(
             studyMode: String = DictionaryMode.tjEn.rawValue,

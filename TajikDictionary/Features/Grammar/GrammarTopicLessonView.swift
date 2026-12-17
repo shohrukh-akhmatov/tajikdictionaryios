@@ -29,6 +29,15 @@ struct GrammarTopicLessonView: View {
     }
 
     var body: some View {
+        if settings.studyMode.supportsEnglishPractice {
+            englishLesson
+        } else {
+            ContentUnavailableView("English grammar only", systemImage: "text.book.closed",
+                                   description: Text("Russian grammar lessons are not available yet."))
+        }
+    }
+
+    private var englishLesson: some View {
         ScrollView {
             if let detail {
                 VStack(alignment: .leading, spacing: 14) {

@@ -712,48 +712,23 @@ final class SettingsStore {
         }
     }
 
-    var placementLevelRaw: String {
-        didSet {
-            guard !isReloadingProfileSettings else { return }
-            defaults.set(placementLevelRaw, forKey: Keys.placementLevel(for: activeProfile.id, mode: studyMode))
-            defaults.set(placementLevelRaw, forKey: Keys.placementLevel(for: activeProfile.id))
-            if activeProfile.id == LearnerProfile.defaultProfileId {
-                defaults.set(placementLevelRaw, forKey: Keys.placementLevel)
-            }
-        }
+    // Legacy placement values lack evidence and must never seed a curriculum.
+    var placementBaselineWords: Int { 0 }
+    var hasCompletedPlacement: Bool { practiceState.report != nil }
+    private(set) var practiceState = PracticeState()
+    private(set) var practiceSessionID = UUID()
+
+    private func practiceKey(_ profile: String, _ mode: DictionaryMode) -> String {
+        "english_practice_v1_\(profile)_\(mode.rawValue)"
     }
 
-    var placementCeilingFreq: Int {
-        didSet {
-            guard !isReloadingProfileSettings else { return }
-            defaults.set(placementCeilingFreq, forKey: Keys.placementCeilingFreq(for: activeProfile.id, mode: studyMode))
-            defaults.set(placementCeilingFreq, forKey: Keys.placementCeilingFreq(for: activeProfile.id))
-            if activeProfile.id == LearnerProfile.defaultProfileId {
-                defaults.set(placementCeilingFreq, forKey: Keys.placementCeilingFreq)
-            }
-        }
-    }
-
-    var placementBaselineWords: Int {
-        didSet {
-            guard !isReloadingProfileSettings else { return }
-            defaults.set(placementBaselineWords, forKey: Keys.placementBaselineWords(for: activeProfile.id, mode: studyMode))
-            defaults.set(placementBaselineWords, forKey: Keys.placementBaselineWords(for: activeProfile.id))
-            if activeProfile.id == LearnerProfile.defaultProfileId {
-                defaults.set(placementBaselineWords, forKey: Keys.placementBaselineWords)
-            }
-        }
-    }
-
-    var hasCompletedPlacement: Bool {
-        didSet {
-            guard !isReloadingProfileSettings else { return }
-            defaults.set(hasCompletedPlacement, forKey: Keys.hasCompletedPlacement(for: activeProfile.id, mode: studyMode))
-            defaults.set(hasCompletedPlacement, forKey: Keys.hasCompletedPlacement(for: activeProfile.id))
-            if activeProfile.id == LearnerProfile.defaultProfileId {
-                defaults.set(hasCompletedPlacement, forKey: Keys.hasCompletedPlacement)
-            }
-        }
+    @discardableResult
+    func savePractice(_ state: PracticeState, sessionID: UUID) -> Bool {
+        guard studyMode.supportsEnglishPractice, sessionID == practiceSessionID,
+              let data = try? JSONEncoder().encode(state) else { return false }
+        defaults.set(data, forKey: practiceKey(activeProfile.id, studyMode))
+        practiceState = state
+        return true
     }
 
     // MARK: - Weekly Challenges (per profile, WEEKLY_CHALLENGES.md §7)
@@ -814,9 +789,7 @@ final class SettingsStore {
         streakShieldsAvailable = max(0, streakShieldsAvailable + count)
     }
 
-    var placementLevel: CefrLevel? {
-        hasCompletedPlacement ? CefrLevel(rawValue: placementLevelRaw) : nil
-    }
+    var placementLevel: CefrLevel? { nil }
 
     var avSpeechRate: Float {
         slowSpeech ? 0.38 : 0.5
@@ -864,10 +837,6 @@ final class SettingsStore {
         // Placeholder initialization before loading active profile's scoped values
         self.studyMode = .tjEn
         self.dailyGoal = resolvedActive.kind.defaultDailyGoal
-        self.placementLevelRaw = CefrLevel.a0.rawValue
-        self.placementCeilingFreq = 100
-        self.placementBaselineWords = 0
-        self.hasCompletedPlacement = false
         self.senderTag = 0
         self.streakShieldsAvailable = 0
 
@@ -910,101 +879,16 @@ final class SettingsStore {
     }
 
     private func reloadPlacementValues(for profileId: String, mode: DictionaryMode) {
-        let isDef = profileId == LearnerProfile.defaultProfileId
-        let hasAnyModeScoped = DictionaryMode.allCases.contains {
-            defaults.object(forKey: Keys.hasCompletedPlacement(for: profileId, mode: $0)) != nil
-        }
-
-        if let modeLevel = defaults.string(forKey: Keys.placementLevel(for: profileId, mode: mode)) {
-            self.placementLevelRaw = modeLevel
-        } else if hasAnyModeScoped {
-            self.placementLevelRaw = CefrLevel.a0.rawValue
-        } else {
-            self.placementLevelRaw = defaults.string(forKey: Keys.placementLevel(for: profileId))
-                ?? (isDef ? defaults.string(forKey: Keys.placementLevel) : nil)
-                ?? CefrLevel.a0.rawValue
-        }
-
-        let modeCeiling = defaults.integer(forKey: Keys.placementCeilingFreq(for: profileId, mode: mode))
-        if modeCeiling > 0 {
-            self.placementCeilingFreq = (40...100).contains(modeCeiling) ? modeCeiling : 100
-        } else if hasAnyModeScoped {
-            self.placementCeilingFreq = 100
-        } else {
-            let scopedCeiling = defaults.integer(forKey: Keys.placementCeilingFreq(for: profileId))
-            let fallbackCeiling = isDef ? defaults.integer(forKey: Keys.placementCeilingFreq) : 0
-            let resolvedCeiling = scopedCeiling > 0 ? scopedCeiling : (fallbackCeiling > 0 ? fallbackCeiling : 100)
-            self.placementCeilingFreq = (40...100).contains(resolvedCeiling) ? resolvedCeiling : 100
-        }
-
-        if let modeBaseline = defaults.object(forKey: Keys.placementBaselineWords(for: profileId, mode: mode)) as? Int {
-            self.placementBaselineWords = modeBaseline
-        } else if hasAnyModeScoped {
-            self.placementBaselineWords = 0
-        } else {
-            let scopedBaseline = defaults.object(forKey: Keys.placementBaselineWords(for: profileId)) as? Int
-            let fallbackBaseline = isDef ? defaults.integer(forKey: Keys.placementBaselineWords) : 0
-            self.placementBaselineWords = scopedBaseline ?? fallbackBaseline
-        }
-
-        if let modeHas = defaults.object(forKey: Keys.hasCompletedPlacement(for: profileId, mode: mode)) as? Bool {
-            self.hasCompletedPlacement = modeHas
-        } else if hasAnyModeScoped {
-            self.hasCompletedPlacement = false
-        } else {
-            let scopedHasPlacement = defaults.object(forKey: Keys.hasCompletedPlacement(for: profileId)) as? Bool
-            let fallbackHasPlacement = isDef ? defaults.bool(forKey: Keys.hasCompletedPlacement) : false
-            self.hasCompletedPlacement = scopedHasPlacement ?? fallbackHasPlacement
-        }
+        practiceSessionID = UUID()
+        practiceState = PracticeState()
+        guard mode.supportsEnglishPractice,
+              let data = defaults.data(forKey: practiceKey(profileId, mode)),
+              let state = try? JSONDecoder().decode(PracticeState.self, from: data) else { return }
+        practiceState = state
     }
 
-    func applyPlacement(_ result: PlacementResult) {
-        placementLevelRaw = result.cefrLevel.rawValue
-        placementCeilingFreq = result.cefrLevel.recommendedCeilingFrequency
-        placementBaselineWords = result.cefrLevel.baselineKnownWords
-        hasCompletedPlacement = true
-    }
-
-    var diagnosticGrammarLevel: String {
-        get { defaults.string(forKey: Keys.diagnosticGrammarLevel(for: activeProfile.id, mode: studyMode)) ?? CefrLevel.a0.rawValue }
-        set { defaults.set(newValue, forKey: Keys.diagnosticGrammarLevel(for: activeProfile.id, mode: studyMode)) }
-    }
-
-    var diagnosticVocabLevel: String {
-        get { defaults.string(forKey: Keys.diagnosticVocabLevel(for: activeProfile.id, mode: studyMode)) ?? CefrLevel.a0.rawValue }
-        set { defaults.set(newValue, forKey: Keys.diagnosticVocabLevel(for: activeProfile.id, mode: studyMode)) }
-    }
-
-    var diagnosticListeningLevel: String? {
-        get { defaults.string(forKey: Keys.diagnosticListeningLevel(for: activeProfile.id, mode: studyMode)) }
-        set {
-            if let newValue = newValue {
-                defaults.set(newValue, forKey: Keys.diagnosticListeningLevel(for: activeProfile.id, mode: studyMode))
-            } else {
-                defaults.removeObject(forKey: Keys.diagnosticListeningLevel(for: activeProfile.id, mode: studyMode))
-            }
-        }
-    }
-
-    var diagnosticIeltsHigh: Bool {
-        get { defaults.bool(forKey: Keys.diagnosticIeltsHigh(for: activeProfile.id, mode: studyMode)) }
-        set { defaults.set(newValue, forKey: Keys.diagnosticIeltsHigh(for: activeProfile.id, mode: studyMode)) }
-    }
-
-    var diagnosticTestedOutGrammarUnitIds: [String] {
-        get { defaults.stringArray(forKey: Keys.diagnosticTestedOutGrammarUnitIds(for: activeProfile.id, mode: studyMode)) ?? [] }
-        set { defaults.set(newValue, forKey: Keys.diagnosticTestedOutGrammarUnitIds(for: activeProfile.id, mode: studyMode)) }
-    }
-
-    var diagnosticWeakGrammarUnitIds: [String] {
-        get { defaults.stringArray(forKey: Keys.diagnosticWeakGrammarUnitIds(for: activeProfile.id, mode: studyMode)) ?? [] }
-        set { defaults.set(newValue, forKey: Keys.diagnosticWeakGrammarUnitIds(for: activeProfile.id, mode: studyMode)) }
-    }
-
-    var diagnosticVocabFloorRank: Int {
-        get { defaults.integer(forKey: Keys.diagnosticVocabFloorRank(for: activeProfile.id, mode: studyMode)) }
-        set { defaults.set(newValue, forKey: Keys.diagnosticVocabFloorRank(for: activeProfile.id, mode: studyMode)) }
-    }
+    var diagnosticWeakGrammarUnitIds: [String] { [] }
+    var diagnosticVocabFloorRank: Int { 0 }
 
     var recentGrammarFsrsItemIds: [String] {
         get { defaults.stringArray(forKey: Keys.recentGrammarFsrsItemIds(for: activeProfile.id)) ?? [] }
@@ -1019,21 +903,6 @@ final class SettingsStore {
         recentGrammarFsrsItemIds = merged
     }
 
-    func applyDiagnosticReport(_ report: DiagnosticReport) {
-        diagnosticGrammarLevel = report.grammarLevel.rawValue
-        diagnosticVocabLevel = report.vocabLevel.rawValue
-        diagnosticListeningLevel = report.listeningLevel?.rawValue
-        diagnosticIeltsHigh = report.ieltsHigh
-        diagnosticTestedOutGrammarUnitIds = report.testedOutGrammarUnitIds
-        diagnosticWeakGrammarUnitIds = report.weakGrammarUnitIds
-        diagnosticVocabFloorRank = report.vocabFloorRank
-
-        // Also update legacy fields so existing UI keeps working
-        placementLevelRaw = report.grammarLevel.rawValue
-        placementBaselineWords = report.vocabFloorRank > 1 ? report.vocabFloorRank : 0
-        placementCeilingFreq = report.grammarLevel.recommendedCeilingFrequency
-        hasCompletedPlacement = true
-    }
 
     func submitContentFeedback(itemId: String, userInput: String) {
         let inst = installId
@@ -1048,55 +917,6 @@ final class SettingsStore {
         }
     }
 
-    func applyManualCefrOverride(_ level: CefrLevel, modelContext: ModelContext) {
-        diagnosticGrammarLevel = level.rawValue
-        diagnosticVocabLevel = level.rawValue
-        placementLevelRaw = level.rawValue
-        placementCeilingFreq = level.recommendedCeilingFrequency
-        placementBaselineWords = level.baselineKnownWords
-        hasCompletedPlacement = true
-
-        let floorRank: Int = switch level {
-        case .a0: 0
-        case .a1: 500
-        case .a2: 1200
-        case .b1: 2500
-        case .b2: 4500
-        case .c1: 7000
-        case .c2: 9000
-        }
-        diagnosticVocabFloorRank = floorRank
-        diagnosticWeakGrammarUnitIds = []
-
-        do {
-            let index = try GrammarRepository().loadIndex()
-            let testedOutUnits = index.units.filter { DiagnosticBand.band(for: $0.level) < DiagnosticBand.band(for: level.rawValue) }
-            diagnosticTestedOutGrammarUnitIds = testedOutUnits.map(\.id)
-            for unit in testedOutUnits {
-                for topic in unit.topics {
-                    let tId = topic.id
-                    let desc = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tId })
-                    if let existing = try? modelContext.fetch(desc).first {
-                        if !existing.passed {
-                            existing.testedOut = true
-                            existing.passed = true
-                        }
-                    } else {
-                        modelContext.insert(GrammarTopicProgressRecord(
-                            topicId: tId,
-                            unitId: unit.id,
-                            levelId: unit.level,
-                            passed: true,
-                            testedOut: true
-                        ))
-                    }
-                }
-            }
-            try? modelContext.save()
-        } catch {
-            diagnosticTestedOutGrammarUnitIds = []
-        }
-    }
 
     func recordErrorEvent(
         context: SwiftData.ModelContext,
@@ -1290,24 +1110,17 @@ final class SettingsStore {
         let scopedGoal = defaults.integer(forKey: Keys.dailyGoal(for: profileId))
         let fallbackGoal = isDef ? defaults.integer(forKey: Keys.dailyGoal) : 0
         let goal = scopedGoal > 0 ? scopedGoal : (fallbackGoal > 0 ? fallbackGoal : profile.kind.defaultDailyGoal)
-        let hasPlacement = (defaults.object(forKey: Keys.hasCompletedPlacement(for: profileId)) as? Bool)
-            ?? (isDef ? defaults.bool(forKey: Keys.hasCompletedPlacement) : false)
-        let levelRaw: String? = hasPlacement
-            ? (defaults.string(forKey: Keys.placementLevel(for: profileId))
-                ?? (isDef ? defaults.string(forKey: Keys.placementLevel) : nil))
-            : nil
-        let scopedCeiling = defaults.integer(forKey: Keys.placementCeilingFreq(for: profileId))
-        let fallbackCeiling = isDef ? defaults.integer(forKey: Keys.placementCeilingFreq) : 0
-        let ceiling = scopedCeiling > 0 ? scopedCeiling : (fallbackCeiling > 0 ? fallbackCeiling : 100)
-        let baseline = (defaults.object(forKey: Keys.placementBaselineWords(for: profileId)) as? Int)
-            ?? (isDef ? defaults.integer(forKey: Keys.placementBaselineWords) : 0)
-        return FavoritesBackup.ProfileSettingsBackup(
-            studyMode: studyRaw,
-            dailyGoal: goal,
-            placementLevel: levelRaw,
-            placementCeilingFreq: ceiling,
-            placementBaselineWords: baseline
-        )
+        var backup = FavoritesBackup.ProfileSettingsBackup(studyMode: studyRaw, dailyGoal: goal)
+        var reports: [String: Data] = [:]
+        for mode in DictionaryMode.allCases where mode.supportsEnglishPractice {
+            guard let data = defaults.data(forKey: practiceKey(profileId, mode)),
+                  let state = try? JSONDecoder().decode(PracticeState.self, from: data),
+                  let report = state.report else { continue }
+            reports[mode.rawValue] = try? JSONEncoder().encode(report)
+        }
+        // Drafts contain learner text. Keep them local to this installation.
+        backup.practiceReports = reports
+        return backup
     }
 
     @discardableResult
@@ -1348,17 +1161,13 @@ final class SettingsStore {
         if target.id == LearnerProfile.defaultProfileId {
             defaults.set(goalVal, forKey: Keys.dailyGoal)
         }
-        if let code = settingsBackup.placementLevel, let cefr = CefrLevel(rawValue: code) {
-            defaults.set(cefr.rawValue, forKey: Keys.placementLevel(for: target.id))
-            defaults.set(settingsBackup.placementCeilingFreq, forKey: Keys.placementCeilingFreq(for: target.id))
-            defaults.set(settingsBackup.placementBaselineWords, forKey: Keys.placementBaselineWords(for: target.id))
-            defaults.set(true, forKey: Keys.hasCompletedPlacement(for: target.id))
-            if target.id == LearnerProfile.defaultProfileId {
-                defaults.set(cefr.rawValue, forKey: Keys.placementLevel)
-                defaults.set(settingsBackup.placementCeilingFreq, forKey: Keys.placementCeilingFreq)
-                defaults.set(settingsBackup.placementBaselineWords, forKey: Keys.placementBaselineWords)
-                defaults.set(true, forKey: Keys.hasCompletedPlacement)
-            }
+        for mode in DictionaryMode.allCases where mode.supportsEnglishPractice {
+            guard let bytes = settingsBackup.practiceReports?[mode.rawValue],
+                  let report = try? JSONDecoder().decode(DiagnosticReport.self, from: bytes),
+                  let data = try? JSONEncoder().encode(PracticeState(report: report)) else { continue }
+            let key = practiceKey(target.id, mode)
+            // A merge must never overwrite a newer session on this device.
+            if defaults.data(forKey: key) == nil { defaults.set(data, forKey: key) }
         }
         if makeActive {
             activeProfileId = target.id
@@ -1376,6 +1185,7 @@ final class SettingsStore {
         defaults.removeObject(forKey: Keys.placementBaselineWords(for: profileId))
         defaults.removeObject(forKey: Keys.hasCompletedPlacement(for: profileId))
         for m in DictionaryMode.allCases {
+            defaults.removeObject(forKey: practiceKey(profileId, m))
             defaults.removeObject(forKey: Keys.placementLevel(for: profileId, mode: m))
             defaults.removeObject(forKey: Keys.placementCeilingFreq(for: profileId, mode: m))
             defaults.removeObject(forKey: Keys.placementBaselineWords(for: profileId, mode: m))
@@ -1430,8 +1240,25 @@ final class SettingsStore {
             let config = ModelConfiguration(schema: schema, url: url)
             container = try ModelContainer(for: schema, configurations: [config])
         }
+        try Self.reconcileDiagnosticPasses(in: container.mainContext)
         containersByProfile[profileId] = container
         return container
+    }
+
+    static func reconcileDiagnosticPasses(in context: ModelContext) throws {
+        let topics = try context.fetch(FetchDescriptor<GrammarTopicProgressRecord>(
+            predicate: #Predicate { $0.testedOut == true }
+        ))
+        guard !topics.isEmpty else { return }
+        let attempts = try context.fetch(FetchDescriptor<GrammarTestAttemptRecord>())
+        let earned = Set(attempts.filter { $0.scope == "topic" && $0.passed && $0.totalCount > 0 }.map(\.targetId))
+        for topic in topics {
+            topic.testedOut = false
+            if topic.bestScorePct == 0 && !earned.contains(topic.topicId) {
+                topic.passed = false
+            }
+        }
+        try context.save()
     }
 
     static func learningDirectoryURL() -> URL {
@@ -1581,12 +1408,6 @@ final class SettingsStore {
                 dailyLogs: full.dailyLogs,
                 weeklyChallenges: []
             )
-            if let p = full.placement, let cefr = CefrLevel(rawValue: p.cefrLevel) {
-                placementLevelRaw = cefr.rawValue
-                placementCeilingFreq = p.ceilingFreq
-                placementBaselineWords = p.baselineWords
-                hasCompletedPlacement = true
-            }
             refreshStats(for: activeProfile.id, context: ctx)
             return count
         }

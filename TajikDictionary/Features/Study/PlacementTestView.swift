@@ -3,9 +3,7 @@ import SwiftUI
 
 struct PlacementTestView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
-    @Environment(\.modelContext) private var modelContext
 
     @State private var payload: DiagnosticPayload?
     @State private var stepper: DiagnosticPlacementEngine.AdaptiveStepper?
@@ -13,8 +11,8 @@ struct PlacementTestView: View {
     @State private var report: DiagnosticReport?
 
     // Launcher state
-    @State private var anchor: DiagnosticAnchor = .basics
-    @State private var selectedMode: DiagnosticMode = .quick
+    @State private var loadFailed = false
+    @State private var sessionID: UUID?
     @State private var isLauncher = true
 
     // Interaction state
@@ -24,17 +22,21 @@ struct PlacementTestView: View {
     @State private var showHint = false
     @State private var checkedOutcome: (isCorrect: Bool, target: String)?
     @State private var audioPlayer = BundledSentenceAudioPlayer()
-    @State private var missedProbes: [DiagnosticVocabProbe] = []
+    @State private var feedbackSent = false
     @State private var advanceTask: Task<Void, Never>?
     @State private var listeningSkipped = false
 
     var body: some View {
         NavigationStack {
             Group {
-                if payload == nil {
-                    ProgressView().task {
-                        payload = try? DiagnosticLoader.loadBundled()
-                    }
+                if !settings.studyMode.supportsEnglishPractice {
+                    ContentUnavailableView("English practice only", systemImage: "character.book.closed",
+                                           description: Text("Russian practice checks are not available yet."))
+                } else if loadFailed {
+                    ContentUnavailableView("Practice questions unavailable", systemImage: "exclamationmark.circle",
+                                           description: Text("Close this screen and try again."))
+                } else if payload == nil {
+                    ProgressView()
                 } else if let report = report {
                     reportView(report)
                 } else if isLauncher {
@@ -45,7 +47,24 @@ struct PlacementTestView: View {
                     ProgressView()
                 }
             }
-            .navigationTitle(AppLanguage.localized("Level Test"))
+            .task(id: settings.practiceSessionID) {
+                advanceTask?.cancel()
+                audioPlayer.stop()
+                stepper = nil
+                currentItem = nil
+                payload = nil
+                report = nil
+                isLauncher = true
+                loadFailed = false
+                sessionID = settings.practiceSessionID
+                guard settings.studyMode.supportsEnglishPractice else { return }
+                do {
+                    payload = try DiagnosticLoader.loadBundled()
+                } catch {
+                    loadFailed = true
+                }
+            }
+            .navigationTitle("English practice check")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -62,25 +81,28 @@ struct PlacementTestView: View {
     private var launcherView: some View {
         ScrollView {
             VStack(spacing: 24) {
-                Text(AppLanguage.localized("Where are you starting from?"))
+                Text("English practice check")
                     .font(.title2.bold())
-
-                VStack(spacing: 12) {
-                    ForEach(DiagnosticAnchor.allCases) { a in
-                        Button { anchor = a } label: {
-                            Text(a.label)
-                                .font(.body.weight(.medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                        }
-                        .buttonStyle(.adaptiveBorderedProminent)
-                        .tint(anchor == a ? .accentColor : Color.secondary.opacity(0.2))
-                        .foregroundStyle(anchor == a ? .white : .primary)
-                    }
-                }
-                .padding(.horizontal)
+                Text("Use these questions to decide what to practice next. This is not a level or exam assessment.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
 
                 VStack(spacing: 16) {
+                    if let draft = settings.practiceState.draft,
+                       let p = payload,
+                       let restored = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: draft) {
+                        Button("Resume practice check") {
+                            stepper = restored
+                            listeningSkipped = false
+                            isLauncher = false
+                            advanceToNext()
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                    }
+                    if let previous = settings.practiceState.report {
+                        Button("View last practice results") { report = previous }
+                            .buttonStyle(.adaptiveBordered)
+                    }
                     Button {
                         startTest(mode: .quick)
                     } label: {
@@ -93,7 +115,7 @@ struct PlacementTestView: View {
                     Button {
                         startTest(mode: .full)
                     } label: {
-                        Text(AppLanguage.localized("Full Diagnostic (~8m)"))
+                        Text("Full practice check (includes listening)")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBordered)
@@ -112,10 +134,11 @@ struct PlacementTestView: View {
     }
 
     private func startTest(mode: DiagnosticMode) {
-        guard let p = payload else { return }
-        let newStepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: mode, anchor: anchor)
+        guard let p = payload, settings.studyMode.supportsEnglishPractice,
+              let sessionID, sessionID == settings.practiceSessionID else { return }
+        let newStepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: mode)
         stepper = newStepper
-        missedProbes = []
+        saveDraft()
         listeningSkipped = false
         advanceTask?.cancel()
         isLauncher = false
@@ -129,6 +152,7 @@ struct PlacementTestView: View {
         dualInputs = ["", "", "", "", ""]
         showHint = false
         checkedOutcome = nil
+        feedbackSent = false
         audioPlayer.stop()
 
         if let next = stepper.nextItem() {
@@ -141,74 +165,22 @@ struct PlacementTestView: View {
         }
     }
 
+    private func saveDraft() {
+        guard let sessionID, let stepper else { return }
+        _ = settings.savePractice(PracticeState(draft: stepper.draft, report: settings.practiceState.report),
+                                  sessionID: sessionID)
+    }
+
     private func finishTest() {
-        guard let p = payload, let s = stepper else { return }
-        let r = DiagnosticPlacementEngine.evaluate(
+        guard let p = payload, let s = stepper, let sessionID else { return }
+        let result = DiagnosticPlacementEngine.evaluate(
             payload: p,
             mode: s.mode,
             responses: s.recordedResponses(),
             skipListening: listeningSkipped
         )
-        report = r
-        settings.applyDiagnosticReport(r)
-
-        let unitIds = Set(r.testedOutGrammarUnitIds)
-        do {
-            let index = try GrammarRepository().loadIndex()
-            for unit in index.units where unitIds.contains(unit.id) {
-                for topic in unit.topics {
-                    let tId = topic.id
-                    let fetchDesc = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tId })
-                    if let existing = try? modelContext.fetch(fetchDesc).first {
-                        existing.testedOut = true
-                        existing.passed = true
-                    } else {
-                        let rec = GrammarTopicProgressRecord(
-                            topicId: tId,
-                            unitId: unit.id,
-                            levelId: unit.level,
-                            passed: true,
-                            testedOut: true
-                        )
-                        modelContext.insert(rec)
-                    }
-                }
-            }
-        } catch { }
-        try? modelContext.save()
-
-        let probesToEnqueue = missedProbes
-        if !probesToEnqueue.isEmpty {
-            let targetMode = settings.studyMode
-            Task {
-                for probe in probesToEnqueue {
-                    guard let word = probe.accepted.first, !word.isEmpty,
-                          let outcome = try? await repository?.search(query: word, mode: targetMode, limit: 1),
-                          let hit = outcome.results.first else { continue }
-                    let hitId = hit.id
-                    let desc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == hitId })
-                    if let existing = try? modelContext.fetch(desc).first {
-                        if existing.vocabState == "NEW" {
-                            existing.vocabState = "LEARNING"
-                        }
-                    } else {
-                        let rec = FlashcardProgress(
-                            entryId: hit.id,
-                            lang: hit.language.rawValue,
-                            headword: hit.headword,
-                            preview: hit.preview,
-                            repetitions: 0,
-                            intervalDays: 0,
-                            easeFactor: 2.5,
-                            nextReviewAt: .now
-                        )
-                        rec.vocabState = "LEARNING"
-                        modelContext.insert(rec)
-                    }
-                }
-                try? modelContext.save()
-            }
-        }
+        guard settings.savePractice(PracticeState(report: result), sessionID: sessionID) else { return }
+        report = result
     }
 
     @ViewBuilder
@@ -227,7 +199,7 @@ struct PlacementTestView: View {
                         case .listening: return AppLanguage.localized("Listening")
                         }
                     }()
-                    Text("\(domainLabel) · \(item.level)")
+                    Text(domainLabel)
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -423,14 +395,14 @@ struct PlacementTestView: View {
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .focused($answerFocused)
-                .onSubmit { submitSingle(data.accepted, typoTolerance: true, item: .listening(data)) }
+                .onSubmit { submitSingle(data.accepted, typoTolerance: false, item: .listening(data)) }
 
             SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) {
                 singleInput.append($0)
             }
 
             Button("Check") {
-                submitSingle(data.accepted, typoTolerance: true, item: .listening(data))
+                submitSingle(data.accepted, typoTolerance: false, item: .listening(data))
             }
             .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
@@ -439,7 +411,7 @@ struct PlacementTestView: View {
                 Button("Can't listen right now - skip listening") {
                     listeningSkipped = true
                     stepper?.skipListening()
-                    submitSkip(item: .listening(data))
+                    finishTest()
                 }
                 .buttonStyle(.adaptiveBorderless)
                 .foregroundStyle(.secondary)
@@ -463,14 +435,14 @@ struct PlacementTestView: View {
                 }
                 if !out.isCorrect {
                     HStack {
-                        Button("I was right") {
+                        Button(feedbackSent ? "Report sent" : "Report answer") {
                             if let item = currentItem {
                                 advanceTask?.cancel()
                                 settings.submitContentFeedback(itemId: item.id, userInput: singleInput.isEmpty ? dualInputs.joined(separator: " | ") : singleInput)
-                                checkedOutcome = (true, out.target)
-                                scheduleNext()
+                                feedbackSent = true
                             }
                         }
+                        .disabled(feedbackSent)
                         .font(.caption)
                         .foregroundStyle(.blue)
                         Spacer()
@@ -507,9 +479,6 @@ struct PlacementTestView: View {
         guard checkedOutcome == nil else { return }
         answerFocused = false
         let ok = DiagnosticAnswerGrader.gradeBlank(singleInput, accepted: accepted, typoTolerance: typoTolerance)
-        if !ok, case .vocabProbe(let probe) = item {
-            missedProbes.append(probe)
-        }
         checkedOutcome = (ok, accepted.first ?? "")
         stepper?.submitResponse(item: item, response: DiagnosticRecordedResponse(itemId: item.id, singleInput: singleInput))
         scheduleNext()
@@ -522,9 +491,7 @@ struct PlacementTestView: View {
         switch item {
         case .dualCloze(let x): target = x.blanks.compactMap(\.accepted.first).joined(separator: " | ")
         case .morphology(let x): target = x.accepted.first ?? ""
-        case .vocabProbe(let x):
-            target = x.accepted.first ?? ""
-            missedProbes.append(x)
+        case .vocabProbe(let x): target = x.accepted.first ?? ""
         case .listening(let x): target = x.accepted.first ?? ""
         }
         checkedOutcome = (false, target)
@@ -533,6 +500,7 @@ struct PlacementTestView: View {
     }
 
     private func scheduleNext() {
+        saveDraft()
         advanceTask?.cancel()
         advanceTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(1200))
@@ -545,32 +513,13 @@ struct PlacementTestView: View {
     private func reportView(_ r: DiagnosticReport) -> some View {
         ScrollView {
             VStack(spacing: 24) {
+                Text("Practice results, not a proficiency level")
+                    .font(.headline)
                 VStack(spacing: 16) {
-                    reportCard(title: "Grammar", value: r.grammarHeadline, icon: "text.book.closed")
-                    reportCard(title: "Vocabulary", value: r.vocabHeadline, icon: "character.book.closed")
-                    if let listen = r.listeningLevel {
-                        reportCard(title: "Listening", value: listen.rawValue, icon: "headphones")
-                    }
+                    reportCard(title: "Grammar", value: r.grammar.guidance, icon: "text.book.closed")
+                    reportCard(title: "Vocabulary", value: r.vocabulary.guidance, icon: "character.book.closed")
+                    reportCard(title: "Listening", value: r.listeningGuidance, icon: "headphones")
                 }
-
-                DisclosureGroup("Grammar Mastery Details (12 Fields)") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(r.fieldAssessments) { fa in
-                            HStack {
-                                Text(fa.field.name)
-                                    .font(.subheadline)
-                                Spacer()
-                                Text(fa.status.rawValue)
-                                    .font(.caption.bold())
-                                    .foregroundStyle(fa.status == .weakPoint ? .red : (fa.status == .strong ? .green : .secondary))
-                            }
-                            .padding(.vertical, 4)
-                            Divider()
-                        }
-                    }
-                }
-                .padding()
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
 
                 Button("Done") {
                     dismiss()
@@ -586,16 +535,6 @@ struct PlacementTestView: View {
                 }
                 .buttonStyle(.adaptiveBordered)
 
-                Menu("Override Level") {
-                    ForEach(CefrLevel.allCases, id: \.self) { level in
-                        Button(level.rawValue) {
-                            settings.applyManualCefrOverride(level, modelContext: modelContext)
-                            dismiss()
-                        }
-                    }
-                }
-                .font(.caption)
-                .padding(.top, 8)
             }
             .padding()
         }

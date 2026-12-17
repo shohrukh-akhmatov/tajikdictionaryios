@@ -728,19 +728,9 @@ struct WordGameView: View {
                 }
 
                 if !lastAttempt.isEmpty && cardPhase != .answering && !appealSent {
-                    Button(AppLanguage.localized("I was right")) {
+                    Button("Report answer") {
                         appealSent = true
                         let typed = lastAttempt
-                        _ = persistEvaluation(
-                            card: item.card,
-                            isCorrect: true,
-                            usedHintOrNearMiss: false,
-                            responseMs: 2000,
-                            wasRetriedInRound: false,
-                            skill: skillForItem(item),
-                            isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
-                            isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder
-                        )
                         Task {
                             _ = await SupabaseSyncClient.shared.submitContentFeedback(
                                 installId: settings.installId,

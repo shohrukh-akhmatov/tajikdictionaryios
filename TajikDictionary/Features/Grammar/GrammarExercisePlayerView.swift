@@ -74,7 +74,10 @@ struct GrammarExercisePlayerView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let session, !session.items.isEmpty {
+                if !settings.studyMode.supportsEnglishPractice {
+                    ContentUnavailableView("English grammar only", systemImage: "text.book.closed",
+                                           description: Text("Russian grammar exercises are not available yet."))
+                } else if let session, !session.items.isEmpty {
                     if finished {
                         summaryView(session: session)
                     } else {
@@ -93,7 +96,7 @@ struct GrammarExercisePlayerView: View {
                 }
             }
             .task(id: shuffleSeed) {
-                loadSession()
+                if settings.studyMode.supportsEnglishPractice { loadSession() }
             }
             .sheet(item: $remediationTopic) { launch in
                 NavigationStack {
@@ -208,7 +211,7 @@ struct GrammarExercisePlayerView: View {
 
                         if let res = lastGrade {
                             let currentConf = confidenceByIndex[currentIndex]
-                            let accepted = res.isCorrect || appealed
+                            let accepted = res.isCorrect
                             VStack(alignment: .leading, spacing: 6) {
                                 Label(
                                     accepted
@@ -237,11 +240,8 @@ struct GrammarExercisePlayerView: View {
                                 }
                                 if !res.isCorrect && !res.isSelfCheck && !appealed {
                                     let submitted = buildSubmittedAnswer(for: item)
-                                    Button(AppLanguage.localized("I was right")) {
+                                    Button("Report answer") {
                                         appealed = true
-                                        appealedIndices.insert(currentIndex)
-                                        gradedItems[currentIndex] = true
-                                        missedByIndex.removeValue(forKey: currentIndex)
                                         Task {
                                             _ = await SupabaseSyncClient.shared.submitContentFeedback(
                                                 installId: settings.installId,
@@ -254,7 +254,7 @@ struct GrammarExercisePlayerView: View {
                                     }
                                     .font(.caption.weight(.semibold))
                                 } else if appealed {
-                                    Text(AppLanguage.localized("Marked as accepted & feedback sent."))
+                                    Text("Reported for review. Your score is unchanged.")
                                         .font(.caption2)
                                         .foregroundStyle(AppTheme.textSecondary)
                                 }
@@ -599,7 +599,7 @@ struct GrammarExercisePlayerView: View {
         let totalAuto = max(1, autoIndices.count)
         let correctAuto = autoIndices.filter { gradedItems[$0] == true }.count
         let pct = autoIndices.isEmpty ? 100 : (correctAuto * 100) / totalAuto
-        let passed = autoIndices.isEmpty ? true : (Double(correctAuto) / Double(totalAuto)) >= session.passMark
+        let passed = !autoIndices.isEmpty && (Double(correctAuto) / Double(totalAuto)) >= session.passMark
         let uniqueMissed = Array(Set(missedByIndex.values)).sorted()
         let showContinueAnyway = session.testScope == "topic" && !passed && (session.priorConsecutiveFails + 1) >= 2
 

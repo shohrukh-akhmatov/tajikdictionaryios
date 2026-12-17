@@ -40,6 +40,15 @@ struct GrammarRoadmapView: View {
     }
 
     var body: some View {
+        if settings.studyMode.supportsEnglishPractice {
+            englishRoadmap
+        } else {
+            ContentUnavailableView("English grammar only", systemImage: "text.book.closed",
+                                   description: Text("Russian grammar lessons are not available yet."))
+        }
+    }
+
+    private var englishRoadmap: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let course = courseIndex {
