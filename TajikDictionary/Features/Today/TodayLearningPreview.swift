@@ -130,11 +130,44 @@ struct TodayPrivateFirstResponse {
     }
 }
 
+/// Supplied by a separate trusted editorial review, never inferred from candidate
+/// metadata or first-exercise wording approval. No default attestation is shipped.
+struct TodayDelayedProbeAttestation {
+    let candidateID: String
+    let revision: String
+    let originalContextID: String
+    let promptID: String
+    let reviewedPromptSHA256: String
+    let reviewEvidenceID: String
+
+    func matches(scope: TodayFirstResponseScope, probe: TodayPreviewCandidateInput.DelayedProbe) -> Bool {
+        guard DelayedTransfer.nonblank(reviewEvidenceID), DelayedTransfer.nonblank(probe.prompt),
+              DelayedTransfer.nonblank(probe.originalContextID), DelayedTransfer.nonblank(probe.promptID),
+              !probe.originalContextID.utf8.elementsEqual(probe.promptID.utf8) else { return false }
+        let digest = SHA256.hash(data: Data(probe.prompt.utf8)).map { String(format: "%02x", $0) }.joined()
+        return candidateID.utf8.elementsEqual(scope.candidateID.utf8)
+            && revision.utf8.elementsEqual(scope.revision.utf8)
+            && originalContextID.utf8.elementsEqual(probe.originalContextID.utf8)
+            && promptID.utf8.elementsEqual(probe.promptID.utf8)
+            && reviewedPromptSHA256.utf8.elementsEqual(digest.utf8)
+    }
+
+    func matches(_ transfer: DelayedTransfer) -> Bool {
+        matches(scope: transfer.first.scope.firstResponseScope, probe: .init(
+            originalContextID: transfer.first.originalContextID,
+            promptID: transfer.probe.unseenContextID,
+            prompt: transfer.probe.prompt
+        ))
+    }
+}
+
 /// Debug-only state for the seven-day delayed transfer probe, fenced by `TodayLearningSlotStore`.
 struct TodayPrivateDelayedTransfer {
     enum SyncOutcome: Equatable {
         case empty
         case scheduled(DelayedTransfer)
+        case unvettedUntil(Int64)
+        case rejectedIdentity(Int64)
         case unavailable
         case unauthorized
     }
@@ -152,6 +185,7 @@ struct TodayPrivateDelayedTransfer {
     private(set) var resolution: SyncOutcome?
     private var resolvedScope: DelayedTransfer.Scope?
     private var observedDueScope: DelayedTransfer.Scope?
+    private var rejectedIdentity: (scope: DelayedTransfer.Scope, dueAtMs: Int64)?
 
     var transfer: DelayedTransfer? {
         if case .scheduled(let value) = resolution { return value }
@@ -159,6 +193,14 @@ struct TodayPrivateDelayedTransfer {
     }
 
     var isCompleted: Bool { transfer?.isCompleted ?? false }
+
+    var dueAtMs: Int64? {
+        switch resolution {
+        case .scheduled(let transfer): return transfer.isCompleted ? nil : transfer.dueAtMs
+        case .unvettedUntil(let deadline), .rejectedIdentity(let deadline): return deadline
+        default: return nil
+        }
+    }
 
     func admission(
         scope: DelayedTransfer.Scope,
@@ -176,6 +218,12 @@ struct TodayPrivateDelayedTransfer {
             return observed ? .unavailable : .original
         case .unavailable, .unauthorized:
             return .unavailable
+        case .unvettedUntil(let deadline):
+            if DelayedTransfer.epochMs(for: now) < deadline { return observed ? .clockAdjusted : .original }
+            return observed ? .unavailable : .observeDeadline
+        case .rejectedIdentity(let deadline):
+            if DelayedTransfer.epochMs(for: now) < deadline { return observed ? .clockAdjusted : .unavailable }
+            return observed ? .unavailable : .observeDeadline
         case .scheduled(let transfer):
             guard transfer.first.scope == scope else { return .unavailable }
             if transfer.isCompleted { return .complete }
@@ -190,8 +238,8 @@ struct TodayPrivateDelayedTransfer {
     /// A later clock rollback can neither expose the original nor make submitting early valid.
     @discardableResult
     mutating func observeDeadline(scope: DelayedTransfer.Scope, now: Date, authorized: Bool) -> Bool {
-        guard authorized, observedDueScope != scope, let transfer,
-              transfer.presentation(currentScope: scope, nowMs: DelayedTransfer.epochMs(for: now)) != nil else {
+        guard authorized, observedDueScope != scope, resolvedScope == scope, let dueAtMs,
+              DelayedTransfer.epochMs(for: now) >= dueAtMs else {
             return false
         }
         observedDueScope = scope
@@ -199,22 +247,62 @@ struct TodayPrivateDelayedTransfer {
     }
 
     mutating func beginCheck() { resolution = nil }
-    mutating func makeUnavailable() { resolution = .unavailable }
+    mutating func makeUnavailable() {
+        if case .rejectedIdentity = resolution { return }
+        resolution = .unavailable
+    }
 
     @MainActor
     mutating func syncFromStore(
         scope: TodayFirstResponseScope,
         probe: TodayPreviewCandidateInput.DelayedProbe,
+        attestation: TodayDelayedProbeAttestation? = nil,
         store: TodayLearningSlotStore,
         token: ProfileActivationToken?,
         extraAuthorization: (@MainActor () -> Bool)? = nil
     ) -> SyncOutcome {
         let transferScope = DelayedTransfer.Scope(scope)
+        resolvedScope = transferScope
+        let editoriallyVetted = attestation?.matches(scope: scope, probe: probe) == true
+        guard editoriallyVetted else {
+            // Keep authorized original practice available before its D7 obligation,
+            // without creating a schedule or opening any unreviewed transfer prompt.
+            let existing = store.loadDelayedTransfer(
+                for: transferScope, token: token, extraAuthorization: extraAuthorization
+            )
+            if existing != .unauthorized, let rejectedIdentity, rejectedIdentity.scope == transferScope {
+                resolution = .rejectedIdentity(rejectedIdentity.dueAtMs)
+                return .rejectedIdentity(rejectedIdentity.dueAtMs)
+            }
+            switch existing {
+            case .unauthorized: resolution = .unauthorized
+            case .corrupt: resolution = .unavailable
+            case .empty, .scheduled:
+                switch store.loadFirstAttempt(for: scope, token: token, extraAuthorization: extraAuthorization) {
+                case .unauthorized: resolution = .unauthorized
+                case .corrupt: resolution = .unavailable
+                case .empty: resolution = existing == .empty ? .empty : .unavailable
+                case .committed(let first):
+                    let start = DelayedTransfer.epochMs(for: first.submittedAt)
+                    let (deadline, overflow) = start.addingReportingOverflow(DelayedTransfer.sevenDaysMs)
+                    guard !overflow, start > 0 else {
+                        resolution = .unavailable
+                        return .unavailable
+                    }
+                    if case .scheduled(let saved) = existing {
+                        resolution = saved.isCompleted ? .unavailable : .unvettedUntil(min(deadline, saved.dueAtMs))
+                    } else {
+                        resolution = .unvettedUntil(deadline)
+                    }
+                }
+            }
+            return resolution ?? .unavailable
+        }
         let vettedProbe = DelayedTransfer.VettedProbe(
             scope: transferScope,
             unseenContextID: probe.promptID,
             prompt: probe.prompt,
-            sameSkillAndUnseenReviewed: true
+            sameSkillAndUnseenReviewed: editoriallyVetted
         )
         let outcome = store.scheduleDelayedTransferFromSavedFirstAttempt(
             for: scope,
@@ -226,7 +314,11 @@ struct TodayPrivateDelayedTransfer {
         let result: SyncOutcome
         switch outcome {
         case .created(let scheduled), .alreadyScheduled(let scheduled):
-            result = .scheduled(scheduled)
+            if attestation?.matches(scheduled) == true {
+                result = .scheduled(scheduled)
+            } else {
+                return holdRejectedIdentity(scope: transferScope, dueAtMs: scheduled.dueAtMs)
+            }
         case .rejected(.noSavedFirstAttempt):
             // An unexpected or unreadable retained schedule is not a clean first visit.
             switch store.loadDelayedTransfer(for: transferScope, token: token, extraAuthorization: extraAuthorization) {
@@ -246,6 +338,57 @@ struct TodayPrivateDelayedTransfer {
         return result
     }
 
+    @discardableResult
+    private mutating func holdRejectedIdentity(scope: DelayedTransfer.Scope, dueAtMs: Int64) -> SyncOutcome {
+        let deadline = rejectedIdentity.flatMap { $0.scope == scope ? min($0.dueAtMs, dueAtMs) : nil } ?? dueAtMs
+        rejectedIdentity = (scope, deadline)
+        resolvedScope = scope
+        resolution = .rejectedIdentity(deadline)
+        return .rejectedIdentity(deadline)
+    }
+
+    /// Serialized with the immediately following store call on the main actor. The
+    /// scope is not enough: an earlier writer may have supplied different evidence.
+    @MainActor
+    private mutating func recheckAttestedTransfer(
+        scope: DelayedTransfer.Scope,
+        attestation: TodayDelayedProbeAttestation?,
+        store: TodayLearningSlotStore,
+        token: ProfileActivationToken?,
+        extraAuthorization: (@MainActor () -> Bool)?,
+        now: Date
+    ) -> DelayedTransferCommitFailure? {
+        guard let cached = transfer, cached.first.scope == scope,
+              let attestation, attestation.matches(cached) else { return .notScheduled }
+
+        func hold(_ state: inout Self, deadline: Int64) {
+            state.holdRejectedIdentity(scope: scope, dueAtMs: deadline)
+            state.observeDeadline(scope: scope, now: now, authorized: true)
+        }
+
+        switch store.loadDelayedTransfer(for: scope, token: token, extraAuthorization: extraAuthorization) {
+        case .unauthorized:
+            resolution = .unauthorized
+            return .unauthorizedOrStaleToken
+        case .empty:
+            hold(&self, deadline: cached.dueAtMs)
+            return .notScheduled
+        case .corrupt:
+            hold(&self, deadline: cached.dueAtMs)
+            return .corruptExistingRecord
+        case .scheduled(let actual):
+            guard actual.first.scope == scope,
+                  actual.first.attemptID.utf8.elementsEqual(cached.first.attemptID.utf8),
+                  actual.first.submittedAtMs == cached.first.submittedAtMs,
+                  actual.dueAtMs == cached.dueAtMs,
+                  attestation.matches(actual) else {
+                hold(&self, deadline: min(cached.dueAtMs, actual.dueAtMs))
+                return .corruptExistingRecord
+            }
+            return nil
+        }
+    }
+
     func presentation(scope: DelayedTransfer.Scope, now: Date) -> DelayedTransfer.Presentation? {
         transfer?.presentation(currentScope: scope, nowMs: DelayedTransfer.epochMs(for: now))
     }
@@ -255,11 +398,16 @@ struct TodayPrivateDelayedTransfer {
     mutating func commitUnaided(
         _ draft: String,
         scope: DelayedTransfer.Scope,
+        attestation: TodayDelayedProbeAttestation? = nil,
         store: TodayLearningSlotStore,
         token: ProfileActivationToken?,
         extraAuthorization: (@MainActor () -> Bool)? = nil,
         now: Date = .now
     ) -> DelayedTransferCommitOutcome {
+        if let failure = recheckAttestedTransfer(scope: scope, attestation: attestation, store: store, token: token,
+                                                 extraAuthorization: extraAuthorization, now: now) {
+            return .rejected(failure)
+        }
         let outcome = store.commitDelayedTransfer(
             response: draft,
             scope: scope,
@@ -280,11 +428,16 @@ struct TodayPrivateDelayedTransfer {
     mutating func recordGuidedReplay(
         _ draft: String,
         scope: DelayedTransfer.Scope,
+        attestation: TodayDelayedProbeAttestation? = nil,
         store: TodayLearningSlotStore,
         token: ProfileActivationToken?,
         extraAuthorization: (@MainActor () -> Bool)? = nil,
         now: Date = .now
     ) -> DelayedTransferGuidedReplayOutcome {
+        if let failure = recheckAttestedTransfer(scope: scope, attestation: attestation, store: store, token: token,
+                                                 extraAuthorization: extraAuthorization, now: now) {
+            return .rejected(failure)
+        }
         let outcome = store.recordDelayedTransferGuidedReplay(
             response: draft,
             scope: scope,
@@ -497,6 +650,7 @@ private struct PrivateTodayCandidateSections: View {
     let token: ProfileActivationToken
     let nowProvider: @MainActor () -> Date
     let privateAuthorization: (@MainActor () -> Bool)?
+    let delayedProbeAttestation: (@MainActor () -> TodayDelayedProbeAttestation?)?
     let observedDelayedDeadline: (@MainActor () -> Bool)?
     let onDelayedDeadlineObserved: (@MainActor () -> Void)?
 
@@ -530,12 +684,20 @@ private struct PrivateTodayCandidateSections: View {
     private func admission(at now: Date) -> TodayPrivateDelayedTransfer.Admission {
         guard isAuthorizedNow else { return .unavailable }
         guard prompts.delayedProbe != nil else { return .original }
-        return delayedState.admission(
+        let state = delayedState.admission(
             scope: transferScope,
             now: now,
             authorized: true,
             observedInActivation: observedDelayedDeadline?() == true
         )
+        if let transfer = delayedState.transfer, delayedProbeAttestation?()?.matches(transfer) != true {
+            switch state {
+            case .due, .complete: return .unavailable
+            // Keep the deadline timer and rollback latch alive even when proof is withdrawn.
+            default: break
+            }
+        }
+        return state
     }
 
     private var draftBinding: Binding<String> {
@@ -553,10 +715,12 @@ private struct PrivateTodayCandidateSections: View {
     }
 
     var body: some View {
-        let currentAdmission = admission(at: nowProvider())
+        let now = nowProvider()
+        let currentAdmission = admission(at: now)
+        let nowMs = DelayedTransfer.epochMs(for: now)
+        let nextDeadline = delayedState.dueAtMs.flatMap { $0 > nowMs ? $0 : nil }
         let refresh = DeadlineRefresh(
-            dueAtMs: currentAdmission == .original || currentAdmission == .clockAdjusted
-                ? delayedState.transfer?.dueAtMs : nil,
+            dueAtMs: nextDeadline,
             clockRevision: clockRevision
         )
         Form {
@@ -688,6 +852,7 @@ private struct PrivateTodayCandidateSections: View {
         _ = delayedState.syncFromStore(
             scope: firstScope,
             probe: probe,
+            attestation: delayedProbeAttestation?(),
             store: settings.todayLearningSlots,
             token: token,
             extraAuthorization: { isAuthorizedNow }
@@ -704,9 +869,13 @@ private struct PrivateTodayCandidateSections: View {
         switch delayedState.commitUnaided(
             draft.text,
             scope: transferScope,
+            attestation: delayedProbeAttestation?(),
             store: settings.todayLearningSlots,
             token: token,
-            extraAuthorization: { isAuthorizedNow },
+            extraAuthorization: {
+                guard isAuthorizedNow, let probe = prompts.delayedProbe else { return false }
+                return delayedProbeAttestation?()?.matches(scope: firstScope, probe: probe) == true
+            },
             now: now
         ) {
         case .committed:
@@ -736,16 +905,29 @@ private struct PrivateTodayCandidateSections: View {
         isSubmitting = true
         defer { isSubmitting = false }
 
-        if case .recorded = delayedState.recordGuidedReplay(
+        switch delayedState.recordGuidedReplay(
             guidedDraft.text,
             scope: transferScope,
+            attestation: delayedProbeAttestation?(),
             store: settings.todayLearningSlots,
             token: token,
-            extraAuthorization: { isAuthorizedNow },
+            extraAuthorization: {
+                guard isAuthorizedNow, let probe = prompts.delayedProbe else { return false }
+                return delayedProbeAttestation?()?.matches(scope: firstScope, probe: probe) == true
+            },
             now: now
         ) {
+        case .recorded:
             guidedDraft = TodayPrivateDraft()
             statusMessage = nil
+        case .rejected(.corruptExistingRecord), .rejected(.notScheduled):
+            delayedState.makeUnavailable()
+            statusMessage = "Private preview unavailable."
+        case .rejected(.unauthorizedOrStaleToken), .rejected(.postWriteAuthorizationLost):
+            delayedState.makeUnavailable()
+            statusMessage = "Profile changed. Reopen from Today."
+        case .rejected:
+            statusMessage = "Could not save your response. Please try again."
         }
     }
 }
@@ -756,6 +938,7 @@ struct TodayLearningPreview: View {
     var privateInput: TodayPreviewCandidateInput? = nil
     var privateAuthorization: (@MainActor () -> Bool)? = nil
     var delayedTransferNow: @MainActor () -> Date = { .now }
+    var delayedProbeAttestation: (@MainActor () -> TodayDelayedProbeAttestation?)? = nil
     var observedDelayedDeadline: (@MainActor () -> Bool)? = nil
     var onDelayedDeadlineObserved: (@MainActor () -> Void)? = nil
     @Environment(SettingsStore.self) private var settings
@@ -788,6 +971,7 @@ struct TodayLearningPreview: View {
                     token: settings.currentActivationToken,
                     nowProvider: delayedTransferNow,
                     privateAuthorization: privateAuthorization,
+                    delayedProbeAttestation: delayedProbeAttestation,
                     observedDelayedDeadline: observedDelayedDeadline,
                     onDelayedDeadlineObserved: onDelayedDeadlineObserved
                 )
