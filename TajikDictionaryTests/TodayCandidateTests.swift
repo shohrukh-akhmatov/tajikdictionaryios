@@ -64,6 +64,53 @@ final class TodayCandidateTests: XCTestCase {
         XCTAssertEqual(fresh.first, "  original  ")
     }
 
+    func testPrivateDraftRejectsOversizeWithoutTruncatingAndClearsOnValidEdit() {
+        var draft = TodayPrivateDraft()
+        let max = String(repeating: "😀", count: 1_000)
+        draft.edit(max)
+        XCTAssertEqual(draft.text, max)
+        XCTAssertFalse(draft.exceededLimit)
+        draft.edit(max + "a")
+        XCTAssertEqual(draft.text, max)
+        XCTAssertTrue(draft.exceededLimit)
+        XCTAssertFalse(draft.canSubmit)
+        draft.edit("replacement")
+        XCTAssertEqual(draft.text, "replacement")
+        XCTAssertFalse(draft.exceededLimit)
+        XCTAssertFalse(TodayPrivateDraft().exceededLimit)
+    }
+
+    func testOptionalTajikSelfReviewRequiresValidNoteAndExplicitPostSubmitReveal() throws {
+        func prompts(_ value: Any, malformedEarlier: Bool = false) throws -> TodayPreviewCandidateInput.Prompts? {
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(fixture.utf8)) as? [String: Any])
+            var rubric = try XCTUnwrap(json["rubric"] as? [[String: Any]])
+            rubric[2]["feedback_tg"] = value
+            if malformedEarlier { rubric[0]["feedback_tg"] = false }
+            json["rubric"] = rubric
+            let data = try JSONSerialization.data(withJSONObject: json)
+            return TodayPreviewCandidateInput(data: data, expected: expected, vettedStories: [story]).prompts
+        }
+        for invalid in [" ", 1, NSNull()] as [Any] {
+            let opening = try XCTUnwrap(try prompts(invalid))
+            XCTAssertNil(opening.selfReview)
+        }
+
+        XCTAssertNil(try XCTUnwrap(try prompts("Намуна", malformedEarlier: true)).selfReview)
+        let authored = try XCTUnwrap(try prompts("Намуна")?.selfReview)
+        XCTAssertEqual(authored.example, "X")
+        XCTAssertEqual(authored.feedbackTg, "Намуна")
+        var session = TodayPrivateFirstResponse()
+        session.revealSelfReview(authored)
+        XCTAssertNil(session.revealedReview)
+        XCTAssertTrue(session.submit("Unaided"))
+        XCTAssertNil(session.revealedReview)
+        session.revealSelfReview(nil)
+        XCTAssertNil(session.revealedReview)
+        session.revealSelfReview(authored)
+        XCTAssertEqual(session.revealedReview, authored)
+        XCTAssertEqual(session.first, "Unaided")
+    }
+
     func testPrivatePreviewOnlyExposesVerifiedPrompts() {
         let valid = TodayPreviewCandidateInput(data: Data(fixture.utf8), expected: expected,
                                                vettedStories: [story])

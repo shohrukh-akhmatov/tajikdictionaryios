@@ -9,8 +9,14 @@ struct TodayPreviewCandidateInput {
     let expected: TodayCandidate.References
     let vettedStories: [GradedStory]
 
+    struct SelfReview: Hashable {
+        let example: String
+        let feedbackTg: String
+    }
+
     struct Prompts: Hashable {
         let title, passage, reader, write, supportTg: String
+        let selfReview: SelfReview?
     }
 
     var prompts: Prompts? {
@@ -20,7 +26,24 @@ struct TodayPreviewCandidateInput {
               !story.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !story.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return Prompts(title: story.title, passage: story.text, reader: candidate.reader,
-                       write: candidate.write, supportTg: candidate.supportTg)
+                       write: candidate.write, supportTg: candidate.supportTg,
+                       selfReview: selfReview(candidate: candidate))
+    }
+
+    // The base candidate validator has checked the authored rubric order. Optional
+    // Tajik feedback shape errors cannot invalidate an otherwise valid opening.
+    private func selfReview(candidate: TodayCandidate) -> SelfReview? {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let rows = json["rubric"] as? [[String: Any]], rows.count == 3,
+              rows.allSatisfy({ row in
+                  guard let value = row["feedback_tg"] else { return true }
+                  guard let text = value as? String else { return false }
+                  return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              }),
+              let feedback = rows[2]["feedback_tg"] as? String,
+              !feedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let example = candidate.rubric.last, example.score == 2, example.next == "continue" else { return nil }
+        return SelfReview(example: example.example, feedbackTg: feedback)
     }
 }
 
@@ -28,6 +51,12 @@ struct TodayPreviewCandidateInput {
 struct TodayPrivateFirstResponse {
     static let maxUTF16 = 2_000
     private(set) var first: String?
+    private(set) var revealedReview: TodayPreviewCandidateInput.SelfReview?
+
+    mutating func revealSelfReview(_ authored: TodayPreviewCandidateInput.SelfReview?) {
+        guard first != nil, revealedReview == nil, let authored else { return }
+        revealedReview = authored
+    }
 
     @discardableResult
     mutating func submit(_ draft: String) -> Bool {
@@ -35,6 +64,21 @@ struct TodayPrivateFirstResponse {
         guard first == nil, !trimmed.isEmpty, draft.utf16.count <= Self.maxUTF16 else { return false }
         first = draft
         return true
+    }
+}
+
+/// Reject over-limit edits without truncating the last accepted draft.
+struct TodayPrivateDraft {
+    private(set) var text = ""
+    private(set) var exceededLimit = false
+
+    var canSubmit: Bool {
+        !exceededLimit && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    mutating func edit(_ proposed: String) {
+        exceededLimit = proposed.utf16.count > TodayPrivateFirstResponse.maxUTF16
+        if !exceededLimit { text = proposed }
     }
 }
 
@@ -49,8 +93,22 @@ private struct PrivateTodayWritingSection: View {
     let prompts: TodayPreviewCandidateInput.Prompts
 
     @Environment(SettingsStore.self) private var settings
-    @State private var draft = ""
+    @State private var draft = TodayPrivateDraft()
     @State private var response = TodayPrivateFirstResponse()
+
+    private var draftBinding: Binding<String> {
+        Binding(get: { draft.text }, set: { proposed in
+            guard response.first == nil, !settings.activeProfile.isChild,
+                  settings.activeProfileId.utf8.elementsEqual(profileID.utf8) else { return }
+            let wasRejected = draft.exceededLimit
+            draft.edit(proposed)
+            if !wasRejected && draft.exceededLimit {
+                AccessibilityNotification.Announcement(String(localized:
+                    "The writing limit is 2,000 UTF-16 units. Your previous draft was kept."
+                )).post()
+            }
+        })
+    }
 
     var body: some View {
         Section("Writing prompt") {
@@ -59,22 +117,40 @@ private struct PrivateTodayWritingSection: View {
             if let first = response.first {
                 Text(verbatim: first).textSelection(.enabled)
                 Text("Not saved · No score or credit").foregroundStyle(.secondary)
+                if let review = response.revealedReview {
+                    Text("Худсанҷӣ · намуна, на баҳо").font(.headline)
+                    Text(verbatim: review.example)
+                    Text("Шарҳ ба ин намуна аст, на ба ҷавоби шумо.").font(.caption)
+                    Text(verbatim: review.feedbackTg)
+                    Text("Ҷавоби дигар ҳам метавонад дуруст бошад.").font(.caption)
+                } else if let authored = prompts.selfReview {
+                    Button("Кушодани намуна барои худсанҷӣ") {
+                        guard !settings.activeProfile.isChild,
+                              settings.activeProfileId.utf8.elementsEqual(profileID.utf8) else { return }
+                        response.revealSelfReview(authored)
+                    }
+                }
             } else {
-                TextField("Your first response", text: $draft, axis: .vertical)
+                TextField("Your first response", text: draftBinding, axis: .vertical)
                     .lineLimit(3...6)
+                    .accessibilityHint(Text("Maximum 2,000 UTF-16 units."))
+                Text("Maximum 2,000 UTF-16 units.").font(.caption)
+                if draft.exceededLimit {
+                    Text("The writing limit is 2,000 UTF-16 units. Your previous draft was kept.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 Button("Submit first response") {
                     guard !settings.activeProfile.isChild,
                           settings.activeProfileId.utf8.elementsEqual(profileID.utf8),
-                          response.submit(draft) else { return }
-                    draft = ""
+                          draft.canSubmit, response.submit(draft.text) else { return }
+                    draft = TodayPrivateDraft()
                 }
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                          || draft.utf16.count
-                          > TodayPrivateFirstResponse.maxUTF16)
+                .disabled(!draft.canSubmit)
             }
         }
         .onDisappear {
-            draft = ""
+            draft = TodayPrivateDraft()
             response = TodayPrivateFirstResponse()
         }
     }

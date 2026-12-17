@@ -63,32 +63,39 @@ struct RootView: View {
                 requestedSegment: $requestedSearchSegment,
                 onOpenYou: { showYouSheet = true },
                 todayDashboard: settings.activeProfile.isChild ? nil : {
-                    AnyView(
-                        TodayView(
-                            onContinuePractice: { count, starter in
-                                practiceSize = count
-                                starterPractice = starter
-                                comebackCardIds = []
-                                showQuickPractice = true
-                            },
-                            onStartComeback: { ids in
-                                comebackCardIds = ids
-                                showQuickPractice = true
-                            },
-                            onOpenSearch: {},
-                            onOpenListening: { showListening = true },
-                            onOpenReader: { showReader = true },
-                            onOpenYou: { showYouSheet = true },
-                            onOpenGrammarFsrsReview: { showGrammarFsrsReview = true },
-                            onOpenGrammarUnit: { unitId in requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId) },
-                            onOpenGradedReader: { showGradedReader = true },
-                            onOpenWritingStudio: { showWritingStudio = true },
-                            onOpenPronunciationLab: { showPronunciationLab = true },
-                            onOpenFluencySprint: { showFluencySprint = true },
-                            onOpenGrammarTopic: { topicId in requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) },
-                            embeddedInDictionary: true
-                        )
+                    let today = TodayView(
+                        onContinuePractice: { count, starter in
+                            practiceSize = count
+                            starterPractice = starter
+                            comebackCardIds = []
+                            showQuickPractice = true
+                        },
+                        onStartComeback: { ids in
+                            comebackCardIds = ids
+                            showQuickPractice = true
+                        },
+                        onOpenSearch: {},
+                        onOpenListening: { showListening = true },
+                        onOpenReader: { showReader = true },
+                        onOpenYou: { showYouSheet = true },
+                        onOpenGrammarFsrsReview: { showGrammarFsrsReview = true },
+                        onOpenGrammarUnit: { unitId in requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId) },
+                        onOpenGradedReader: { showGradedReader = true },
+                        onOpenWritingStudio: { showWritingStudio = true },
+                        onOpenPronunciationLab: { showPronunciationLab = true },
+                        onOpenFluencySprint: { showFluencySprint = true },
+                        onOpenGrammarTopic: { topicId in requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) },
+                        embeddedInDictionary: true
                     )
+                    #if DEBUG
+                    var debugToday = today
+                    debugToday.privateTodayCandidateInput = TodayPrivateDebugInput.load(
+                        profileID: settings.activeProfileId, isChild: settings.activeProfile.isChild
+                    )
+                    return AnyView(debugToday)
+                    #else
+                    return AnyView(today)
+                    #endif
                 }
             )
                 .id(settings.activeProfileId)
