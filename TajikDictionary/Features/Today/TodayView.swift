@@ -186,6 +186,15 @@ struct TodayView: View {
                             }
 
                             VStack(spacing: 8) {
+                                #if DEBUG
+                                if !settings.activeProfile.isChild {
+                                    NavigationLink("Offline learning preview · Text only") {
+                                        TodayLearningPreview(profileID: settings.activeProfileId)
+                                            .id(Data(settings.activeProfileId.utf8))
+                                    }
+                                    .frame(minHeight: 44)
+                                }
+                                #endif
                                 Button(action: onOpenGradedReader) {
                                     HStack {
                                         Image(systemName: "book.fill")

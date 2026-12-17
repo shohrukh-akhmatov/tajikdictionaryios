@@ -1,0 +1,163 @@
+#if DEBUG
+import SwiftUI
+
+// Synthetic content only. Production needs a vetted graded story and aligned prompts.
+@MainActor
+struct PreviewLesson {
+    typealias Slot = TodayLearningSlot
+    let store: TodayLearningSlotStore
+    let profileID: String
+
+    var key: Slot.Key { .init(profileID: profileID, fixtureID: "debug.library.v1") }
+
+    // Compare before applying a delayed binding or button callback. Never merge drafts.
+    func apply(_ action: Slot.Action, from snapshot: Slot?, now: Date) -> Slot? {
+        var current = store.restore(for: key, now: now) ?? Slot(key: key)
+        if var expected = snapshot {
+            expected.reduce(.resume, for: key, now: now)
+            guard expected == current else { return nil }
+        }
+        current.reduce(action, for: key, now: now)
+        current.reduce(.resume, for: key, now: now)
+        return store.save(current, for: key) ? current : nil
+    }
+}
+
+struct TodayLearningPreview: View {
+    typealias Slot = TodayLearningSlot
+    let profileID: String
+    @Environment(SettingsStore.self) private var settings
+    @Environment(\.scenePhase) private var phase
+    @State private var slot: Slot?
+    @State private var failed = false
+
+    private var active: Bool {
+        !settings.activeProfile.isChild && settings.activeProfileId.utf8.elementsEqual(profileID.utf8)
+    }
+
+    var body: some View {
+        Form {
+            if !active {
+                Text("Profile changed. Reopen from Today.")
+            } else if failed {
+                Text("Progress changed or could not be saved.")
+                Button("Reload saved work") { send(.resume, nil) }
+            } else if let slot {
+                switch slot.step {
+                case .reading: reading(slot)
+                case .writing: writing(slot)
+                case .probe: probe(slot)
+                }
+            }
+        }
+        .navigationTitle("Offline preview")
+        .onAppear { send(.resume, nil) }
+        .onChange(of: phase) {
+            if phase == .active { send(.resume, nil) }
+        }
+        .task(id: slot?.review) {
+            guard let slot, slot.step == .writing, slot.review != nil,
+                  let due = slot.dueAt else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow)))
+                try Task.checkCancellation()
+                send(.resume, nil)
+            } catch { return }
+        }
+    }
+
+    private func send(_ action: Slot.Action, _ snapshot: Slot?) {
+        guard active else { return }
+        let lesson = PreviewLesson(store: settings.todayLearningSlots, profileID: profileID)
+        slot = lesson.apply(action, from: snapshot, now: .now)
+        failed = slot == nil
+    }
+
+    private let story = "At the library, Jo asks, “Could I borrow a map for my walk?” The librarian finds one in a drawer."
+
+    @ViewBuilder private func reading(_ s: Slot) -> some View {
+        Section("Text only · No penalty") { Text(story) }
+        question(s, "place", "Where is Jo?", ["Library", "School"])
+        question(s, "item", "What does Jo need?", ["Book", "Map"])
+        question(s, "reason", "What is Jo planning?", ["Walk", "Swim"])
+        Button("Submit answers") { send(.submitAnswers, s) }
+            .disabled(s.answers.count != 3)
+    }
+
+    private func question(_ s: Slot, _ id: String, _ title: String, _ options: [String]) -> some View {
+        Section(title) {
+            ForEach(options.indices, id: \.self) { index in
+                Button {
+                    send(.answer(questionID: id, choice: index), s)
+                } label: {
+                    Label(options[index], systemImage: s.answers[id] == index ? "checkmark.circle.fill" : "circle")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityLabel("\(title) \(options[index])")
+                .accessibilityAddTraits(s.answers[id] == index ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder private func writing(_ s: Slot) -> some View {
+        Section("Reread") { Text(story) }
+        Section("Ask a friend to lend you a lamp. Explain why.") {
+            TextField("Your message", text: Binding(
+                get: { slot?.draft ?? "" }, set: { value in
+                    if let current = slot, current.first == s.first { send(.edit(value), current) }
+                }
+            ), axis: .vertical)
+            if s.first == nil {
+                Button("Submit first response") { send(.submit, s) }
+                    .disabled(s.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        if s.showsModel, let first = s.first {
+            Section("First response") { Text(first.response) }
+            Section("Reading review") {
+                Text(s.answers["place"] == 0 ? "Correct location." : "Jo goes to the library.")
+                Text(s.answers["item"] == 1 ? "Correct item." : "Jo asks for a map.")
+                Text(s.answers["reason"] == 0 ? "Correct plan." : "Jo needs directions for a walk.")
+            }
+            Section("Self-check") {
+                Text("Model: Could I borrow your lamp to finish my drawing?")
+                Text("Did you use Could I + verb, name the lamp and explain why? Compare meaning in your own words.")
+                if let review = s.review {
+                    switch review {
+                    case .guided: Text("Build a revision above using Could I … because …")
+                    case .retry: Text("Revise above to add the missing detail or form.")
+                    case .proceed: Text("Continue your usual practice.")
+                    }
+                    if let due = s.dueAt { Text("Memory check scheduled for \(due.formatted())") }
+                } else {
+                    Button("I need help making a request") { send(.selfCheck(.guided), s) }
+                    Button("I missed a detail or form") { send(.selfCheck(.retry), s) }
+                    Button("I included all three") { send(.selfCheck(.proceed), s) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func probe(_ s: Slot) -> some View {
+        Section("From memory, ask to use a garden for a party. Include the date.") {
+            if s.showsProbeReview, let attempt = s.probe {
+                Text(attempt.response)
+                Text("Check for Could I + verb, the garden, the party and the date.")
+                if s.probeHelpLogged {
+                    Text("Help recorded")
+                } else {
+                    Button("Record that I used help") { send(.logProbeHelp, s) }
+                }
+            } else {
+                TextField("Your answer", text: Binding(
+                    get: { slot?.probeDraft ?? "" }, set: { value in
+                        if let current = slot, current.probe == nil { send(.editProbe(value), current) }
+                    }
+                ), axis: .vertical)
+                Button("Submit memory check") { send(.submitProbe, s) }
+                    .disabled(s.probeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+}
+#endif
