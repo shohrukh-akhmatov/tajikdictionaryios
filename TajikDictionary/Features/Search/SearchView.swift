@@ -34,6 +34,9 @@ struct SearchView: View {
     @State private var selectedPosFilter: PartOfSpeech? = nil
     @State private var activeSegment: DictionarySegment = .explore
     @State private var showPhotoOcr = false
+    #if DEBUG
+    @State private var privateLookupTodayFocus: TodayPrivateLookup.Scope?
+    #endif
 
     /// Apple has no Tajik speech model, so voice search is shown only when a supported pair locale is available.
     private var voiceLocale: String? {
@@ -137,6 +140,20 @@ struct SearchView: View {
 
                 Divider()
 
+                #if DEBUG
+                if todayDashboard != nil, let match = TodayPrivateLookup.match(query, settings: settings) {
+                    Button {
+                        guard TodayPrivateLookup.match(query, settings: settings) == match else { return }
+                        privateLookupTodayFocus = match
+                        activeSegment = .explore
+                        query = ""
+                    } label: {
+                        Text("Test this lesson · Debug").frame(minHeight: 44)
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
+                }
+                #endif
+
                 contentView
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AppTheme.background)
@@ -180,6 +197,9 @@ struct SearchView: View {
             requestedSegment = nil
         }
         .onChange(of: query) { _, newValue in
+            #if DEBUG
+            if !newValue.isEmpty { privateLookupTodayFocus = nil }
+            #endif
             selectedPosFilter = nil
             triggerSearch(newValue, mode: settings.mode)
         }
@@ -190,6 +210,9 @@ struct SearchView: View {
             Task { await viewModel?.refreshWordOfTheDay(mode: settings.mode) }
         }
         .onChange(of: settings.mode) { _, newMode in
+            #if DEBUG
+            privateLookupTodayFocus = nil
+            #endif
             selectedPosFilter = nil
             triggerSearch(query, mode: newMode)
             Task { await viewModel?.refreshWordOfTheDay(mode: newMode) }
@@ -413,13 +436,23 @@ struct SearchView: View {
     private var homeScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                #if DEBUG
+                let showTodayFirst = privateLookupTodayFocus != nil
+                    && privateLookupTodayFocus == TodayPrivateLookup.currentScope(settings: settings)
+                if showTodayFirst, let todayDashboard { todayDashboard() }
+                #endif
+
                 if let wotd = viewModel?.wordOfTheDay {
                     wordOfTheDayCard(wotd)
                 }
 
+                #if DEBUG
+                if !showTodayFirst, let todayDashboard { todayDashboard() }
+                #else
                 if let todayDashboard {
                     todayDashboard()
                 }
+                #endif
 
                 if !recent.isEmpty {
                     let items = Array(recent.prefix(5))
