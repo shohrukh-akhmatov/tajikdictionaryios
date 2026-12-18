@@ -6,6 +6,92 @@ import SwiftData
 final class DictionaryTests: XCTestCase {
     #if DEBUG
     @MainActor
+    func testPrivateSavedPracticeRejectsStudyModeABAWithoutRejectingSameValue() async throws {
+        typealias Deck = WitnessedSavedWordGameDeck
+        let suite = "test.saved-study-mode-generation.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let initial = DictionaryMode.tjEn
+        let other = DictionaryMode.tjRu
+        settings.mode = .tjEn
+        settings.studyMode = initial
+
+        let container = try ModelContainer(
+            for: FavoriteItem.self, FlashcardProgress.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let profile = settings.activeProfile
+        let origin = SavedWordProfileOrigin(profileID: profile.id,
+            activation: settings.savedWordActivation, containerID: ObjectIdentifier(container))
+        let viewGeneration = UUID()
+        let sha = String(repeating: "a", count: 64)
+        let saved = FavoriteItem(entryId: 41, lang: "en", headword: "water", preview: "об")
+        saved.savedPracticeSourceReceipt = "dictionary-entry:v1:\(sha):41"
+        context.insert(saved)
+        try context.save()
+
+        let card = WordCardCandidate(entryId: 161, language: .tajik, headword: "об", preview: "water",
+            pos: .noun, frequency: 1, topic: nil, exampleTg: nil, examplePartner: nil)
+        let row = Deck.Row(sourceEntryID: 41, card: card, canonicalTargetReceipt: "dictionary-review:v1:\(sha):161")
+
+        func deck(duringMap: () -> Void) async -> [Deck.Row]? {
+            await Deck.resolveOriginal(origin: origin, contextID: ObjectIdentifier(context),
+                settings: settings, context: context, mode: initial, isOriginalSavedRound: { true }) { _ in
+                duringMap()
+                return [row]
+            }
+        }
+        let generation = settings.savedPracticeStudyModeGeneration
+        let same = await deck {
+            settings.studyMode = initial
+            settings.mode = .tjRu
+        }
+        XCTAssertEqual(same?.map(\.sourceEntryID), [41])
+        XCTAssertEqual(settings.savedPracticeStudyModeGeneration, generation)
+
+        let reloadedABA = await deck {
+            // This setter still runs during reload even when default writes are suppressed.
+            _ = settings.upsertImportedProfile(profile, settingsBackup: .init(studyMode: other.rawValue))
+            XCTAssertEqual(settings.studyMode, other)
+            XCTAssertNotEqual(settings.savedPracticeStudyModeGeneration, generation)
+            _ = settings.upsertImportedProfile(profile, settingsBackup: .init(studyMode: initial.rawValue))
+        }
+        XCTAssertNil(reloadedABA)
+        XCTAssertEqual(settings.studyMode, initial)
+        XCTAssertEqual(settings.savedWordActivation, origin.activation)
+
+        func inspect(_ mode: DictionaryMode) async -> Deck.ClassicOffer? {
+            let scope = Deck.ClassicScope(origin: origin, context: context, settings: settings,
+                mode: mode, viewGeneration: viewGeneration)
+            return await Deck.inspectClassicOfferOriginal(
+                sourceID: 41, targetID: 161, scope: scope, settings: settings, context: context,
+                isOriginalClassicView: { $0 == viewGeneration }
+            ) { _ in [row] }
+        }
+        let oldOffer = await inspect(initial)
+        let staleGrade = await Deck.commitClassicRatingOriginal(
+            try XCTUnwrap(oldOffer), rating: .good, now: Date(timeIntervalSince1970: 1_700_000_000),
+            settings: settings, context: context, isOriginalClassicView: { $0 == viewGeneration }
+        ) { _ in
+            settings.studyMode = other
+            settings.studyMode = initial
+            return [row]
+        }
+        XCTAssertFalse(staleGrade)
+        XCTAssertEqual(settings.studyMode, initial)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<FlashcardProgress>()), 0)
+        XCTAssertEqual(saved.savedPracticeSourceReceipt, "dictionary-entry:v1:\(sha):41")
+        XCTAssertFalse(context.hasChanges)
+        settings.studyMode = other
+        let fresh = await inspect(other)
+        XCTAssertNotNil(fresh)
+    }
+    #endif
+
+    #if DEBUG
+    @MainActor
     func testPrivateClassicGradeRejectsReplayAndUnprovedCollision() async throws {
         typealias Deck = WitnessedSavedWordGameDeck
         let suite = "test.witnessed-classic.\(UUID().uuidString)"

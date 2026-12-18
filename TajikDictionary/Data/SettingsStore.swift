@@ -684,9 +684,16 @@ final class SettingsStore {
         }
     }
 
+    #if DEBUG
+    @ObservationIgnored private(set) var savedPracticeStudyModeGeneration = UUID()
+    #endif
+
     /// Per-profile language the learning game pairs with Tajik (Russian or English). Independent of the dictionary mode.
     var studyMode: DictionaryMode {
         didSet {
+            #if DEBUG
+            if oldValue != studyMode { savedPracticeStudyModeGeneration = UUID() }
+            #endif
             guard !isReloadingProfileSettings else { return }
             defaults.set(studyMode.rawValue, forKey: Keys.studyMode(for: activeProfile.id))
             if activeProfile.id == LearnerProfile.defaultProfileId {

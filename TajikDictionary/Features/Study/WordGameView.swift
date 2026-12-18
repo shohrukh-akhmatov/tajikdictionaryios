@@ -1828,11 +1828,12 @@ enum WitnessedSavedWordGameDeck {
         isOriginalSavedRound: () -> Bool, map: ([Source]) async -> [Row]?
     ) async -> [Row]? {
         guard let origin else { return nil }
+        let modeGeneration = settings.savedPracticeStudyModeGeneration
         func current() -> Bool {
             !Task.isCancelled && isOriginalSavedRound() &&
             context === context.container.mainContext && ObjectIdentifier(context) == contextID &&
             origin.isCurrent(settings: settings, context: context) &&
-            settings.studyMode == mode && !context.hasChanges
+            settings.studyMode == mode && settings.savedPracticeStudyModeGeneration == modeGeneration && !context.hasChanges
         }
 
         func snapshot(targets: Set<Int64>? = nil) -> Snapshot? {
@@ -1889,7 +1890,9 @@ extension WitnessedSavedWordGameDeck {
         let settingsID: ObjectIdentifier
         let mode: DictionaryMode
         let viewGeneration: UUID
+        private let modeGeneration: UUID
 
+        @MainActor
         init(origin: SavedWordProfileOrigin, context: ModelContext, settings: SettingsStore,
              mode: DictionaryMode, viewGeneration: UUID) {
             self.origin = origin
@@ -1897,6 +1900,7 @@ extension WitnessedSavedWordGameDeck {
             settingsID = ObjectIdentifier(settings)
             self.mode = mode
             self.viewGeneration = viewGeneration
+            modeGeneration = settings.savedPracticeStudyModeGeneration
         }
 
         @MainActor
@@ -1907,7 +1911,7 @@ extension WitnessedSavedWordGameDeck {
             ObjectIdentifier(settings) == settingsID &&
             ObjectIdentifier(context) == contextID && context === context.container.mainContext &&
             origin.isCurrent(settings: settings, context: context) &&
-            settings.studyMode == mode && !context.hasChanges
+            settings.studyMode == mode && settings.savedPracticeStudyModeGeneration == modeGeneration && !context.hasChanges
         }
     }
 
