@@ -1,5 +1,8 @@
 import Foundation
 import SQLite3
+#if DEBUG
+import CryptoKit
+#endif
 
 enum SQLiteError: Error, LocalizedError {
     case openFailed(String)
@@ -105,3 +108,100 @@ struct SQLiteRow {
         return String(cString: cStr)
     }
 }
+
+#if DEBUG
+extension SQLiteDatabase {
+    enum BundledWitnessError: Error, Equatable {
+        case invalidExpectation, unsupportedRuntime, invalidBundledFile
+        case readFailure, lengthMismatch, digestMismatch
+    }
+
+    struct BundledWitness {
+        let database: SQLiteDatabase
+        let sha256: String
+
+        fileprivate init(database: SQLiteDatabase, sha256: String) {
+            self.database = database
+            self.sha256 = sha256
+        }
+    }
+
+    /// Explicit staging only. Supply the digest and length from reviewed package evidence.
+    static func openWitnessedBundledDictionary(expectedSHA256: String, expectedBytes: Int64) throws -> BundledWitness {
+        guard (100...(64 * 1024 * 1024)).contains(expectedBytes),
+              expectedSHA256.utf8.count == 64, expectedSHA256.utf8.allSatisfy({
+                  (48...57).contains($0) || (97...102).contains($0)
+              }) else { throw BundledWitnessError.invalidExpectation }
+
+        #if os(iOS) && !targetEnvironment(simulator) && !targetEnvironment(macCatalyst)
+        let bundle = Bundle.main
+        guard let resource = bundle.url(forResource: "dictionary", withExtension: "sqlite"),
+              let resources = bundle.resourceURL else { throw BundledWitnessError.invalidBundledFile }
+        let root = resources.resolvingSymlinksInPath().standardizedFileURL
+        let path = root.appendingPathComponent("dictionary.sqlite")
+        let values = try resource.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard resource.resolvingSymlinksInPath().standardizedFileURL.path == path.path,
+              values.isRegularFile == true, values.isSymbolicLink == false else {
+            throw BundledWitnessError.invalidBundledFile
+        }
+        let fm = FileManager.default
+        guard ["-wal", "-shm", "-journal"].allSatisfy({ suffix in
+            let sidecar = path.path + suffix
+            return !fm.fileExists(atPath: sidecar) &&
+                (try? fm.destinationOfSymbolicLink(atPath: sidecar)) == nil
+        }) else { throw BundledWitnessError.invalidBundledFile }
+
+        let database = try SQLiteDatabase(path: path.path)
+        try database.verifyOpenMainFile(expectedSHA256: expectedSHA256, expectedBytes: expectedBytes)
+        return BundledWitness(database: database, sha256: expectedSHA256)
+        #else
+        throw BundledWitnessError.unsupportedRuntime
+        #endif
+    }
+
+    /// The connection is still exclusively owned. Hash through its file object, not a reopened path.
+    private func verifyOpenMainFile(expectedSHA256: String, expectedBytes: Int64) throws {
+        guard let handle, sqlite3_db_readonly(handle, "main") == 1 else {
+            throw BundledWitnessError.readFailure
+        }
+        var rawFile: UnsafeMutablePointer<sqlite3_file>?
+        guard sqlite3_file_control(handle, "main", SQLITE_FCNTL_FILE_POINTER, &rawFile) == SQLITE_OK,
+              let file = rawFile else { throw BundledWitnessError.readFailure }
+
+        func fileSize() throws -> Int64 {
+            var size: Int64 = 0
+            guard let sizeOf = file.pointee.pMethods?.pointee.xFileSize,
+                  sizeOf(file, &size) == SQLITE_OK else { throw BundledWitnessError.readFailure }
+            return size
+        }
+        guard try fileSize() == expectedBytes else { throw BundledWitnessError.lengthMismatch }
+
+        var hash = SHA256()
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        var offset: Int64 = 0
+        while offset < expectedBytes {
+            let count = Int(min(Int64(buffer.count), expectedBytes - offset))
+            guard let read = file.pointee.pMethods?.pointee.xRead else {
+                throw BundledWitnessError.readFailure
+            }
+            let status = buffer.withUnsafeMutableBytes {
+                read(file, $0.baseAddress, Int32(count), offset)
+            }
+            guard status == SQLITE_OK else { throw BundledWitnessError.readFailure }
+            if offset == 0 {
+                guard buffer.prefix(16).elementsEqual("SQLite format 3\u{0}".utf8),
+                      buffer[18] == 1, buffer[19] == 1 else {
+                    throw BundledWitnessError.invalidBundledFile
+                }
+            }
+            buffer.withUnsafeBytes {
+                hash.update(bufferPointer: UnsafeRawBufferPointer(start: $0.baseAddress, count: count))
+            }
+            offset += Int64(count)
+        }
+        guard try fileSize() == expectedBytes else { throw BundledWitnessError.lengthMismatch }
+        let actual = hash.finalize().map { String(format: "%02x", Int($0)) }.joined()
+        guard actual == expectedSHA256 else { throw BundledWitnessError.digestMismatch }
+    }
+}
+#endif

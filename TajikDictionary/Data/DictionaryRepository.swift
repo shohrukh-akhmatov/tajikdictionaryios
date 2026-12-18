@@ -3,6 +3,9 @@ import Foundation
 /// Thread-safe read-only repository over the bundled `dictionary.sqlite`.
 actor DictionaryRepository {
     private let db: SQLiteDatabase
+    #if DEBUG
+    private let bundledWitness: SQLiteDatabase.BundledWitness?
+    #endif
     /// True when the bundled database carries the v2 `ipa` / `exam_tag` columns.
     private let hasIpaExamCols: Bool
 
@@ -12,9 +15,24 @@ actor DictionaryRepository {
         }
         let database = try SQLiteDatabase(path: url.path)
         self.db = database
+        #if DEBUG
+        self.bundledWitness = nil
+        #endif
         let columns = (try? database.query("PRAGMA table_info(entries)") { $0.string(1) }) ?? []
         self.hasIpaExamCols = columns.contains("ipa") && columns.contains("exam_tag")
     }
+
+    #if DEBUG
+    init(witnessedBundledSHA256: String, expectedBytes: Int64) throws {
+        let witness = try SQLiteDatabase.openWitnessedBundledDictionary(
+            expectedSHA256: witnessedBundledSHA256, expectedBytes: expectedBytes
+        )
+        self.db = witness.database
+        self.bundledWitness = witness
+        let columns = (try? witness.database.query("PRAGMA table_info(entries)") { $0.string(1) }) ?? []
+        self.hasIpaExamCols = columns.contains("ipa") && columns.contains("exam_tag")
+    }
+    #endif
 
     /// Correlated expression resolving a non-Tajik entry alias `e` to its primary Tajik concept entry
     /// (falls back to `e.id`), so quadrilingual examples and cloze cards are shared across language pairs.

@@ -4,6 +4,40 @@ import SwiftData
 @testable import TajikDictionary
 
 final class DictionaryTests: XCTestCase {
+    #if DEBUG
+    func testBundleWitnessRejectsMalformedExpectation() {
+        XCTAssertThrowsError(try DictionaryRepository(witnessedBundledSHA256: "invalid", expectedBytes: 43_282_432)) {
+            XCTAssertEqual($0 as? SQLiteDatabase.BundledWitnessError, .invalidExpectation)
+        }
+    }
+
+    #if os(iOS) && !targetEnvironment(simulator) && !targetEnvironment(macCatalyst)
+    func testPrivateBundleWitnessRejectsWrongSizeAndDigestAndQueriesOnMatch() async throws {
+        let sha = "5b41eb6be5eeb6c3210c2c48bbe0f2e890c1f6301b13da57f946d6086c8e4303"
+        let bytes: Int64 = 43_282_432
+        XCTAssertThrowsError(try DictionaryRepository(witnessedBundledSHA256: sha, expectedBytes: bytes + 1)) {
+            XCTAssertEqual($0 as? SQLiteDatabase.BundledWitnessError, .lengthMismatch)
+        }
+        XCTAssertThrowsError(try DictionaryRepository(
+            witnessedBundledSHA256: String(repeating: "0", count: 64), expectedBytes: bytes
+        )) {
+            XCTAssertEqual($0 as? SQLiteDatabase.BundledWitnessError, .digestMismatch)
+        }
+        let repo = try DictionaryRepository(witnessedBundledSHA256: sha, expectedBytes: bytes)
+        let result = try await repo.search(query: "об", mode: .tjEn)
+        XCTAssertTrue(result.results.contains { $0.headword == "об" && $0.language == .tajik })
+    }
+    #else
+    func testBundleWitnessDoesNotAuthorizeAnUnsupportedRuntime() {
+        XCTAssertThrowsError(try DictionaryRepository(
+            witnessedBundledSHA256: String(repeating: "0", count: 64), expectedBytes: 43_282_432
+        )) {
+            XCTAssertEqual($0 as? SQLiteDatabase.BundledWitnessError, .unsupportedRuntime)
+        }
+    }
+    #endif
+    #endif
+
     @MainActor
     func testSavedPresentationRetainsOriginalEvenWhenNumericIDIsReused() throws {
         let suite = "test.saved-snapshot.\(UUID().uuidString)"
