@@ -834,7 +834,9 @@ final class DelayedTransferTests: XCTestCase {
     @MainActor
     func testActionsRecheckAttestedIdentityAfterHydrationAndRejectChangedOrCorruptRecords() throws {
         try withDefaults { defaults in
-            let store = TodayLearningSlotStore(defaults: defaults) { self.scope.profileID }
+            let storeID = UUID()
+            var current = ProfileActivationToken(storeInstanceID: storeID, profileID: scope.profileID, generation: 1)
+            let store = TodayLearningSlotStore(defaults: defaults, currentToken: { current }, isTokenLive: { $0 == current })
             let firstScope = scope.firstResponseScope
             let probe = TodayPreviewCandidateInput.DelayedProbe(
                 originalContextID: originalPromptID, promptID: transferPromptID, prompt: unseenPromptText
@@ -863,6 +865,10 @@ final class DelayedTransferTests: XCTestCase {
                 scope: firstScope, probe: probe, attestation: attestation, store: store, token: nil
             ) else { return XCTFail("Expected a reviewed schedule") }
             let original = try XCTUnwrap(defaults.data(forKey: key))
+            let firstKeys = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("today_first_response.") }
+            XCTAssertEqual(firstKeys.count, 1)
+            let firstKey = try XCTUnwrap(firstKeys.first)
+            let firstBytes = try XCTUnwrap(defaults.data(forKey: firstKey))
             let replacements: [(Data?, DelayedTransferCommitFailure)] = [
                 (try changingPrompt(original), .corruptExistingRecord),
                 (Data([0xFF]), .corruptExistingRecord),
@@ -879,6 +885,7 @@ final class DelayedTransferTests: XCTestCase {
                     "Do not store", scope: scope, attestation: attestation, store: store, token: nil, now: due
                 ), .rejected(expectedFailure))
                 XCTAssertEqual(defaults.data(forKey: key), changed)
+                XCTAssertEqual(defaults.data(forKey: firstKey), firstBytes)
                 XCTAssertEqual(state.admission(scope: scope, now: start, authorized: true), .clockAdjusted)
             }
 
@@ -889,13 +896,48 @@ final class DelayedTransferTests: XCTestCase {
                 "Valid response", scope: scope, attestation: attestation, store: store, token: nil, now: due
             ) else { return XCTFail("Expected exact reviewed schedule to commit") }
 
+            guard case .recorded = state.recordGuidedReplay(
+                "Existing guided response", scope: scope, attestation: attestation,
+                store: store, token: current, now: due
+            ) else { return XCTFail("Expected existing guided evidence") }
             let completed = try XCTUnwrap(defaults.data(forKey: key))
-            let changedCompleted = try changingPrompt(completed)
-            defaults.set(changedCompleted, forKey: key)
+            var changedRecord = try XCTUnwrap(JSONSerialization.jsonObject(with: completed) as? [String: Any])
+            var changedTransfer = try XCTUnwrap(changedRecord["transfer"] as? [String: Any])
+            var changedFirst = try XCTUnwrap(changedTransfer["first"] as? [String: Any])
+            changedFirst["originalContextID"] = "Different original context under the same key"
+            changedTransfer["first"] = changedFirst
+            changedRecord["transfer"] = changedTransfer
+            let changedContext = try JSONSerialization.data(withJSONObject: changedRecord)
+
+            for changed in [try changingPrompt(completed), changedContext] {
+                defaults.set(completed, forKey: key)
+                guard case .scheduled = state.syncFromStore(
+                    scope: firstScope, probe: probe, attestation: attestation, store: store, token: current
+                ) else { return XCTFail("Expected the completed reviewed schedule") }
+                defaults.set(changed, forKey: key)
+                guard case .scheduled = store.loadDelayedTransfer(for: scope, token: current) else {
+                    return XCTFail("Expected structurally valid but no longer attested record")
+                }
+                XCTAssertEqual(state.recordGuidedReplay(
+                    "Do not record", scope: scope, attestation: attestation, store: store, token: current, now: due
+                ), .rejected(.corruptExistingRecord))
+                XCTAssertEqual(defaults.data(forKey: key), changed)
+                XCTAssertEqual(defaults.data(forKey: firstKey), firstBytes)
+            }
+
+            defaults.set(completed, forKey: key)
+            let stale = current
+            guard case .scheduled = state.syncFromStore(
+                scope: firstScope, probe: probe, attestation: attestation, store: store, token: stale
+            ) else { return XCTFail("Expected previously approved coordinator") }
+            current = ProfileActivationToken(storeInstanceID: storeID, profileID: "synthetic-B", generation: 2)
+            XCTAssertEqual(store.loadDelayedTransfer(for: scope, token: current), .unauthorized)
+            current = ProfileActivationToken(storeInstanceID: storeID, profileID: scope.profileID, generation: 3)
             XCTAssertEqual(state.recordGuidedReplay(
-                "Do not record", scope: scope, attestation: attestation, store: store, token: nil, now: due
-            ), .rejected(.corruptExistingRecord))
-            XCTAssertEqual(defaults.data(forKey: key), changedCompleted)
+                "Do not record", scope: scope, attestation: attestation, store: store, token: stale, now: due
+            ), .rejected(.unauthorizedOrStaleToken))
+            XCTAssertEqual(defaults.data(forKey: key), completed)
+            XCTAssertEqual(defaults.data(forKey: firstKey), firstBytes)
         }
     }
 
