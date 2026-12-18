@@ -207,11 +207,13 @@ struct RootView: View {
                 placementAfterOnboarding = startPlacement
                 showOnboarding = false
             }
+            .environment(settings)
         }
         .fullScreenCover(isPresented: $showPlacementTest, onDismiss: {
             Task { await AdsManager.shared.start() }
         }) {
             PlacementTestView()
+                .environment(settings)
         }
         .task {
             if let top = try? await repository?.spotlightEntries(mode: settings.mode, limit: 250) {
@@ -239,6 +241,7 @@ struct RootView: View {
                     selectedTab = .dictionary
                     deepLinkEntryId = entryId
                 }
+                .environment(settings)
             }
         }
         .fullScreenCover(isPresented: $showQuickPractice, onDismiss: { comebackCardIds = []; practiceSize = 5; starterPractice = false }) {
@@ -248,6 +251,7 @@ struct RootView: View {
                     isStarterRound: starterPractice,
                 priorityCardIds: comebackCardIds
             )
+            .environment(settings)
         }
         .fullScreenCover(isPresented: $showGrammarFsrsReview) {
             GrammarExercisePlayerView(
@@ -255,6 +259,7 @@ struct RootView: View {
                 scopeType: "fsrs_review",
                 targetId: "interleaved"
             )
+            .environment(settings)
         }
         .sheet(item: $requestedGrammarUnit) { unitTarget in
             NavigationStack {
@@ -263,6 +268,7 @@ struct RootView: View {
                     showPlacementTest = true
                 }
             }
+            .environment(settings)
         }
         .fullScreenCover(item: $requestedGrammarTopic) { topicTarget in
             NavigationStack {
@@ -275,6 +281,7 @@ struct RootView: View {
                         }
                     }
             }
+            .environment(settings)
         }
         .fullScreenCover(item: $requestedMediaId) { mediaTarget in
             NavigationStack {
@@ -282,30 +289,39 @@ struct RootView: View {
                     requestedMediaId = nil
                 }
             }
+            .environment(settings)
         }
         .sheet(isPresented: $showReferralFromLink) {
             ReferralSheetView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showListening) {
             ListeningSessionView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showReader) {
             ReaderView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showGradedReader) {
             GradedReaderView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showWritingStudio) {
             WritingStudioView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showPronunciationLab) {
             PronunciationLabView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showFluencySprint) {
             FluencySprintView()
+                .environment(settings)
         }
         .sheet(isPresented: $showYouSheet) {
             YouView(onClose: { showYouSheet = false })
+                .environment(settings)
         }
     }
 
