@@ -1,6 +1,62 @@
 import SwiftData
 import SwiftUI
 
+enum GrammarExerciseSummaryState: Equatable {
+    case notFinished
+    case invalid
+    case unscoredManualPractice(items: [GrammarItem])
+    case scored(
+        scorePct: Int,
+        correctAuto: Int,
+        totalAuto: Int,
+        passThresholdPct: Int,
+        passed: Bool,
+        isTest: Bool,
+        testScope: String,
+        showContinueAnyway: Bool
+    )
+}
+
+func evaluateGrammarExerciseSummary(
+    finished: Bool,
+    isTest: Bool,
+    testScope: String,
+    passMark: Double,
+    items: [GrammarItem],
+    gradedItems: [Int: Bool],
+    priorConsecutiveFails: Int
+) -> GrammarExerciseSummaryState {
+    guard finished else { return .notFinished }
+    guard !items.isEmpty else { return .invalid }
+
+    let autoIndices = items.indices.filter { items[$0].type.isAutoGraded }
+    if autoIndices.isEmpty {
+        let validManualPractice = !isTest && testScope == "practice" && items.allSatisfy {
+            $0.type == .freeWrite &&
+            !$0.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !$0.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return validManualPractice ? .unscoredManualPractice(items: items) : .invalid
+    }
+
+    let totalAuto = autoIndices.count
+    let correctAuto = autoIndices.filter { gradedItems[$0] == true }.count
+    let scorePct = (correctAuto * 100) / totalAuto
+    let passed = (Double(correctAuto) / Double(totalAuto)) >= passMark
+    let passThresholdPct = Int(passMark * 100)
+    let showContinueAnyway = testScope == "topic" && !passed && (priorConsecutiveFails + 1) >= 2
+    return .scored(
+        scorePct: scorePct,
+        correctAuto: correctAuto,
+        totalAuto: totalAuto,
+        passThresholdPct: passThresholdPct,
+        passed: passed,
+        isTest: isTest,
+        testScope: testScope,
+        showContinueAnyway: showContinueAnyway
+    )
+}
+
 private struct LoadedGrammarSession {
     let title: String
     let instruction: String
@@ -651,98 +707,163 @@ struct GrammarExercisePlayerView: View {
 
     @ViewBuilder
     private func summaryView(session: LoadedGrammarSession) -> some View {
-        let autoIndices = session.items.indices.filter { session.items[$0].type.isAutoGraded }
-        let totalAuto = max(1, autoIndices.count)
-        let correctAuto = autoIndices.filter { gradedItems[$0] == true }.count
-        let pct = autoIndices.isEmpty ? 100 : (correctAuto * 100) / totalAuto
-        let passed = !autoIndices.isEmpty && (Double(correctAuto) / Double(totalAuto)) >= session.passMark
-        let uniqueMissed = Array(Set(missedByIndex.values)).sorted()
-        let showContinueAnyway = session.testScope == "topic" && !passed && (session.priorConsecutiveFails + 1) >= 2
+        switch evaluateGrammarExerciseSummary(
+            finished: finished,
+            isTest: session.isTest,
+            testScope: session.testScope,
+            passMark: session.passMark,
+            items: session.items,
+            gradedItems: gradedItems,
+            priorConsecutiveFails: session.priorConsecutiveFails
+        ) {
+        case .notFinished, .invalid:
+            ContentUnavailableView {
+                Label(AppLanguage.localized("Grammar exercise unavailable"), systemImage: "text.book.closed")
+            } description: {
+                Text(AppLanguage.localized("This exercise could not be loaded."))
+            } actions: {
+                Button(AppLanguage.localized("Retry grammar exercise")) { retryLoad = UUID() }
+                    .buttonStyle(.adaptiveBordered)
+            }
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                AppCard(backgroundColor: (passed ? AppTheme.success : AppTheme.error).opacity(0.10)) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(
-                            session.testScope == "level" && passed
-                                ? AppLanguage.localized("Course Level Completed!")
-                                : (session.isTest
-                                    ? (passed ? String(format: AppLanguage.localized("Test Passed (%d%%)"), pct) : String(format: AppLanguage.localized("Review & Try Again (%d%%)"), pct))
-                                    : String(format: AppLanguage.localized("Practice Complete (%d%%)"), pct))
-                        )
-                        .font(.title3.weight(.bold))
-                        if !autoIndices.isEmpty {
-                            Text(String(format: AppLanguage.localized("%d / %d auto-graded items correct · Pass threshold %d%%"), correctAuto, totalAuto, Int(session.passMark * 100)))
-                                .font(.subheadline)
-                        }
-                        if session.testScope == "level" && passed {
-                            Text(String(format: AppLanguage.localized("Internal course milestone completed for %@ (not an official CEFR certification)."), session.levelId))
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
-                        }
-                    }
-                    .padding(16)
-                }
+        case let .unscoredManualPractice(manualItems):
+            let referenceItems = manualItems.filter {
+                !$0.rubric.isEmpty || ($0.modelAnswers.first?.isEmpty == false)
+            }
 
-                if session.isTest && !passed {
-                    let targets = uniqueMissed.isEmpty ? [session.targetId] : uniqueMissed
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
                     AppCard {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(AppLanguage.localized("Targeted Remediation")).font(.headline)
-                            Text(AppLanguage.localized("Review Form and Common Mistakes for each missed topic, then retake."))
-                                .font(.caption)
+                            Text(AppLanguage.localized("Practice complete"))
+                                .font(.title3.weight(.bold))
+                            Text(AppLanguage.localized("Not scored · Review your writing with the rubric and model answer."))
+                                .font(.subheadline)
                                 .foregroundStyle(AppTheme.textSecondary)
-                            if !session.remediationMd.isEmpty {
-                                GrammarMarkdownSectionView(markdown: session.remediationMd)
-                            }
-                            ForEach(targets, id: \.self) { tId in
-                                HStack(spacing: 8) {
-                                    Button(String(format: AppLanguage.localized("%@ · Form"), tId)) {
-                                        remediationTopic = GrammarTopicLaunch(topicId: tId, step: 2)
+                        }
+                        .padding(16)
+                    }
+
+                    if !referenceItems.isEmpty {
+                        AppCard {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(referenceItems) { manualItem in
+                                    if !manualItem.rubric.isEmpty {
+                                        Text(AppLanguage.localized("Self-check rubric"))
+                                            .font(.headline)
+                                        ForEach(Array(manualItem.rubric.enumerated()), id: \.offset) { _, criterion in
+                                            Text("• \(criterion)")
+                                                .font(.subheadline)
+                                        }
                                     }
-                                    .buttonStyle(.adaptiveBordered)
-                                    Button(String(format: AppLanguage.localized("%@ · Notes & P2"), tId)) {
-                                        remediationTopic = GrammarTopicLaunch(topicId: tId, step: 3)
+                                    if let model = manualItem.modelAnswers.first, !model.isEmpty {
+                                        Text(AppLanguage.localized("Model answer"))
+                                            .font(.headline)
+                                        Text(model)
+                                            .font(.subheadline)
                                     }
-                                    .buttonStyle(.adaptiveBordered)
                                 }
                             }
+                            .padding(14)
                         }
-                        .padding(14)
                     }
-                }
 
-                if showContinueAnyway {
-                    AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.35)) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(AppLanguage.localized("Keep moving forward")).font(.headline)
-                            Text(AppLanguage.localized("Two tough tries are part of learning. Add this topic to your FSRS review queue and continue ahead without getting stuck."))
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
-                            Button(AppLanguage.localized("Add to FSRS Review & Continue")) {
-                                scheduleTopicForFsrsSupport(session: session)
-                                dismiss()
-                            }
-                            .buttonStyle(.adaptiveBordered)
-                            .frame(maxWidth: .infinity)
-                        }
-                        .padding(14)
-                    }
+                    summaryActionButtons
                 }
-
-                HStack(spacing: 10) {
-                    Button(AppLanguage.localized("Retake")) {
-                        shuffleSeed += 1
-                    }
-                    .buttonStyle(.adaptiveBordered)
-                    .frame(maxWidth: .infinity)
-
-                    Button(AppLanguage.localized("Done")) { dismiss() }
-                        .buttonStyle(.adaptiveBorderedProminent)
-                        .frame(maxWidth: .infinity)
-                }
+                .padding(16)
             }
-            .padding(16)
+
+        case let .scored(scorePct, correctAuto, totalAuto, passThresholdPct, passed, isTest, testScope, showContinueAnyway):
+            let uniqueMissed = Array(Set(missedByIndex.values)).sorted()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    AppCard(backgroundColor: (passed ? AppTheme.success : AppTheme.error).opacity(0.10)) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(
+                                testScope == "level" && passed
+                                    ? AppLanguage.localized("Course Level Completed!")
+                                    : (isTest
+                                        ? (passed ? String(format: AppLanguage.localized("Test Passed (%d%%)"), scorePct) : String(format: AppLanguage.localized("Review & Try Again (%d%%)"), scorePct))
+                                        : String(format: AppLanguage.localized("Practice Complete (%d%%)"), scorePct))
+                            )
+                            .font(.title3.weight(.bold))
+                            Text(String(format: AppLanguage.localized("%d / %d auto-graded items correct · Pass threshold %d%%"), correctAuto, totalAuto, passThresholdPct))
+                                .font(.subheadline)
+                            if testScope == "level" && passed {
+                                Text(String(format: AppLanguage.localized("Internal course milestone completed for %@ (not an official CEFR certification)."), session.levelId))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                        }
+                        .padding(16)
+                    }
+
+                    if isTest && !passed {
+                        let targets = uniqueMissed.isEmpty ? [session.targetId] : uniqueMissed
+                        AppCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(AppLanguage.localized("Targeted Remediation")).font(.headline)
+                                Text(AppLanguage.localized("Review Form and Common Mistakes for each missed topic, then retake."))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                if !session.remediationMd.isEmpty {
+                                    GrammarMarkdownSectionView(markdown: session.remediationMd)
+                                }
+                                ForEach(targets, id: \.self) { tId in
+                                    HStack(spacing: 8) {
+                                        Button(String(format: AppLanguage.localized("%@ · Form"), tId)) {
+                                            remediationTopic = GrammarTopicLaunch(topicId: tId, step: 2)
+                                        }
+                                        .buttonStyle(.adaptiveBordered)
+                                        Button(String(format: AppLanguage.localized("%@ · Notes & P2"), tId)) {
+                                            remediationTopic = GrammarTopicLaunch(topicId: tId, step: 3)
+                                        }
+                                        .buttonStyle(.adaptiveBordered)
+                                    }
+                                }
+                            }
+                            .padding(14)
+                        }
+                    }
+
+                    if showContinueAnyway {
+                        AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.35)) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(AppLanguage.localized("Keep moving forward")).font(.headline)
+                                Text(AppLanguage.localized("Two tough tries are part of learning. Add this topic to your FSRS review queue and continue ahead without getting stuck."))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                Button(AppLanguage.localized("Add to FSRS Review & Continue")) {
+                                    scheduleTopicForFsrsSupport(session: session)
+                                    dismiss()
+                                }
+                                .buttonStyle(.adaptiveBordered)
+                                .frame(maxWidth: .infinity)
+                            }
+                            .padding(14)
+                        }
+                    }
+
+                    summaryActionButtons
+                }
+                .padding(16)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var summaryActionButtons: some View {
+        HStack(spacing: 10) {
+            Button(AppLanguage.localized("Retake")) {
+                shuffleSeed += 1
+            }
+            .buttonStyle(.adaptiveBordered)
+            .frame(maxWidth: .infinity)
+
+            Button(AppLanguage.localized("Done")) { dismiss() }
+                .buttonStyle(.adaptiveBorderedProminent)
+                .frame(maxWidth: .infinity)
         }
     }
 
