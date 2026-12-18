@@ -445,29 +445,94 @@ final class TodayFirstResponseBarrierTests: XCTestCase {
 
     @MainActor
     func testOptInFirstResponseFilesAcknowledgeOnlyPublishedBytesAndRestoreFromAnotherStore() throws {
-        try withDefaults { defaults in
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: root) }
-            let files = TodayLearningSlotStore.FirstResponseFiles(root: root)
-            let profile = "synthetic-profile"
-            let token = ProfileActivationToken(storeInstanceID: UUID(), profileID: profile, generation: 1)
-            let scope = TodayFirstResponseScope(profileID: profile, candidateID: "candidate", revision: "r1")
+        try withDefaults { writerDefaults in
+            try withDefaults { readerDefaults in
+                let fm = FileManager.default
+                let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                defer { try? fm.removeItem(at: root) }
+                let profile = "synthetic-profile"
+                let candidate = "zt07.en.a2.request.v1"
+                let revision = "b51feffc2911eb4e9e7eb2d67995bc6f352e380f975687321c04a5f6dc18e476"
+                let scope = TodayFirstResponseScope(profileID: profile, candidateID: candidate, revision: revision)
+                let note = try XCTUnwrap(TodayPrivateCommittedFeedback.admitted(candidateID: candidate, revision: revision))
+                let review = TodayPreviewCandidateInput.SelfReview(example: "Model", feedbackTg: "Намуна", committedFeedback: note)
+                let answer = "I’d like leave work early on Tuesday because I have an appointment."
+                let expected = TodayFirstAttempt(text: answer, submittedAt: start)
+                let writerToken = ProfileActivationToken(storeInstanceID: UUID(), profileID: profile, generation: 1)
+                let files = TodayLearningSlotStore.FirstResponseFiles(root: root)
 
-            let falselyAcknowledged = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
-                isTokenLive: { _ in true }, commitHook: { _, _, _ in .written }, firstResponseFiles: files)
-            XCTAssertEqual(falselyAcknowledged.commitFirstAttempt(text: "Not written", scope: scope, now: start),
-                           .rejected(.writeFailed))
-            XCTAssertEqual(falselyAcknowledged.loadFirstAttempt(for: scope), .empty)
+                let falseAck = TodayLearningSlotStore(defaults: writerDefaults, currentToken: { writerToken },
+                    isTokenLive: { $0 == writerToken }, commitHook: { _, _, _ in .written }, firstResponseFiles: files)
+                var failed = TodayPrivateFirstResponse()
+                XCTAssertEqual(failed.commitAndUnlock(answer, scope: scope, store: falseAck, token: writerToken, now: start),
+                               .rejected(.writeFailed))
+                XCTAssertEqual(falseAck.loadFirstAttempt(for: scope, token: writerToken), .empty)
+                failed.revealSelfReview(review)
+                XCTAssertNil(failed.first)
+                XCTAssertNil(failed.revealedReview)
+                XCTAssertNil(failed.committedFeedbackTg)
 
-            let writer = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
-                isTokenLive: { _ in true }, firstResponseFiles: files)
-            let expected = TodayFirstAttempt(text: "First response", submittedAt: start)
-            XCTAssertEqual(writer.commitFirstAttempt(text: expected.text, scope: scope, now: start), .committed(expected))
-            let reader = TodayLearningSlotStore(defaults: defaults, currentToken: { token },
-                isTokenLive: { _ in true }, firstResponseFiles: files)
-            XCTAssertEqual(reader.loadFirstAttempt(for: scope), .committed(expected))
-            XCTAssertEqual(reader.commitFirstAttempt(text: "Replacement", scope: scope, now: start),
-                           .rejected(.alreadyCommitted))
+                let writer = TodayLearningSlotStore(defaults: writerDefaults, currentToken: { writerToken },
+                    isTokenLive: { $0 == writerToken }, firstResponseFiles: files)
+                var sent = TodayPrivateFirstResponse()
+                XCTAssertEqual(sent.commitAndUnlock(answer, scope: scope, store: writer, token: writerToken, now: start),
+                               .committed(expected))
+                XCTAssertEqual(sent.first, answer)
+                XCTAssertNil(sent.revealedReview)
+
+                let dirs = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+                XCTAssertEqual(dirs.count, 1)
+                let records = try fm.contentsOfDirectory(at: try XCTUnwrap(dirs.first), includingPropertiesForKeys: nil)
+                XCTAssertEqual(records.count, 1)
+                let sealed = try XCTUnwrap(records.first)
+                let originalBytes = try Data(contentsOf: sealed)
+
+                // A fresh adapter, defaults suite, and token authority can restore only from disk.
+                let readerID = UUID()
+                let stale = ProfileActivationToken(storeInstanceID: readerID, profileID: profile, generation: 1)
+                let current = ProfileActivationToken(storeInstanceID: readerID, profileID: profile, generation: 2)
+                var active = stale
+                let reader = TodayLearningSlotStore(defaults: readerDefaults, currentToken: { active },
+                    isTokenLive: { $0 == active }, firstResponseFiles: .init(root: root))
+                active = current
+
+                let wrongRevision = TodayFirstResponseScope(profileID: profile, candidateID: candidate, revision: revision + "-other")
+                let wrongProfile = TodayFirstResponseScope(profileID: "other", candidateID: candidate, revision: revision)
+                let denied: [(TodayFirstAttemptLoadState, TodayFirstAttemptLoadState)] = [
+                    (reader.loadFirstAttempt(for: scope, token: writerToken), .unauthorized),
+                    (reader.loadFirstAttempt(for: scope, token: stale), .unauthorized),
+                    (reader.loadFirstAttempt(for: wrongRevision, token: current), .empty),
+                    (reader.loadFirstAttempt(for: wrongProfile, token: current), .unauthorized)
+                ]
+                func restored(_ result: TodayFirstAttemptLoadState) -> TodayPrivateFirstResponse {
+                    var state = TodayPrivateFirstResponse()
+                    if case .committed(let attempt) = result { state.restoreCommitted(attempt.text) }
+                    return state
+                }
+                for (result, denial) in denied {
+                    XCTAssertEqual(result, denial)
+                    var locked = restored(result)
+                    locked.revealSelfReview(review)
+                    XCTAssertNil(locked.first)
+                    XCTAssertNil(locked.revealedReview)
+                    XCTAssertNil(locked.committedFeedbackTg)
+                }
+                let loaded = reader.loadFirstAttempt(for: scope, token: current)
+                XCTAssertEqual(loaded, .committed(expected))
+                var reopened = restored(loaded)
+                XCTAssertEqual(reopened.first, answer)
+                XCTAssertNil(reopened.revealedReview)
+                XCTAssertNil(reopened.committedFeedbackTg)
+                reopened.revealSelfReview(review)
+                XCTAssertEqual(reopened.revealedReview, review)
+                XCTAssertEqual(reopened.committedFeedbackTg,
+                               "Пас аз “I’d like” калимаи “to”-ро илова кунед: “I’d like to leave”.")
+
+                XCTAssertEqual(reader.commitFirstAttempt(text: "Replacement", scope: scope,
+                    token: current, now: start.addingTimeInterval(60)), .rejected(.alreadyCommitted))
+                XCTAssertEqual(reader.loadFirstAttempt(for: scope, token: current), .committed(expected))
+                XCTAssertEqual(try Data(contentsOf: sealed), originalBytes)
+            }
         }
     }
 
