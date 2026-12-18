@@ -1879,3 +1879,253 @@ enum WitnessedSavedWordGameDeck {
     }
 }
 #endif
+
+#if DEBUG
+@MainActor
+extension WitnessedSavedWordGameDeck {
+    struct ClassicScope {
+        let origin: SavedWordProfileOrigin
+        let contextID: ObjectIdentifier
+        let settingsID: ObjectIdentifier
+        let mode: DictionaryMode
+        let viewGeneration: UUID
+
+        init(origin: SavedWordProfileOrigin, context: ModelContext, settings: SettingsStore,
+             mode: DictionaryMode, viewGeneration: UUID) {
+            self.origin = origin
+            contextID = ObjectIdentifier(context)
+            settingsID = ObjectIdentifier(settings)
+            self.mode = mode
+            self.viewGeneration = viewGeneration
+        }
+
+        @MainActor
+        fileprivate func current(
+            settings: SettingsStore, context: ModelContext, isOriginalClassicView: (UUID) -> Bool
+        ) -> Bool {
+            !Task.isCancelled && isOriginalClassicView(viewGeneration) &&
+            ObjectIdentifier(settings) == settingsID &&
+            ObjectIdentifier(context) == contextID && context === context.container.mainContext &&
+            origin.isCurrent(settings: settings, context: context) &&
+            settings.studyMode == mode && !context.hasChanges
+        }
+    }
+
+    fileprivate struct ClassicProgressStamp: Equatable {
+        let identity: PersistentIdentifier
+        let snapshot: WordProgressSnapshot
+        let lang: String
+        let headword: String
+        let preview: String
+        let intervalDays: Int
+        let easeFactor: Double
+        let rawVocabState: String
+        let isSuspended: Bool
+        let receipt: String?
+        let fsrs: FsrsState
+
+        init(_ row: FlashcardProgress) {
+            identity = row.persistentModelID
+            snapshot = row.snapshot
+            lang = row.lang
+            headword = row.headword
+            preview = row.preview
+            intervalDays = row.intervalDays
+            easeFactor = row.easeFactor
+            rawVocabState = row.vocabState
+            isSuspended = row.isSuspended
+            receipt = row.savedPracticeTargetReceipt
+            fsrs = FsrsState(
+                stabilityDays: row.stabilityDays, difficulty: row.difficulty,
+                reps: row.repetitions, lapses: row.lapses,
+                vocabState: VocabState(rawValue: row.vocabState) ?? .learning,
+                recognitionReps: row.recognitionReps, productionReps: row.productionReps,
+                contextReps: row.contextReps, listeningReps: row.listeningReps,
+                formReps: row.formReps, collocationReps: row.collocationReps,
+                calibratedGuesses: row.calibratedGuesses, overconfidentErrors: row.overconfidentErrors
+            )
+        }
+
+        func permits(_ row: Row) -> Bool {
+            snapshot.entryId == row.card.entryId && receipt == row.canonicalTargetReceipt &&
+            lang == row.card.language.rawValue && headword == row.card.headword &&
+            !isSuspended && rawVocabState != VocabState.suspended.rawValue && !snapshot.isKnownSkipped
+        }
+    }
+
+    fileprivate struct ClassicSourceStamp: Equatable {
+        let identity: PersistentIdentifier
+        let source: Source
+        let snapshot: SavedWordSnapshot
+        let addedAt: Date
+
+        @MainActor
+        init(_ row: FavoriteItem) {
+            identity = row.persistentModelID
+            source = .init(entryID: row.entryId, receipt: row.savedPracticeSourceReceipt)
+            snapshot = SavedWordSnapshot(row)
+            addedAt = row.addedAt
+        }
+    }
+
+    fileprivate struct ClassicRows {
+        let source: ClassicSourceStamp
+        let expectedProgress: ClassicProgressStamp?
+        let liveProgress: FlashcardProgress?
+
+        func sameContents(as other: ClassicRows) -> Bool {
+            source == other.source && expectedProgress == other.expectedProgress
+        }
+    }
+
+    struct ClassicOffer {
+        fileprivate let scope: ClassicScope
+        fileprivate let repository: DictionaryRepository?
+        fileprivate let row: Row
+        fileprivate let expectedSource: ClassicSourceStamp
+        fileprivate let expectedProgress: ClassicProgressStamp?
+    }
+
+    private static func readClassicRows(
+        _ sourceID: Int64, _ targetID: Int64, context: ModelContext
+    ) throws -> ClassicRows? {
+        var sourceQuery = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == sourceID })
+        sourceQuery.fetchLimit = 2
+        var targetQuery = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == targetID })
+        targetQuery.fetchLimit = 2
+        let sources = try context.fetch(sourceQuery)
+        let targets = try context.fetch(targetQuery)
+        guard sources.count == 1, targets.count <= 1 else { return nil }
+        return .init(source: ClassicSourceStamp(sources[0]),
+                     expectedProgress: targets.first.map(ClassicProgressStamp.init),
+                     liveProgress: targets.first)
+    }
+
+    private static func sameCanonicalRow(_ a: Row, _ b: Row) -> Bool {
+        a.sourceEntryID == b.sourceEntryID && a.card == b.card &&
+        a.canonicalTargetReceipt == b.canonicalTargetReceipt
+    }
+
+    static func inspectClassicOffer(
+        sourceID: Int64, targetID: Int64, scope: ClassicScope,
+        settings: SettingsStore, context: ModelContext, repository: DictionaryRepository,
+        isOriginalClassicView: (UUID) -> Bool
+    ) async -> ClassicOffer? {
+        guard repository.requiresWitnessedFavoriteSave else { return nil }
+        return await inspectClassicOfferOriginal(
+            sourceID: sourceID, targetID: targetID, scope: scope, settings: settings, context: context,
+            repository: repository, isOriginalClassicView: isOriginalClassicView
+        ) { source in
+            try? await repository.witnessedSavedWordGameRows(sources: [source], mode: scope.mode)
+        }
+    }
+
+    // The injected synthetic mapper has no route into commitClassicRating without a witnessed repository.
+    static func inspectClassicOfferOriginal(
+        sourceID: Int64, targetID: Int64, scope: ClassicScope,
+        settings: SettingsStore, context: ModelContext, repository: DictionaryRepository? = nil,
+        isOriginalClassicView: (UUID) -> Bool, map: (Source) async -> [Row]?
+    ) async -> ClassicOffer? {
+        guard sourceID > 0, targetID > 0,
+              scope.current(settings: settings, context: context, isOriginalClassicView: isOriginalClassicView),
+              let before = try? readClassicRows(sourceID, targetID, context: context),
+              before.source.source.receipt != nil,
+              let mapped = await map(before.source.source), mapped.count == 1, let row = mapped.first,
+              row.sourceEntryID == sourceID, row.card.entryId == targetID,
+              scope.current(settings: settings, context: context, isOriginalClassicView: isOriginalClassicView),
+              let after = try? readClassicRows(sourceID, targetID, context: context),
+              after.sameContents(as: before),
+              after.expectedProgress.map({ $0.permits(row) }) ?? true else { return nil }
+
+        return .init(scope: scope, repository: repository, row: row,
+                     expectedSource: after.source, expectedProgress: after.expectedProgress)
+    }
+
+    static func commitClassicRating(
+        _ offer: ClassicOffer, rating: ReviewRating, now: Date = .now,
+        settings: SettingsStore, context: ModelContext, isOriginalClassicView: (UUID) -> Bool
+    ) async -> Bool {
+        guard let repository = offer.repository, repository.requiresWitnessedFavoriteSave else { return false }
+        return await commitClassicRatingOriginal(
+            offer, rating: rating, now: now, settings: settings, context: context,
+            isOriginalClassicView: isOriginalClassicView
+        ) { source in
+            try? await repository.witnessedSavedWordGameRows(sources: [source], mode: offer.scope.mode)
+        }
+    }
+
+    static func commitClassicRatingOriginal(
+        _ offer: ClassicOffer, rating: ReviewRating, now: Date,
+        settings: SettingsStore, context: ModelContext, isOriginalClassicView: (UUID) -> Bool,
+        map: (Source) async -> [Row]?
+    ) async -> Bool {
+        let scope = offer.scope
+        let card = offer.row.card
+        let timestamp = now.timeIntervalSince1970
+        guard timestamp.isFinite, timestamp > 0,
+              scope.current(settings: settings, context: context, isOriginalClassicView: isOriginalClassicView),
+              let mapped = await map(offer.expectedSource.source), mapped.count == 1,
+              let actual = mapped.first, sameCanonicalRow(offer.row, actual),
+              scope.current(settings: settings, context: context, isOriginalClassicView: isOriginalClassicView),
+              let live = try? readClassicRows(offer.row.sourceEntryID, card.entryId, context: context),
+              live.source == offer.expectedSource, live.expectedProgress == offer.expectedProgress,
+              live.expectedProgress.map({ $0.permits(offer.row) }) ?? true else { return false }
+
+        let last = live.expectedProgress?.snapshot.lastReviewedAt
+        if let last, !(now > last) { return false }
+        let fsrsRating: FsrsRating = switch rating {
+        case .again: .again
+        case .good: .good
+        case .easy: .easy
+        }
+        let review = FsrsScheduler.review(
+            current: live.expectedProgress?.fsrs ?? FsrsState(), rating: fsrsRating,
+            elapsedDays: last.map { max(0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0,
+            now: now, context: ReviewContext(skill: .recognition,
+                isCollocation: card.headword.trimmingCharacters(in: .whitespacesAndNewlines).contains(" "))
+        )
+        let days = max(1, review.intervalDays)
+        let mastery = WordGameEngine.evaluateClassicFlashcard(
+            existing: live.expectedProgress?.snapshot, entryId: card.entryId, rating: rating,
+            intervalDays: days, nextDue: review.nextReviewAt, now: now
+        ).updated.masteryStage
+        guard scope.current(settings: settings, context: context, isOriginalClassicView: isOriginalClassicView)
+        else { return false }
+
+        // No await from the last comparison through the save. This is in-process
+        // single-writer staging, not cross-context SwiftData compare-and-insert.
+        let row = live.liveProgress ?? FlashcardProgress(
+            entryId: card.entryId, lang: card.language.rawValue, headword: card.headword, preview: card.preview
+        )
+        row.repetitions = review.state.reps
+        row.intervalDays = days
+        row.nextReviewAt = review.nextReviewAt
+        row.masteryStage = mastery
+        row.stabilityDays = review.state.stabilityDays
+        row.lapses = review.state.lapses
+        row.lastReviewedAt = now
+        row.difficulty = review.state.difficulty
+        row.vocabState = review.state.vocabState.rawValue
+        row.recognitionReps = review.state.recognitionReps
+        row.productionReps = review.state.productionReps
+        row.contextReps = review.state.contextReps
+        row.listeningReps = review.state.listeningReps
+        row.formReps = review.state.formReps
+        row.collocationReps = review.state.collocationReps
+        row.calibratedGuesses = review.state.calibratedGuesses
+        row.overconfidentErrors = review.state.overconfidentErrors
+
+        if live.liveProgress == nil {
+            row.savedPracticeTargetReceipt = actual.canonicalTargetReceipt
+            context.insert(row)
+        }
+        do {
+            try context.save()
+            return true
+        } catch {
+            context.rollback()
+            return false
+        }
+    }
+}
+#endif

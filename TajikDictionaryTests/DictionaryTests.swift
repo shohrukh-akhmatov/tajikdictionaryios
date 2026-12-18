@@ -4,6 +4,85 @@ import SwiftData
 @testable import TajikDictionary
 
 final class DictionaryTests: XCTestCase {
+    #if DEBUG
+    @MainActor
+    func testPrivateClassicGradeRejectsReplayAndUnprovedCollision() async throws {
+        typealias Deck = WitnessedSavedWordGameDeck
+        let suite = "test.witnessed-classic.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let container = try ModelContainer(for: FavoriteItem.self, FlashcardProgress.self,
+            DailyStudyLog.self, CoinTransactionRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let generation = UUID()
+        let origin = SavedWordProfileOrigin(profileID: settings.activeProfile.id,
+            activation: settings.savedWordActivation, containerID: ObjectIdentifier(container))
+        let scope = Deck.ClassicScope(origin: origin, context: context, settings: settings,
+            mode: settings.studyMode, viewGeneration: generation)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let sha = String(repeating: "a", count: 64)
+        let saved = FavoriteItem(entryId: 41, lang: "en", headword: "water", preview: "об")
+        saved.savedPracticeSourceReceipt = "dictionary-entry:v1:\(sha):41"
+        context.insert(saved)
+        let old = FlashcardProgress(entryId: 161, lang: "tg", headword: "old", preview: "stored", repetitions: 7)
+        context.insert(old)
+        try context.save()
+        let card = WordCardCandidate(entryId: 161, language: .tajik, headword: "об", preview: "water",
+            pos: .noun, frequency: 1, topic: nil, exampleTg: nil, examplePartner: nil)
+        let row = Deck.Row(sourceEntryID: 41, card: card, canonicalTargetReceipt: "dictionary-review:v1:\(sha):161")
+        func inspect() async -> Deck.ClassicOffer? {
+            await Deck.inspectClassicOfferOriginal(sourceID: 41, targetID: 161, scope: scope, settings: settings,
+                context: context, isOriginalClassicView: { $0 == generation }) { _ in [row] }
+        }
+        func commit(_ offer: Deck.ClassicOffer, date: Date, change: (() throws -> Void)? = nil) async -> Bool {
+            await Deck.commitClassicRatingOriginal(offer, rating: .good, now: date, settings: settings, context: context,
+                isOriginalClassicView: { $0 == generation }) { _ in
+                do { try change?() } catch { XCTFail("Synthetic mutation failed: \(error)"); return nil }
+                return [row]
+            }
+        }
+        let collision = await inspect()
+        XCTAssertNil(collision)
+        XCTAssertEqual(old.preview, "stored")
+        XCTAssertEqual(old.repetitions, 7)
+        context.delete(old) // Test fixture only: make a truly unoccupied target for the positive case.
+        try context.save()
+        let first = await inspect()
+        let offer = try XCTUnwrap(first)
+        let noRepository = await Deck.commitClassicRating(offer, rating: .good, now: now,
+            settings: settings, context: context, isOriginalClassicView: { $0 == generation })
+        XCTAssertFalse(noRepository)
+        let fresh = await commit(offer, date: now)
+        XCTAssertTrue(fresh)
+        let replay = await commit(offer, date: now.addingTimeInterval(1))
+        XCTAssertFalse(replay)
+
+        let progress = try XCTUnwrap(context.fetch(FetchDescriptor<FlashcardProgress>()).first)
+        let id = progress.persistentModelID
+        XCTAssertEqual(progress.savedPracticeTargetReceipt, row.canonicalTargetReceipt)
+        XCTAssertEqual(progress.lastReviewedAt, now)
+        let prior = await inspect()
+        let expected = try XCTUnwrap(prior)
+        let changed = await commit(expected, date: now.addingTimeInterval(60)) {
+            progress.formReps += 1
+            try context.save()
+        }
+        XCTAssertFalse(changed)
+        XCTAssertEqual(progress.lastReviewedAt, now)
+        let ready = await inspect()
+        let resumed = await commit(try XCTUnwrap(ready), date: now.addingTimeInterval(86_400))
+        XCTAssertTrue(resumed)
+        XCTAssertEqual(progress.persistentModelID, id)
+        XCTAssertEqual(progress.preview, "water")
+        XCTAssertEqual(progress.savedPracticeTargetReceipt, row.canonicalTargetReceipt)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<DailyStudyLog>()), 0)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<CoinTransactionRecord>()), 0)
+        XCTAssertEqual(saved.preview, "об")
+    }
+    #endif
+
     @MainActor
     func testAmbientReviewRevokesOnlyTouchedProofAndRetainsLegacyCounters() throws {
         let suite = "test.ambient-review-receipts.\(UUID().uuidString)"
