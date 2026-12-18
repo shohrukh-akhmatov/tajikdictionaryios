@@ -1503,7 +1503,7 @@ final class SettingsStore {
         )
     }
 
-    private static func importRecords(
+    static func importRecords(
         into modelContext: ModelContext,
         favorites: [FavoritesBackup.Record],
         flashcards: [FavoritesBackup.FlashcardRecord],
@@ -1517,6 +1517,8 @@ final class SettingsStore {
             ))?.first
             let incomingDate = Date(timeIntervalSince1970: Double(record.addedAt) / 1000.0)
             if let existing {
+                // An imported row carries no verified local dictionary provenance.
+                if existing.savedPracticeSourceReceipt != nil { existing.savedPracticeSourceReceipt = nil }
                 existing.lang = record.lang
                 existing.headword = record.headword
                 existing.preview = record.preview
@@ -1541,6 +1543,8 @@ final class SettingsStore {
             let nextDate = Date(timeIntervalSince1970: Double(card.nextReviewAt) / 1000.0)
             let lastDate = card.lastReviewedAt.map { Date(timeIntervalSince1970: Double($0) / 1000.0) }
             if let existing {
+                // Even older incoming rows can merge counters into existing progress.
+                if existing.savedPracticeTargetReceipt != nil { existing.savedPracticeTargetReceipt = nil }
                 let incomingLast = card.lastReviewedAt ?? 0
                 let existingLast = existing.lastReviewedAt.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0
                 let incomingWinsTemporal = incomingLast > existingLast

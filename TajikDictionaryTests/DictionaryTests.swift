@@ -4,6 +4,84 @@ import SwiftData
 @testable import TajikDictionary
 
 final class DictionaryTests: XCTestCase {
+    @MainActor
+    func testBackupMergeRevokesOnlyTouchedSavedPracticeReceipts() throws {
+        let container = try ModelContainer(
+            for: FavoriteItem.self, FlashcardProgress.self, DailyStudyLog.self, WeeklyChallengeRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let sha = String(repeating: "a", count: 64)
+        let oldDate = Date(timeIntervalSince1970: 1_700_000_000)
+
+        func save(_ id: Int64, _ preview: String) -> FavoriteItem {
+            let row = FavoriteItem(entryId: id, lang: "en", headword: "bank", preview: preview, addedAt: oldDate)
+            row.savedPracticeSourceReceipt = "dictionary-entry:v1:\(sha):\(id)"
+            context.insert(row)
+            return row
+        }
+        func progress(_ id: Int64) -> FlashcardProgress {
+            let row = FlashcardProgress(entryId: id, lang: "tg", headword: "об", preview: "water",
+                repetitions: 7, intervalDays: 12, nextReviewAt: oldDate, lastReviewedAt: oldDate)
+            row.savedPracticeTargetReceipt = "dictionary-review:v1:\(sha):\(id)"
+            context.insert(row)
+            return row
+        }
+        let changedSave = save(41, "river shore")
+        let equalSave = save(42, "same gloss")
+        let untouchedSave = save(43, "keep gloss")
+        let newerProgress = progress(161)
+        let olderProgress = progress(162)
+        let untouchedProgress = progress(163)
+        try context.save()
+        let savedID = changedSave.persistentModelID
+        let progressID = newerProgress.persistentModelID
+
+        func incomingSave(_ id: Int64, _ preview: String) -> FavoritesBackup.Record {
+            .init(entryId: id, lang: "en", headword: "bank", preview: preview, addedAt: 1_700_000_001_000)
+        }
+        func incomingProgress(_ id: Int64, last: Int64, reps: Int, interval: Int) -> FavoritesBackup.FlashcardRecord {
+            .init(entryId: id, lang: "tg", headword: "об", preview: "water", repetitions: reps,
+                  intervalDays: interval, easeFactor: 2.5, nextReviewAt: 1_700_000_005_000,
+                  masteryStage: 0, stabilityDays: 0, lapses: 0, lastReviewedAt: last, isKnownSkipped: false)
+        }
+        let count = SettingsStore.importRecords(
+            into: context,
+            favorites: [incomingSave(41, "financial institution"), incomingSave(42, "same gloss"),
+                        incomingSave(44, "new save")],
+            flashcards: [incomingProgress(161, last: 1_700_000_001_000, reps: 9, interval: 17),
+                         incomingProgress(162, last: 1_699_999_999_000, reps: 2, interval: 1),
+                         incomingProgress(164, last: 1_700_000_001_000, reps: 3, interval: 4)],
+            dailyLogs: []
+        )
+        XCTAssertEqual(count, 6)
+        XCTAssertEqual(changedSave.persistentModelID, savedID)
+        XCTAssertEqual(changedSave.preview, "financial institution")
+        XCTAssertEqual(changedSave.addedAt, oldDate)
+        XCTAssertNil(changedSave.savedPracticeSourceReceipt)
+        XCTAssertEqual(equalSave.preview, "same gloss")
+        XCTAssertNil(equalSave.savedPracticeSourceReceipt)
+        XCTAssertEqual(untouchedSave.savedPracticeSourceReceipt, "dictionary-entry:v1:\(sha):43")
+
+        XCTAssertEqual(newerProgress.persistentModelID, progressID)
+        XCTAssertEqual(newerProgress.repetitions, 9)
+        XCTAssertEqual(newerProgress.intervalDays, 17)
+        XCTAssertNil(newerProgress.savedPracticeTargetReceipt)
+        XCTAssertEqual(olderProgress.repetitions, 7)
+        XCTAssertEqual(olderProgress.intervalDays, 12)
+        XCTAssertEqual(olderProgress.nextReviewAt, oldDate)
+        XCTAssertNil(olderProgress.savedPracticeTargetReceipt)
+        XCTAssertEqual(untouchedProgress.savedPracticeTargetReceipt, "dictionary-review:v1:\(sha):163")
+
+        let saved = try context.fetch(FetchDescriptor<FavoriteItem>())
+        let cards = try context.fetch(FetchDescriptor<FlashcardProgress>())
+        XCTAssertEqual(Set(saved.map(\.entryId)), [41, 42, 43, 44])
+        XCTAssertEqual(Set(cards.map(\.entryId)), [161, 162, 163, 164])
+        XCTAssertNil(try XCTUnwrap(saved.first { $0.entryId == 44 }).savedPracticeSourceReceipt)
+        XCTAssertNil(try XCTUnwrap(cards.first { $0.entryId == 164 }).savedPracticeTargetReceipt)
+        XCTAssertFalse(context.hasChanges)
+    }
+
     #if DEBUG
     @MainActor
     func testWitnessedDeckPreservesUnprovedCanonicalProgressAndRejectsStaleOrigin() async throws {
