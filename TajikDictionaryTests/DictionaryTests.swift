@@ -353,6 +353,136 @@ final class DictionaryTests: XCTestCase {
     }
 
     #if os(iOS) && !targetEnvironment(simulator) && !targetEnvironment(macCatalyst)
+    @MainActor
+    func testPrivatePinnedSavedPracticeCommitsOnceAndPreservesUnprovedCollision() async throws {
+        typealias Deck = WitnessedSavedWordGameDeck
+        let sha = "5b41eb6be5eeb6c3210c2c48bbe0f2e890c1f6301b13da57f946d6086c8e4303"
+        let repository = try DictionaryRepository(witnessedBundledSHA256: sha, expectedBytes: 43_282_432)
+        let mode = DictionaryMode.tjEn
+        let suite = "test.pinned-saved-practice.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.studyMode = mode
+
+        let result = try await repository.search(query: "water", mode: mode)
+        let hit = try XCTUnwrap(result.results.first { $0.language == .english && $0.headword == "water" })
+        let fetched = try await repository.witnessedDetailForSaving(id: hit.id, mode: mode)
+        let loaded = try XCTUnwrap(fetched)
+        let entry = loaded.detail.entry
+        XCTAssertEqual(entry.id, hit.id)
+        XCTAssertEqual(entry.language, .english)
+        XCTAssertEqual(loaded.sourceReceipt, "dictionary-entry:v1:\(sha):\(entry.id)")
+
+        func makeContainer() throws -> ModelContainer {
+            try ModelContainer(for: FavoriteItem.self, FlashcardProgress.self,
+                DailyStudyLog.self, CoinTransactionRecord.self,
+                configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        }
+        func origin(for container: ModelContainer) -> SavedWordProfileOrigin {
+            .init(profileID: settings.activeProfile.id, activation: settings.savedWordActivation,
+                  containerID: ObjectIdentifier(container))
+        }
+        func save(in container: ModelContainer) -> Bool {
+            let target = mode.translationTarget(for: entry.language)
+            let preview = (loaded.detail.translations[target] ?? [])
+                .prefix(4).map(\.headword).joined(separator: ", ")
+            let favorite = FavoriteItem(entryId: entry.id, lang: entry.language.rawValue,
+                headword: entry.headword, preview: preview)
+            favorite.savedPracticeSourceReceipt = loaded.sourceReceipt
+            return WitnessedFavoriteWriter.insertFresh(favorite, origin: origin(for: container),
+                capturedContextID: ObjectIdentifier(container.mainContext),
+                settings: settings, context: container.mainContext)
+        }
+
+        let clean = try makeContainer()
+        let context = clean.mainContext
+        XCTAssertTrue(save(in: clean))
+        XCTAssertFalse(save(in: clean))
+        let saved = try XCTUnwrap(context.fetch(FetchDescriptor<FavoriteItem>()).first)
+        XCTAssertEqual(saved.savedPracticeSourceReceipt, loaded.sourceReceipt)
+
+        let generation = UUID()
+        let resolved = await Deck.resolve(origin: origin(for: clean), contextID: ObjectIdentifier(context),
+            settings: settings, context: context, mode: mode, repository: repository,
+            isOriginalSavedRound: { true })
+        XCTAssertEqual(resolved?.count, 1)
+        let row = try XCTUnwrap(resolved?.first)
+        let targetID = row.card.entryId
+        XCTAssertEqual(row.sourceEntryID, entry.id)
+        XCTAssertNotEqual(targetID, entry.id)
+        XCTAssertEqual(row.card.language, .tajik)
+        XCTAssertEqual(row.card.headword, "об")
+        XCTAssertEqual(row.canonicalTargetReceipt, "dictionary-review:v1:\(sha):\(targetID)")
+        let scope = Deck.ClassicScope(origin: origin(for: clean), context: context, settings: settings,
+            mode: mode, viewGeneration: generation)
+        let inspected = await Deck.inspectClassicOffer(sourceID: entry.id, targetID: targetID,
+            scope: scope, settings: settings, context: context, repository: repository,
+            isOriginalClassicView: { $0 == generation })
+        let offer = try XCTUnwrap(inspected)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let committed = await Deck.commitClassicRating(offer, rating: .good, now: now,
+            settings: settings, context: context, isOriginalClassicView: { $0 == generation })
+        XCTAssertTrue(committed)
+        let progress = try XCTUnwrap(context.fetch(FetchDescriptor<FlashcardProgress>()).first)
+        let expected = FsrsScheduler.review(current: FsrsState(), rating: .good, elapsedDays: 0,
+            now: now, context: ReviewContext(skill: .recognition))
+        XCTAssertEqual(progress.entryId, targetID)
+        XCTAssertEqual(progress.savedPracticeTargetReceipt, row.canonicalTargetReceipt)
+        XCTAssertEqual(progress.lastReviewedAt, now)
+        XCTAssertEqual(progress.nextReviewAt, expected.nextReviewAt)
+        XCTAssertEqual(progress.repetitions, expected.state.reps)
+        XCTAssertEqual(progress.recognitionReps, expected.state.recognitionReps)
+        let committedSnapshot = progress.snapshot
+        let replay = await Deck.commitClassicRating(offer, rating: .good, now: now.addingTimeInterval(1),
+            settings: settings, context: context, isOriginalClassicView: { $0 == generation })
+        XCTAssertFalse(replay)
+        XCTAssertEqual(progress.snapshot, committedSnapshot)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<FlashcardProgress>()), 1)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<FavoriteItem>()), 1)
+
+        let blocked = try makeContainer()
+        let blockedContext = blocked.mainContext
+        let old = FlashcardProgress(entryId: targetID, lang: row.card.language.rawValue,
+            headword: row.card.headword, preview: row.card.preview,
+            repetitions: 7, intervalDays: 12, easeFactor: 2.2,
+            nextReviewAt: now.addingTimeInterval(12 * 86_400), masteryStage: 2,
+            lastReviewedAt: now.addingTimeInterval(-86_400), recognitionReps: 6)
+        blockedContext.insert(old)
+        try blockedContext.save()
+        let oldID = old.persistentModelID
+        let oldSnapshot = old.snapshot
+        XCTAssertTrue(save(in: blocked))
+        let rejectedDeck = await Deck.resolve(origin: origin(for: blocked),
+            contextID: ObjectIdentifier(blockedContext), settings: settings, context: blockedContext,
+            mode: mode, repository: repository, isOriginalSavedRound: { true })
+        XCTAssertEqual(rejectedDeck?.count, 0)
+        let blockedGeneration = UUID()
+        let blockedScope = Deck.ClassicScope(origin: origin(for: blocked), context: blockedContext,
+            settings: settings, mode: mode, viewGeneration: blockedGeneration)
+        let rejectedOffer = await Deck.inspectClassicOffer(sourceID: entry.id, targetID: targetID,
+            scope: blockedScope, settings: settings, context: blockedContext, repository: repository,
+            isOriginalClassicView: { $0 == blockedGeneration })
+        XCTAssertNil(rejectedOffer)
+        let preserved = try XCTUnwrap(blockedContext.fetch(FetchDescriptor<FlashcardProgress>()).first)
+        XCTAssertEqual(preserved.persistentModelID, oldID)
+        XCTAssertEqual(preserved.snapshot, oldSnapshot)
+        XCTAssertEqual(preserved.headword, row.card.headword)
+        XCTAssertEqual(preserved.preview, row.card.preview)
+        XCTAssertEqual(preserved.intervalDays, 12)
+        XCTAssertEqual(preserved.easeFactor, 2.2)
+        XCTAssertEqual(preserved.recognitionReps, 6)
+        XCTAssertNil(preserved.savedPracticeTargetReceipt)
+        XCTAssertEqual(try blockedContext.fetchCount(FetchDescriptor<FlashcardProgress>()), 1)
+        XCTAssertEqual(try blockedContext.fetchCount(FetchDescriptor<FavoriteItem>()), 1)
+
+        for testContext in [context, blockedContext] {
+            XCTAssertEqual(try testContext.fetchCount(FetchDescriptor<DailyStudyLog>()), 0)
+            XCTAssertEqual(try testContext.fetchCount(FetchDescriptor<CoinTransactionRecord>()), 0)
+            XCTAssertFalse(testContext.hasChanges)
+        }
+    }
+
     func testPrivateWitnessRetainsSourceAddressWhileResolvingActualCanonicalEntry() async throws {
         let sha = "5b41eb6be5eeb6c3210c2c48bbe0f2e890c1f6301b13da57f946d6086c8e4303"
         let repository = try DictionaryRepository(witnessedBundledSHA256: sha, expectedBytes: 43_282_432)
