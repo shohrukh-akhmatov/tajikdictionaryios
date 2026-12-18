@@ -67,7 +67,11 @@ struct EntryDetailView: View {
                         Image(systemName: isFavorite ? "star.fill" : "star")
                             .foregroundStyle(isFavorite ? AppTheme.accent : AppTheme.textSecondary)
                     }
-                    .accessibilityLabel(AppLanguage.localized( "Favorite"))
+                    .accessibilityLabel(
+                        isFavorite
+                            ? AppLanguage.localized("Remove from saved words")
+                            : AppLanguage.localized("Save word")
+                    )
                 }
             }
         }
