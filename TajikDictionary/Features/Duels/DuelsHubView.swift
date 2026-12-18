@@ -96,6 +96,7 @@ struct DuelsHubView: View {
             }
             .fullScreenCover(isPresented: $showSprint) {
                 WordGameView(source: .smartMix, roundSize: 10)
+                    .environment(settings)
             }
             .fullScreenCover(item: $activeDuelConfig) { cfg in
                 if let engine = DuelWordEngine.shared {
@@ -103,6 +104,7 @@ struct DuelsHubView: View {
                         activeDuelConfig = nil
                         Task { await refreshMatchesAndLeague() }
                     }
+                    .environment(settings)
                 } else {
                     VStack(spacing: 12) {
                         Text("Duel lexicon not loaded.")
