@@ -1466,6 +1466,7 @@ struct WordGameView: View {
         let now = Date.now
         let future = now.addingTimeInterval(180 * WordGameEngine.daySeconds)
         if let existing = progress.first(where: { $0.entryId == item.card.entryId }) {
+            existing.revokeSavedPracticeTargetReceiptForUnwitnessedMutation()
             existing.isKnownSkipped = true
             existing.masteryStage = 4
             existing.stabilityDays = 180
@@ -1572,6 +1573,7 @@ struct WordGameView: View {
         )
 
         if let existing {
+            existing.revokeSavedPracticeTargetReceiptForUnwitnessedMutation()
             existing.masteryStage = updated.masteryStage
             existing.stabilityDays = fsrsRes.state.stabilityDays
             existing.repetitions = fsrsRes.state.reps

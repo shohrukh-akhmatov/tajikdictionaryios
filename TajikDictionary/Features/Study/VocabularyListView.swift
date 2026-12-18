@@ -193,6 +193,7 @@ struct VocabularyListView: View {
     }
 
     private func queueForPractice(_ item: FlashcardProgress) {
+        item.revokeSavedPracticeTargetReceiptForUnwitnessedMutation()
         item.isKnownSkipped = false
         item.masteryStage = 0
         item.stabilityDays = 0.25

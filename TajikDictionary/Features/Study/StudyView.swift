@@ -453,6 +453,7 @@ struct StudyView: View {
         )
 
         if let existing {
+            existing.revokeSavedPracticeTargetReceiptForUnwitnessedMutation()
             existing.repetitions = fsrsResult.state.reps
             existing.intervalDays = max(1, fsrsResult.intervalDays)
             existing.nextReviewAt = fsrsResult.nextReviewAt

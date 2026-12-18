@@ -983,6 +983,7 @@ struct EntryDetailView: View {
         let studyPreview = previewString(for: detail, mode: settings.studyMode)
         let preview = studyPreview.isEmpty ? previewString(for: detail) : studyPreview
         if let existing = cardProgress {
+            existing.revokeSavedPracticeTargetReceiptForUnwitnessedMutation()
             existing.isKnownSkipped = false
             existing.masteryStage = 0
             existing.stabilityDays = 0.25
@@ -1015,6 +1016,7 @@ struct EntryDetailView: View {
         let studyPreview = previewString(for: detail, mode: settings.studyMode)
         let preview = studyPreview.isEmpty ? previewString(for: detail) : studyPreview
         if let existing = cardProgress {
+            existing.revokeSavedPracticeTargetReceiptForUnwitnessedMutation()
             existing.isKnownSkipped = true
             existing.masteryStage = 4
             existing.stabilityDays = 180

@@ -128,6 +128,13 @@ final class FlashcardProgress {
         self.overconfidentErrors = overconfidentErrors
     }
 
+    @MainActor
+    func revokeSavedPracticeTargetReceiptForUnwitnessedMutation() {
+        if savedPracticeTargetReceipt != nil {
+            savedPracticeTargetReceipt = nil
+        }
+    }
+
     var snapshot: WordProgressSnapshot {
         WordProgressSnapshot(
             entryId: entryId,

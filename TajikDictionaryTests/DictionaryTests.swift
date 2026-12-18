@@ -5,6 +5,57 @@ import SwiftData
 
 final class DictionaryTests: XCTestCase {
     @MainActor
+    func testAmbientReviewRevokesOnlyTouchedProofAndRetainsLegacyCounters() throws {
+        let suite = "test.ambient-review-receipts.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let container = try ModelContainer(
+            for: FlashcardProgress.self, DailyStudyLog.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let sha = String(repeating: "a", count: 64)
+        let old = Date(timeIntervalSince1970: 1_700_000_000)
+        func insert(_ id: Int64, proved: Bool) -> FlashcardProgress {
+            let card = FlashcardProgress(
+                entryId: id, lang: "tg", headword: "об", preview: "water",
+                repetitions: 3, intervalDays: 2, nextReviewAt: old, masteryStage: 1,
+                stabilityDays: 2, lastReviewedAt: old
+            )
+            if proved { card.savedPracticeTargetReceipt = "dictionary-review:v1:\(sha):\(id)" }
+            context.insert(card)
+            return card
+        }
+        let touched = insert(41, proved: true)
+        let ordinary = insert(42, proved: false)
+        let untouched = insert(43, proved: true)
+        try context.save()
+        let touchedID = touched.persistentModelID
+        for id: Int64 in [41, 42] {
+            settings.recordAmbientReview(
+                entryId: id, lang: "tg", headword: "об", preview: "water", knewIt: true, context: context
+            )
+        }
+        XCTAssertEqual(touched.persistentModelID, touchedID)
+        XCTAssertNil(touched.savedPracticeTargetReceipt)
+        XCTAssertNil(ordinary.savedPracticeTargetReceipt)
+        XCTAssertEqual(untouched.savedPracticeTargetReceipt, "dictionary-review:v1:\(sha):43")
+        XCTAssertEqual(untouched.masteryStage, 1)
+        XCTAssertEqual(untouched.lastReviewedAt, old)
+        for card in [touched, ordinary] {
+            XCTAssertEqual(card.masteryStage, 2)
+            XCTAssertGreaterThan(try XCTUnwrap(card.lastReviewedAt), old)
+        }
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<FlashcardProgress>()), 3)
+        let logs = try context.fetch(FetchDescriptor<DailyStudyLog>())
+        XCTAssertEqual(logs.reduce(0) { $0 + $1.wordsReviewed }, 2)
+        XCTAssertEqual(logs.reduce(0) { $0 + $1.correctReviews }, 2)
+        XCTAssertEqual(logs.reduce(0) { $0 + $1.xpEarned }, 16)
+        XCTAssertFalse(context.hasChanges)
+    }
+
+    @MainActor
     func testBackupMergeRevokesOnlyTouchedSavedPracticeReceipts() throws {
         let container = try ModelContainer(
             for: FavoriteItem.self, FlashcardProgress.self, DailyStudyLog.self, WeeklyChallengeRecord.self,

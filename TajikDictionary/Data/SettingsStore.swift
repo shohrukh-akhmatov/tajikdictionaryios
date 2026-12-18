@@ -546,6 +546,7 @@ final class SettingsStore {
             context: ReviewContext(skill: skill)
         )
         if let existing {
+            existing.revokeSavedPracticeTargetReceiptForUnwitnessedMutation()
             existing.masteryStage = min(4, max(0, existing.masteryStage + (knewIt ? 1 : -1)))
             existing.repetitions = res.state.reps
             existing.intervalDays = res.intervalDays

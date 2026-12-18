@@ -296,6 +296,7 @@ struct WritingStudioView: View {
                 now: now,
                 context: ReviewContext(skill: .production, isFormPrompt: true)
             )
+            card.revokeSavedPracticeTargetReceiptForUnwitnessedMutation()
             card.stabilityDays = scheduled.state.stabilityDays
             card.difficulty = scheduled.state.difficulty
             card.repetitions = scheduled.state.reps
