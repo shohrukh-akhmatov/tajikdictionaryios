@@ -6,6 +6,80 @@ import SwiftData
 final class DictionaryTests: XCTestCase {
     #if DEBUG
     @MainActor
+    func testWitnessedDeckPreservesUnprovedCanonicalProgressAndRejectsStaleOrigin() async throws {
+        let suite = "test.witnessed-deck.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let mode = settings.studyMode
+        let container = try ModelContainer(for: FavoriteItem.self, FlashcardProgress.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let origin = SavedWordProfileOrigin(profileID: settings.activeProfile.id,
+            activation: settings.savedWordActivation, containerID: ObjectIdentifier(container))
+        let sha = String(repeating: "a", count: 64)
+        let saved = FavoriteItem(entryId: 41, lang: "en", headword: "water", preview: "об")
+        saved.savedPracticeSourceReceipt = "dictionary-entry:v1:\(sha):41"
+        context.insert(saved)
+        try context.save()
+        let card = WordCardCandidate(entryId: 161, language: .tajik, headword: "об", preview: "water",
+            pos: .noun, frequency: 1, topic: nil, exampleTg: nil, examplePartner: nil)
+        let row = DictionaryRepository.WitnessedSavedWordGameRow(sourceEntryID: 41, card: card,
+            canonicalTargetReceipt: "dictionary-review:v1:\(sha):161")
+        func inspect(invalidate: Bool = false) async -> [DictionaryRepository.WitnessedSavedWordGameRow]? {
+            await WitnessedSavedWordGameDeck.resolveOriginal(origin: origin, contextID: ObjectIdentifier(context),
+                settings: settings, context: context, mode: mode, isOriginalSavedRound: { true }) { sources in
+                XCTAssertEqual(sources, [.init(entryID: 41, receipt: "dictionary-entry:v1:\(sha):41")])
+                if invalidate { settings.invalidateSavedWordRoutes() }
+                return [row]
+            }
+        }
+        let fresh = await inspect()
+        XCTAssertEqual(fresh?.map(\.sourceEntryID), [41])
+        XCTAssertEqual(fresh?.map { $0.card.entryId }, [161])
+        let old = FlashcardProgress(entryId: 161, lang: "tg", headword: "old", preview: "old", repetitions: 4)
+        context.insert(old)
+        try context.save()
+        let unresolved = await inspect()
+        XCTAssertEqual(unresolved?.count, 0)
+        old.savedPracticeTargetReceipt = "dictionary-review:v1:\(sha):41"
+        try context.save()
+        let wrongTarget = await inspect()
+        XCTAssertEqual(wrongTarget?.count, 0)
+        old.savedPracticeTargetReceipt = row.canonicalTargetReceipt
+        try context.save()
+        let verified = await inspect()
+        XCTAssertEqual(verified?.count, 1)
+        let stale = await inspect(invalidate: true)
+        XCTAssertNil(stale)
+        XCTAssertEqual(old.repetitions, 4)
+        XCTAssertEqual(old.headword, "old")
+        XCTAssertEqual(saved.preview, "об")
+        XCTAssertFalse(context.hasChanges)
+    }
+
+    #if os(iOS) && !targetEnvironment(simulator) && !targetEnvironment(macCatalyst)
+    func testPrivateWitnessRetainsSourceAddressWhileResolvingActualCanonicalEntry() async throws {
+        let sha = "5b41eb6be5eeb6c3210c2c48bbe0f2e890c1f6301b13da57f946d6086c8e4303"
+        let repository = try DictionaryRepository(witnessedBundledSHA256: sha, expectedBytes: 43_282_432)
+        let search = try await repository.search(query: "water", mode: .tjEn)
+        let english = try XCTUnwrap(search.results.first { $0.language == .english && $0.headword == "water" })
+        let proved = try await repository.witnessedSavedWordGameRows(
+            sources: [.init(entryID: english.id, receipt: "dictionary-entry:v1:\(sha):\(english.id)")], mode: .tjEn)
+        let row = try XCTUnwrap(proved?.first)
+        XCTAssertEqual(row.sourceEntryID, english.id)
+        XCTAssertNotEqual(row.card.entryId, english.id)
+        XCTAssertEqual(row.card.headword, "об")
+        XCTAssertEqual(row.canonicalTargetReceipt, "dictionary-review:v1:\(sha):\(row.card.entryId)")
+        let wrong = try await repository.witnessedSavedWordGameRows(
+            sources: [.init(entryID: english.id, receipt: nil)], mode: .tjEn)
+        XCTAssertEqual(wrong?.count, 0)
+    }
+    #endif
+    #endif
+
+    #if DEBUG
+    @MainActor
     func testWitnessedFavoriteInsertionPreservesCollisionAndRejectsStaleOrigin() throws {
         let suite = "test.witnessed-favorite.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

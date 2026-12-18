@@ -1485,15 +1485,25 @@ actor DictionaryRepository {
         mode: DictionaryMode,
         canonicalizeToTajik: Bool = false
     ) throws -> [WordCardCandidate] {
-        guard !ids.isEmpty else { return [] }
+        var allRows: [WordCardCandidate] = []
+        var seenIds = Set<Int64>()
+        try visitLearningEntryRows(ids, mode: mode, canonicalizeToTajik: canonicalizeToTajik) { _, _, _, card in
+            if seenIds.insert(card.entryId).inserted { allRows.append(card) }
+        }
+        return allRows.sorted(by: WordGameEngine.trainerOrder)
+    }
+
+    private func visitLearningEntryRows(
+        _ ids: [Int64], mode: DictionaryMode, canonicalizeToTajik: Bool,
+        visit: (Int64, Int64, String, WordCardCandidate) -> Void
+    ) throws {
+        guard !ids.isEmpty else { return }
         let partnerCol = Self.exampleColumn(for: mode.partner)
         let baseExCol = Self.exampleColumn(for: mode.base)
         let baseLang = mode.base.rawValue
         let bridge = Self.conceptBridge(base: mode.base)
         let rankCol = Self.learnRankColumn(for: mode)
         let clozeCol = mode.partner == .english ? "en_cloze" : "ru_cloze"
-        var allRows: [WordCardCandidate] = []
-        var seenIds = Set<Int64>()
 
         for chunkStart in stride(from: 0, to: ids.count, by: 400) {
             let chunk = Array(ids[chunkStart..<min(chunkStart + 400, ids.count)])
@@ -1531,10 +1541,10 @@ actor DictionaryRepository {
             var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text("ru")]
             chunk.forEach { bindings.append(.int64($0)) }
 
-            let rows = try db.query(sql, bindings: bindings) { row -> WordCardCandidate in
+            let rows = try db.query(sql, bindings: bindings) { row -> (source: Int64, target: Int64, language: String, card: WordCardCandidate) in
                 let resolvedId = canonicalizeToTajik ? row.int64(10) : row.int64(0)
                 let rank = row.intOrNil(9)
-                return WordCardCandidate(
+                let card = WordCardCandidate(
                     entryId: resolvedId,
                     language: Language(rawValue: row.string(1)) ?? .tajik,
                     headword: row.string(2),
@@ -1560,16 +1570,52 @@ actor DictionaryRepository {
                     clozeHintUz: row.stringOrNil(21),
                     clozeAcceptedUz: Self.splitAcceptedList(row.stringOrNil(22))
                 )
+                return (row.int64(0), row.int64(10), row.string(1), card)
             }
             for row in rows {
-                guard !row.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-                if seenIds.insert(row.entryId).inserted {
-                    allRows.append(row)
-                }
+                guard !row.card.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                visit(row.source, row.target, row.language, row.card)
             }
         }
-        return allRows.sorted(by: WordGameEngine.trainerOrder)
     }
+
+    #if DEBUG
+    struct SavedWordGameSource: Hashable, Sendable {
+        let entryID: Int64
+        let receipt: String?
+    }
+
+    struct WitnessedSavedWordGameRow: Sendable {
+        let sourceEntryID: Int64
+        let card: WordCardCandidate
+        let canonicalTargetReceipt: String
+    }
+
+    func witnessedSavedWordGameRows(
+        sources: [SavedWordGameSource], mode: DictionaryMode
+    ) throws -> [WitnessedSavedWordGameRow]? {
+        guard let witness = bundledWitness, witness.database === db else { return nil }
+        let grouped = Dictionary(grouping: sources, by: \.entryID)
+        let proved = sources.compactMap { source -> Int64? in
+            let id = source.entryID
+            guard id > 0, grouped[id]?.count == 1,
+                  source.receipt == "dictionary-entry:v1:\(witness.sha256):\(id)" else { return nil }
+            return id
+        }
+        let allowed = Set(proved)
+        var rows: [WitnessedSavedWordGameRow] = []
+        try visitLearningEntryRows(proved, mode: mode, canonicalizeToTajik: true) {
+            source, target, language, card in
+            guard allowed.contains(source), target > 0, card.entryId == target,
+                  language == mode.base.rawValue else { return }
+            rows.append(.init(
+                sourceEntryID: source, card: card,
+                canonicalTargetReceipt: "dictionary-review:v1:\(witness.sha256):\(target)"
+            ))
+        }
+        return rows
+    }
+    #endif
 
     /// Curated exam pack deck (`ielts`, `toefl`, `torfl_patent`) resolved into `mode` cards.
     func examPackCandidates(examTag: String, mode: DictionaryMode, limit: Int = 150) throws -> [WordCardCandidate] {

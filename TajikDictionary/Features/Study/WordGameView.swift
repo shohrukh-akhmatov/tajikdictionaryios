@@ -1778,3 +1778,102 @@ struct WordGameView: View {
         Int64(max(0, Date.now.timeIntervalSince(cardPresentedAt) * 1000))
     }
 }
+
+#if DEBUG
+@MainActor
+enum WitnessedSavedWordGameDeck {
+    typealias Source = DictionaryRepository.SavedWordGameSource
+    typealias Row = DictionaryRepository.WitnessedSavedWordGameRow
+
+    private struct SaveStamp: Hashable {
+        let persistentID: PersistentIdentifier
+        let source: Source
+        let lang: String
+        let headword: String
+        let preview: String
+        let addedAt: Date
+    }
+
+    private struct ProgressStamp: Hashable {
+        let persistentID: PersistentIdentifier
+        let snapshot: WordProgressSnapshot
+        let receipt: String?
+    }
+
+    private struct Snapshot {
+        let saves: [SaveStamp]
+        let progressByID: [Int64: [ProgressStamp]]
+    }
+
+    static func resolve(
+        origin: SavedWordProfileOrigin?, contextID: ObjectIdentifier,
+        settings: SettingsStore, context: ModelContext, mode: DictionaryMode,
+        repository: DictionaryRepository, isOriginalSavedRound: () -> Bool
+    ) async -> [Row]? {
+        guard repository.requiresWitnessedFavoriteSave else { return nil }
+        return await resolveOriginal(
+            origin: origin, contextID: contextID, settings: settings, context: context,
+            mode: mode, isOriginalSavedRound: isOriginalSavedRound
+        ) { sources in
+            try? await repository.witnessedSavedWordGameRows(sources: sources, mode: mode)
+        }
+    }
+
+    // Read-only inspection, never an authorization to grade.
+    static func resolveOriginal(
+        origin: SavedWordProfileOrigin?, contextID: ObjectIdentifier,
+        settings: SettingsStore, context: ModelContext, mode: DictionaryMode,
+        isOriginalSavedRound: () -> Bool, map: ([Source]) async -> [Row]?
+    ) async -> [Row]? {
+        guard let origin else { return nil }
+        func current() -> Bool {
+            !Task.isCancelled && isOriginalSavedRound() &&
+            context === context.container.mainContext && ObjectIdentifier(context) == contextID &&
+            origin.isCurrent(settings: settings, context: context) &&
+            settings.studyMode == mode && !context.hasChanges
+        }
+
+        func snapshot(targets: Set<Int64>? = nil) -> Snapshot? {
+            guard current() else { return nil }
+            do {
+                let saves = try context.fetch(FetchDescriptor<FavoriteItem>(
+                    sortBy: [SortDescriptor(\.addedAt, order: .reverse), SortDescriptor(\.entryId)]
+                )).map { item in
+                    SaveStamp(
+                        persistentID: item.persistentModelID,
+                        source: .init(entryID: item.entryId, receipt: item.savedPracticeSourceReceipt),
+                        lang: item.lang, headword: item.headword, preview: item.preview, addedAt: item.addedAt
+                    )
+                }
+                let progress = try context.fetch(FetchDescriptor<FlashcardProgress>())
+                    .filter { targets?.contains($0.entryId) ?? true }
+                    .map { item in
+                        ProgressStamp(persistentID: item.persistentModelID, snapshot: item.snapshot,
+                                      receipt: item.savedPracticeTargetReceipt)
+                    }
+                return Snapshot(saves: saves, progressByID: Dictionary(grouping: progress, by: \.snapshot.entryId))
+            } catch {
+                return nil
+            }
+        }
+
+        guard let before = snapshot(), let rows = await map(before.saves.map(\.source)) else { return nil }
+        let targets = Set(rows.map { $0.card.entryId })
+        guard let after = snapshot(targets: targets), before.saves == after.saves else { return nil }
+        for id in targets {
+            let old = before.progressByID[id] ?? []
+            let live = after.progressByID[id] ?? []
+            guard old.count == live.count, Set(old) == Set(live) else { return nil }
+        }
+        var seen = Set<Int64>()
+        let admitted = rows.filter { row in
+            let id = row.card.entryId
+            let progress = after.progressByID[id] ?? []
+            guard progress.isEmpty ||
+                (progress.count == 1 && progress[0].receipt == row.canonicalTargetReceipt) else { return false }
+            return seen.insert(id).inserted
+        }
+        return admitted.sorted { WordGameEngine.trainerOrder($0.card, $1.card) }
+    }
+}
+#endif
