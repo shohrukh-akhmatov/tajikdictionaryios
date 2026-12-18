@@ -5,6 +5,7 @@ actor DictionaryRepository {
     private let db: SQLiteDatabase
     #if DEBUG
     private let bundledWitness: SQLiteDatabase.BundledWitness?
+    nonisolated let requiresWitnessedFavoriteSave: Bool
     #endif
     /// True when the bundled database carries the v2 `ipa` / `exam_tag` columns.
     private let hasIpaExamCols: Bool
@@ -17,18 +18,38 @@ actor DictionaryRepository {
         self.db = database
         #if DEBUG
         self.bundledWitness = nil
+        self.requiresWitnessedFavoriteSave = false
         #endif
         let columns = (try? database.query("PRAGMA table_info(entries)") { $0.string(1) }) ?? []
         self.hasIpaExamCols = columns.contains("ipa") && columns.contains("exam_tag")
     }
 
     #if DEBUG
+    struct WitnessedFavoriteDetail: Sendable {
+        let detail: EntryDetail
+        let sourceReceipt: String
+
+        fileprivate init(detail: EntryDetail, sourceReceipt: String) {
+            self.detail = detail
+            self.sourceReceipt = sourceReceipt
+        }
+    }
+
+    func witnessedDetailForSaving(id: Int64, mode: DictionaryMode) throws -> WitnessedFavoriteDetail? {
+        guard let witness = bundledWitness, witness.database === db,
+              let loaded = try detail(id: id, mode: mode), loaded.entry.id == id else { return nil }
+        return WitnessedFavoriteDetail(
+            detail: loaded, sourceReceipt: "dictionary-entry:v1:\(witness.sha256):\(loaded.entry.id)"
+        )
+    }
+
     init(witnessedBundledSHA256: String, expectedBytes: Int64) throws {
         let witness = try SQLiteDatabase.openWitnessedBundledDictionary(
             expectedSHA256: witnessedBundledSHA256, expectedBytes: expectedBytes
         )
         self.db = witness.database
         self.bundledWitness = witness
+        self.requiresWitnessedFavoriteSave = true
         let columns = (try? witness.database.query("PRAGMA table_info(entries)") { $0.string(1) }) ?? []
         self.hasIpaExamCols = columns.contains("ipa") && columns.contains("exam_tag")
     }

@@ -27,6 +27,20 @@ struct EntryDetailView: View {
     @State private var revealedL1 = false
     @State private var sentenceToExplain: ExplainSentenceTarget?
 
+    #if DEBUG
+    @Environment(\.savedWordProfileOrigin) private var savedWordProfileOrigin
+    @State private var witnessedFavoriteSave: WitnessedFavoriteSave?
+
+    private struct WitnessedFavoriteSave {
+        let id = UUID()
+        let loaded: DictionaryRepository.WitnessedFavoriteDetail
+        let origin: SavedWordProfileOrigin?
+        let contextID: ObjectIdentifier
+        let mode: DictionaryMode
+        let repository: DictionaryRepository
+    }
+    #endif
+
     init(entryId: Int64) {
         self.entryId = entryId
         _favorites = Query(filter: #Predicate<FavoriteItem> { $0.entryId == entryId })
@@ -55,15 +69,16 @@ struct EntryDetailView: View {
         .onDisappear {
             AdsManager.shared.entryScreensVisible = max(0, AdsManager.shared.entryScreensVisible - 1)
             SpeechSpeaker.shared.stop()
+            #if DEBUG
+            witnessedFavoriteSave = nil
+            #endif
         }
         .navigationTitle(detail?.entry.headword ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let detail {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        toggleFavorite(detail)
-                    } label: {
+                    Button(action: favoriteAction(for: detail)) {
                         Image(systemName: isFavorite ? "star.fill" : "star")
                             .foregroundStyle(isFavorite ? AppTheme.accent : AppTheme.textSecondary)
                     }
@@ -74,6 +89,26 @@ struct EntryDetailView: View {
         .task(id: entryId) {
             isLoading = true
             revealedL1 = false
+            #if DEBUG
+            witnessedFavoriteSave = nil
+            if let repository, repository.requiresWitnessedFavoriteSave {
+                let origin = savedWordProfileOrigin
+                let contextID = ObjectIdentifier(modelContext)
+                let mode = settings.mode
+                let loaded = try? await repository.witnessedDetailForSaving(id: entryId, mode: mode)
+                let learner = try? await repository.fetchLearnerDetail(entryId: entryId, baseLang: mode.base)
+                guard !Task.isCancelled else { return }
+                detail = loaded?.detail
+                learnerDetail = learner
+                if let loaded {
+                    witnessedFavoriteSave = WitnessedFavoriteSave(
+                        loaded: loaded, origin: origin, contextID: contextID, mode: mode, repository: repository
+                    )
+                }
+                isLoading = false
+                return
+            }
+            #endif
             let loaded = try? await repository?.detail(id: entryId, mode: settings.mode)
             let learner = try? await repository?.fetchLearnerDetail(entryId: entryId, baseLang: settings.mode.base)
             detail = loaded
@@ -129,9 +164,7 @@ struct EntryDetailView: View {
                         .buttonStyle(.adaptiveBordered)
                         .disabled(!SpeechSpeaker.shared.canSpeak(detail.entry.language))
 
-                        Button {
-                            toggleFavorite(detail)
-                        } label: {
+                        Button(action: favoriteAction(for: detail)) {
                             Label(AppLanguage.localized("Save"), systemImage: isFavorite ? "star.fill" : "star")
                                 .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
@@ -845,6 +878,36 @@ struct EntryDetailView: View {
             .joined(separator: ", ")
     }
 
+    @MainActor
+    private func favoriteAction(for detail: EntryDetail) -> () -> Void {
+        #if DEBUG
+        if repository?.requiresWitnessedFavoriteSave == true {
+            let captured = witnessedFavoriteSave
+            return {
+                guard !isLoading, let captured, witnessedFavoriteSave?.id == captured.id,
+                      repository === captured.repository,
+                      detail.entry.id == captured.loaded.detail.entry.id, settings.mode == captured.mode else { return }
+                let entry = captured.loaded.detail.entry
+                let item = FavoriteItem(
+                    entryId: entry.id, lang: entry.language.rawValue, headword: entry.headword,
+                    preview: previewString(for: captured.loaded.detail, mode: captured.mode)
+                )
+                item.savedPracticeSourceReceipt = captured.loaded.sourceReceipt
+                _ = WitnessedFavoriteWriter.insertFresh(
+                    item, origin: captured.origin, capturedContextID: captured.contextID,
+                    settings: settings, context: modelContext
+                )
+            }
+        }
+        return {
+            guard repository?.requiresWitnessedFavoriteSave != true else { return }
+            toggleFavorite(detail)
+        }
+        #else
+        return { toggleFavorite(detail) }
+        #endif
+    }
+
     private func toggleFavorite(_ detail: EntryDetail) {
         if let existing = favorites.first {
             let deletedId = existing.entryId
@@ -978,3 +1041,41 @@ struct EntryDetailView: View {
         try? modelContext.save()
     }
 }
+
+#if DEBUG
+@MainActor
+enum WitnessedFavoriteWriter {
+    static func insertFresh(
+        _ item: FavoriteItem, origin: SavedWordProfileOrigin?, capturedContextID: ObjectIdentifier,
+        settings: SettingsStore, context: ModelContext
+    ) -> Bool {
+        guard let origin,
+              context === context.container.mainContext,
+              ObjectIdentifier(context) == capturedContextID,
+              origin.isCurrent(settings: settings, context: context),
+              item.savedPracticeSourceReceipt?.isEmpty == false,
+              !context.hasChanges else { return false }
+
+        let id = item.entryId
+        var request = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+        request.fetchLimit = 1
+        guard let existing = try? context.fetch(request), existing.isEmpty,
+              origin.isCurrent(settings: settings, context: context),
+              !context.hasChanges else { return false }
+
+        // In-process MainActor path only. The clean context makes rollback local
+        // to this insertion; SwiftData uniqueness is not a cross-writer lock.
+        context.insert(item)
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            return false
+        }
+
+        guard origin.isCurrent(settings: settings, context: context) else { return false }
+        settings.clearDeletedFavoriteId(id, profileId: origin.profileID)
+        return true
+    }
+}
+#endif

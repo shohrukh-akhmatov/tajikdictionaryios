@@ -5,6 +5,53 @@ import SwiftData
 
 final class DictionaryTests: XCTestCase {
     #if DEBUG
+    @MainActor
+    func testWitnessedFavoriteInsertionPreservesCollisionAndRejectsStaleOrigin() throws {
+        let suite = "test.witnessed-favorite.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let container = try ModelContainer(
+            for: FavoriteItem.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let context = container.mainContext
+        let profile = settings.activeProfile.id
+        let origin = SavedWordProfileOrigin(
+            profileID: profile, activation: settings.savedWordActivation,
+            containerID: ObjectIdentifier(container)
+        )
+        let legacy = FavoriteItem(entryId: 41, lang: "en", headword: "bank", preview: "river shore")
+        context.insert(legacy)
+        try context.save()
+        let legacyID = legacy.persistentModelID
+        for id: Int64 in [41, 73, 99] { settings.recordDeletedFavoriteId(id, profileId: profile) }
+        func insert(_ id: Int64) -> Bool {
+            let proposal = FavoriteItem(entryId: id, lang: "en", headword: "bank", preview: "financial institution")
+            proposal.savedPracticeSourceReceipt = "dictionary-entry:v1:\(String(repeating: "a", count: 64)):\(id)"
+            return WitnessedFavoriteWriter.insertFresh(
+                proposal, origin: origin, capturedContextID: ObjectIdentifier(context),
+                settings: settings, context: context
+            )
+        }
+        XCTAssertFalse(insert(41))
+        XCTAssertTrue(insert(73))
+        settings.invalidateSavedWordRoutes()
+        XCTAssertFalse(insert(99))
+
+        let rows = try context.fetch(FetchDescriptor<FavoriteItem>())
+        XCTAssertEqual(Set(rows.map(\.entryId)), [41, 73])
+        let preserved = try XCTUnwrap(rows.first { $0.entryId == 41 })
+        XCTAssertEqual(preserved.persistentModelID, legacyID)
+        XCTAssertEqual(preserved.preview, "river shore")
+        XCTAssertNil(preserved.savedPracticeSourceReceipt)
+        XCTAssertEqual(rows.first { $0.entryId == 73 }?.savedPracticeSourceReceipt,
+                       "dictionary-entry:v1:\(String(repeating: "a", count: 64)):73")
+        XCTAssertEqual(settings.deletedFavoriteIds(for: profile), [41, 99])
+        XCTAssertFalse(context.hasChanges)
+    }
+    #endif
+
+    #if DEBUG
     func testBundleWitnessRejectsMalformedExpectation() {
         XCTAssertThrowsError(try DictionaryRepository(witnessedBundledSHA256: "invalid", expectedBytes: 43_282_432)) {
             XCTAssertEqual($0 as? SQLiteDatabase.BundledWitnessError, .invalidExpectation)
