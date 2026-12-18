@@ -34,7 +34,10 @@ struct SearchView: View {
     @State private var voice = VoiceRecognizer()
     @State private var selectedPosFilter: PartOfSpeech? = nil
     @State private var activeSegment: DictionarySegment = .explore
+#if ENABLE_V2_PHOTO_OCR
+    // §42.1 Camera/Photo OCR deferred to v2 on both Android and iOS (§44 parity)
     @State private var showPhotoOcr = false
+#endif
 
     /// Apple has no Tajik speech model, so voice search is shown only when a supported pair locale is available.
     private var voiceLocale: String? {
@@ -103,6 +106,7 @@ struct SearchView: View {
                             .accessibilityLabel(AppLanguage.localized("Voice search"))
                         }
 
+#if ENABLE_V2_PHOTO_OCR
                         Button {
                             showPhotoOcr = true
                         } label: {
@@ -111,6 +115,7 @@ struct SearchView: View {
                         }
                         .buttonStyle(.adaptivePlain)
                         .accessibilityLabel("Photo OCR Lookup")
+#endif
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -198,11 +203,13 @@ struct SearchView: View {
         .sheet(item: $supportPayload) { payload in
             SupportFeedbackSheet(payload: payload)
         }
+#if ENABLE_V2_PHOTO_OCR
         .sheet(isPresented: $showPhotoOcr) {
             CameraOCRView { entryId in
                 navigationPath.append(entryId)
             }
         }
+#endif
     }
 
     @ViewBuilder
