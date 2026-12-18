@@ -20,6 +20,26 @@ private struct LoadedGrammarSession {
     let items: [GrammarItem]
 }
 
+private struct GrammarExerciseLoadRequest: Hashable {
+    let repository: ObjectIdentifier
+    let scope: String
+    let target: String
+    let shuffleSeed: Int
+    let retry: UUID
+    let supportsEnglish: Bool
+}
+
+private struct GrammarExerciseLoadSnapshot {
+    let request: GrammarExerciseLoadRequest
+    let session: LoadedGrammarSession?
+}
+
+private enum GrammarExerciseLoadPhase {
+    case loading
+    case available(LoadedGrammarSession)
+    case unavailable
+}
+
 struct GrammarExercisePlayerView: View {
     let repository: GrammarRepository
     let scopeType: String
@@ -31,7 +51,8 @@ struct GrammarExercisePlayerView: View {
     @Query private var coinRecords: [CoinTransactionRecord]
 
     @State private var shuffleSeed = 0
-    @State private var session: LoadedGrammarSession?
+    @State private var retryLoad = UUID()
+    @State private var completedLoad: GrammarExerciseLoadSnapshot?
     @State private var sessionId = UUID().uuidString
     @State private var currentIndex = 0
     @State private var textAnswer = ""
@@ -60,8 +81,25 @@ struct GrammarExercisePlayerView: View {
         coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
     }
 
+    private var loadRequest: GrammarExerciseLoadRequest {
+        GrammarExerciseLoadRequest(
+            repository: ObjectIdentifier(repository),
+            scope: scopeType,
+            target: targetId,
+            shuffleSeed: shuffleSeed,
+            retry: retryLoad,
+            supportsEnglish: settings.studyMode.supportsEnglishPractice
+        )
+    }
+
+    private var loadPhase: GrammarExerciseLoadPhase {
+        guard let completedLoad, completedLoad.request == loadRequest else { return .loading }
+        guard let session = completedLoad.session else { return .unavailable }
+        return .available(session)
+    }
+
     private var navTitle: String {
-        guard let session else { return AppLanguage.localized("Grammar Practice") }
+        guard case let .available(session) = loadPhase else { return AppLanguage.localized("Grammar Practice") }
         if session.fsrsMode == "interleaved" {
             return AppLanguage.localized("Interleaved FSRS Grammar Review")
         }
@@ -72,19 +110,32 @@ struct GrammarExercisePlayerView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let request = loadRequest
+        return NavigationStack {
             Group {
                 if !settings.studyMode.supportsEnglishPractice {
                     ContentUnavailableView("English grammar only", systemImage: "text.book.closed",
                                            description: Text("Russian grammar exercises are not available yet."))
-                } else if let session, !session.items.isEmpty {
-                    if finished {
-                        summaryView(session: session)
-                    } else {
-                        exerciseView(session: session)
-                    }
                 } else {
-                    ProgressView(AppLanguage.localized("Loading exercises…"))
+                    switch loadPhase {
+                    case .loading:
+                        ProgressView(AppLanguage.localized("Loading exercises…"))
+                    case let .available(session):
+                        if finished {
+                            summaryView(session: session)
+                        } else {
+                            exerciseView(session: session)
+                        }
+                    case .unavailable:
+                        ContentUnavailableView {
+                            Label(AppLanguage.localized("Grammar exercise unavailable"), systemImage: "text.book.closed")
+                        } description: {
+                            Text(AppLanguage.localized("This exercise could not be loaded."))
+                        } actions: {
+                            Button(AppLanguage.localized("Retry grammar exercise")) { retryLoad = UUID() }
+                                .buttonStyle(.adaptiveBordered)
+                        }
+                    }
                 }
             }
             .background(AppTheme.background)
@@ -95,8 +146,8 @@ struct GrammarExercisePlayerView: View {
                     Button(AppLanguage.localized("Close")) { dismiss() }
                 }
             }
-            .task(id: shuffleSeed) {
-                if settings.studyMode.supportsEnglishPractice { loadSession() }
+            .task(id: request) {
+                loadSession(for: request)
             }
             .sheet(item: $remediationTopic) { launch in
                 NavigationStack {
@@ -522,6 +573,9 @@ struct GrammarExercisePlayerView: View {
 
                     Button {
                         coachLoading = true
+                        let owner = sessionId
+                        let request = loadRequest
+                        let itemIndex = currentIndex
                         Task {
                             let res = await SupabaseSyncClient.shared.askAiAssistant(
                                 action: "grammar_write_coach",
@@ -539,6 +593,8 @@ struct GrammarExercisePlayerView: View {
                                 rubric: item.rubric,
                                 modelAnswer: item.modelAnswers.first
                             )
+                            guard !Task.isCancelled, owner == sessionId,
+                                  request == loadRequest, itemIndex == currentIndex else { return }
                             coachResponse = res
                             coachLoading = false
                         }
@@ -701,9 +757,9 @@ struct GrammarExercisePlayerView: View {
         }
     }
 
-    private func resetItemState(for item: GrammarItem) {
+    private func resetItemState(for item: GrammarItem?) {
         textAnswer = ""
-        blankAnswers = Array(repeating: "", count: item.blanks.count)
+        blankAnswers = Array(repeating: "", count: item?.blanks.count ?? 0)
         activeBlankIndex = 0
         focusedBlankIndex = nil
         orderedIndices = []
@@ -718,18 +774,11 @@ struct GrammarExercisePlayerView: View {
         appealed = false
     }
 
-    private func loadSession() {
-        sessionId = UUID().uuidString
-        currentIndex = 0
-        gradedItems = [:]
-        missedByIndex = [:]
-        appealedIndices = []
-        confidenceByIndex = [:]
-        submittedByIndex = [:]
-        finished = false
+    private func loadSession(for request: GrammarExerciseLoadRequest) {
+        guard !Task.isCancelled, request.supportsEnglish, request == loadRequest else { return }
 
         func shuffledIfNeeded(_ items: [GrammarItem]) -> [GrammarItem] {
-            shuffleSeed == 0 ? items : items.shuffled()
+            request.shuffleSeed == 0 ? items : items.shuffled()
         }
 
         func priorFailStreak(scope: String, id: String) -> Int {
@@ -752,8 +801,7 @@ struct GrammarExercisePlayerView: View {
                 let parts = targetId.split(separator: "-")
                 let topicId = parts.count >= 3 ? parts.prefix(3).joined(separator: "-") : targetId
                 guard let topic = try? repository.loadTopic(id: topicId) else { return nil }
-                let idx = topic.practice.firstIndex(where: { $0.id == targetId }) ?? 0
-                guard idx < topic.practice.count else { return nil }
+                guard let idx = topic.practice.firstIndex(where: { $0.id == targetId }) else { return nil }
                 let ex = topic.practice[idx]
                 return LoadedGrammarSession(
                     title: "\(topic.index.title) · \(ex.stage.uppercased())",
@@ -908,10 +956,18 @@ struct GrammarExercisePlayerView: View {
             }
         }()
 
-        session = loaded
-        if let first = loaded?.items.first {
-            resetItemState(for: first)
-        }
+        guard !Task.isCancelled, request == loadRequest else { return }
+        let available = loaded.flatMap { $0.items.isEmpty ? nil : $0 }
+        sessionId = UUID().uuidString
+        currentIndex = 0
+        gradedItems = [:]
+        missedByIndex = [:]
+        appealedIndices = []
+        confidenceByIndex = [:]
+        submittedByIndex = [:]
+        finished = false
+        resetItemState(for: available?.items.first)
+        completedLoad = GrammarExerciseLoadSnapshot(request: request, session: available)
     }
 
     private func scheduleTopicForFsrsSupport(session: LoadedGrammarSession) {
