@@ -4,6 +4,7 @@ import SwiftData
 /// Saved/favorite word persisted separately from the read-only dictionary DB.
 @Model
 final class FavoriteItem {
+    var savedPracticeSourceReceipt: String? = nil
     @Attribute(.unique) var entryId: Int64
     var lang: String
     var headword: String
@@ -48,6 +49,7 @@ final class HistoryItem {
 /// SM-2 & Lingvist-style periodic flashcard review state persisted separately from the read-only dictionary DB.
 @Model
 final class FlashcardProgress {
+    var savedPracticeTargetReceipt: String? = nil
     @Attribute(.unique) var entryId: Int64
     var lang: String
     var headword: String
