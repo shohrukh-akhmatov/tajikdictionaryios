@@ -15,6 +15,58 @@ final class TodayFirstResponseBarrierTests: XCTestCase {
     }
 
     @MainActor
+    func testPrivateRequestNoteUsesOnlyTheCommittedAnswerAfterExplicitReview() throws {
+        let candidateID = "zt07.en.a2.request.v1"
+        let revision = "b51feffc2911eb4e9e7eb2d67995bc6f352e380f975687321c04a5f6dc18e476"
+        let feedback = try XCTUnwrap(TodayPrivateCommittedFeedback.admitted(candidateID: candidateID, revision: revision))
+        XCTAssertNil(TodayPrivateCommittedFeedback.admitted(candidateID: candidateID, revision: "other"))
+        let review = TodayPreviewCandidateInput.SelfReview(example: "Model", feedbackTg: "Намуна", committedFeedback: feedback)
+        let correction = "Пас аз “I’d like” калимаи “to”-ро илова кунед: “I’d like to leave”."
+        let cases: [(String, String?)] = [
+            ("  I’d like leave early on Tuesday because I have a class.  ", correction),
+            ("I'd like leave work early on Tuesday because I have an appointment.", correction),
+            ("Could I leave work early on Tuesday because I have an exam?", nil),
+            ("I'd like to leave work early on Tuesday because I have an appointment.", nil),
+            ("I would like leave work early on Tuesday because I have an appointment.", nil),
+            ("I'd like leave early on Tuesday because I have an exam.", nil),
+            ("I'd like leave work early on Tuesday because I have a Kit.", nil),
+            ("I'd like leave work early on Tuesday\nbecause I have an exam.", nil),
+            ("She said, \"I'd like leave work early on Tuesday because I have an exam.\"", nil),
+            ("I'd like leave work early on Tuesday because I have an exam. Is that okay?", nil)
+        ]
+        for (answer, expectedNote) in cases {
+            try withDefaults { defaults in
+                let settings = SettingsStore(defaults: defaults)
+                let scope = TodayFirstResponseScope(profileID: settings.activeProfileId,
+                    candidateID: candidateID, revision: revision)
+                var response = TodayPrivateFirstResponse()
+                response.revealSelfReview(review)
+                XCTAssertNil(response.committedFeedbackTg)
+                XCTAssertEqual(response.commitAndUnlock(answer, scope: scope,
+                    store: settings.todayLearningSlots, token: settings.currentActivationToken, now: start),
+                    .committed(TodayFirstAttempt(text: answer, submittedAt: start)))
+                XCTAssertNil(response.committedFeedbackTg)
+                response.revealSelfReview(review)
+                XCTAssertEqual(response.revealedReview, review)
+                XCTAssertEqual(response.committedFeedbackTg, expectedNote, answer)
+                XCTAssertEqual(response.first, answer)
+                let saved = settings.todayLearningSlots.loadFirstAttempt(for: scope)
+                XCTAssertEqual(saved, .committed(TodayFirstAttempt(text: answer, submittedAt: start)))
+                guard case .committed(let attempt) = saved else { return XCTFail("No saved attempt") }
+                var restored = TodayPrivateFirstResponse()
+                restored.restoreCommitted(attempt.text)
+                XCTAssertNil(restored.committedFeedbackTg)
+                restored.revealSelfReview(review)
+                XCTAssertEqual(restored.committedFeedbackTg, expectedNote)
+            }
+        }
+        var uncommitted = TodayPrivateFirstResponse()
+        XCTAssertTrue(uncommitted.submit(cases[0].0))
+        uncommitted.revealSelfReview(review)
+        XCTAssertNil(uncommitted.committedFeedbackTg)
+    }
+
+    @MainActor
     func testRestartDurabilityPreservesImmutableFirstAttemptAndUnlocksReview() throws {
         try withDefaults { defaults in
             let settings1 = SettingsStore(defaults: defaults)

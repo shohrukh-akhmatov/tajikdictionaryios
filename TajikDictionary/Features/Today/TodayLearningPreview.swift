@@ -5,6 +5,37 @@ import Foundation
 import SwiftUI
 import UIKit
 
+enum TodayPrivateCommittedFeedback: Hashable {
+    case a2RequestV1
+
+    static func admitted(candidateID: String, revision: String) -> Self? {
+        guard candidateID == "zt07.en.a2.request.v1",
+              revision == "b51feffc2911eb4e9e7eb2d67995bc6f352e380f975687321c04a5f6dc18e476"
+        else { return nil }
+        return .a2RequestV1
+    }
+
+    func note(for committedText: String) -> String? {
+        guard committedText.unicodeScalars.allSatisfy({ value in
+            let scalar = value.value
+            return (0x20...0x7e).contains(scalar) || scalar == 0x09 || scalar == 0x00a0 || scalar == 0x2019
+        }) else { return nil }
+        let text = committedText.replacingOccurrences(of: "’", with: "'")
+            .split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\u{00a0}" })
+            .joined(separator: " ").lowercased()
+        let exact = "i'd like leave early on tuesday because i have a class."
+        let anchored = ["a", "an"].contains { article in
+            let prefix = "i'd like leave work early on tuesday because i have \(article) "
+            guard text.hasPrefix(prefix), text.hasSuffix(".") else { return false }
+            let reason = text.dropFirst(prefix.count).dropLast()
+            return (1...32).contains(reason.utf8.count) &&
+                reason.utf8.allSatisfy { (97...122).contains($0) }
+        }
+        guard text == exact || anchored else { return nil }
+        return "Пас аз “I’d like” калимаи “to”-ро илова кунед: “I’d like to leave”."
+    }
+}
+
 /// Optional local/test input. References and stories must come from independently
 /// verified private preflight, never from the candidate document itself.
 struct TodayPreviewCandidateInput {
@@ -20,6 +51,7 @@ struct TodayPreviewCandidateInput {
     struct SelfReview: Hashable {
         let example: String
         let feedbackTg: String
+        var committedFeedback: TodayPrivateCommittedFeedback? = nil
     }
 
     struct DelayedProbe: Hashable {
@@ -71,7 +103,10 @@ struct TodayPreviewCandidateInput {
               let feedback = rows[2]["feedback_tg"] as? String,
               !feedback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let example = candidate.rubric.last, example.score == 2, example.next == "continue" else { return nil }
-        return SelfReview(example: example.example, feedbackTg: feedback)
+        return SelfReview(
+            example: example.example, feedbackTg: feedback,
+            committedFeedback: .admitted(candidateID: candidateID, revision: revision)
+        )
     }
 }
 
@@ -80,9 +115,12 @@ struct TodayPrivateFirstResponse {
     static let maxUTF16 = TodayLearningSlot.maxResponseUTF16
     private(set) var first: String?
     private(set) var revealedReview: TodayPreviewCandidateInput.SelfReview?
+    private var hasCommittedFirst = false
+    private(set) var committedFeedbackTg: String?
 
     mutating func revealSelfReview(_ authored: TodayPreviewCandidateInput.SelfReview?) {
-        guard first != nil, revealedReview == nil, let authored else { return }
+        guard let first, revealedReview == nil, let authored else { return }
+        if hasCommittedFirst { committedFeedbackTg = authored.committedFeedback?.note(for: first) }
         revealedReview = authored
     }
 
@@ -91,6 +129,7 @@ struct TodayPrivateFirstResponse {
         let trimmed = committedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard first == nil, !trimmed.isEmpty, committedText.utf16.count <= Self.maxUTF16 else { return }
         first = committedText
+        hasCommittedFirst = true
     }
 
     @discardableResult
@@ -125,6 +164,7 @@ struct TodayPrivateFirstResponse {
         )
         if case .committed(let attempt) = outcome {
             first = attempt.text
+            hasCommittedFirst = true
         }
         return outcome
     }
@@ -531,9 +571,13 @@ private struct PrivateTodayWritingSection: View {
                 Text("Saved on this device · No score or credit").foregroundStyle(.secondary)
                 if let review = response.revealedReview {
                     Text("Худсанҷӣ · намуна, на баҳо").font(.headline)
+                    let note = isAuthorizedNow ? response.committedFeedbackTg : nil
+                    if let note { Text(verbatim: note) }
                     Text(verbatim: review.example)
-                    Text("Шарҳ ба ин намуна аст, на ба ҷавоби шумо.").font(.caption)
-                    Text(verbatim: review.feedbackTg)
+                    if note == nil {
+                        Text("Шарҳ ба ин намуна аст, на ба ҷавоби шумо.").font(.caption)
+                        Text(verbatim: review.feedbackTg)
+                    }
                     Text("Ҷавоби дигар ҳам метавонад дуруст бошад.").font(.caption)
                 } else if let authored = prompts.selfReview {
                     Button("Кушодани намуна барои худсанҷӣ") {
