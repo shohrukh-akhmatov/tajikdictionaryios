@@ -140,6 +140,26 @@ struct TodayView: View {
         }
     }
 
+    private var fluencySprintTitle: some View {
+        Label {
+            Text(AppLanguage.localized("4. Fluency: 45s Recall Sprint"))
+                .font(.caption.bold())
+                .foregroundStyle(AppTheme.textPrimary)
+        } icon: {
+            Image(systemName: "hare.fill")
+                .foregroundStyle(.green)
+        }
+    }
+
+    private var fluencyStartBadge: some View {
+        Text(AppLanguage.localized("Start"))
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(AppTheme.onAccentSoft)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(AppTheme.accentSoft, in: Capsule())
+    }
+
     @ViewBuilder
     private var dashboardStack: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -242,23 +262,28 @@ struct TodayView: View {
 
                                 Divider()
 
-                                Button(action: onOpenFluencySprint) {
-                                    HStack {
-                                        Image(systemName: "hare.fill")
-                                            .foregroundStyle(.green)
-                                        Text("4. Fluency: 45s Recall Sprint")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
+                                if !settings.activeProfile.isChild {
+                                    Button(action: onOpenFluencySprint) {
+                                        ViewThatFits(in: .horizontal) {
+                                            HStack(spacing: 12) {
+                                                fluencySprintTitle.fixedSize()
+                                                Spacer(minLength: 0)
+                                                fluencyStartBadge
+                                            }
+                                            VStack(alignment: .leading, spacing: 8) {
+                                                fluencySprintTitle
+                                                fluencyStartBadge
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
                                     }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptivePlain)
+                                    .buttonStyle(.adaptivePlain)
+                                    .accessibilityLabel(AppLanguage.localized("Start fluency sprint"))
+                                    .accessibilityIdentifier("today.fluency.start")
 
-                                Divider()
+                                    Divider()
+                                }
 
                                 Button(action: onOpenPronunciationLab) {
                                     HStack {

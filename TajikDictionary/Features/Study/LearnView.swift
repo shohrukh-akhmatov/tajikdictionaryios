@@ -18,7 +18,8 @@ struct LearnView: View {
     @State private var preferredRoundSize: Int? = nil
     @State private var showPlacementTest = false
     @State private var showTrainingPlacementPrompt = false
-    @State private var skippedPlacementOffer = false
+    @State private var skippedPlacementSessionID: UUID?
+    @State private var pendingTraining: (sessionID: UUID, source: GameDeckSource)?
     @State private var showProfileSwitcher = false
     @State private var showAddProfileSheet = false
     @State private var whoIsLearningChecked = false
@@ -62,158 +63,45 @@ struct LearnView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    AppCard {
-                        streakAndLevelCard
-                                    .padding(16)
-                            }
+                VStack(spacing: 20) {
+                    Text(verbatim: settings.studyMode.partner.displayName)
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityLabel(AppLanguage.localized("Learning language"))
+                        .accessibilityValue(settings.studyMode.partner.displayName)
+                        .accessibilityIdentifier("learn.language")
 
-                            wordTrainerCard
-
-                    examPacksCard
-
-                    AppCard {
-                        VStack(spacing: 0) {
-                            Button {
-                                showListening = true
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "headphones")
-                                        .foregroundStyle(AppTheme.accent)
-                                        .frame(width: 28, height: 28)
-                                        .background(AppTheme.accentSoft, in: Circle())
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(AppLanguage.localized("Hands-free Listening"))
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Text(AppLanguage.localized("Spaced audio review while walking or commuting"))
-                                            .font(.caption)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
-                                }
-                                .padding(14)
-                            }
-                            .buttonStyle(.adaptivePlain)
-
-                            Divider().padding(.horizontal, 14)
-
-                            Button {
-                                showGradedReader = true
-                            } label: {
-                                labRow(
-                                    icon: "books.vertical",
-                                    color: .blue,
-                                    title: "Graded Readers (i+1)",
-                                    subtitle: "Stories matched to your known words"
-                                )
-                            }
-                            .buttonStyle(.adaptivePlain)
-
-                            Divider().padding(.horizontal, 14)
-
-                            Button {
-                                showWritingStudio = true
-                            } label: {
-                                labRow(
-                                    icon: "square.and.pencil",
-                                    color: .purple,
-                                    title: "Writing Studio",
-                                    subtitle: "Use FSRS words & get offline grammar feedback"
-                                )
-                            }
-                            .buttonStyle(.adaptivePlain)
-
-                            Divider().padding(.horizontal, 14)
-
-                            Button {
-                                showPronunciationLab = true
-                            } label: {
-                                labRow(
-                                    icon: "waveform",
-                                    color: .teal,
-                                    title: "Pronunciation Lab",
-                                    subtitle: "Minimal pairs, ear trainer & 4s shadowing"
-                                )
-                            }
-                            .buttonStyle(.adaptivePlain)
-
-                            Divider().padding(.horizontal, 14)
-
-                            Button {
-                                showFluencySprint = true
-                            } label: {
-                                labRow(
-                                    icon: "hare.fill",
-                                    color: .green,
-                                    title: "45s Fluency Sprint",
-                                    subtitle: "Timed speed recall on learned vocabulary"
-                                )
-                            }
-                            .buttonStyle(.adaptivePlain)
-
-                            Divider().padding(.horizontal, 14)
-
-                            Button {
-                                showReader = true
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "book")
-                                        .foregroundStyle(AppTheme.secondary)
-                                        .frame(width: 28, height: 28)
-                                        .background(AppTheme.secondary.opacity(0.14), in: Circle())
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(AppLanguage.localized("Contextual Reader"))
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Text(AppLanguage.localized("Paste any text, tap words to save & learn"))
-                                            .font(.caption)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
-                                }
-                                .padding(14)
-                            }
-                            .buttonStyle(.adaptivePlain)
-                        }
+                    Button {
+                        startTrainer(source: .smartMix)
+                    } label: {
+                        Label(AppLanguage.localized("Start learning"), systemImage: "play.fill")
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                     }
-
-                    FamilyLearnersCard(
-                        profiles: settings.profiles,
-                        activeProfile: settings.activeProfile,
-                        activeSummary: summary,
-                        statsByProfile: settings.profileStats,
-                        onSelectProfile: { targetId in
-                            runGuarded { settings.switchProfile(to: targetId) }
-                        },
-                        onOpenSwitcher: {
-                            runGuarded { showProfileSwitcher = true }
-                        },
-                        onAddProfile: {
-                            runGuarded {
-                                if settings.profiles.count < LearnerProfile.maxProfiles {
-                                    showAddProfileSheet = true
-                                } else {
-                                    showProfileSwitcher = true
-                                }
-                            }
-                        }
-                    )
-
-                            if !settings.hasCompletedPlacement {
-                                placementPromptCard
-                            }
-
-                    progressLinkCard
+                    .buttonStyle(.adaptiveBorderedProminent)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("learn.start")
                 }
-                .padding(16)
+                .frame(maxWidth: 420)
+                .frame(maxWidth: .infinity)
+                .padding(24)
             }
             .background(AppTheme.background)
-            .navigationTitle(AppLanguage.localized( "Learn"))
+            .navigationTitle(AppLanguage.localized("Learn"))
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    NavigationLink {
+                        learningOptions
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .accessibilityLabel(AppLanguage.localized("Learning options"))
+                    }
+                    .accessibilityIdentifier("learn.options")
+
                     ProfileHeaderChip(
                         activeProfile: settings.activeProfile,
                         profileCount: settings.profiles.count
@@ -223,78 +111,260 @@ struct LearnView: View {
                     HeaderProfileActions(onOpenYou: onOpenYou)
                 }
             }
-            .task(id: settings.studyMode) {
-                sprinterTag = settings.sprinterExamTag
-                sprinterDay = settings.sprinterTargetEpochDay
-                topics = (try? await repository?.topics(mode: settings.studyMode)) ?? []
-                lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
-                syncActiveProfileStats()
-                if !whoIsLearningChecked && settings.profiles.count >= 2 {
-                    whoIsLearningChecked = true
-                    let elapsed = Date().timeIntervalSince1970 - settings.lastProfileSwitchEpoch
-                    if settings.askWhoIsLearning && elapsed > LearnerProfile.whoIsLearningCooldownSeconds {
-                        showProfileSwitcher = true
-                    }
-                }
-            }
-            .onChange(of: summary.totalXp) { _, _ in syncActiveProfileStats() }
-            .onChange(of: summary.todayReviewed) { _, _ in syncActiveProfileStats() }
-            .sheet(isPresented: $showProfileSwitcher) {
-                ProfileSwitcherSheet()
-            }
-            .sheet(isPresented: $showAddProfileSheet) {
-                ProfileEditorSheet(initialProfile: nil)
-            }
-            .sheet(isPresented: $showParentGate) {
-                ParentGateSheet {
-                    pendingAdultAction?()
-                    pendingAdultAction = nil
-                }
-            }
-            .fullScreenCover(item: $activeGameSource) { source in
-                WordGameView(
-                    source: source,
-                    roundSize: activeRoundSize,
-                    isStarterRound: completedRounds == 0
-                )
-            }
-            .fullScreenCover(isPresented: $showPlacementTest) {
-                PlacementTestView()
-            }
-            .fullScreenCover(isPresented: $showListening) {
-                ListeningSessionView()
-            }
-            .fullScreenCover(isPresented: $showReader) {
-                ReaderView()
-            }
-            .fullScreenCover(isPresented: $showGradedReader) {
-                GradedReaderView()
-            }
-            .fullScreenCover(isPresented: $showWritingStudio) {
-                WritingStudioView()
-            }
-            .fullScreenCover(isPresented: $showPronunciationLab) {
-                PronunciationLabView()
-            }
-            .fullScreenCover(isPresented: $showFluencySprint) {
-                FluencySprintView()
-            }
-            .alert(AppLanguage.localized("Do you already know some Tajik?"), isPresented: $showTrainingPlacementPrompt) {
-                Button(AppLanguage.localized("Check my level")) {
-                    showPlacementTest = true
-                }
-                Button(AppLanguage.localized("Start from the beginning")) {
-                    skippedPlacementOffer = true
-                    activeGameSource = selectedSource
-                }
-                Button(AppLanguage.localized("Cancel"), role: .cancel) {}
-            } message: {
-                Text(AppLanguage.localized("A 1-minute test lets the game skip words you already know."))
-            }
             .navigationDestination(for: Int64.self) { entryId in
                 EntryDetailView(entryId: entryId)
             }
         }
+        .task(id: settings.studyMode) {
+            _ = presentLearnerChooserIfNeeded()
+            sprinterTag = settings.sprinterExamTag
+            sprinterDay = settings.sprinterTargetEpochDay
+            topics = (try? await repository?.topics(mode: settings.studyMode)) ?? []
+            lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
+            syncActiveProfileStats()
+        }
+        .onChange(of: summary.totalXp) { _, _ in syncActiveProfileStats() }
+        .onChange(of: summary.todayReviewed) { _, _ in syncActiveProfileStats() }
+        .sheet(isPresented: $showProfileSwitcher) {
+            ProfileSwitcherSheet()
+        }
+        .sheet(isPresented: $showAddProfileSheet) {
+            ProfileEditorSheet(initialProfile: nil)
+        }
+        .sheet(isPresented: $showParentGate) {
+            ParentGateSheet {
+                pendingAdultAction?()
+                pendingAdultAction = nil
+            }
+        }
+        .fullScreenCover(item: $activeGameSource) { source in
+            WordGameView(
+                source: source,
+                roundSize: activeRoundSize,
+                isStarterRound: completedRounds == 0
+            )
+        }
+        .fullScreenCover(isPresented: $showPlacementTest) {
+            PlacementTestView()
+        }
+        .fullScreenCover(isPresented: $showListening) {
+            ListeningSessionView()
+        }
+        .fullScreenCover(isPresented: $showReader) {
+            ReaderView()
+        }
+        .fullScreenCover(isPresented: $showGradedReader) {
+            GradedReaderView()
+        }
+        .fullScreenCover(isPresented: $showWritingStudio) {
+            WritingStudioView()
+        }
+        .fullScreenCover(isPresented: $showPronunciationLab) {
+            PronunciationLabView()
+        }
+        .fullScreenCover(isPresented: $showFluencySprint) {
+            FluencySprintView()
+        }
+        .alert(AppLanguage.localized("English practice check"), isPresented: $showTrainingPlacementPrompt) {
+            Button(AppLanguage.localized("Check what you know")) {
+                guard takePendingTraining() != nil else { return }
+                showPlacementTest = true
+            }
+            Button(AppLanguage.localized("Start from the beginning")) {
+                guard let source = takePendingTraining() else { return }
+                skippedPlacementSessionID = settings.practiceSessionID
+                activeGameSource = source
+            }
+            Button(AppLanguage.localized("Cancel"), role: .cancel) {
+                pendingTraining = nil
+            }
+        } message: {
+            Text(AppLanguage.localized("See what to practice next, or start learning now."))
+        }
+    }
+
+    private func presentLearnerChooserIfNeeded() -> Bool {
+        if showProfileSwitcher { return true }
+        guard !whoIsLearningChecked, settings.profiles.count >= 2 else { return false }
+        whoIsLearningChecked = true
+        let elapsed = Date().timeIntervalSince1970 - settings.lastProfileSwitchEpoch
+        guard settings.askWhoIsLearning, elapsed > LearnerProfile.whoIsLearningCooldownSeconds else { return false }
+        showProfileSwitcher = true
+        return true
+    }
+
+    private func startTrainer(source: GameDeckSource) {
+        guard !showTrainingPlacementPrompt, !showPlacementTest, activeGameSource == nil,
+              !presentLearnerChooserIfNeeded() else { return }
+        let sessionID = settings.practiceSessionID
+        if settings.studyMode.supportsEnglishPractice && !settings.hasCompletedPlacement
+            && completedRounds == 0 && skippedPlacementSessionID != sessionID {
+            pendingTraining = (sessionID: sessionID, source: source)
+            showTrainingPlacementPrompt = true
+        } else {
+            activeGameSource = source
+        }
+    }
+
+    private func takePendingTraining() -> GameDeckSource? {
+        defer { pendingTraining = nil }
+        guard let intent = pendingTraining, intent.sessionID == settings.practiceSessionID else { return nil }
+        return intent.source
+    }
+
+    private var learningOptions: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                AppCard {
+                    streakAndLevelCard
+                                .padding(16)
+                        }
+
+                        wordTrainerCard
+
+                examPacksCard
+
+                AppCard {
+                    VStack(spacing: 0) {
+                        Button {
+                            showListening = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "headphones")
+                                    .foregroundStyle(AppTheme.accent)
+                                    .frame(width: 28, height: 28)
+                                    .background(AppTheme.accentSoft, in: Circle())
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(AppLanguage.localized("Hands-free Listening"))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Text(AppLanguage.localized("Spaced audio review while walking or commuting"))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
+                            }
+                            .padding(14)
+                        }
+                        .buttonStyle(.adaptivePlain)
+
+                        Divider().padding(.horizontal, 14)
+
+                        Button {
+                            showGradedReader = true
+                        } label: {
+                            labRow(
+                                icon: "books.vertical",
+                                color: .blue,
+                                title: "Graded Readers (i+1)",
+                                subtitle: "Stories matched to your known words"
+                            )
+                        }
+                        .buttonStyle(.adaptivePlain)
+
+                        Divider().padding(.horizontal, 14)
+
+                        Button {
+                            showWritingStudio = true
+                        } label: {
+                            labRow(
+                                icon: "square.and.pencil",
+                                color: .purple,
+                                title: "Writing Studio",
+                                subtitle: "Use FSRS words & get offline grammar feedback"
+                            )
+                        }
+                        .buttonStyle(.adaptivePlain)
+
+                        Divider().padding(.horizontal, 14)
+
+                        Button {
+                            showPronunciationLab = true
+                        } label: {
+                            labRow(
+                                icon: "waveform",
+                                color: .teal,
+                                title: "Pronunciation Lab",
+                                subtitle: "Minimal pairs, ear trainer & 4s shadowing"
+                            )
+                        }
+                        .buttonStyle(.adaptivePlain)
+
+                        Divider().padding(.horizontal, 14)
+
+                        Button {
+                            showFluencySprint = true
+                        } label: {
+                            labRow(
+                                icon: "hare.fill",
+                                color: .green,
+                                title: "45s Fluency Sprint",
+                                subtitle: "Timed speed recall on learned vocabulary"
+                            )
+                        }
+                        .buttonStyle(.adaptivePlain)
+
+                        Divider().padding(.horizontal, 14)
+
+                        Button {
+                            showReader = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "book")
+                                    .foregroundStyle(AppTheme.secondary)
+                                    .frame(width: 28, height: 28)
+                                    .background(AppTheme.secondary.opacity(0.14), in: Circle())
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(AppLanguage.localized("Contextual Reader"))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Text(AppLanguage.localized("Paste any text, tap words to save & learn"))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
+                            }
+                            .padding(14)
+                        }
+                        .buttonStyle(.adaptivePlain)
+                    }
+                }
+
+                FamilyLearnersCard(
+                    profiles: settings.profiles,
+                    activeProfile: settings.activeProfile,
+                    activeSummary: summary,
+                    statsByProfile: settings.profileStats,
+                    onSelectProfile: { targetId in
+                        runGuarded { settings.switchProfile(to: targetId) }
+                    },
+                    onOpenSwitcher: {
+                        runGuarded { showProfileSwitcher = true }
+                    },
+                    onAddProfile: {
+                        runGuarded {
+                            if settings.profiles.count < LearnerProfile.maxProfiles {
+                                showAddProfileSheet = true
+                            } else {
+                                showProfileSwitcher = true
+                            }
+                        }
+                    }
+                )
+
+                if settings.studyMode.supportsEnglishPractice && !settings.hasCompletedPlacement {
+                    placementPromptCard
+                }
+
+                progressLinkCard
+            }
+            .padding(16)
+        }
+        .background(AppTheme.background)
+        .navigationTitle(AppLanguage.localized("Learning options"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func labRow(icon: String, color: Color, title: String, subtitle: String) -> some View {
@@ -448,11 +518,7 @@ struct LearnView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
-                        if settings.placementLevel == nil && completedRounds == 0 && !skippedPlacementOffer {
-                            showTrainingPlacementPrompt = true
-                        } else {
-                            activeGameSource = selectedSource
-                        }
+                        startTrainer(source: selectedSource)
                     } label: {
                         Label(trainerStartTitle, systemImage: "play.fill")
                             .font(.headline)
