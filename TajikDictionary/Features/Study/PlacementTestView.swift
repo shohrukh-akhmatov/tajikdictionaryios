@@ -237,15 +237,11 @@ struct PlacementTestView: View {
 
     private func dualClozeView(_ data: DiagnosticDualClozeItem) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            let numberedPrompt: String = {
-                var n = 0
-                var out = data.prompt
-                while let range = out.range(of: "___") {
-                    n += 1
-                    out.replaceSubrange(range, with: "(\(n)) ____")
-                }
-                return out
-            }()
+            // Number only the original placeholders; the displayed underscores are not input.
+            let numberedPrompt = data.prompt.components(separatedBy: "___")
+                .enumerated()
+                .map { index, segment in index == 0 ? segment : "(\(index)) ____" + segment }
+                .joined()
 
             Text(numberedPrompt)
                 .font(.title3.bold())
