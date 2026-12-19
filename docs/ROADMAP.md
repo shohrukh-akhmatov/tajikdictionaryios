@@ -3,7 +3,9 @@
 > Shared product roadmap for both native apps (`tajikdictionaryandroid` and `tajikdictionaryios`).
 
 > [!IMPORTANT]
-> **Historical Baseline Note:** Phases 0–3.7 below record the completed v1.x foundation. All active v2.0 Four-Strand Fluency specifications (`§35–§42`) and implementation workstreams (`WS-0` through `WS-13`) live in [`shared/spec/PRODUCT_VISION_AND_FEATURE_SPEC.md`](../shared/spec/PRODUCT_VISION_AND_FEATURE_SPEC.md) and [`shared/spec/ACTIVE_ROADMAP.md`](../shared/spec/ACTIVE_ROADMAP.md).
+> **Historical Baseline Note:** Phases 0–3.7 below record the completed v1.x foundation. All active v2.2 Four-Strand Fluency specifications (`§35–§43`) and implementation workstreams (`WS-0` through `WS-13`) live in [`shared/spec/PRODUCT_VISION_AND_FEATURE_SPEC.md`](../shared/spec/PRODUCT_VISION_AND_FEATURE_SPEC.md), [`shared/spec/ACTIVE_ROADMAP.md`](../shared/spec/ACTIVE_ROADMAP.md), and `tajikdictionary-data/spec/ENGAGEMENT_DUELS_SHARING_AND_TRAINING_POLICY.md`.
+>
+> **19 December 2026 Policy Updates:** Zero-Currency (**Coins retired**; all 3 hints free with `.hard` FSRS; referrals grant **`7 + 7 Days Ad-Free / Plus`**; local 24h Ad-Free on weekly/`50`-item milestones) · **Plus-Only Cloud Sync** (free manual JSON export/import kept) · **`5 → 50`/day progressive training ramp** · **All-in Firebase target** (compact RTDB `/last` live duels + Champion Badges + Call-for-Challenge + free FCM/Analytics, static CDN `remote_config`, R2 media).
 
 ## Phase 0 — Core Foundation & Seed Dictionary (MVP)
 - [x] Shared CSV → SQLite build pipeline (`tools/build_dictionary.py`) with 200+ core seed entries
