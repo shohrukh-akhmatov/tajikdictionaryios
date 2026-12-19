@@ -16,6 +16,42 @@ enum ListeningModeTab: Int, CaseIterable, Identifiable {
     }
 }
 
+/// An action belongs to one visit, even when the same card is visited again.
+struct ListeningQuizSkipVisit {
+    enum Destination: Equatable {
+        case next(Int)
+        case dismiss
+    }
+
+    private(set) var receipt = UUID()
+
+    @MainActor
+    static func answerBinding(
+        ownsAction: @escaping () -> Bool,
+        isSubmitted: @escaping () -> Bool,
+        read: @escaping () -> String,
+        write: @escaping (String) -> Void
+    ) -> Binding<String> {
+        Binding(
+            get: { ownsAction() ? read() : "" },
+            set: { value in
+                guard ownsAction(), !isSubmitted() else { return }
+                write(value)
+            }
+        )
+    }
+
+    mutating func invalidate() {
+        receipt = UUID()
+    }
+
+    mutating func takeSkip(receipt expected: UUID, index: Int, count: Int, isSubmitted: Bool) -> Destination? {
+        guard receipt == expected, !isSubmitted, index >= 0, index < count else { return nil }
+        invalidate()
+        return index < count - 1 ? .next(index + 1) : .dismiss
+    }
+}
+
 struct ListeningSessionView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dictionaryRepository) private var repository
@@ -25,12 +61,14 @@ struct ListeningSessionView: View {
     @State private var selectedTab: ListeningModeTab = .handsFree
     @State private var cards: [WordCardCandidate] = []
     @State private var isLoading = true
-    @State private var currentIndex = 0
+    @State private var cardIndex = 0
     @State private var isPlaying = true
+    @State private var isSessionVisible = false
     @State private var slowMode = false
     @State private var showMeaning = false
 
     // Quiz mode state
+    @State private var quizVisit = ListeningQuizSkipVisit()
     @State private var typedAnswer = ""
     @State private var isSubmitted = false
     @State private var isCorrect = false
@@ -40,14 +78,44 @@ struct ListeningSessionView: View {
     @State private var selectedTileIndices: [Int] = []
     @State private var listeningSessionId = UUID().uuidString
 
+    private var currentIndex: Int {
+        get { cardIndex }
+        nonmutating set {
+            guard newValue != cardIndex else { return }
+            quizVisit.invalidate()
+            cardIndex = newValue
+        }
+    }
+
     private var currentCard: WordCardCandidate? {
         cards.indices.contains(currentIndex) ? cards[currentIndex] : nil
+    }
+
+    private struct HandsFreeRequest: Equatable {
+        let cardID: Int64
+        let index: Int
+        let studyMode: DictionaryMode
+        let slow: Bool
+    }
+
+    private var handsFreeRequest: HandsFreeRequest? {
+        guard isSessionVisible, !isLoading, isPlaying, selectedTab == .handsFree,
+              let card = currentCard else { return nil }
+        return HandsFreeRequest(cardID: card.entryId, index: currentIndex,
+                                studyMode: settings.studyMode, slow: slowMode)
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                Picker("Listening Mode", selection: $selectedTab) {
+                Picker("Listening Mode", selection: Binding(
+                    get: { selectedTab },
+                    set: { tab in
+                        guard tab != selectedTab else { return }
+                        quizVisit.invalidate()
+                        selectedTab = tab
+                    }
+                )) {
                     ForEach(ListeningModeTab.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
@@ -80,6 +148,8 @@ struct ListeningSessionView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(AppLanguage.localized("Done")) {
+                        quizVisit.invalidate()
+                        isSessionVisible = false
                         isPlaying = false
                         SpeechSpeaker.shared.stop()
                         SentenceAudioPlayer.shared.stop()
@@ -89,22 +159,28 @@ struct ListeningSessionView: View {
             }
         }
         .task {
-            cards = (try? await repository?.learningCandidates(mode: settings.studyMode, limit: 25)) ?? []
+            let loaded = (try? await repository?.learningCandidates(mode: settings.studyMode, limit: 25)) ?? []
+            guard !Task.isCancelled else { return }
+            quizVisit.invalidate()
+            cards = loaded
             isLoading = false
         }
-        .task(id: "\(currentIndex)_\(isPlaying)_\(slowMode)_\(selectedTab)") {
-            guard selectedTab == .handsFree, isPlaying, let card = currentCard else { return }
+        .task(id: handsFreeRequest) { [request = handsFreeRequest] in
+            guard let request, !Task.isCancelled, handsFreeRequest == request,
+                  let card = currentCard else { return }
+            SpeechSpeaker.shared.stop()
+            SentenceAudioPlayer.shared.stop()
             showMeaning = false
-            let rate: Float = slowMode ? 0.35 : AVSpeechUtteranceDefaultSpeechRate
+            let rate: Float = request.slow ? 0.35 : AVSpeechUtteranceDefaultSpeechRate
 
-            let partnerLang = settings.studyMode.translationTarget(for: card.language)
+            let partnerLang = request.studyMode.translationTarget(for: card.language)
             if SentenceAudioPlayer.shared.hasAudio(for: card.language, text: card.headword) {
                 SentenceAudioPlayer.shared.playSentence(language: card.language, text: card.headword)
             } else if SpeechSpeaker.shared.canSpeak(card.language) {
                 SpeechSpeaker.shared.speak(card.headword, language: card.language, rate: rate)
             }
             try? await Task.sleep(for: .seconds(2.8))
-            guard !Task.isCancelled, isPlaying, selectedTab == .handsFree else { return }
+            guard !Task.isCancelled, handsFreeRequest == request else { return }
 
             showMeaning = true
             if SentenceAudioPlayer.shared.hasAudio(for: partnerLang, text: card.preview) {
@@ -113,7 +189,7 @@ struct ListeningSessionView: View {
                 SpeechSpeaker.shared.speak(card.preview, language: partnerLang, rate: rate)
             }
             try? await Task.sleep(for: .seconds(2.8))
-            guard !Task.isCancelled, isPlaying, selectedTab == .handsFree else { return }
+            guard !Task.isCancelled, handsFreeRequest == request else { return }
 
             if currentIndex < cards.count - 1 {
                 currentIndex += 1
@@ -124,6 +200,7 @@ struct ListeningSessionView: View {
         .onAppear {
             configureAudioSession()
             registerRemoteCommands()
+            isSessionVisible = true
         }
         .onChange(of: currentIndex) { _, _ in
             typedAnswer = ""
@@ -133,9 +210,17 @@ struct ListeningSessionView: View {
             selectedTileIndices = []
             updateNowPlaying()
         }
-        .onChange(of: isPlaying) { _, _ in updateNowPlaying() }
+        .onChange(of: isPlaying) { _, playing in
+            if !playing, selectedTab == .handsFree {
+                SpeechSpeaker.shared.stop()
+                SentenceAudioPlayer.shared.stop()
+            }
+            updateNowPlaying()
+        }
         .onChange(of: showMeaning) { _, _ in updateNowPlaying() }
         .onDisappear {
+            quizVisit.invalidate()
+            isSessionVisible = false
             isPlaying = false
             SpeechSpeaker.shared.stop()
             SentenceAudioPlayer.shared.stop()
@@ -212,8 +297,25 @@ struct ListeningSessionView: View {
 
     // MARK: - Fill In Blank Quiz View
 
+    private struct QuizAction: Equatable {
+        let receipt: UUID
+        let profileActivation: UUID
+        let mode: DictionaryMode
+        let context: ObjectIdentifier
+    }
+
+    private var quizAction: QuizAction {
+        QuizAction(receipt: quizVisit.receipt, profileActivation: settings.savedWordActivation,
+                   mode: settings.studyMode, context: ObjectIdentifier(modelContext))
+    }
+
+    private func ownsQuizAction(_ action: QuizAction) -> Bool {
+        isSessionVisible && selectedTab == .fillInBlank && quizAction == action
+    }
+
     @ViewBuilder
     private func fillInBlankQuizView(card: WordCardCandidate) -> some View {
+        let action = quizAction
         let clozeData = WordGameEngine.clozePromptAndAnswers(for: card, studyMode: settings.studyMode)
         let partnerLang = settings.studyMode.translationTarget(for: card.language)
 
@@ -227,6 +329,7 @@ struct ListeningSessionView: View {
                 VStack(spacing: 16) {
                     HStack(spacing: 16) {
                         Button {
+                            guard ownsQuizAction(action) else { return }
                             playCardAudio(card: card, clozeData: clozeData)
                         } label: {
                             ZStack {
@@ -240,6 +343,7 @@ struct ListeningSessionView: View {
                         }
 
                         Button {
+                            guard ownsQuizAction(action) else { return }
                             playbackRate = playbackRate == 1.0 ? 0.75 : (playbackRate == 0.75 ? 1.15 : 1.0)
                             playCardAudio(card: card, clozeData: clozeData)
                         } label: {
@@ -272,7 +376,7 @@ struct ListeningSessionView: View {
                                     ForEach(sortedIndices, id: \.self) { idx in
                                         let used = selectedTileIndices.contains(idx)
                                         Button(tokens[idx]) {
-                                            guard !isSubmitted else { return }
+                                            guard ownsQuizAction(action), !isSubmitted else { return }
                                             if let pos = selectedTileIndices.firstIndex(of: idx) {
                                                 selectedTileIndices.remove(at: pos)
                                             } else {
@@ -291,7 +395,12 @@ struct ListeningSessionView: View {
                                         Text(prompt.prefix)
                                             .font(.title3.weight(.medium))
                                     }
-                                    TextField("____", text: $typedAnswer)
+                                    TextField("____", text: ListeningQuizSkipVisit.answerBinding(
+                                        ownsAction: { ownsQuizAction(action) },
+                                        isSubmitted: { isSubmitted },
+                                        read: { typedAnswer },
+                                        write: { typedAnswer = $0 }
+                                    ))
                                         .font(.title3.weight(.bold))
                                         .multilineTextAlignment(.center)
                                         .textFieldStyle(.roundedBorder)
@@ -306,7 +415,7 @@ struct ListeningSessionView: View {
                                 }
 
                                 SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) { tok in
-                                    if !isSubmitted { typedAnswer.append(tok) }
+                                    if ownsQuizAction(action), !isSubmitted { typedAnswer.append(tok) }
                                 }
                             }
 
@@ -351,6 +460,7 @@ struct ListeningSessionView: View {
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                         Button("I was right") {
+                            guard ownsQuizAction(action), isSubmitted, !isCorrect else { return }
                             isCorrect = true
                             recordListeningReview(card: card, knewIt: true)
                         }
@@ -364,9 +474,12 @@ struct ListeningSessionView: View {
                 .cornerRadius(14)
 
                 Button {
+                    guard ownsQuizAction(action), isSubmitted else { return }
                     if currentIndex < cards.count - 1 {
                         currentIndex += 1
                     } else {
+                        quizVisit.invalidate()
+                        isSessionVisible = false
                         dismiss()
                     }
                 } label: {
@@ -379,13 +492,13 @@ struct ListeningSessionView: View {
                 .tint(isCorrect ? .green : AppTheme.accent)
             } else {
                 HStack(spacing: 12) {
-                    Button("Skip") {
-                        isCorrect = false
-                        isSubmitted = true
+                    Button(AppLanguage.localized("Skip")) {
+                        skipQuizCard(action)
                     }
                     .buttonStyle(.adaptiveBordered)
 
                     Button {
+                        guard ownsQuizAction(action), !isSubmitted else { return }
                         checkQuizAnswer(card: card, clozeData: clozeData)
                     } label: {
                         Text(AppLanguage.localized("Check Answer"))
@@ -400,7 +513,29 @@ struct ListeningSessionView: View {
             }
         }
         .onAppear {
+            guard ownsQuizAction(action) else { return }
             playCardAudio(card: card, clozeData: clozeData)
+        }
+    }
+
+    private func skipQuizCard(_ action: QuizAction) {
+        guard ownsQuizAction(action),
+              let destination = quizVisit.takeSkip(receipt: action.receipt, index: currentIndex,
+                                                   count: cards.count, isSubmitted: isSubmitted) else { return }
+        // Revoke old card callbacks before stopping either possible playback route.
+        SpeechSpeaker.shared.stop()
+        SentenceAudioPlayer.shared.stop()
+        typedAnswer = ""
+        selectedTileIndices = []
+        showConnectedNote = false
+
+        switch destination {
+        case let .next(index):
+            currentIndex = index
+        case .dismiss:
+            isSessionVisible = false
+            isPlaying = false
+            dismiss()
         }
     }
 
