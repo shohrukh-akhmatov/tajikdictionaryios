@@ -2,19 +2,13 @@ import XCTest
 @testable import TajikDictionary
 
 final class DuelWordEngineTests: XCTestCase {
-    private static var repoRootURL: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     private func loadEngine() throws -> DuelWordEngine {
-        let url = Self.repoRootURL.appendingPathComponent("shared/dist/duel_lexicon_v2.json")
+        let url = try PortableXCTestResources.app("duel_lexicon_v2", ext: "json")
         return try DuelWordEngine(url: url)
     }
 
     func testMatchesAllSharedLetterVectors() throws {
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/duel_letter_vectors.json")
+        let url = try PortableXCTestResources.vector("duel_letter_vectors", ext: "json")
         let data = try Data(contentsOf: url)
         let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])

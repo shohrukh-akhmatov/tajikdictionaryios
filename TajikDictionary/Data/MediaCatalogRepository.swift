@@ -86,7 +86,37 @@ struct MediaQuestion: Decodable, Identifiable, Hashable, Sendable {
         case prompt
         case options
         case answer
+        case blanks
         case explanation
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        sequenceNo = try values.decode(Int.self, forKey: .sequenceNo)
+        skillFocus = try values.decode(String.self, forKey: .skillFocus)
+        questionType = try values.decode(String.self, forKey: .questionType)
+        segmentStartMs = try values.decode(Int.self, forKey: .segmentStartMs)
+        segmentEndMs = try values.decode(Int.self, forKey: .segmentEndMs)
+        prompt = try values.decode(String.self, forKey: .prompt)
+        options = try values.decodeIfPresent([String].self, forKey: .options)
+        explanation = try values.decodeIfPresent(String.self, forKey: .explanation)
+
+        if questionType == "gap_fill", !values.contains(.answer) {
+            // The current player accepts one typed answer. Never flatten several blanks.
+            let blanks = try values.decode([[String]].self, forKey: .blanks)
+            guard prompt.components(separatedBy: "___").count == 2,
+                  blanks.count == 1, let accepted = blanks.first, !accepted.isEmpty,
+                  accepted.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .blanks, in: values,
+                    debugDescription: "Expected one gap with at least one nonempty accepted answer."
+                )
+            }
+            answer = .choices(accepted)
+        } else {
+            answer = try values.decode(MediaQuestionAnswer.self, forKey: .answer)
+        }
     }
 
     var effectiveOptions: [String] {

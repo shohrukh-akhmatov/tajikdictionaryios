@@ -2,14 +2,8 @@ import XCTest
 @testable import TajikDictionary
 
 final class GrammarGraderTests: XCTestCase {
-    private static var repoRootURL: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     func testMatchesAllSharedGoldenVectors() throws {
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/grammar_grader_vectors.json")
+        let url = try PortableXCTestResources.vector("grammar_grader_vectors", ext: "json")
         let data = try Data(contentsOf: url)
         let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])
@@ -56,7 +50,7 @@ final class GrammarGraderTests: XCTestCase {
     }
 
     func testLoadsCourseIndexAndLazyUnit() throws {
-        let courseURL = Self.repoRootURL.appendingPathComponent("shared/dist/grammar_course.json")
+        let courseURL = try PortableXCTestResources.app("grammar_course", ext: "json")
         let repo = GrammarRepository(courseURL: courseURL)
         let index = try repo.loadIndex()
         XCTAssertEqual(index.levels.count, 7)

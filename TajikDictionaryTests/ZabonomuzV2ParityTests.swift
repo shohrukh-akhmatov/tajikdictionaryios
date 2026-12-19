@@ -2,20 +2,13 @@ import XCTest
 @testable import TajikDictionary
 
 final class ZabonomuzV2ParityTests: XCTestCase {
-    private static var repoRootURL: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     private func openRepository() throws -> DictionaryRepository {
-        let url = Bundle.main.url(forResource: "dictionary", withExtension: "sqlite")
-            ?? Self.repoRootURL.appendingPathComponent("shared/dist/dictionary.sqlite")
+        let url = try PortableXCTestResources.app("dictionary", ext: "sqlite")
         return try DictionaryRepository(databaseURL: url)
     }
 
     func testFsrsMatchesSharedGoldenVectorsAndSkillGating() throws {
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/fsrs_vectors.json")
+        let url = try PortableXCTestResources.vector("fsrs_vectors", ext: "json")
         let data = try Data(contentsOf: url)
         let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let initCases = try XCTUnwrap(root["initialCases"] as? [[String: Any]])
@@ -73,7 +66,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
             let retrievabilityCases: [RetrievalCase]
         }
 
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/fsrs_vectors.json")
+        let url = try PortableXCTestResources.vector("fsrs_vectors", ext: "json")
         let vectors = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: url))
         XCTAssertEqual(vectors.version, FsrsScheduler.version)
         XCTAssertEqual(vectors.sequenceCases.count, 5)
@@ -525,7 +518,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
     }
 
     func testMediaCatalogSeedParsing() throws {
-        let url = Self.repoRootURL.appendingPathComponent("shared/dist/media_catalog_seed.json")
+        let url = try PortableXCTestResources.app("media_catalog_seed", ext: "json")
         let repo = MediaCatalogRepository(bundleURL: url)
         let catalog = try XCTUnwrap(repo.loadCatalog())
         XCTAssertEqual(catalog.series.count, 3)
@@ -533,5 +526,46 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         let firstLesson = try XCTUnwrap(repo.lesson(id: catalog.lessons[0].id))
         XCTAssertFalse(firstLesson.cues.isEmpty)
         XCTAssertFalse(firstLesson.questions.isEmpty)
+
+        let acceptedByID = [
+            "q_tr02_3": ["hotel"],
+            "q_wk02_3": ["practice", "practise"],
+            "q_lf01_3": ["menu"],
+            "q_lf03_3": ["days"],
+            "q_ap02_2": ["4", "four"],
+        ]
+        let gapQuestions = catalog.lessons.flatMap(\.questions).filter { $0.questionType == "gap_fill" }
+        XCTAssertEqual(gapQuestions.count, acceptedByID.count)
+        XCTAssertEqual(Set(gapQuestions.map(\.id)), Set(acceptedByID.keys))
+        for question in gapQuestions {
+            let accepted = try XCTUnwrap(acceptedByID[question.id])
+            XCTAssertEqual(question.answer, .choices(accepted))
+            for answer in accepted {
+                XCTAssertTrue(question.answer.matches(answer), question.id)
+            }
+            XCTAssertFalse(question.answer.matches(""), question.id)
+            XCTAssertFalse(question.answer.matches("not an accepted answer"), question.id)
+        }
+    }
+
+    func testMediaGapFillRejectsMalformedBlankAlternatives() throws {
+        let question: [String: Any] = [
+            "id": "fixture", "sequence_no": 1, "skill_focus": "detail",
+            "question_type": "gap_fill", "segment_start_ms": 0, "segment_end_ms": 1000,
+            "prompt": "A ___",
+        ]
+
+        func decode(_ additions: [String: Any]) throws -> MediaQuestion {
+            let payload = question.merging(additions) { _, replacement in replacement }
+            return try JSONDecoder().decode(MediaQuestion.self, from: JSONSerialization.data(withJSONObject: payload))
+        }
+
+        XCTAssertThrowsError(try decode([:]))
+        XCTAssertThrowsError(try decode(["blanks": [[""]]]))
+        XCTAssertThrowsError(try decode(["blanks": [[]]]))
+        XCTAssertThrowsError(try decode(["blanks": [["hotel"], ["station"]]]))
+        XCTAssertThrowsError(try decode(["prompt": "A ___ and ___", "blanks": [["hotel"]]]))
+        XCTAssertThrowsError(try decode(["question_type": "mcq", "blanks": [["hotel"]]]))
+        XCTAssertEqual(try decode(["question_type": "true_false", "answer": false]).answer, .bool(false))
     }
 }
