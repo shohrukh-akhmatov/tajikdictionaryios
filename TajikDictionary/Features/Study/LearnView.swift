@@ -518,6 +518,11 @@ struct LearnView: View {
     /// One row summarizing progress; tapping opens stats, vocabulary tiers and achievements.
     private var progressLinkCard: some View {
         let unlocked = summary.badges.filter(\.unlocked).count
+        let vocabularyEstimate = String(
+            format: AppLanguage.localized("Estimated words known: %lld"),
+            locale: AppLanguage.currentLocale,
+            Int64(summary.estimatedKnownWords)
+        )
         return NavigationLink {
             LearnProgressView(summary: summary, vocabularyCount: progress.count)
         } label: {
@@ -531,7 +536,7 @@ struct LearnView: View {
                     Text(AppLanguage.localized( "Progress & achievements"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.textPrimary)
-                    Text(verbatim: "\(summary.cefrLevel.rawValue) · \(summary.estimatedKnownWords) \(AppLanguage.localized( "words")) · 🏅 \(unlocked)/\(summary.badges.count)")
+                    Text(verbatim: "\(vocabularyEstimate) · 🏅 \(unlocked)/\(summary.badges.count)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(AppTheme.textSecondary)
                 }
