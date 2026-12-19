@@ -6209,6 +6209,34 @@
         }
       }
     },
+    "Counts words at the highest review stage or marked as known.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Counts words at the highest review stage or marked as known."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сюда входят слова на высшей ступени повторения и слова, отмеченные как знакомые."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ин ҳисоб калимаҳои зинаи баландтарини такрор ва калимаҳоеро дар бар мегирад, ки ҳамчун шинос қайд шудаанд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu hisobga takrorlashning eng yuqori bosqichidagi yoki tanish deb belgilangan soʻzlar kiradi."
+          }
+        }
+      }
+    },
     "Known": {
       "extractionState": "manual",
       "localizations": {

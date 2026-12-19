@@ -200,8 +200,13 @@ struct LearnProgressView: View {
             HStack(spacing: 10) {
                 vocabStat(count: summary.encounteredCount, label: AppLanguage.localized( "Seen"), color: .blue)
                 vocabStat(count: summary.learningCount, label: AppLanguage.localized( "Learning"), color: .orange)
-                vocabStat(count: summary.masteredCount, label: AppLanguage.localized( "Mastered"), color: AppTheme.accent)
+                vocabStat(count: summary.masteredCount, label: AppLanguage.localized("Known"), color: AppTheme.accent)
             }
+
+            Text(AppLanguage.localized("Counts words at the highest review stage or marked as known."))
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             ForEach(summary.tierBreakdown) { tier in
                 VStack(alignment: .leading, spacing: 4) {
