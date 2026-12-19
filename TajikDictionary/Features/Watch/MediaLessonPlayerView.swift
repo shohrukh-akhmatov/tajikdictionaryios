@@ -207,6 +207,17 @@ struct MediaLessonPlayerView: View {
                     Text(q.prompt)
                         .font(.subheadline.weight(.semibold))
 
+                    if let replayIndex = questionReplayCueIndex(q, in: lesson) {
+                        Button {
+                            playSingleCue(idx: replayIndex, lesson: lesson)
+                        } label: {
+                            Label("Replay line", systemImage: "speaker.wave.2.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.accent)
+                        }
+                        .buttonStyle(.adaptivePlain)
+                    }
+
                     let opts = q.effectiveOptions
                     if !opts.isEmpty {
                         ForEach(opts, id: \.self) { opt in
@@ -319,6 +330,19 @@ struct MediaLessonPlayerView: View {
                 persistProgress(lesson: lesson, blindListenDone: true, scorePct: existingRecord?.comprehensionScorePct ?? 0)
             }
         }
+    }
+
+    private func questionReplayCueIndex(_ question: MediaQuestion, in lesson: MediaLesson) -> Int? {
+        let start = question.segmentStartMs
+        let end = question.segmentEndMs
+        guard start >= 0, end > start else { return nil }
+
+        var match: Int?
+        for (index, cue) in lesson.cues.enumerated() where cue.startMs == start && cue.endMs == end {
+            guard match == nil else { return nil }
+            match = index
+        }
+        return match
     }
 
     private func playSingleCue(idx: Int, lesson: MediaLesson) {
