@@ -738,6 +738,7 @@ struct WordGameView: View {
                                 contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
                                 targetAnswer: item.buildTarget
                             )
+                            usedHint = true
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
