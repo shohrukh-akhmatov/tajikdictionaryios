@@ -69,9 +69,15 @@ struct HistoryPane: View {
                                     Image(systemName: isSaved ? "star.fill" : "star")
                                         .font(.subheadline)
                                         .foregroundStyle(isSaved ? AppTheme.accent : AppTheme.textSecondary)
-                                        .frame(width: 32, height: 32)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.adaptivePlain)
+                                .accessibilityLabel(
+                                    isSaved
+                                        ? AppLanguage.localized("Remove from saved words")
+                                        : AppLanguage.localized("Save word")
+                                )
 
                                 Button {
                                     modelContext.delete(item)
@@ -79,7 +85,8 @@ struct HistoryPane: View {
                                     Image(systemName: "xmark")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(AppTheme.textSecondary)
-                                        .frame(width: 32, height: 32)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.adaptivePlain)
                                 .accessibilityLabel(AppLanguage.localized("Remove"))

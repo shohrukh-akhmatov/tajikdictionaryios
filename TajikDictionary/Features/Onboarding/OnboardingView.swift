@@ -87,41 +87,69 @@ struct OnboardingView: View {
     // MARK: Slides
 
     private var routineAnchorSlide: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: "clock.badge.checkmark.fill")
-                .font(.system(size: 56))
-                .foregroundStyle(AppTheme.accent)
-            Text(AppLanguage.localized("When could you spare 1 minute?"))
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
-            FlowLayout(spacing: 8) {
-                ForEach(DictionaryMode.allCases) { option in
-                    let isSelected = settings.mode == option
-                    Button(option.title) {
-                        if option.base == .uzbek {
-                            settings.appLanguage = .uzbek
+        ScrollView(.vertical) {
+            VStack(spacing: 16) {
+                Image(systemName: "clock.badge.checkmark.fill")
+                    .font(.system(size: 56))
+                    .foregroundStyle(AppTheme.accent)
+                Text(AppLanguage.localized("When could you spare 1 minute?"))
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 8) {
+                    ForEach(DictionaryMode.allCases) { option in
+                        let isSelected = settings.mode == option
+                        Button {
+                            if option.base == .uzbek {
+                                settings.appLanguage = .uzbek
+                            }
+                            settings.mode = option
+                            settings.studyMode = option
+                        } label: {
+                            Text(option.title)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        settings.mode = option
-                        settings.studyMode = option
+                        .buttonStyle(.adaptiveBordered)
+                        .tint(isSelected ? AppTheme.accent : AppTheme.textSecondary)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
+                    let isSelected = selectedAnchor == anchor
+                    Button {
+                        selectedAnchor = anchor
+                        settings.routineAnchor = anchor
+                    } label: {
+                        Text(anchorLabel(anchor))
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.adaptiveBordered)
                     .tint(isSelected ? AppTheme.accent : AppTheme.textSecondary)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-            }
-            ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
                 Button {
-                    selectedAnchor = anchor
-                    settings.routineAnchor = anchor
+                    next()
                 } label: {
-                    Text(anchorLabel(anchor))
-                        .frame(maxWidth: .infinity)
+                    Text(AppLanguage.localized("Next"))
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.adaptiveBordered)
-                .tint(selectedAnchor == anchor ? AppTheme.accent : AppTheme.textSecondary)
+                .buttonStyle(.adaptiveBorderedProminent)
+                .controlSize(.large)
+                .tint(AppTheme.accent)
+                .padding(.bottom, 8)
             }
-            Spacer()
-            primaryButton(AppLanguage.localized("Next")) { next() }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
         }
     }
 

@@ -407,14 +407,19 @@ struct GradedReaderView: View {
                                         HStack {
                                             Image(systemName: picked ? "largecircle.fill.circle" : "circle")
                                                 .foregroundStyle(picked ? AppTheme.accent : AppTheme.textSecondary)
+                                                .accessibilityHidden(true)
                                             Text(opt)
                                                 .font(.subheadline)
                                                 .foregroundStyle(AppTheme.textPrimary)
                                             Spacer()
                                         }
                                         .padding(.vertical, 3)
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.adaptivePlain)
+                                    .accessibilityAddTraits(picked ? .isSelected : [])
+                                    .disabled(quizSubmitted)
                                 }
                                 if quizSubmitted {
                                     let ok = selectedAnswers[q.id] == q.answerIndex
