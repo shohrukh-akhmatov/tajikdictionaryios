@@ -1,6 +1,64 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "No opening word available": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No opening word available"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет подходящего слова для начала"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои оғоз калимаи мувофиқ нест"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Boshlash uchun mos so‘z yo‘q"
+          }
+        }
+      }
+    },
+    "Preparing offline match…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing offline match…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подготовка игры офлайн…"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Омодасозии бозии офлайн…"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oflayn o‘yin tayyorlanmoqda…"
+          }
+        }
+      }
+    },
     "Word saved status": {
       "extractionState": "manual",
       "localizations": {

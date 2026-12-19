@@ -94,11 +94,25 @@ struct VocabularyListView: View {
             }
 
             if filteredItems.isEmpty {
-                ContentUnavailableView(
-                    AppLanguage.localized( "No words match"),
-                    systemImage: "books.vertical",
-                    description: Text(AppLanguage.localized( "Words you study in Word Trainer or Flashcards appear here."))
-                )
+                if progress.isEmpty {
+                    ContentUnavailableView(
+                        AppLanguage.localized( "No words match"),
+                        systemImage: "books.vertical",
+                        description: Text(AppLanguage.localized( "Words you study in Word Trainer or Flashcards appear here."))
+                    )
+                } else {
+                    ContentUnavailableView {
+                        Label(AppLanguage.localized("No words match"), systemImage: "books.vertical")
+                    } description: {
+                        EmptyView()
+                    } actions: {
+                        Button(AppLanguage.localized("See all")) {
+                            searchText = ""
+                            filter = .all
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
             } else {
                 ForEach(filteredItems) { item in
                     let resolved = resolvedById[item.entryId]

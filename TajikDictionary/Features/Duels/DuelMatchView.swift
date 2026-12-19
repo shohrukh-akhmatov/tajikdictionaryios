@@ -61,6 +61,7 @@ struct DuelMatchView: View {
     @State private var botTurnDeadlineEpoch: TimeInterval = 0
     @State private var verifiedPeerTurns: Set<Int> = []
     @State private var botRestartNonce = 0
+    @State private var offlineOpenerUnavailable = false
     @State private var selectedEntryId: Int64?
 
     private var favIds: Set<Int64> { Set(favorites.map(\.entryId)) }
@@ -69,6 +70,7 @@ struct DuelMatchView: View {
     private var matchFormat: String { activeMatch?.matchFormat ?? config.matchFormat }
     private var timerPolicy: String { activeMatch?.timerPolicy ?? config.timerPolicy }
     private var topicFilter: String { activeMatch?.topicFilter ?? config.topicFilter }
+    private var canShowMatchBoard: Bool { config.isOnline || turnSeq > 0 }
     private var targetLanguageObj: Language { duelLanguage == "ru" ? .russian : .english }
 
     private var glossMode: DictionaryMode {
@@ -207,6 +209,21 @@ struct DuelMatchView: View {
                 .padding(.vertical, 10)
                 .background(AppTheme.card)
             }
+            .opacity(canShowMatchBoard ? 1 : 0)
+            .allowsHitTesting(canShowMatchBoard)
+            .accessibilityHidden(!canShowMatchBoard)
+            .overlay {
+                if !canShowMatchBoard {
+                    if offlineOpenerUnavailable {
+                        ContentUnavailableView(
+                            AppLanguage.localized("No opening word available"),
+                            systemImage: "text.book.closed"
+                        )
+                    } else {
+                        ProgressView(AppLanguage.localized("Preparing offline match…"))
+                    }
+                }
+            }
             .navigationTitle(config.isOnline ? "1v1 (\(duelLanguage.uppercased()))" : "Bot (\(duelLanguage.uppercased()))")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -214,11 +231,13 @@ struct DuelMatchView: View {
                     Button(AppLanguage.localized("Back")) { onBack() }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        showUsedWordsSheet = true
-                    } label: {
-                        Label("Used (\(chainMoves.count))", systemImage: "list.bullet")
-                            .font(.caption.weight(.semibold))
+                    if canShowMatchBoard {
+                        Button {
+                            showUsedWordsSheet = true
+                        } label: {
+                            Label("Used (\(chainMoves.count))", systemImage: "list.bullet")
+                                .font(.caption.weight(.semibold))
+                        }
                     }
                     if config.isOnline, activeMatch?.status == "active" {
                         Button(role: .destructive) {
@@ -320,7 +339,9 @@ struct DuelMatchView: View {
                 }
             }
             .task(id: "\(turnSeq)-\(isMyTurn)-\(matchEndedReason ?? "")") {
-                await runTimerLoop()
+                if canShowMatchBoard {
+                    await runTimerLoop()
+                }
             }
         }
     }
@@ -424,6 +445,10 @@ struct DuelMatchView: View {
     }
 
     private func startOfflineBotMatch() {
+        turnSeq = 0
+        botTurnDeadlineEpoch = 0
+        isMyTurn = false
+        offlineOpenerUnavailable = false
         chainMoves.removeAll()
         verifiedPeerTurns.removeAll()
         matchEndedReason = nil
@@ -454,11 +479,13 @@ struct DuelMatchView: View {
             minWordLength = 2
             isMyTurn = true
             botTurnDeadlineEpoch = matchFormat == "three_lives" ? Date().timeIntervalSince1970 + 35 : (timerPolicy == "untimed" ? 0 : Date().timeIntervalSince1970 + 30)
+        } else {
+            offlineOpenerUnavailable = true
         }
     }
 
     private func submitMove() {
-        guard isMyTurn, !isBotThinking, !isSubmitting, matchEndedReason == nil else { return }
+        guard canShowMatchBoard, isMyTurn, !isBotThinking, !isSubmitting, matchEndedReason == nil else { return }
         let raw = typedWord.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
 

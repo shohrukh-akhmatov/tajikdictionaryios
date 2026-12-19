@@ -35,14 +35,35 @@ final class OfflinePracticeBotEngine: @unchecked Sendable {
             ? ["а", "б", "в", "г", "д", "к", "м", "н", "о", "п", "р", "с", "т"]
             : ["a", "b", "c", "d", "e", "f", "g", "h", "l", "m", "n", "p", "r", "s", "t"]
         let letter = starters.randomElement() ?? "a"
-        return pickReply(
+        func opening(startingWith start: String) -> DuelLexiconEntry? {
+            pickReply(
+                lang: lang,
+                requiredLetter: start,
+                usedLemmaIds: [],
+                difficulty: difficulty,
+                minLength: 3,
+                topicFilter: topicFilter
+            )
+        }
+
+        if let first = opening(startingWith: letter) { return first }
+        let filter = topicFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if filter.isEmpty || filter == "all" {
+            // Keep the existing fallback for an unscoped practice match.
+            return engine.allEntries(lang: lang).first
+        }
+
+        let remaining = engine.remainingCountByLetter(
             lang: lang,
-            requiredLetter: letter,
             usedLemmaIds: [],
-            difficulty: difficulty,
             minLength: 3,
             topicFilter: topicFilter
-        ) ?? engine.allEntries(lang: lang).first
+        )
+        let eligible = remaining.filter { $0.key != letter && $0.value > 0 }.keys.shuffled()
+        for start in eligible {
+            if let candidate = opening(startingWith: start) { return candidate }
+        }
+        return nil
     }
 
     func pickReply(
