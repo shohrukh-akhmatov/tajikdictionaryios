@@ -2,10 +2,20 @@ import SwiftData
 import SwiftUI
 
 struct FavoritesView: View {
+    @Environment(\.savedWordProfileOrigin) private var origin
+
+    var body: some View {
+        FavoritesContent(origin: origin).id(origin)
+    }
+}
+
+private struct FavoritesContent: View {
+    let origin: SavedWordProfileOrigin?
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
     @State private var showGame = false
+    @State private var savedPresentation: SavedWordPresentation?
 
     var body: some View {
         NavigationStack {
@@ -22,8 +32,19 @@ struct FavoritesView: View {
                     ScrollView {
                         AppCard {
                             ForEach(Array(favorites.enumerated()), id: \.element.entryId) { idx, item in
+                                let snapshot = SavedWordSnapshot(item)
+                                let target = StoredWordMutationTarget(
+                                    entryID: item.entryId, persistentID: item.persistentModelID,
+                                    snapshot: snapshot, origin: origin, contextID: ObjectIdentifier(modelContext)
+                                )
                                 HStack(spacing: 8) {
-                                    NavigationLink(value: item.entryId) {
+                                    Button {
+                                        if let presentation = SavedWordPresentation.admit(
+                                            snapshot, from: origin, settings: settings, context: modelContext
+                                        ) {
+                                            savedPresentation = presentation
+                                        }
+                                    } label: {
                                         WordRowView(
                                             language: item.language,
                                             headword: item.headword,
@@ -34,9 +55,7 @@ struct FavoritesView: View {
                                     .buttonStyle(.plain)
 
                                     Button {
-                                        let deletedId = item.entryId
-                                        modelContext.delete(item)
-                                        settings.recordDeletedFavoriteId(deletedId)
+                                        target.removeFavorite(settings: settings, context: modelContext)
                                     } label: {
                                         Image(systemName: "star.fill")
                                             .foregroundStyle(AppTheme.accent)
@@ -74,8 +93,8 @@ struct FavoritesView: View {
             .fullScreenCover(isPresented: $showGame) {
                 WordGameView(source: .saved)
             }
-            .navigationDestination(for: Int64.self) { entryId in
-                EntryDetailView(entryId: entryId)
+            .sheet(item: $savedPresentation) { presentation in
+                SavedWordSnapshotSheet(presentation: presentation)
             }
         }
     }

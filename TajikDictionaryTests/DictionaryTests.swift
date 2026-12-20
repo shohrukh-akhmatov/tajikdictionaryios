@@ -4,6 +4,125 @@ import SwiftData
 @testable import TajikDictionary
 
 final class DictionaryTests: XCTestCase {
+    @MainActor
+    func testSavedPresentationRetainsOriginalEvenWhenNumericIDIsReused() throws {
+        let suite = "test.saved-snapshot.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let container = try ModelContainer(for: FavoriteItem.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let row = FavoriteItem(entryId: 42, lang: "en", headword: "bank", preview: "river shore")
+        context.insert(row)
+        try context.save()
+
+        let origin = SavedWordProfileOrigin(profileID: settings.activeProfile.id,
+            activation: settings.savedWordActivation, containerID: ObjectIdentifier(container))
+        let captured = SavedWordSnapshot(row)
+        let reusedID = FavoriteItem(entryId: 42, lang: "en", headword: "bank", preview: "financial institution")
+        XCTAssertEqual(row.entryId, reusedID.entryId)
+        XCTAssertNotEqual(captured, SavedWordSnapshot(reusedID))
+        let shown = try XCTUnwrap(SavedWordPresentation.admit(captured, from: origin,
+            settings: settings, context: context))
+        XCTAssertEqual(shown.snapshot.preview, "river shore")
+        XCTAssertEqual(shown.snapshot.headword, "bank")
+        XCTAssertEqual(shown.snapshot.languageCode, "en")
+        XCTAssertEqual(try context.fetch(FetchDescriptor<FavoriteItem>()).map(\.preview), ["river shore"])
+        XCTAssertFalse(context.hasChanges)
+    }
+
+    @MainActor
+    func testSavedPresentationRejectsStaleProfileContainerAndSameProfileInvalidation() throws {
+        let suite = "test.saved-snapshot-origin.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let profileA = settings.activeProfile.id
+        let profileB = try XCTUnwrap(settings.addProfile(name: "Learner B", avatar: "", colorHex: "", switchToNew: false))
+        let sharedConfig = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: FavoriteItem.self, configurations: sharedConfig)
+        let another = try ModelContainer(for: FavoriteItem.self, configurations: sharedConfig)
+        let context = container.mainContext
+        let row = FavoriteItem(entryId: 42, lang: "en", headword: "bank", preview: "river shore")
+        let snapshot = SavedWordSnapshot(row)
+        func origin() -> SavedWordProfileOrigin {
+            SavedWordProfileOrigin(profileID: profileA, activation: settings.savedWordActivation,
+                                   containerID: ObjectIdentifier(container))
+        }
+        let original = origin()
+        let open = try XCTUnwrap(SavedWordPresentation.admit(snapshot, from: original, settings: settings, context: context))
+        XCTAssertNil(SavedWordPresentation.admit(snapshot, from: nil, settings: settings, context: context))
+        XCTAssertNil(SavedWordPresentation.admit(snapshot, from: original, settings: settings, context: another.mainContext))
+        let sameTime = Date(timeIntervalSince1970: 100)
+        settings.switchProfile(to: profileB.id, now: sameTime)
+        XCTAssertFalse(open.isCurrent(settings: settings, context: context))
+        settings.switchProfile(to: profileA, now: sameTime)
+        XCTAssertNil(SavedWordPresentation.admit(snapshot, from: original, settings: settings, context: context))
+        let beforeRestore = origin()
+        XCTAssertNotNil(SavedWordPresentation.admit(snapshot, from: beforeRestore, settings: settings, context: context))
+        settings.invalidateSavedWordRoutes()
+        XCTAssertEqual(settings.activeProfile.id, profileA)
+        XCTAssertNil(SavedWordPresentation.admit(snapshot, from: beforeRestore, settings: settings, context: context))
+    }
+
+    @MainActor
+    func testStoredWordMutationsRejectStaleOriginAndPreserveCorrectTombstoneProfile() throws {
+        let suite = "test.saved-mutations.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let profileA = settings.activeProfile.id
+        let profileB = try XCTUnwrap(settings.addProfile(name: "Learner B", avatar: "", colorHex: "", switchToNew: false))
+        let container = try ModelContainer(for: FavoriteItem.self, FlashcardProgress.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let item = FavoriteItem(entryId: 42, lang: "en", headword: "bank", preview: "river shore")
+        let card = FlashcardProgress(entryId: 42, lang: "en", headword: "bank", preview: "  ")
+        context.insert(item)
+        context.insert(card)
+        try context.save()
+
+        func origin() -> SavedWordProfileOrigin {
+            SavedWordProfileOrigin(profileID: profileA, activation: settings.savedWordActivation,
+                                   containerID: ObjectIdentifier(container))
+        }
+        func removeTarget(_ from: SavedWordProfileOrigin) -> StoredWordMutationTarget {
+            StoredWordMutationTarget(entryID: item.entryId, persistentID: item.persistentModelID,
+                                     snapshot: SavedWordSnapshot(item), origin: from, contextID: ObjectIdentifier(context))
+        }
+        func pauseTarget(_ from: SavedWordProfileOrigin) -> StoredWordMutationTarget {
+            StoredWordMutationTarget(entryID: card.entryId, persistentID: card.persistentModelID,
+                                     snapshot: SavedWordSnapshot(card), origin: from, contextID: ObjectIdentifier(context))
+        }
+        XCTAssertFalse(SavedWordSnapshot(card).hasSavedMeaning)
+        let oldRemove = removeTarget(origin())
+        let oldPause = pauseTarget(origin())
+        settings.switchProfile(to: profileB.id)
+        settings.switchProfile(to: profileA)
+        oldRemove.removeFavorite(settings: settings, context: context)
+        oldPause.toggleSuspended(wasSuspended: false, vocabState: card.vocabState, settings: settings, context: context)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<FavoriteItem>()), 1)
+        XCTAssertFalse(card.isSuspended)
+        XCTAssertTrue(settings.deletedFavoriteIds(for: profileA).isEmpty)
+        XCTAssertTrue(settings.deletedFavoriteIds(for: profileB.id).isEmpty)
+
+        let fresh = origin()
+        let wrongContext = ModelContext(container)
+        removeTarget(fresh).removeFavorite(settings: settings, context: wrongContext)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<FavoriteItem>()), 1)
+        let activePause = pauseTarget(fresh)
+        let previousState = card.vocabState
+        activePause.toggleSuspended(wasSuspended: false, vocabState: previousState, settings: settings, context: context)
+        XCTAssertTrue(card.isSuspended)
+        activePause.toggleSuspended(wasSuspended: false, vocabState: previousState, settings: settings, context: context)
+        XCTAssertTrue(card.isSuspended)
+        removeTarget(fresh).removeFavorite(settings: settings, context: context)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<FavoriteItem>()), 0)
+        XCTAssertEqual(settings.deletedFavoriteIds(for: profileA), [42])
+        XCTAssertTrue(settings.deletedFavoriteIds(for: profileB.id).isEmpty)
+    }
+
     func testEmptySummaryHasNoCorrectAnswers() {
         let summary = WordGameEngine.computeSummary(progress: [], logs: [], dailyGoal: 10)
         XCTAssertEqual(summary.totalReviews, 0)
@@ -266,6 +385,87 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(WordGameEngine.checkTypedAnswer(input: "китоб", target: "хӯрдан"), .wrong)
     }
 
+    func testCore07TypedClozeSyntheticAcceptance() {
+        let alternate = ["zeti mu'ra"]
+
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "  ZETI   MU’RA  ", target: "mava", acceptedAnswers: alternate),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "zeti mu'ra", target: "mava", acceptedAnswers: []),
+            .wrong
+        )
+        XCTAssertNotEqual(
+            WordGameEngine.checkTypedAnswer(input: "zeti mu'va", target: "mava", acceptedAnswers: alternate),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "  ", target: "mava", acceptedAnswers: alternate),
+            .wrong
+        )
+    }
+
+    func testCore07SenseScopedAlternateTypedAnswersIsolation() {
+        let sense1 = WordCardCandidate(
+            entryId: 9001,
+            language: .tajik,
+            headword: "дар",
+            preview: "door",
+            pos: .noun,
+            frequency: 95,
+            topic: "home",
+            exampleTg: nil,
+            examplePartner: nil,
+            clozeEn: "Please close the {{door}} behind you.",
+            clozeAcceptedEn: ["gate", "entryway"]
+        )
+        let sense2 = WordCardCandidate(
+            entryId: 9002,
+            language: .tajik,
+            headword: "дар",
+            preview: "in",
+            pos: .preposition,
+            frequency: 98,
+            topic: "grammar",
+            exampleTg: nil,
+            examplePartner: nil,
+            clozeEn: "The book is {{in}} the bag.",
+            clozeAcceptedEn: ["inside", "within"]
+        )
+
+        let items = WordGameEngine.makeRoundItems(
+            selected: [sense1, sense2],
+            allPool: [sense1, sense2],
+            fallbackDistractors: [],
+            progressById: [:],
+            studyMode: .tjEn
+        )
+        XCTAssertEqual(items.count, 2)
+        let sense1Item = items[0]
+        let sense2Item = items[1]
+
+        // Sense 1 alternates accepted on Sense 1, rejected on Sense 2.
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "gate", target: sense1Item.targetAnswer, acceptedAnswers: sense1Item.acceptedAnswers),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "inside", target: sense1Item.targetAnswer, acceptedAnswers: sense1Item.acceptedAnswers),
+            .wrong
+        )
+
+        // Sense 2 alternates accepted on Sense 2, rejected on Sense 1.
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "inside", target: sense2Item.targetAnswer, acceptedAnswers: sense2Item.acceptedAnswers),
+            .exact
+        )
+        XCTAssertEqual(
+            WordGameEngine.checkTypedAnswer(input: "gate", target: sense2Item.targetAnswer, acceptedAnswers: sense2Item.acceptedAnswers),
+            .wrong
+        )
+    }
+
     func testWordGameClozeAndSummaryStreak() {
         let cloze = WordGameEngine.makeClozeSentence(exampleTg: "Салом, дӯстам!", targetHeadword: "салом")
         XCTAssertEqual(cloze, "____, дӯстам!")
@@ -396,7 +596,14 @@ final class DictionaryTests: XCTestCase {
         let detail = try XCTUnwrap(loadedDetail)
 
         XCTAssertFalse(detail.homographs.isEmpty)
-        XCTAssertTrue(detail.homographs.contains { $0.pos == .adjective })
+        let adjectiveTarget = try XCTUnwrap(detail.homographs.first {
+            $0.headword == nounHit.headword && $0.language == nounHit.language && $0.pos == .adjective
+        })
+        XCTAssertNotEqual(adjectiveTarget.id, nounHit.id)
+        let followedTarget = try await repo.detail(id: adjectiveTarget.id, mode: .tjRu)
+        let adjective = try XCTUnwrap(followedTarget)
+        XCTAssertEqual(adjective.entry.id, adjectiveTarget.id)
+        XCTAssertEqual(adjective.entry.pos, .adjective)
         XCTAssertFalse(detail.synonyms.isEmpty)
         XCTAssertFalse(detail.relatedWords.isEmpty)
 
@@ -410,6 +617,28 @@ final class DictionaryTests: XCTestCase {
         let withOutcome = try await repo.search(query: "with", mode: .tjEn)
         let withHit = try XCTUnwrap(withOutcome.results.first { $0.headword == "with" })
         XCTAssertTrue(withHit.preview.hasPrefix("бо"))
+    }
+
+    func testLearnerDetailReturnsOrderedSensesScopedToEntry() async throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "dictionary", withExtension: "sqlite"))
+        let repo = try DictionaryRepository(databaseURL: url)
+        let oracle = try SQLiteDatabase(path: url.path)
+
+        // Shared dictionary pin 7455d707: both fixture entries have three senses.
+        let entryIDs: [Int64] = [23, 26]
+        for entryID in entryIDs {
+            let result = try await repo.fetchLearnerDetail(entryId: entryID, baseLang: .tajik)
+            let detail = try XCTUnwrap(result)
+            XCTAssertEqual(detail.entry.id, entryID)
+            XCTAssertEqual(detail.senses.map(\.order), [1, 2, 3])
+
+            let expectedIDs = try oracle.query(
+                "SELECT id FROM senses WHERE entry_id = ?",
+                bindings: [.int64(entryID)]
+            ) { $0.int64(0) }
+            XCTAssertEqual(expectedIDs.count, 3)
+            XCTAssertEqual(Set(detail.senses.map(\.id)), Set(expectedIDs))
+        }
     }
 
     func testLingvistTargetLanguageTrainerAndRussianEntryResolution() async throws {

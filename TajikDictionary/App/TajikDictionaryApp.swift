@@ -152,7 +152,7 @@ struct RootView: View {
             AdsManager.shared.isChildProfileActive = settings.activeProfile.isChild
             AdsManager.shared.isAdsSuppressed = settings.adsRemovedEffective || settings.plusActive
             AdsManager.shared.installTimestampEpoch = settings.installTimestampEpoch
-            await relinkUserDataIfNeeded()
+            // Preserve saved data until a dictionary upgrade can prove sense identity.
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
             checkOnboarding()
             applyAdaptiveDefaultTab()
@@ -160,7 +160,7 @@ struct RootView: View {
             // On first launch the consent form waits until onboarding (and the optional test) is done.
             if !showOnboarding { await AdsManager.shared.start() }
         }
-        .task(id: "\(settings.notificationsEnabled)-\(settings.routineAnchor.rawValue)-\(settings.lockScreenPrivate)-\(settings.studyMode.rawValue)") {
+        .task(id: "\(settings.notificationsEnabled)-\(settings.routineAnchor.rawValue)-\(settings.lockScreenPrivate)-\(settings.studyMode.rawValue)-\(repository != nil)") {
             guard let repository else { return }
             await AmbientNotificationManager.shared.scheduleDailyLesson(
                 enabled: settings.notificationsEnabled,
@@ -200,11 +200,13 @@ struct RootView: View {
                 placementAfterOnboarding = startPlacement
                 showOnboarding = false
             }
+            .environment(settings)
         }
         .fullScreenCover(isPresented: $showPlacementTest, onDismiss: {
             Task { await AdsManager.shared.start() }
         }) {
             PlacementTestView()
+                .environment(settings)
         }
         .task {
             if let top = try? await repository?.spotlightEntries(mode: settings.mode, limit: 250) {
@@ -232,6 +234,7 @@ struct RootView: View {
                     selectedTab = .dictionary
                     deepLinkEntryId = entryId
                 }
+                .environment(settings)
             }
         }
         .fullScreenCover(isPresented: $showQuickPractice, onDismiss: { comebackCardIds = []; practiceSize = 5; starterPractice = false }) {
@@ -241,6 +244,7 @@ struct RootView: View {
                     isStarterRound: starterPractice,
                 priorityCardIds: comebackCardIds
             )
+            .environment(settings)
         }
         .fullScreenCover(isPresented: $showGrammarFsrsReview) {
             GrammarExercisePlayerView(
@@ -248,6 +252,7 @@ struct RootView: View {
                 scopeType: "fsrs_review",
                 targetId: "interleaved"
             )
+            .environment(settings)
         }
         .sheet(item: $requestedGrammarUnit) { unitTarget in
             NavigationStack {
@@ -256,6 +261,7 @@ struct RootView: View {
                     showPlacementTest = true
                 }
             }
+            .environment(settings)
         }
         .fullScreenCover(item: $requestedGrammarTopic) { topicTarget in
             NavigationStack {
@@ -268,6 +274,7 @@ struct RootView: View {
                         }
                     }
             }
+            .environment(settings)
         }
         .fullScreenCover(item: $requestedMediaId) { mediaTarget in
             NavigationStack {
@@ -275,27 +282,35 @@ struct RootView: View {
                     requestedMediaId = nil
                 }
             }
+            .environment(settings)
         }
         .fullScreenCover(isPresented: $showListening) {
             ListeningSessionView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showReader) {
             ReaderView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showGradedReader) {
             GradedReaderView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showWritingStudio) {
             WritingStudioView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showPronunciationLab) {
             PronunciationLabView()
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showFluencySprint) {
             FluencySprintView()
+                .environment(settings)
         }
         .sheet(isPresented: $showYouSheet) {
             YouView(onClose: { showYouSheet = false })
+                .environment(settings)
         }
     }
 
@@ -513,11 +528,18 @@ struct TajikDictionaryApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let repository, let container = try? settings.modelContainer(for: settings.activeProfile.id) {
+            let profileID = settings.activeProfile.id
+            if let repository, let container = try? settings.modelContainer(for: profileID) {
+                let origin = SavedWordProfileOrigin(
+                    profileID: profileID,
+                    activation: settings.savedWordActivation,
+                    containerID: ObjectIdentifier(container)
+                )
                 RootView()
                     .environment(settings)
                     .environment(\.dictionaryRepository, repository)
                     .environment(\.locale, settings.appLanguage.locale)
+                    .environment(\.savedWordProfileOrigin, origin)
                     .modelContainer(container)
             } else {
                 VStack(spacing: 16) {

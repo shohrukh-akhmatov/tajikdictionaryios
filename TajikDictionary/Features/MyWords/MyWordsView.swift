@@ -1,6 +1,195 @@
 import SwiftData
 import SwiftUI
 
+/// A saved row has no verified dictionary revision or sense identity. Carry only the
+/// stored display fields; never forward its numeric identifier to a live dictionary lookup.
+struct SavedWordSnapshot: Equatable, Sendable {
+    let languageCode: String
+    let headword: String
+    let preview: String
+
+    @MainActor
+    init(_ item: FavoriteItem) {
+        languageCode = item.lang
+        headword = item.headword
+        preview = item.preview
+    }
+
+    @MainActor
+    init(_ card: FlashcardProgress) {
+        languageCode = card.lang
+        headword = card.headword
+        preview = card.preview
+    }
+
+    var hasSavedMeaning: Bool {
+        !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// Captured together with the authoritative container, not reconstructed from a tapped row.
+struct SavedWordProfileOrigin: Hashable, Sendable {
+    let profileID: String
+    let activation: UUID
+    let containerID: ObjectIdentifier
+
+    func matches(profileID: String, activation: UUID, containerID: ObjectIdentifier) -> Bool {
+        self.profileID == profileID && self.activation == activation && self.containerID == containerID
+    }
+
+    @MainActor
+    func isCurrent(settings: SettingsStore, context: ModelContext) -> Bool {
+        matches(profileID: settings.activeProfile.id, activation: settings.savedWordActivation,
+                containerID: ObjectIdentifier(context.container))
+    }
+}
+
+private struct SavedWordProfileOriginKey: EnvironmentKey {
+    static let defaultValue: SavedWordProfileOrigin? = nil
+}
+
+extension EnvironmentValues {
+    var savedWordProfileOrigin: SavedWordProfileOrigin? {
+        get { self[SavedWordProfileOriginKey.self] }
+        set { self[SavedWordProfileOriginKey.self] = newValue }
+    }
+}
+
+struct SavedWordPresentation: Identifiable {
+    let id = UUID()
+    let snapshot: SavedWordSnapshot
+    let origin: SavedWordProfileOrigin
+
+    @MainActor
+    static func admit(
+        _ snapshot: SavedWordSnapshot,
+        from origin: SavedWordProfileOrigin?,
+        settings: SettingsStore,
+        context: ModelContext
+    ) -> SavedWordPresentation? {
+        guard let origin else { return nil }
+        let presentation = SavedWordPresentation(snapshot: snapshot, origin: origin)
+        return presentation.isCurrent(settings: settings, context: context) ? presentation : nil
+    }
+
+    @MainActor
+    func isCurrent(settings: SettingsStore, context: ModelContext) -> Bool {
+        origin.isCurrent(settings: settings, context: context)
+    }
+}
+
+/// Separate from the read-only presentation. A swipe/remove acts on the captured local row,
+/// not just its dictionary ID, and never adopts the profile that happens to be active at the tap.
+struct StoredWordMutationTarget {
+    let entryID: Int64
+    let persistentID: PersistentIdentifier
+    let snapshot: SavedWordSnapshot
+    let origin: SavedWordProfileOrigin?
+    let contextID: ObjectIdentifier
+
+    @MainActor
+    func removeFavorite(settings: SettingsStore, context: ModelContext) {
+        guard let origin, isCurrent(settings: settings, context: context) else { return }
+        let id = entryID
+        let desc = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+        guard let item = try? context.fetch(desc).first,
+              item.persistentModelID == persistentID,
+              SavedWordSnapshot(item) == snapshot,
+              isCurrent(settings: settings, context: context), !context.hasChanges else { return }
+        context.delete(item)
+        guard saveOrRollback(context), isCurrent(settings: settings, context: context) else { return }
+        settings.recordDeletedFavoriteId(id, profileId: origin.profileID)
+    }
+
+    @MainActor
+    func toggleSuspended(wasSuspended: Bool, vocabState: String,
+                         settings: SettingsStore, context: ModelContext) {
+        guard isCurrent(settings: settings, context: context) else { return }
+        let id = entryID
+        let desc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
+        guard let card = try? context.fetch(desc).first,
+              card.persistentModelID == persistentID,
+              SavedWordSnapshot(card) == snapshot,
+              card.isSuspended == wasSuspended, card.vocabState == vocabState,
+              isCurrent(settings: settings, context: context), !context.hasChanges else { return }
+        card.isSuspended = !wasSuspended
+        card.vocabState = card.isSuspended ? VocabState.suspended.rawValue : VocabState.review.rawValue
+        _ = saveOrRollback(context)
+    }
+
+    @MainActor
+    private func isCurrent(settings: SettingsStore, context: ModelContext) -> Bool {
+        contextID == ObjectIdentifier(context) && origin?.isCurrent(settings: settings, context: context) == true
+    }
+
+    /// Call only on a clean context. These MainActor operations have no suspension points;
+    /// rollback on failure therefore discards only the action above, not other user edits.
+    @MainActor
+    private func saveOrRollback(_ context: ModelContext) -> Bool {
+        do {
+            try context.save()
+            return true
+        } catch {
+            context.rollback()
+            return false
+        }
+    }
+}
+
+struct SavedWordSnapshotSheet: View {
+    let presentation: SavedWordPresentation
+    @Environment(SettingsStore.self) private var settings
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                // A stale presentation must not keep displaying a previous profile's row.
+                if presentation.isCurrent(settings: settings, context: modelContext) {
+                    let snapshot = presentation.snapshot
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            let label = Language(rawValue: snapshot.languageCode)?.tag ?? snapshot.languageCode
+                            if !label.isEmpty {
+                                Text(verbatim: label)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                            if !snapshot.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(verbatim: snapshot.headword)
+                                    .font(.title2.bold())
+                                    .accessibilityAddTraits(.isHeader)
+                            }
+                            if snapshot.hasSavedMeaning {
+                                Text(verbatim: snapshot.preview)
+                                    .font(.body)
+                                    .textSelection(.enabled)
+                            } else {
+                                Text(AppLanguage.localized("No saved meaning"))
+                                    .font(.body)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(20)
+                    }
+                } else {
+                    Color.clear.accessibilityHidden(true)
+                }
+            }
+            .background(AppTheme.background)
+            .navigationTitle(AppLanguage.localized("Saved entry"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(AppLanguage.localized("Close")) { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 private enum MyWordsFilter: String, CaseIterable, Identifiable {
     case saved, learning, known, lookedUp
     var id: String { rawValue }
@@ -22,12 +211,23 @@ private struct MyWordDisplayRow: Identifiable {
     let badge: String?
     let hasCard: Bool
     let isSuspended: Bool
+    var savedSnapshot: SavedWordSnapshot? = nil
+    var persistentID: PersistentIdentifier? = nil
+    var vocabState: String? = nil
+
+    func mutationTarget(origin: SavedWordProfileOrigin?, contextID: ObjectIdentifier) -> StoredWordMutationTarget? {
+        guard let persistentID, let savedSnapshot else { return nil }
+        return StoredWordMutationTarget(entryID: id, persistentID: persistentID,
+                                        snapshot: savedSnapshot, origin: origin, contextID: contextID)
+    }
 }
 
 struct MyWordsView: View {
+    @Environment(\.savedWordProfileOrigin) private var origin
     var body: some View {
         NavigationStack {
             SavedWordsPane(embeddedInSearch: false)
+                .id(origin)
                 .navigationTitle(AppLanguage.localized("My Words"))
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
@@ -39,6 +239,7 @@ struct MyWordsView: View {
 struct SavedWordsPane: View {
     var embeddedInSearch: Bool = true
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var origin
     @Environment(SettingsStore.self) private var settings
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
     @Query(sort: \FlashcardProgress.nextReviewAt) private var flashcards: [FlashcardProgress]
@@ -48,13 +249,16 @@ struct SavedWordsPane: View {
     @State private var searchText = ""
     @State private var studyIds: [Int64] = []
     @State private var showStudy = false
+    @State private var savedPresentation: SavedWordPresentation?
 
     private var rows: [MyWordDisplayRow] {
         let base: [MyWordDisplayRow]
         switch filter {
         case .saved:
             base = favorites.map {
-                MyWordDisplayRow(id: $0.entryId, language: $0.language, headword: $0.headword, preview: $0.preview, badge: nil, hasCard: false, isSuspended: false)
+                MyWordDisplayRow(id: $0.entryId, language: $0.language, headword: $0.headword, preview: $0.preview,
+                                 badge: nil, hasCard: false, isSuspended: false, savedSnapshot: SavedWordSnapshot($0),
+                                 persistentID: $0.persistentModelID)
             }
         case .learning:
             base = flashcards
@@ -67,7 +271,10 @@ struct SavedWordsPane: View {
                         preview: $0.preview,
                         badge: $0.isSuspended ? AppLanguage.localized("Paused") : "\($0.masteryStage)/4",
                         hasCard: true,
-                        isSuspended: $0.isSuspended
+                        isSuspended: $0.isSuspended,
+                        savedSnapshot: SavedWordSnapshot($0),
+                        persistentID: $0.persistentModelID,
+                        vocabState: $0.vocabState
                     )
                 }
         case .known:
@@ -81,7 +288,10 @@ struct SavedWordsPane: View {
                         preview: $0.preview,
                         badge: AppLanguage.localized("Known"),
                         hasCard: true,
-                        isSuspended: $0.isSuspended
+                        isSuspended: $0.isSuspended,
+                        savedSnapshot: SavedWordSnapshot($0),
+                        persistentID: $0.persistentModelID,
+                        vocabState: $0.vocabState
                     )
                 }
         case .lookedUp:
@@ -111,6 +321,8 @@ struct SavedWordsPane: View {
     }
 
     var body: some View {
+        let capturedOrigin = origin
+        let capturedContextID = ObjectIdentifier(modelContext)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 if rows.contains(where: { !$0.isSuspended }) {
@@ -182,23 +394,34 @@ struct SavedWordsPane: View {
             } else {
                 List {
                     ForEach(rows) { row in
-                        NavigationLink(value: row.id) {
-                            WordRowView(
-                                language: row.language,
-                                headword: row.badge != nil ? "\(row.headword) · \(row.badge!)" : row.headword,
-                                pos: nil,
-                                preview: row.preview
-                            )
+                        Group {
+                            if let snapshot = row.savedSnapshot {
+                                Button {
+                                    if let presentation = SavedWordPresentation.admit(
+                                        snapshot, from: capturedOrigin, settings: settings, context: modelContext
+                                    ) {
+                                        savedPresentation = presentation
+                                    }
+                                } label: {
+                                    rowLabel(row)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                NavigationLink(value: row.id) { rowLabel(row) }
+                            }
                         }
                         .swipeActions(edge: .trailing) {
-                            if row.hasCard {
-                                Button(row.isSuspended ? "Resume" : "Pause") {
-                                    toggleSuspended(entryId: row.id)
-                                }
-                                .tint(.orange)
-                            } else if filter == .saved {
-                                Button(AppLanguage.localized("Remove"), role: .destructive) {
-                                    removeFavorite(entryId: row.id)
+                            if let target = row.mutationTarget(origin: capturedOrigin, contextID: capturedContextID) {
+                                if row.hasCard, let vocabState = row.vocabState {
+                                    Button(row.isSuspended ? "Resume" : "Pause") {
+                                        target.toggleSuspended(wasSuspended: row.isSuspended, vocabState: vocabState,
+                                                               settings: settings, context: modelContext)
+                                    }
+                                    .tint(.orange)
+                                } else if !row.hasCard {
+                                    Button(AppLanguage.localized("Remove"), role: .destructive) {
+                                        target.removeFavorite(settings: settings, context: modelContext)
+                                    }
                                 }
                             }
                         }
@@ -209,25 +432,21 @@ struct SavedWordsPane: View {
                 .background(AppTheme.background)
             }
         }
+        .sheet(item: $savedPresentation) { presentation in
+            SavedWordSnapshotSheet(presentation: presentation)
+        }
         .fullScreenCover(isPresented: $showStudy) {
             WordGameView(source: filter == .saved ? .saved : .smartMix, priorityCardIds: studyIds)
         }
     }
 
-    private func toggleSuspended(entryId: Int64) {
-        let desc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == entryId })
-        guard let card = try? modelContext.fetch(desc).first else { return }
-        card.isSuspended.toggle()
-        card.vocabState = card.isSuspended ? VocabState.suspended.rawValue : VocabState.review.rawValue
-        try? modelContext.save()
+    private func rowLabel(_ row: MyWordDisplayRow) -> some View {
+        WordRowView(
+            language: row.language,
+            headword: row.badge.map { "\(row.headword) · \($0)" } ?? row.headword,
+            pos: nil,
+            preview: row.preview
+        )
     }
 
-    private func removeFavorite(entryId: Int64) {
-        let desc = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == entryId })
-        if let item = try? modelContext.fetch(desc).first {
-            modelContext.delete(item)
-            try? modelContext.save()
-            settings.recordDeletedFavoriteId(entryId)
-        }
-    }
 }

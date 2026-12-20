@@ -42,6 +42,64 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         XCTAssertEqual(produced.state.vocabState, .known)
     }
 
+    func testFsrsMatchesSharedReviewSequencesAndRetrievability() throws {
+        struct Card: Decodable {
+            let stability: Double
+            let difficulty: Double
+            let reps: Int
+            let lapses: Int
+        }
+        struct Expected: Decodable {
+            let stability: Double
+            let difficulty: Double
+            let reps: Int
+            let lapses: Int
+            let intervalDays: Int
+        }
+        struct ReviewCase: Decodable {
+            let input: Card
+            let rating: Int
+            let elapsedDays: Double
+            let expected: Expected
+        }
+        struct RetrievalCase: Decodable {
+            let stability: Double
+            let elapsedDays: Double
+            let expected: Double
+        }
+        struct Vectors: Decodable {
+            let version: String
+            let sequenceCases: [ReviewCase]
+            let retrievabilityCases: [RetrievalCase]
+        }
+
+        let url = Self.repoRootURL.appendingPathComponent("shared/spec/fsrs_vectors.json")
+        let vectors = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: url))
+        XCTAssertEqual(vectors.version, FsrsScheduler.version)
+        XCTAssertEqual(vectors.sequenceCases.count, 5)
+        XCTAssertEqual(vectors.retrievabilityCases.count, 4)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        for (index, row) in vectors.sequenceCases.enumerated() {
+            let input = row.input
+            let rating = try XCTUnwrap(FsrsRating(rawValue: row.rating))
+            let current = FsrsState(stabilityDays: input.stability, difficulty: input.difficulty,
+                                    reps: input.reps, lapses: input.lapses)
+            let outcome = FsrsScheduler.review(current: current, rating: rating, elapsedDays: row.elapsedDays, now: now)
+            let label = "FSRS sequence case \(index)"
+            XCTAssertEqual(outcome.state.stabilityDays, row.expected.stability, accuracy: 1e-4, label)
+            XCTAssertEqual(outcome.state.difficulty, row.expected.difficulty, accuracy: 1e-4, label)
+            XCTAssertEqual(outcome.state.reps, row.expected.reps, label)
+            XCTAssertEqual(outcome.state.lapses, row.expected.lapses, label)
+            XCTAssertEqual(outcome.intervalDays, row.expected.intervalDays, label)
+        }
+
+        for (index, row) in vectors.retrievabilityCases.enumerated() {
+            XCTAssertEqual(FsrsScheduler.retrievability(stabilityDays: row.stability, elapsedDays: row.elapsedDays),
+                           row.expected, accuracy: 1e-4, "FSRS retrievability case \(index)")
+        }
+    }
+
     func testUzbekTransliterator() {
         XCTAssertEqual(UzbekTransliterator.toCyrillic("o'zbekiston"), "ўзбекистон")
         XCTAssertEqual(UzbekTransliterator.toCyrillic("erkin"), "эркин")

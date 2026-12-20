@@ -1,3 +1,4 @@
+import Foundation
 import SwiftData
 import SwiftUI
 
@@ -8,12 +9,26 @@ struct GrammarTopicLessonView: View {
 
     @Environment(SettingsStore.self) private var settings
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
     @Query private var progressRecords: [GrammarTopicProgressRecord]
 
-    @State private var detail: GrammarTopicDetail?
+    private typealias LessonLoad = GrammarLessonLoad<GrammarTopicDetail>
+    @State private var lessonLoad = LessonLoad()
+    @State private var retryGeneration = UUID()
     @State private var stepIndex = 0
     @State private var lookupWord: String?
     @State private var activeSession: GrammarSessionLaunch?
+
+    private struct LoadScope: Equatable {
+        let topicID: String
+        let retryGeneration: UUID
+        let mount: LessonLoad.Mount?
+    }
+
+    private var detail: GrammarTopicDetail? {
+        guard case .loaded(let detail) = lessonLoad.outcome(for: topicId) else { return nil }
+        return detail
+    }
 
     private var steps: [String] {
         [
@@ -38,14 +53,15 @@ struct GrammarTopicLessonView: View {
     }
 
     private var englishLesson: some View {
-        ScrollView {
+        let scope = LoadScope(topicID: topicId, retryGeneration: retryGeneration, mount: lessonLoad.mount)
+        return ScrollView {
             if let detail {
                 VStack(alignment: .leading, spacing: 14) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(Array(steps.enumerated()), id: \.offset) { idx, title in
                                 Button {
-                                    stepIndex = idx
+                                    selectStep(idx, scope: scope)
                                 } label: {
                                     Text(title)
                                         .font(.caption.weight(.semibold))
@@ -270,12 +286,12 @@ struct GrammarTopicLessonView: View {
 
                     HStack {
                         if stepIndex > 0 {
-                            Button(AppLanguage.localized("Previous")) { stepIndex -= 1 }
+                            Button(AppLanguage.localized("Previous")) { selectStep(stepIndex - 1, scope: scope) }
                                 .buttonStyle(.adaptiveBordered)
                         }
                         Spacer()
                         if stepIndex < steps.count - 1 {
-                            Button(AppLanguage.localized("Next Step")) { stepIndex += 1 }
+                            Button(AppLanguage.localized("Next Step")) { selectStep(stepIndex + 1, scope: scope) }
                                 .buttonStyle(.adaptiveBorderedProminent)
                         } else if let firstPractice = detail.practice.first {
                             Button(AppLanguage.localized("Start P1 Practice")) {
@@ -286,6 +302,20 @@ struct GrammarTopicLessonView: View {
                     }
                 }
                 .padding(16)
+            } else if let failedRequest = lessonLoad.failedRequest(for: scope.topicID, mount: scope.mount) {
+                VStack(spacing: 12) {
+                    Label(AppLanguage.localized("Lesson unavailable"), systemImage: "text.book.closed")
+                        .font(.headline)
+                    Button(AppLanguage.localized("Retry lesson")) {
+                        retryLesson(failedRequest, scope: scope)
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
+                    Button(AppLanguage.localized("Back")) {
+                        backFromUnavailable(failedRequest, scope: scope)
+                    }
+                        .buttonStyle(.adaptiveBordered)
+                }
+                .frame(maxWidth: .infinity, minHeight: 200)
             } else {
                 ProgressView(AppLanguage.localized("Loading lesson…"))
                     .frame(maxWidth: .infinity, minHeight: 200)
@@ -294,13 +324,23 @@ struct GrammarTopicLessonView: View {
         .background(AppTheme.background)
         .navigationTitle(detail?.index.title ?? topicId)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: topicId) {
-            stepIndex = max(0, min(3, initialStep))
-            detail = try? repository.loadTopic(id: topicId)
-            recordStage(step: stepIndex)
+        .onAppear {
+            lessonLoad.activate()
         }
-        .onChange(of: stepIndex) { _, newStep in
-            recordStage(step: newStep)
+        .onDisappear {
+            lessonLoad.revoke(scope.mount)
+        }
+        .task(id: scope) {
+            guard !Task.isCancelled, isCurrentLessonScope(scope),
+                  let request = lessonLoad.begin(topicID: scope.topicID, mount: scope.mount) else { return }
+            stepIndex = max(0, min(3, initialStep))
+            let loaded = (try? repository.loadTopic(id: request.topicID)).flatMap {
+                $0.index.id == request.topicID ? $0 : nil
+            }
+            guard isCurrentLessonScope(scope) else { return }
+            if lessonLoad.finish(request, value: loaded, isCancelled: Task.isCancelled), loaded != nil {
+                recordStage(step: stepIndex, scope: scope)
+            }
         }
         .sheet(item: Binding(
             get: { lookupWord.map { LookupToken(word: $0) } },
@@ -317,8 +357,35 @@ struct GrammarTopicLessonView: View {
         }
     }
 
-    private func recordStage(step: Int) {
-        guard let detail else { return }
+    private func isCurrentLessonScope(_ scope: LoadScope) -> Bool {
+        scope.topicID == topicId &&
+            scope.retryGeneration == retryGeneration &&
+            lessonLoad.isMounted(scope.mount) &&
+            settings.studyMode.supportsEnglishPractice
+    }
+
+    private func retryLesson(_ failedRequest: LessonLoad.Request, scope: LoadScope) {
+        guard isCurrentLessonScope(scope),
+              lessonLoad.prepareRetry(for: failedRequest, topicID: scope.topicID, mount: scope.mount) else { return }
+        retryGeneration = UUID()
+    }
+
+    private func backFromUnavailable(_ failedRequest: LessonLoad.Request, scope: LoadScope) {
+        guard isCurrentLessonScope(scope),
+              lessonLoad.failedRequest(for: scope.topicID, mount: scope.mount) == failedRequest,
+              lessonLoad.revoke(scope.mount) else { return }
+        dismiss()
+    }
+
+    private func selectStep(_ step: Int, scope: LoadScope) {
+        guard isCurrentLessonScope(scope), detail != nil,
+              steps.indices.contains(step), step != stepIndex else { return }
+        stepIndex = step
+        recordStage(step: step, scope: scope)
+    }
+
+    private func recordStage(step: Int, scope: LoadScope) {
+        guard !Task.isCancelled, isCurrentLessonScope(scope), let detail else { return }
         let tid = detail.index.id
         let descriptor = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tid })
         let existing = (try? modelContext.fetch(descriptor))?.first

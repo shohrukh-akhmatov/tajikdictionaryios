@@ -67,7 +67,11 @@ struct EntryDetailView: View {
                         Image(systemName: isFavorite ? "star.fill" : "star")
                             .foregroundStyle(isFavorite ? AppTheme.accent : AppTheme.textSecondary)
                     }
-                    .accessibilityLabel(AppLanguage.localized( "Favorite"))
+                    .accessibilityLabel(
+                        isFavorite
+                            ? AppLanguage.localized("Remove from saved words")
+                            : AppLanguage.localized("Save word")
+                    )
                 }
             }
         }
@@ -132,11 +136,19 @@ struct EntryDetailView: View {
                         Button {
                             toggleFavorite(detail)
                         } label: {
-                            Label(AppLanguage.localized("Save"), systemImage: isFavorite ? "star.fill" : "star")
-                                .font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity)
+                            Label(
+                                isFavorite ? AppLanguage.localized("Word saved status") : AppLanguage.localized("Save"),
+                                systemImage: isFavorite ? "star.fill" : "star"
+                            )
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.adaptiveBordered)
+                        .accessibilityLabel(
+                            isFavorite
+                                ? AppLanguage.localized("Remove from saved words")
+                                : AppLanguage.localized("Save word")
+                        )
 
                         Button {
                             queueForPractice(detail)

@@ -45,18 +45,18 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
         anchor: RoutineAnchor,
         cadence: NotificationCadence,
         lockScreenPrivate: Bool,
-        repository: DictionaryRepository,
+        repository: DictionaryRepository?,
         studyMode: DictionaryMode
     ) async {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [Self.requestId])
-        guard enabled else { return }
+        guard enabled, let repository else { return }
 
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-        guard granted else { return }
+        guard granted, !Task.isCancelled else { return }
 
         let candidates = (try? await repository.learningCandidates(mode: studyMode, limit: 15)) ?? []
-        guard let pick = candidates.first else { return }
+        guard !Task.isCancelled, let pick = candidates.first else { return }
 
         var hour = anchor.defaultHour
         if ZeroWillpowerEngine.isQuietHour(hour) {
