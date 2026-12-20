@@ -28,7 +28,6 @@ struct GrammarExercisePlayerView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Query private var coinRecords: [CoinTransactionRecord]
 
     @State private var shuffleSeed = 0
     @State private var session: LoadedGrammarSession?
@@ -56,9 +55,6 @@ struct GrammarExercisePlayerView: View {
     @State private var finished = false
     @State private var remediationTopic: GrammarTopicLaunch?
 
-    private var coinBalance: Int {
-        coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
-    }
 
     private var navTitle: String {
         guard let session else { return AppLanguage.localized("Grammar Practice") }
@@ -77,6 +73,10 @@ struct GrammarExercisePlayerView: View {
                 if !settings.studyMode.supportsEnglishPractice {
                     ContentUnavailableView("English grammar only", systemImage: "text.book.closed",
                                            description: Text("Russian grammar exercises are not available yet."))
+                } else if settings.studyPlan.requiresUpgrade(
+                    scope: scopeType, hasWriting: session?.items.contains { $0.type == .freeWrite } == true
+                ) {
+                    StudyUpgrade("Unlock free writing, unit tests and level exit tests. Topic tests stay free.").padding()
                 } else if let session, !session.items.isEmpty {
                     if finished {
                         summaryView(session: session)
@@ -269,28 +269,10 @@ struct GrammarExercisePlayerView: View {
 
                         HStack(spacing: 10) {
                             if lastGrade == nil && hintTier < 2 {
-                                let canPayHint2 = hintTier == 0 || coinBalance >= 5
-                                Button {
-                                    if hintTier == 0 {
-                                        hintTier = 1
-                                    } else if coinBalance >= 5 {
-                                        _ = settings.spendCoins(
-                                            amount: 5,
-                                            kind: "spend_hint_2",
-                                            reason: "Grammar hint tier 2: \(item.id)",
-                                            context: modelContext
-                                        )
-                                        hintTier = 2
-                                    }
-                                } label: {
-                                    Text(
-                                        hintTier == 0
-                                            ? AppLanguage.localized("Hint (Free)")
-                                            : AppLanguage.localized("Hint (5 coins)")
-                                    )
+                                Button(hintTier == 0 ? "Hint" : "More help") {
+                                    hintTier += 1
                                 }
                                 .buttonStyle(.adaptiveBordered)
-                                .disabled(!canPayHint2)
                             }
 
                             if lastGrade == nil {
@@ -550,7 +532,7 @@ struct GrammarExercisePlayerView: View {
                             } else {
                                 Image(systemName: "sparkles")
                             }
-                            Text(coachLoading ? AppLanguage.localized("Getting coach feedback…") : AppLanguage.localized("Ask AI Writing Coach"))
+                            Text(coachLoading ? AppLanguage.localized("Getting coach feedback…") : AppLanguage.localized("Check writing offline"))
                         }
                     }
                     .buttonStyle(.adaptiveBordered)

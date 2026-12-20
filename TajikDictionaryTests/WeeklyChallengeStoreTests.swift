@@ -605,7 +605,8 @@ final class WeeklyChallengeStoreTests: XCTestCase {
         let otherDefaults = try XCTUnwrap(UserDefaults(suiteName: otherSuite))
         defer { otherDefaults.removePersistentDomain(forName: otherSuite) }
         let emptySettings = SettingsStore(defaults: otherDefaults)
-        emptySettings.refreshStats(for: emptySettings.activeProfile.id, context: container.mainContext)
+        let emptyContainer = try makeContainer()
+        emptySettings.refreshStats(for: emptySettings.activeProfile.id, context: emptyContainer.mainContext)
         let emptySnapshot = try XCTUnwrap(emptySettings.profileStats[emptySettings.activeProfile.id])
         XCTAssertEqual(emptySnapshot.weeklyWeekKey, weekKey)
         XCTAssertEqual(emptySnapshot.weeklyScore, 0)

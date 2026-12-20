@@ -38,14 +38,14 @@ enum WritingAnalyzer {
         ),
         PatternRule(
             id: "sv_3sg_base",
-            regex: #"\b(he|she|it)\s+(go|have|do|make|need|want|like|work)\b"#,
+            regex: #"(?<!does )(?<!did )(?<!can )(?<!will )(?<!should )(?<!would )(?<!could )(?<!yesterday )(?<!yesterday, )\b(he|she|it)\s+(go|have|do|make|need|want|like|work)\b"#,
             suggestion: "Add '-s/-es' for he/she/it in Present Simple (e.g. 'he goes', 'she has').",
             explanation: "Third-person singular subjects in Present Simple require '-s', '-es', or 'has/does'.",
             topicId: "A1-U02-T01"
         ),
         PatternRule(
             id: "double_past_did",
-            regex: #"\bdid\s+(went|came|saw|ate|had|made|took|gave|spoke|wrote)\b"#,
+            regex: #"\bdid(?:n['’]t|\s+not)?\s+(?:(?:I|you|he|she|we|they)\s+)?(went|came|saw|ate|had|made|took|gave|spoke|wrote)\b"#,
             suggestion: "Use 'did' + base verb (e.g. 'did go', 'did see').",
             explanation: "After auxiliary 'did', always use the bare infinitive instead of a second past form.",
             topicId: "A1-U06-T01"
@@ -66,7 +66,7 @@ enum WritingAnalyzer {
         ),
         PatternRule(
             id: "missing_article_place",
-            regex: #"\b(to|at|in)\s+(market|station|airport|school|hospital|office|city)\b"#,
+            regex: #"\b(to|at|in)\s+(market|station|airport|office|city)\b"#,
             suggestion: "Include an article or determiner (e.g. 'to the market', 'at a station').",
             explanation: "Singular countable nouns in English usually need 'the', 'a/an', or 'my/this'.",
             topicId: "A1-U03-T01"
@@ -79,11 +79,25 @@ enum WritingAnalyzer {
             topicId: "A2-U06-T01"
         ),
         PatternRule(
-            id: "very_much_before_verb",
-            regex: #"\bvery\s+much\s+(like|love|enjoy|want)\b"#,
-            suggestion: "Place 'very much' at the end (e.g. 'I like it very much' or 'I really like it').",
-            explanation: "In natural English word order, 'very much' follows the object rather than preceding the main verb.",
-            topicId: "B1-U01-T01"
+            id: "yesterday_go",
+            regex: #"\byesterday,?\s+(I|you|he|she|we|they)\s+go(es)?\b|\b(I|you|he|she|we|they)\s+go(es)?\s+(to\s+[\p{L} ]+?)?yesterday\b"#,
+            suggestion: "Use “went” for a completed trip yesterday.",
+            explanation: "The past tense of “go” is “went”.",
+            topicId: "A1-U06-T01"
+        ),
+        PatternRule(
+            id: "be_agreement",
+            regex: #"\b(you|we|they)\s+(is|am)\b|\b(he|she|it)\s+(am|are)\b|\bI\s+are\b"#,
+            suggestion: "Use “I am”, “he/she/it is” or “you/we/they are”.",
+            explanation: "The present form of “be” agrees with the subject.",
+            topicId: "A1-U01-T01"
+        ),
+        PatternRule(
+            id: "modal_base",
+            regex: #"\b(can|could|should|must|will|would)\s+(to\s+|goes\b|went\b|has\b|does\b|works\b|plays\b)"#,
+            suggestion: "Use the base verb after a modal, for example “she can go”.",
+            explanation: "Modal verbs take the infinitive without “to”.",
+            topicId: "A1-U02-T01"
         ),
     ]
 

@@ -25,6 +25,7 @@ struct LearnView: View {
     @State private var showListening = false
     @State private var showReader = false
     @State private var showGradedReader = false
+    @State private var showSentenceCheck = false
     @State private var showWritingStudio = false
     @State private var showPronunciationLab = false
     @State private var showFluencySprint = false
@@ -64,13 +65,16 @@ struct LearnView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     AppCard {
-                        streakAndLevelCard
-                                    .padding(16)
-                            }
+                        streakAndLevelCard.padding(16)
+                    }
 
-                            wordTrainerCard
+                    wordTrainerCard
 
-                    examPacksCard
+                    if settings.plusActive {
+                        examPacksCard
+                    } else {
+                        StudyUpgrade("Unlock exam packs and timed study plans for IELTS, TOEFL and TORFL.")
+                    }
 
                     AppCard {
                         VStack(spacing: 0) {
@@ -114,12 +118,22 @@ struct LearnView: View {
                             Divider().padding(.horizontal, 14)
 
                             Button {
+                                showSentenceCheck = true
+                            } label: {
+                                labRow(icon: "text.badge.checkmark", color: .teal,
+                                       title: AppLanguage.localized("English grammar check"),
+                                       subtitle: settings.plusActive ? AppLanguage.localized("Unlimited offline checks") : AppLanguage.localized("3 free sentences per day"))
+                            }
+                            .buttonStyle(.adaptivePlain)
+                            Divider().padding(.horizontal, 14)
+
+                            Button {
                                 showWritingStudio = true
                             } label: {
                                 labRow(
                                     icon: "square.and.pencil",
                                     color: .purple,
-                                    title: "Writing Studio",
+                                    title: settings.plusActive ? "Writing Studio" : "Writing Studio · Plus",
                                     subtitle: "Use FSRS words & get offline grammar feedback"
                                 )
                             }
@@ -167,7 +181,7 @@ struct LearnView: View {
                                         Text(AppLanguage.localized("Contextual Reader"))
                                             .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(AppTheme.textPrimary)
-                                        Text(AppLanguage.localized("Paste any text, tap words to save & learn"))
+                                        ReaderAllowanceLabel()
                                             .font(.caption)
                                             .foregroundStyle(AppTheme.textSecondary)
                                     }
@@ -269,6 +283,16 @@ struct LearnView: View {
             }
             .fullScreenCover(isPresented: $showGradedReader) {
                 GradedReaderView()
+            }
+            .sheet(isPresented: $showSentenceCheck) {
+                NavigationStack {
+                    ScrollView { SentenceCheckView().padding() }
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showSentenceCheck = false }
+                            }
+                        }
+                }
             }
             .fullScreenCover(isPresented: $showWritingStudio) {
                 WritingStudioView()

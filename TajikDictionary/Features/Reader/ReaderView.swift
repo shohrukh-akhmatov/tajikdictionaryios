@@ -20,8 +20,7 @@ struct ReaderView: View {
 
     @State private var selectedPreset = 0
     @State private var text = readerSamplePassages[0].1
-    @State private var tappedDetail: EntryDetail?
-    @State private var showLookupSheet = false
+    @State private var lookupTarget: ReadingTarget?
     @State private var showGame = false
     @State private var showGradedReader = false
     @State private var sentenceToExplain: String?
@@ -126,6 +125,7 @@ struct ReaderView: View {
                             Text("You know \(knownPercent)% of words in this text")
                                 .font(.headline)
                                 .foregroundStyle(AppTheme.textPrimary)
+                            ReaderAllowanceLabel()
                             Text(AppLanguage.localized("Paste any text, tap words to save & learn"))
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textSecondary)
@@ -139,7 +139,7 @@ struct ReaderView: View {
                             fontScale: settings.fontScale.multiplier,
                             onTokenTap: { _, tok in
                                 let q = tok.trimmingCharacters(in: .punctuationCharacters)
-                                Task { await lookupWord(q) }
+                                if !q.isEmpty { lookupTarget = ReadingTarget(word: q) }
                             }
                         )
                         .padding(20)
@@ -218,17 +218,15 @@ struct ReaderView: View {
                     readerModeInitialized = true
                 }
             }
-            .sheet(isPresented: $showLookupSheet) {
-                if let detail = tappedDetail {
-                    readerLookupSheet(detail)
-                }
+            .sheet(item: $lookupTarget) { target in
+                QuickLookupSheetView(query: target.word, readerMode: readerMode) { _ in }
             }
             .sheet(isPresented: Binding(
                 get: { sentenceToExplain != nil },
                 set: { if !$0 { sentenceToExplain = nil } }
             )) {
                 if let sentenceToExplain {
-                    SentenceExplainerSheet(sentenceText: sentenceToExplain) {
+                    SentenceExplainerSheet(sentenceText: sentenceToExplain, readerMode: readerMode) {
                         self.sentenceToExplain = nil
                     }
                 }
@@ -311,85 +309,6 @@ struct ReaderView: View {
         deckStatus = added == 0
             ? AppLanguage.localized("No new dictionary words found in this text.")
             : "\(added) \(AppLanguage.localized("words added to your study deck."))"
-    }
-
-    @MainActor
-    private func lookupWord(_ query: String) async {
-        guard !query.isEmpty, let repository else { return }
-        let clean = TextNormalizer.searchKey(query)
-        let englishMode: DictionaryMode = readerMode == .uzRu ? .uzEn : (readerMode.languages.contains(.english) ? readerMode : .tjEn)
-
-        if !readerMode.languages.contains(.english), clean.contains(where: { $0.isASCII && $0.isLetter }) {
-            if let enOutcome = try? await repository.search(query: query, mode: englishMode, limit: 5),
-               enOutcome.matchType == .direct || enOutcome.matchType == .stem,
-               let enHit = enOutcome.results.first(where: { $0.language == .english }),
-               let detail = try? await repository.detail(id: enHit.id, mode: englishMode) {
-                tappedDetail = detail
-                showLookupSheet = true
-                return
-            }
-        }
-
-        guard let initial = try? await repository.search(query: query, mode: readerMode, limit: 5) else { return }
-        let effectiveMode = initial.suggestedMode ?? readerMode
-        let outcome: SearchOutcome
-        if effectiveMode != readerMode,
-           let switched = try? await repository.search(query: query, mode: effectiveMode, limit: 5) {
-            outcome = switched
-        } else {
-            outcome = initial
-        }
-        guard let first = outcome.results.first(where: { $0.language == .english && TextNormalizer.searchKey($0.headword) == clean }) ?? outcome.results.first,
-              let detail = try? await repository.detail(id: first.id, mode: effectiveMode) else {
-            return
-        }
-        tappedDetail = detail
-        showLookupSheet = true
-    }
-
-    @ViewBuilder
-    private func readerLookupSheet(_ detail: EntryDetail) -> some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        LanguageTag(language: detail.entry.language)
-                        Text(detail.entry.headword).font(.title2.bold())
-                        Spacer()
-                        if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
-                            Button {
-                                SpeechSpeaker.shared.speak(detail.entry.headword, language: detail.entry.language, rate: settings.avSpeechRate)
-                            } label: {
-                                Image(systemName: "speaker.wave.2.fill").foregroundStyle(AppTheme.accent)
-                            }
-                            .accessibilityLabel(AppLanguage.localized("Listen"))
-                        }
-                    }
-                    let preview = detail.translations.values.flatMap { $0 }.map(\.headword).prefix(4).joined(separator: ", ")
-                    Text(preview).font(.headline).foregroundStyle(AppTheme.textSecondary)
-                    Button {
-                        saveWord(detail, preview: preview)
-                        showLookupSheet = false
-                    } label: {
-                        Label(AppLanguage.localized("Save & Learn"), systemImage: "bookmark.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.adaptiveBorderedProminent)
-                }
-                .padding(20)
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(AppLanguage.localized("Done")) { showLookupSheet = false }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func saveWord(_ detail: EntryDetail, preview: String) {
-        insertWord(id: detail.entry.id, lang: detail.entry.language.rawValue, headword: detail.entry.headword, preview: preview)
-        try? modelContext.save()
     }
 
     private func insertWord(id: Int64, lang: String, headword: String, preview: String) {

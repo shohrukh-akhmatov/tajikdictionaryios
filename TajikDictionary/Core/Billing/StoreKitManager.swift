@@ -1,12 +1,13 @@
 import Foundation
 import Observation
 import StoreKit
-import SwiftData
 
 enum PlusProductId: String, CaseIterable, Identifiable {
     case monthly = "zabonomuz_plus_monthly"
     case yearly = "zabonomuz_plus_yearly"
     case family = "zabonomuz_plus_family"
+    case proMonthly = "jahon_pro_monthly"
+    case proYearly = "jahon_pro_yearly"
     case removeAds = "zabonomuz_remove_ads"
 
     var id: String { rawValue }
@@ -15,22 +16,16 @@ enum PlusProductId: String, CaseIterable, Identifiable {
         self != .removeAds
     }
 
-    var fallbackTitle: String {
+    var plan: StudyPlan {
         switch self {
-        case .monthly: return "ZABONOMUZ Plus Monthly"
-        case .yearly: return "ZABONOMUZ Plus Yearly"
-        case .family: return "ZABONOMUZ Family (up to 3)"
-        case .removeAds: return "Remove Ads Forever"
+        case .monthly, .yearly, .family: .plus
+        case .proMonthly, .proYearly: .pro
+        case .removeAds: .free
         }
     }
 
-    var fallbackPrice: String {
-        switch self {
-        case .monthly: return "$2.99 / mo"
-        case .yearly: return "$19.99 / yr"
-        case .family: return "$29.99 / yr"
-        case .removeAds: return "$3.99"
-        }
+    func isUnlocked(in plan: StudyPlan, adsRemoved: Bool) -> Bool {
+        self == .removeAds ? adsRemoved || plan >= .plus : plan >= self.plan
     }
 }
 
@@ -53,11 +48,7 @@ final class StoreKitManager {
                 switch result {
                 case .verified(let tx):
                     await tx.finish()
-                    if tx.revocationDate == nil {
-                        self?.applyEntitlement(id: tx.productID, settings: settings)
-                    } else {
-                        await self?.recomputeEntitlements(settings: settings)
-                    }
+                    await self?.recomputeEntitlements(settings: settings)
                 case .unverified(let tx, _):
                     await tx.finish()
                 }
@@ -69,11 +60,13 @@ final class StoreKitManager {
         do {
             products = try await Product.products(for: PlusProductId.allCases.map(\.rawValue))
         } catch {
-            // Keep catalog fallback prices available when offline or prior to App Store Connect setup.
+            statusMessage = "Couldn’t load plans. Please try again online."
         }
     }
 
     func purchase(_ productId: PlusProductId, settings: SettingsStore) async {
+        guard !isPurchasing, !productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
+        statusMessage = nil
         isPurchasing = true
         defer { isPurchasing = false }
         if let product = products.first(where: { $0.id == productId.rawValue }) {
@@ -84,7 +77,7 @@ final class StoreKitManager {
                     switch verification {
                     case .verified(let tx):
                         await tx.finish()
-                        applyEntitlement(id: productId.rawValue, settings: settings)
+                        await recomputeEntitlements(settings: settings)
                         if tx.offerType == .introductory,
                            product.subscription?.introductoryOffer?.paymentMode == .freeTrial,
                            let expiry = tx.expirationDate {
@@ -118,30 +111,21 @@ final class StoreKitManager {
     }
 
     func recomputeEntitlements(settings: SettingsStore, isRestore: Bool = false) async {
-        var foundPlus = false
-        var foundAdFree = false
+        var plan = StudyPlan.free
+        var removed = false
         for await result in Transaction.currentEntitlements {
-            if case .verified(let tx) = result {
-                if tx.productID == PlusProductId.removeAds.rawValue {
-                    foundAdFree = true
-                } else if PlusProductId.allCases.contains(where: { $0.rawValue == tx.productID }) {
-                    foundPlus = true
-                    foundAdFree = true
-                }
-            }
+            guard case .verified(let tx) = result, tx.revocationDate == nil, !tx.isUpgraded,
+                  let product = PlusProductId(rawValue: tx.productID) else { continue }
+            plan = max(plan, product.plan)
+            removed = removed || product == .removeAds
         }
-        settings.plusActive = foundPlus
-        settings.adsRemoved = foundAdFree
+        settings.studyPlan = plan
+        settings.adsRemoved = removed
         if isRestore {
-            statusMessage = (foundPlus || foundAdFree) ? "Purchases restored." : "No prior purchases found."
+            statusMessage = (plan != .free || removed) ? "Purchases restored." : "No prior purchases found."
         }
     }
 
-    func redeem24hAdFreeWithCoins(settings: SettingsStore, context: ModelContext) -> Bool {
-        let ok = settings.spendCoins(amount: 40, kind: "spend_ad_free_24h", reason: "24h Ad-Free Pass", context: context)
-        if ok { settings.adFreeUntilEpoch = Date().timeIntervalSince1970 + 86_400 }
-        return ok
-    }
 
     @discardableResult
     func recordSubscriptionAndScheduleTrialReminderIfNeeded(
@@ -159,14 +143,5 @@ final class StoreKitManager {
             await AmbientNotificationManager.shared.scheduleTrialReminder(afterSeconds: delay)
         }
         return true
-    }
-
-    private func applyEntitlement(id: String, settings: SettingsStore) {
-        if id == PlusProductId.removeAds.rawValue {
-            settings.adsRemoved = true
-        } else {
-            settings.plusActive = true
-            settings.adsRemoved = true
-        }
     }
 }

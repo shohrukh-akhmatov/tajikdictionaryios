@@ -2,6 +2,7 @@ import Foundation
 
 /// Thread-safe read-only repository over the bundled `dictionary.sqlite`.
 actor DictionaryRepository {
+    private static let detailChunkSize = 500
     private let db: SQLiteDatabase
     /// True when the bundled database carries the v2 `ipa` / `exam_tag` columns.
     private let hasIpaExamCols: Bool

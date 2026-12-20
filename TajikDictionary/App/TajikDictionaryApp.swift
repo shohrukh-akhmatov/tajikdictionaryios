@@ -41,7 +41,6 @@ struct RootView: View {
     @State private var practiceSize = 5
     @State private var starterPractice = false
     @State private var comebackCardIds: [Int64] = []
-    @State private var showReferralFromLink = false
     @State private var showListening = false
     @State private var showReader = false
     @State private var showGradedReader = false
@@ -162,6 +161,7 @@ struct RootView: View {
             if !showOnboarding { await AdsManager.shared.start() }
         }
         .task(id: "\(settings.notificationsEnabled)-\(settings.routineAnchor.rawValue)-\(settings.lockScreenPrivate)-\(settings.studyMode.rawValue)") {
+            guard let repository else { return }
             await AmbientNotificationManager.shared.scheduleDailyLesson(
                 enabled: settings.notificationsEnabled,
                 anchor: settings.routineAnchor,
@@ -276,9 +276,6 @@ struct RootView: View {
                 }
             }
         }
-        .sheet(isPresented: $showReferralFromLink) {
-            ReferralSheetView()
-        }
         .fullScreenCover(isPresented: $showListening) {
             ListeningSessionView()
         }
@@ -335,17 +332,6 @@ struct RootView: View {
             comebackCardIds = []
             showQuickPractice = true
             return
-        }
-        if url.host == "c" {
-            let code = url.pathComponents.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !code.isEmpty {
-                let upper = code.uppercased()
-                settings.referredByCode = upper
-                let inst = settings.installId
-                Task { await SupabaseSyncClient.shared.trackReferralEvent(code: upper, actorInstallId: inst, eventType: "pending_install") }
-                showReferralFromLink = true
-                return
-            }
         }
         if url.host == "lookup",
            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),

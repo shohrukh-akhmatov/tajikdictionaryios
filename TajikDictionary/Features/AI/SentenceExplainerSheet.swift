@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SentenceExplainerSheet: View {
     let sentenceText: String
+    var readerMode: DictionaryMode? = nil
+    @State private var blocked = false
     var onClose: () -> Void = {}
 
     @Environment(\.dictionaryRepository) private var repository
@@ -84,7 +86,9 @@ struct SentenceExplainerSheet: View {
                             }
                         }
 
-                        if let tok = selectedToken {
+                        if blocked {
+                            StudyUpgrade("Unlock unlimited reader translations or try again tomorrow.")
+                        } else if let tok = selectedToken {
                             AppCard(backgroundColor: AppTheme.accent.opacity(0.08)) {
                                 VStack(alignment: .leading, spacing: 8) {
                                     HStack {
@@ -168,9 +172,9 @@ struct SentenceExplainerSheet: View {
                 let analyzed = SentenceExplainerAnalyzer.analyze(sentence: sentenceText)
                 tokens = analyzed.tokens
                 patterns = analyzed.patterns
-                selectedToken = analyzed.tokens.first
+                selectedToken = readerMode == nil ? analyzed.tokens.first : nil
                 isLoading = false
-                if let first = analyzed.tokens.first {
+                if readerMode == nil, let first = analyzed.tokens.first {
                     await lookupGloss(for: first)
                 }
             }
@@ -181,6 +185,15 @@ struct SentenceExplainerSheet: View {
     private func lookupGloss(for token: ExplainedSentenceToken) async {
         tokenGloss = nil
         tokenIpa = nil
+        if let readerMode {
+            blocked = false
+            guard let (detail, summary) = try? await repository?.readingTranslation(token.normalized, mode: readerMode),
+                  selectedToken?.id == token.id else { return }
+            guard settings.consume(.translations) else { blocked = true; return }
+            tokenGloss = summary
+            tokenIpa = detail.entry.ipa
+            return
+        }
         guard !token.normalized.isEmpty,
               let outcome = try? await repository?.search(query: token.normalized, mode: settings.mode, limit: 3),
               let hit = outcome.results.first else {

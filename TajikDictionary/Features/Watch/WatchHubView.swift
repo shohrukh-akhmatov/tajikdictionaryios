@@ -16,6 +16,7 @@ struct WatchHubView: View {
         }
     }
 
+    @Environment(SettingsStore.self) private var settings
     @Query private var mediaProgress: [MediaLessonProgressRecord]
     @State private var segment: WatchSegment = .videos
     @State private var showListening = false
@@ -138,7 +139,7 @@ struct WatchHubView: View {
 
                             AppCard {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    Label("Sentence Dictation Drill", systemImage: "ear.and.waveform")
+                                    Label(settings.plusActive ? "Sentence Dictation Drill" : "Sentence Dictation Drill · Plus", systemImage: "ear.and.waveform")
                                         .font(.headline)
                                     Text("Practice bundled English sentences with 0.75× speed control, word tiles, and connected speech notes.")
                                         .font(.subheadline)
@@ -208,32 +209,10 @@ struct WatchHubView: View {
                 ListeningSessionView()
             }
             .fullScreenCover(isPresented: $showSentenceDictation) {
-                let sample = PrebundledAudioCatalog.shared.sentenceEntries(for: .english, naturalOnly: true).first
-                let transcript = sample?.text ?? "Good morning welcome to Dushanbe"
-                let words = transcript.split(separator: " ").map(String.init)
-                let targetWord = words.max(by: { $0.count < $1.count }) ?? "morning"
-                let mask = transcript.replacingOccurrences(of: targetWord, with: "___", options: .caseInsensitive)
-                NavigationStack {
-                    ListeningQuizView(
-                        item: ListeningSentenceItem(
-                            id: sample?.asset ?? "en_sentence_1",
-                            transcript: transcript,
-                            clozeMask: mask,
-                            accepted: [targetWord],
-                            connectedSpeechNotes: ["Function words link smoothly at natural speed. Tap 0.75× to isolate consonants."],
-                            translationTg: nil,
-                            audioFile: sample?.asset ?? "en_sentence_1.mp3"
-                        ),
-                        targetLanguage: .english,
-                        onComplete: { _ in showSentenceDictation = false }
-                    )
-                    .navigationTitle("Sentence Dictation")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { showSentenceDictation = false }
-                        }
-                    }
+                if settings.plusActive {
+                    sentenceDrill
+                } else {
+                    StudyLockScreen(message: "Unlock sentence dictation and listening drills.")
                 }
             }
             .fullScreenCover(isPresented: $showReader) {
@@ -241,6 +220,36 @@ struct WatchHubView: View {
             }
             .fullScreenCover(isPresented: $showGradedReader) {
                 GradedReaderView()
+            }
+        }
+    }
+
+    private var sentenceDrill: some View {
+        let sample = PrebundledAudioCatalog.shared.sentenceEntries(for: .english, naturalOnly: true).first
+        let transcript = sample?.text ?? "Good morning welcome to Dushanbe"
+        let words = transcript.split(separator: " ").map(String.init)
+        let targetWord = words.max(by: { $0.count < $1.count }) ?? "morning"
+        let mask = transcript.replacingOccurrences(of: targetWord, with: "___", options: .caseInsensitive)
+        return NavigationStack {
+            ListeningQuizView(
+                item: ListeningSentenceItem(
+                    id: sample?.asset ?? "en_sentence_1",
+                    transcript: transcript,
+                    clozeMask: mask,
+                    accepted: [targetWord],
+                    connectedSpeechNotes: ["Function words link smoothly at natural speed. Tap 0.75× to isolate consonants."],
+                    translationTg: nil,
+                    audioFile: sample?.asset ?? "en_sentence_1.mp3"
+                ),
+                targetLanguage: .english,
+                onComplete: { _ in showSentenceDictation = false }
+            )
+            .navigationTitle("Sentence Dictation")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { showSentenceDictation = false }
+                }
             }
         }
     }

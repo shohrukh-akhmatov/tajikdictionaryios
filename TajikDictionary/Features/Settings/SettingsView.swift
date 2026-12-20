@@ -56,8 +56,8 @@ struct SettingsView: View {
                 Section("Subscriptions & Support") {
                     HStack {
                         VStack(alignment: .leading) {
-                            Text(settings.plusActive ? "Zabonomuz Plus Active" : "Zabonomuz Plus").font(.body.weight(.medium))
-                            Text("Ad-free study, offline packs & family profiles").font(.caption).foregroundStyle(.secondary)
+                            Text(settings.plusActive ? settings.studyPlan.title : "Jahon Plus & Pro").font(.body.weight(.medium))
+                            Text("Writing, dictation, exams and unlimited reader translations").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button(settings.plusActive ? "View" : "Upgrade") {

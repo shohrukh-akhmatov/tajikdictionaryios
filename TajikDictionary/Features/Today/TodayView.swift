@@ -28,12 +28,10 @@ struct TodayView: View {
     @Query private var flashcards: [FlashcardProgress]
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var history: [HistoryItem]
     @Query private var dailyLogs: [DailyStudyLog]
-    @Query private var coinRecords: [CoinTransactionRecord]
     @Query private var grammarProgress: [GrammarTopicProgressRecord]
     @Query(sort: \ErrorEventRecord.createdAt, order: .reverse) private var errorEvents: [ErrorEventRecord]
 
     @State private var selectedCards = 5
-    @State private var showWallet = false
     @State private var wordOfTheDay: TodayWordOfTheDay?
     @State private var revealedWotdL1 = false
 
@@ -49,9 +47,6 @@ struct TodayView: View {
         return ZeroWillpowerEngine.detectRecurringErrorPatterns(events: snapshots)
     }
 
-    private var coinBalance: Int {
-        coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
-    }
 
     private var habit: WeeklyHabitProgress {
         ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
@@ -121,9 +116,6 @@ struct TodayView: View {
                         ModeSwitcher(mode: $settings.mode)
                         HeaderProfileActions(onOpenYou: onOpenYou)
                     }
-                }
-                .sheet(isPresented: $showWallet) {
-                    WalletSheetView()
                 }
                 .task(id: "\(habit.completedDaysThisWeek)-\(habit.goalDays)") {
                     settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
@@ -208,7 +200,7 @@ struct TodayView: View {
                                     HStack {
                                         Image(systemName: "square.and.pencil")
                                             .foregroundStyle(.purple)
-                                        Text("2. Output: Writing Studio Synthesis")
+                                        Text(settings.plusActive ? "2. Writing Studio" : "2. Writing Studio · Plus")
                                             .font(.caption.bold())
                                             .foregroundStyle(AppTheme.textPrimary)
                                         Spacer()

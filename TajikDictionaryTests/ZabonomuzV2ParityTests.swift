@@ -475,5 +475,8 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         let firstLesson = try XCTUnwrap(repo.lesson(id: catalog.lessons[0].id))
         XCTAssertFalse(firstLesson.cues.isEmpty)
         XCTAssertFalse(firstLesson.questions.isEmpty)
+        let gap = try XCTUnwrap(catalog.lessons.flatMap(\.questions).first { $0.id == "q_tr02_3" })
+        XCTAssertTrue(gap.answer.matches("hotel"))
+        XCTAssertFalse(gap.answer.matches("station"))
     }
 }

@@ -188,7 +188,7 @@ struct GrammarRoadmapView: View {
                                         .foregroundStyle(AppTheme.textSecondary)
                                 }
                                 Spacer()
-                                Button(AppLanguage.localized("Start Test")) {
+                                Button(settings.plusActive ? AppLanguage.localized("Start Test") : "Level Test · Plus") {
                                     activeSession = GrammarSessionLaunch(scopeType: "level_test", targetId: levelSummary.id)
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
@@ -334,7 +334,7 @@ struct GrammarRoadmapView: View {
                         .buttonStyle(.adaptiveBordered)
                         .frame(maxWidth: .infinity)
 
-                        Button(AppLanguage.localized("Unit Test (75%)")) {
+                        Button(settings.plusActive ? AppLanguage.localized("Unit Test (75%)") : "Unit Test · Plus") {
                             activeSession = GrammarSessionLaunch(scopeType: "unit_test", targetId: unit.id)
                         }
                         .buttonStyle(.adaptiveBorderedProminent)

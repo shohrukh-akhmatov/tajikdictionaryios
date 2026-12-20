@@ -7,7 +7,6 @@ struct AiExplainSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(SettingsStore.self) private var settings
     @State private var selectedAction = "explain"
-    @State private var userInput = ""
     @State private var compareWith = ""
     @State private var response: AiAssistantResponse?
     @State private var isLoading = false
@@ -16,7 +15,7 @@ struct AiExplainSheet: View {
     @State private var turnIndex = 0
     @State private var roleplayInput = ""
 
-    private static let scenarios: [(id: String, label: String)] = [
+    private static let scenarios: [(id: String, label: String.LocalizationValue)] = [
         ("cafe", "Café"),
         ("airport", "Airport"),
         ("job_interview", "Job"),
@@ -51,143 +50,17 @@ struct AiExplainSheet: View {
                     .padding(.vertical, 5)
                     .background(AppTheme.success.opacity(0.12), in: Capsule())
 
-                    Picker("Action", selection: $selectedAction) {
-                        Text(AppLanguage.localized("Explain simply")).tag("explain")
-                        Text(AppLanguage.localized("Compare words")).tag("compare")
-                        Text(AppLanguage.localized("Check my sentence")).tag("correct")
-                        Text(AppLanguage.localized("Written Role-play")).tag("roleplay")
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: selectedAction) { _, next in
-                        if next == "explain" {
-                            Task { await runQuery("explain") }
-                        } else if next == "roleplay" {
-                            turnIndex = 0
-                            roleplayInput = ""
-                            Task { await runQuery("roleplay") }
-                        }
-                    }
-
-                    if selectedAction == "roleplay" {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(AppLanguage.localized("Written contextual production practice"))
-                                .font(.caption2)
-                                .foregroundStyle(AppTheme.textSecondary)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(Self.scenarios, id: \.id) { item in
-                                        let active = scenario == item.id
-                                        Button {
-                                            scenario = item.id
-                                            turnIndex = 0
-                                            roleplayInput = ""
-                                            Task { await runQuery("roleplay") }
-                                        } label: {
-                                            Text(AppLanguage.localized(item.label))
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(active ? AppTheme.onAccentSoft : AppTheme.textPrimary)
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 8)
-                                                .background(
-                                                    active ? AppTheme.accentSoft : AppTheme.cardSubtle,
-                                                    in: Capsule()
-                                                )
-                                        }
-                                        .buttonStyle(.adaptivePlain)
-                                    }
-                                }
-                            }
-                            HStack {
-                                TextField(AppLanguage.localized("Your reply…"), text: $roleplayInput, axis: .vertical)
-                                    .textFieldStyle(.roundedBorder)
-                                    .lineLimit(1...3)
-                                Button(AppLanguage.localized("Send")) {
-                                    turnIndex += 1
-                                    Task { await runQuery("roleplay") }
-                                }
-                                .buttonStyle(.adaptiveBorderedProminent)
-                                .disabled(roleplayInput.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
-                            }
-                        }
-                    }
-
-                    if selectedAction == "compare" {
-                        HStack {
-                            TextField("Compare \"\(detail.entry.headword)\" with...", text: $compareWith)
-                                .textFieldStyle(.roundedBorder)
-                            Button("Go") {
-                                Task { await runQuery("compare") }
-                            }
-                            .buttonStyle(.adaptiveBorderedProminent)
-                            .disabled(compareWith.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
-                        }
-                    } else if selectedAction == "correct" {
-                        VStack(alignment: .leading, spacing: 8) {
-                            TextField("Write a sentence using \"\(detail.entry.headword)\"", text: $userInput, axis: .vertical)
-                                .textFieldStyle(.roundedBorder)
-                                .lineLimit(2...4)
-                            Button(AppLanguage.localized("Check my sentence")) {
-                                Task { await runQuery("correct") }
-                            }
-                            .buttonStyle(.adaptiveBorderedProminent)
-                            .disabled(userInput.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
-                        }
-                    }
-
-                    AppCard(backgroundColor: AppTheme.cardSubtle) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            if isLoading {
-                                HStack(spacing: 10) {
-                                    ProgressView()
-                                    Text("Thinking with dictionary facts…")
-                                        .font(.subheadline)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                }
-                            } else if let response {
-                                Text(response.label)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(AppTheme.secondary)
-                                Text(response.text)
-                                    .font(.body)
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if response.source == "offline_grounded" && (selectedAction == "explain" || selectedAction == "compare") {
-                                    Button(AppLanguage.localized("Ask AI deeper")) {
-                                        Task { await runQuery(selectedAction, forceOnline: true) }
-                                    }
-                                    .font(.caption.weight(.semibold))
-                                }
-                            }
-                        }
-                        .padding(16)
-                    }
-
-                    HStack {
-                        Button {
-                            guard let response else { return }
-                            reported = true
-                            Task {
-                                _ = await SupabaseSyncClient.shared.submitContentFeedback(
-                                    installId: settings.installId,
-                                    entryId: detail.entry.id,
-                                    headword: detail.entry.headword,
-                                    feedbackType: "ai_report",
-                                    payload: ["action": selectedAction, "text": response.text]
-                                )
-                            }
-                        } label: {
-                            Label(reported ? AppLanguage.localized("Reported — thank you") : AppLanguage.localized("Report issue"), systemImage: "flag")
-                                .font(.caption.weight(.medium))
-                        }
-                        .disabled(reported || response == nil)
-
-                        Spacer()
-                    }
+                    actionPicker
+                    roleplaySection
+                    inputSection
+                    responseSection
+                    tutorSection
+                    feedbackSection
                 }
                 .padding(16)
             }
             .background(AppTheme.background)
-            .navigationTitle(AppLanguage.localized("AI Assistant"))
+            .navigationTitle(AppLanguage.localized("Study assistant"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -200,11 +73,169 @@ struct AiExplainSheet: View {
         }
     }
 
+    @ViewBuilder
+    private var actionPicker: some View {
+        Picker("Action", selection: $selectedAction) {
+            Text(AppLanguage.localized("Explain simply")).tag("explain")
+            Text(AppLanguage.localized("Compare words")).tag("compare")
+            Text(AppLanguage.localized("Check my sentence")).tag("correct")
+            Text(AppLanguage.localized("Written Role-play")).tag("roleplay")
+        }
+        .pickerStyle(.menu)
+        .onChange(of: settings.studyPlan) { _, plan in
+            if selectedAction == "roleplay" {
+                response = nil
+                if plan >= .plus { Task { await runQuery("roleplay") } }
+            }
+        }
+        .onChange(of: selectedAction) { _, next in
+            response = nil
+            reported = false
+            if next == "explain" {
+                Task { await runQuery("explain") }
+            } else if next == "roleplay" && settings.plusActive {
+                turnIndex = 0
+                roleplayInput = ""
+                Task { await runQuery("roleplay") }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var roleplaySection: some View {
+        if selectedAction == "roleplay" && !settings.plusActive {
+            StudyUpgrade("Unlock written role-play to practise everyday conversations.")
+        } else if selectedAction == "roleplay" {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(AppLanguage.localized("Written contextual production practice"))
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textSecondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Self.scenarios, id: \.id) { item in
+                            let active = scenario == item.id
+                            Button {
+                                scenario = item.id
+                                turnIndex = 0
+                                roleplayInput = ""
+                                Task { await runQuery("roleplay") }
+                            } label: {
+                                Text(AppLanguage.localized(item.label))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(active ? AppTheme.onAccentSoft : AppTheme.textPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        active ? AppTheme.accentSoft : AppTheme.cardSubtle,
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.adaptivePlain)
+                        }
+                    }
+                }
+                HStack {
+                    TextField(AppLanguage.localized("Your reply…"), text: $roleplayInput, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(1...3)
+                    Button(AppLanguage.localized("Send")) {
+                        turnIndex += 1
+                        Task { await runQuery("roleplay") }
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
+                    .disabled(roleplayInput.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var inputSection: some View {
+        if selectedAction == "compare" {
+            HStack {
+                TextField("Compare \"\(detail.entry.headword)\" with...", text: $compareWith)
+                    .textFieldStyle(.roundedBorder)
+                Button("Go") {
+                    Task { await runQuery("compare") }
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
+                .disabled(compareWith.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
+            }
+        } else if selectedAction == "correct" {
+            SentenceCheckView(word: detail.entry.language == .english ? detail.entry.headword : nil)
+        }
+    }
+
+    @ViewBuilder
+    private var responseSection: some View {
+        if (response != nil || isLoading) && (selectedAction != "roleplay" || settings.plusActive) {
+            AppCard(backgroundColor: AppTheme.cardSubtle) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if isLoading {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Thinking with dictionary facts…")
+                                .font(.subheadline)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                    } else if let response {
+                        Text(response.label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.secondary)
+                        Text(response.text)
+                            .font(.body)
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(16)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tutorSection: some View {
+        if selectedAction == "explain" || selectedAction == "compare" {
+            if let word = detail.entry.language == .english ? detail.entry.headword : detail.translations[.english]?.first?.headword {
+                TutorQuestionView(word: word, example: detail.examples.first?.en)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var feedbackSection: some View {
+        if response != nil && selectedAction != "roleplay" {
+            HStack {
+                Button {
+                    guard let response else { return }
+                    reported = true
+                    Task {
+                        _ = await SupabaseSyncClient.shared.submitContentFeedback(
+                            installId: settings.installId,
+                            entryId: detail.entry.id,
+                            headword: detail.entry.headword,
+                            feedbackType: "ai_report",
+                            payload: ["action": selectedAction, "text": response.text]
+                        )
+                    }
+                } label: {
+                    Label(reported ? AppLanguage.localized("Reported — thank you") : AppLanguage.localized("Report issue"), systemImage: "flag")
+                        .font(.caption.weight(.medium))
+                }
+                .disabled(reported || response == nil)
+
+                Spacer()
+            }
+        }
+    }
+
     @MainActor
-    private func runQuery(_ action: String, forceOnline: Bool = false) async {
+    private func runQuery(_ action: String) async {
+        guard action == selectedAction, action != "correct",
+              action != "roleplay" || settings.plusActive else { return }
         let isRoleplay = action == "roleplay"
         let goal = settings.aiMemoryEnabled ? (settings.learnerGoalTag.isEmpty ? "everyday" : settings.learnerGoalTag) : "general"
-        if !forceOnline && (action == "explain" || action == "compare" || action == "explain_mistake") {
+        if action == "explain" || action == "compare" {
             response = SupabaseSyncClient.offlineGroundedFallback(
                 action: action,
                 headword: detail.entry.headword,
@@ -212,7 +243,7 @@ struct AiExplainSheet: View {
                 translations: translations,
                 example: firstExample,
                 baseLang: settings.appLanguage.rawValue,
-                learnerLevel: settings.placementLevel?.code ?? "A1",
+                learnerLevel: settings.placementLevel?.rawValue ?? "A1",
                 learnerGoal: goal,
                 userInput: nil,
                 compareWith: action == "compare" ? compareWith : nil,
@@ -222,7 +253,7 @@ struct AiExplainSheet: View {
             return
         }
         isLoading = true
-        response = await SupabaseSyncClient.shared.askAiAssistant(
+        let result = await SupabaseSyncClient.shared.askAiAssistant(
             action: action,
             headword: detail.entry.headword,
             targetLang: isRoleplay ? settings.studyMode.partner.rawValue : detail.entry.language.rawValue,
@@ -230,13 +261,14 @@ struct AiExplainSheet: View {
             pos: detail.entry.pos?.label,
             translations: translations,
             example: firstExample,
-            learnerLevel: settings.placementLevel?.code ?? "A1",
+            learnerLevel: settings.placementLevel?.rawValue ?? "A1",
             learnerGoal: goal,
-            userInput: action == "correct" ? userInput : (isRoleplay && turnIndex > 0 ? roleplayInput : nil),
+            userInput: isRoleplay && turnIndex > 0 ? roleplayInput : nil,
             compareWith: action == "compare" ? compareWith : nil,
             scenario: isRoleplay ? scenario : nil,
             turnIndex: isRoleplay ? turnIndex : 0
         )
+        if selectedAction == action && settings.plusActive { response = result }
         if isRoleplay { roleplayInput = "" }
         isLoading = false
     }

@@ -85,8 +85,31 @@ struct MediaQuestion: Decodable, Identifiable, Hashable, Sendable {
         case segmentEndMs = "segment_end_ms"
         case prompt
         case options
-        case answer
+        case answer, blanks
         case explanation
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        sequenceNo = try values.decode(Int.self, forKey: .sequenceNo)
+        skillFocus = try values.decode(String.self, forKey: .skillFocus)
+        questionType = try values.decode(String.self, forKey: .questionType)
+        segmentStartMs = try values.decode(Int.self, forKey: .segmentStartMs)
+        segmentEndMs = try values.decode(Int.self, forKey: .segmentEndMs)
+        prompt = try values.decode(String.self, forKey: .prompt)
+        options = try values.decodeIfPresent([String].self, forKey: .options)
+        explanation = try values.decodeIfPresent(String.self, forKey: .explanation)
+        if questionType == "gap_fill", !values.contains(.answer) {
+            let blanks = try values.decode([[String]].self, forKey: .blanks)
+            guard blanks.count == 1, let alternatives = blanks.first, !alternatives.isEmpty else {
+                throw DecodingError.dataCorruptedError(forKey: .blanks, in: values,
+                                                       debugDescription: "Expected one blank with accepted answers.")
+            }
+            answer = .choices(alternatives)
+        } else {
+            answer = try values.decode(MediaQuestionAnswer.self, forKey: .answer)
+        }
     }
 
     var effectiveOptions: [String] {

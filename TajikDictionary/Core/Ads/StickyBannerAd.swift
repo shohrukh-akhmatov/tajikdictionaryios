@@ -25,7 +25,7 @@ struct StickyBannerAd: View {
             if isActive,
                ads.canShowAds,
                !ads.isAdsSuppressed,
-               !(settings?.adsRemoved ?? false),
+               !(settings?.adsRemovedEffective ?? false),
                !(settings?.activeProfile.isChild ?? false),
                AdsAvailability.shared.isOnline,
                AdsAvailability.shared.shouldTryAds {

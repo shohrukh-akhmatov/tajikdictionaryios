@@ -8,12 +8,9 @@ struct YouView: View {
     @Environment(SettingsStore.self) private var settings
     @Query private var flashcards: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
-    @Query private var coinRecords: [CoinTransactionRecord]
 
     @State private var lexiconStats: LexiconStats = .fallback
     @State private var showProfileSwitcher = false
-    @State private var showWallet = false
-    @State private var showReferral = false
     @State private var showPlus = false
     @State private var showHistory = false
     @State private var showSettings = false
@@ -33,9 +30,6 @@ struct YouView: View {
         ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
     }
 
-    private var coinBalance: Int {
-        coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
-    }
 
     private var summary: GamificationSummary {
         WordGameEngine.computeSummary(
@@ -150,27 +144,12 @@ struct YouView: View {
                     }
                 }
 
-                Section("Rewards & Plus") {
-                    Button {
-                        showWallet = true
-                    } label: {
-                        HStack {
-                            Label(AppLanguage.localized("Coin Wallet"), systemImage: "dollarsign.circle.fill")
-                            Spacer()
-                            Text("\(coinBalance)")
-                                .foregroundStyle(AppTheme.textSecondary)
-                        }
-                    }
-                    Button {
-                        runGuarded { showReferral = true }
-                    } label: {
-                        Label(AppLanguage.localized("Invite a Learner (30 + 30 Coins)"), systemImage: "gift.fill")
-                    }
+                Section("Subscriptions") {
                     Button {
                         runGuarded { showPlus = true }
                     } label: {
                         HStack {
-                            Label(AppLanguage.localized("ZABONOMUZ Plus"), systemImage: "crown.fill")
+                            Label(settings.plusActive ? settings.studyPlan.title : "Jahon Plus & Pro", systemImage: "crown.fill")
                             Spacer()
                             if settings.plusActive {
                                 Text("Active")
@@ -391,7 +370,6 @@ struct YouView: View {
             .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
             .task {
                 lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
-                _ = await settings.syncPendingCoinTransactions(context: modelContext)
             }
             .task(id: "\(habit.completedDaysThisWeek)-\(settings.weeklyGoalDays)-\(settings.activeProfile.name)") {
                 settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
@@ -417,8 +395,6 @@ struct YouView: View {
                 }
             }
             .sheet(isPresented: $showProfileSwitcher) { ProfileSwitcherSheet() }
-            .sheet(isPresented: $showWallet) { WalletSheetView() }
-            .sheet(isPresented: $showReferral) { ReferralSheetView() }
             .sheet(isPresented: $showPlus) { PlusPaywallSheetView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
             .sheet(isPresented: $showSettings) { SettingsView() }

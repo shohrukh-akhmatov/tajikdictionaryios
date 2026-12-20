@@ -13,9 +13,9 @@
 		7D0A00000000000000000113 /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
 		7D0A00000000000000000114 /* grammar_course.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9B /* grammar_course.json */; };
 		7D0A00000000000000000115 /* duel_lexicon_v1.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9C /* duel_lexicon_v1.json */; };
-		7D0A00000000000000000118 /* duel_lexicon_v2.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9F /* duel_lexicon_v2.json */; };
 		7D0A00000000000000000116 /* media_catalog_seed.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9D /* media_catalog_seed.json */; };
 		7D0A00000000000000000117 /* placement_diagnostic.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9E /* placement_diagnostic.json */; };
+		7D0A00000000000000000118 /* duel_lexicon_v2.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9F /* duel_lexicon_v2.json */; };
 		7D0A00000000000000000119 /* graded_readers.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEBA0 /* graded_readers.json */; };
 		7D0A0000000000000000011A /* listening_sentences_en.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEBA1 /* listening_sentences_en.json */; };
 		7D0A00000000000000000511 /* YandexMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000521 /* YandexMobileAds */; };
@@ -64,9 +64,9 @@
 		73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; name = dictionary.sqlite; path = shared/dist/dictionary.sqlite; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEB9B /* grammar_course.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = grammar_course.json; path = shared/dist/grammar_course.json; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEB9C /* duel_lexicon_v1.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = duel_lexicon_v1.json; path = shared/dist/duel_lexicon_v1.json; sourceTree = "<group>"; };
-		73A84AF8D44DA766AF5DEB9F /* duel_lexicon_v2.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = duel_lexicon_v2.json; path = shared/dist/duel_lexicon_v2.json; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEB9D /* media_catalog_seed.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = media_catalog_seed.json; path = shared/dist/media_catalog_seed.json; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEB9E /* placement_diagnostic.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = placement_diagnostic.json; path = shared/dist/placement_diagnostic.json; sourceTree = "<group>"; };
+		73A84AF8D44DA766AF5DEB9F /* duel_lexicon_v2.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = duel_lexicon_v2.json; path = shared/dist/duel_lexicon_v2.json; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEBA0 /* graded_readers.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = graded_readers.json; path = shared/dist/graded_readers.json; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEBA1 /* listening_sentences_en.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = listening_sentences_en.json; path = shared/dist/listening_sentences_en.json; sourceTree = "<group>"; };
 		7D0A00000000000000000011 /* TajikDictionary.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TajikDictionary.app; sourceTree = BUILT_PRODUCTS_DIR; };

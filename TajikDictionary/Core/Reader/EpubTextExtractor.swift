@@ -31,7 +31,7 @@ enum DocumentTextExtractor {
             guard let pdf = PDFDocument(url: url) else {
                 throw ReaderDocumentError.cannotReadFile
             }
-            if pdf.isEncrypted && !pdf.isUnlocked {
+            if pdf.isLocked {
                 throw ReaderDocumentError.drmProtected
             }
             var fullText = ""

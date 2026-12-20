@@ -1,6 +1,566 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Study assistant": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study assistant"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Помощник"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ёрдамчии омӯзиш"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O‘quv yordamchisi"
+          }
+        }
+      }
+    },
+    "English grammar check": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English grammar check"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверка английской грамматики"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷиши грамматикаи англисӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingliz tili grammatikasini tekshirish"
+          }
+        }
+      }
+    },
+    "Check grammar": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check grammar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить грамматику"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷидани грамматика"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grammatikani tekshirish"
+          }
+        }
+      }
+    },
+    "3 free sentences per day": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 free sentences per day"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 бесплатных предложения в день"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳар рӯз 3 ҷумлаи ройгон"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kuniga 3 ta gap bepul"
+          }
+        }
+      }
+    },
+    "Unlimited offline checks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlimited offline checks"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Безлимитные проверки офлайн"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷишҳои бемаҳдуд бе интернет"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cheksiz oflayn tekshiruvlar"
+          }
+        }
+      }
+    },
+    "%lld of 3 free sentences left today": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld of 3 free sentences left today"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бесплатных предложений на сегодня осталось %lld из 3"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имрӯз аз 3 ҷумлаи ройгон %lld боқӣ монд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bugun 3 ta bepul gapdan %lld ta qoldi"
+          }
+        }
+      }
+    },
+    "Checks common English mistakes on this device. It can miss errors.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checks common English mistakes on this device. It can miss errors."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверяет частые ошибки в английском на устройстве. Некоторые ошибки могут остаться незамеченными."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Хатоҳои маъмули англисиро дар дастгоҳ месанҷад. Баъзе хатоҳоро шояд наёбад."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qurilmada ingliz tilidagi keng tarqalgan xatolarni tekshiradi. Ayrim xatolarni o‘tkazib yuborishi mumkin."
+          }
+        }
+      }
+    },
+    "No common mistakes found.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No common mistakes found."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Частых ошибок не обнаружено."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Хатоҳои маъмул ёфт нашуданд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keng tarqalgan xatolar topilmadi."
+          }
+        }
+      }
+    },
+    "Check more sentences with Plus, or come back tomorrow.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check more sentences with Plus, or come back tomorrow."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте больше предложений с Plus или возвращайтесь завтра."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бо Plus ҷумлаҳои бештарро санҷед ё пагоҳ баргардед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plus bilan ko‘proq gap tekshiring yoki ertaga qayting."
+          }
+        }
+      }
+    },
+    "View plans": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View plans"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Посмотреть тарифы"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дидани тарофаҳо"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tariflarni ko‘rish"
+          }
+        }
+      }
+    },
+    "Tap to translate · %lld of 20 left today": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to translate · %lld of 20 left today"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите для перевода · Осталось %lld из 20 на сегодня"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои тарҷума ламс кунед · Имрӯз аз 20 тарҷума %lld боқӣ монд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tarjima uchun bosing · Bugun 20 tadan %lld ta qoldi"
+          }
+        }
+      }
+    },
+    "Tap to translate · Unlimited": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to translate · Unlimited"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите для перевода · Без ограничений"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои тарҷума ламс кунед · Бемаҳдуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tarjima uchun bosing · Cheksiz"
+          }
+        }
+      }
+    },
+    "You’ve used today’s 20 translations. Read on for free or unlock unlimited taps.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’ve used today’s 20 translations. Read on for free or unlock unlimited taps."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сегодня вы использовали 20 переводов. Продолжайте читать бесплатно или откройте безлимитный перевод."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Шумо имрӯз 20 тарҷумаро истифода бурдед. Ройгон бихонед ё тарҷумаи бемаҳдудро фаъол кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bugungi 20 ta tarjima tugadi. Bepul o‘qishda davom eting yoki cheksiz tarjimani yoqing."
+          }
+        }
+      }
+    },
+    "Jahon plans": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jahon plans"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тарифы Jahon"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тарофаҳои Jahon"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jahon tariflari"
+          }
+        }
+      }
+    },
+    "Unlimited English grammar checks and tap-to-translate": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlimited English grammar checks and tap-to-translate"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Безлимитная проверка английской грамматики и перевод по нажатию"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷиши бемаҳдуди грамматикаи англисӣ ва тарҷума бо ламс"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingliz tili grammatikasini cheksiz tekshirish va bosib tarjima qilish"
+          }
+        }
+      }
+    },
+    "Writing Studio, written role-play and dictation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing Studio, written role-play and dictation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Письменные задания, ролевые диалоги и диктанты"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Машқҳои хаттӣ, муколамаҳои нақшӣ ва имло"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yozma mashqlar, rolli suhbatlar va diktant"
+          }
+        }
+      }
+    },
+    "Unit and level tests, exam packs and ad-free study": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unit and level tests, exam packs and ad-free study"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тесты по разделам и уровням, подготовка к экзаменам и учёба без рекламы"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷишҳои бахшу сатҳ, омодагӣ ба имтиҳон ва омӯзиш бе реклама"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bo‘lim va daraja testlari, imtihonga tayyorgarlik va reklamasiz o‘qish"
+          }
+        }
+      }
+    },
+    "Everything in Plus, with 5 in-depth English tutoring questions per day on this device.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything in Plus, with 5 in-depth English tutoring questions per day on this device."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Всё из Plus и 5 вопросов репетитору по английскому в день на этом устройстве."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳамаи имкониятҳои Plus ва дар як рӯз 5 савол ба омӯзгори англисӣ дар ин дастгоҳ."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plus imkoniyatlari va bu qurilmada ingliz tili o‘qituvchisiga kuniga 5 ta savol."
+          }
+        }
+      }
+    },
+    "Free access": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бесплатный доступ"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дастрасии ройгон"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bepul foydalanish"
+          }
+        }
+      }
+    },
+    "Dictionary, basic lessons and vocabulary practice. Each day includes 3 English sentence checks and 20 reader translations.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictionary, basic lessons and vocabulary practice. Each day includes 3 English sentence checks and 20 reader translations."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Словарь, базовые уроки и изучение слов. Ежедневно можно проверить 3 английских предложения и перевести 20 слов при чтении."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Луғат, дарсҳои асосӣ ва машқи калимаҳо. Ҳар рӯз 3 ҷумлаи англисиро санҷед ва ҳангоми хондан 20 калимаро тарҷума кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lug‘at, asosiy darslar va so‘z mashqlari. Har kuni 3 ta inglizcha gap tekshiruvi va o‘qish paytida 20 ta tarjima."
+          }
+        }
+      }
+    },
     "Paused": {
       "localizations": {
         "en": {

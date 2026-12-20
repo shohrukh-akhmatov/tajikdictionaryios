@@ -41,11 +41,11 @@
 
 **Trainer (FSRS v4.5)**
 - Today tab: streak, weekly goal/streak with automatic rest weeks, comeback plan after 3+ idle days, milestones,
-  Listen/Reader shortcuts, coin balance, and illustrated Word of the Day.
+  Listen/Reader shortcuts and illustrated Word of the Day.
 - Learn tab: Smart Mix / Due / Weak / Saved / Topic / Exam Packs (IELTS, TOEFL, TORFL-Work), optional exam
   “Sprinter” deadline plan, 12-question placement test, CEFR, seven-day chart, badges and XP levels.
-- Recognition first, typing/cloze later; two correct answers to graduate a missed card; 3-tier hints (tier 1 free,
-  2–3 cost coins); mistake diagnosis + AI explanation; session summary and share card.
+- Recognition first, typing/cloze later; two correct answers to graduate a missed card; three free hints,
+  offline mistake explanations, session summary and share card.
 - FSRS scheduler (`Domain/FsrsScheduler.swift`) matches `shared/spec/fsrs_vectors.json`; skill-separated counters
   (recognition / production / context / listening) gate `KNOWN`.
 
@@ -61,11 +61,18 @@
 **Accounts, sync, monetization**
 - Accountless: random `install_id`, no login. Optional 12-character sync code uploads/downloads a full
   `ProfileBackup v1` JSON snapshot to Supabase; local file export/import and automatic local/iCloud snapshot exist.
-- StoreKit 2: Plus monthly/yearly/family and one-time Remove Ads; a 24-hour ad-free pass can be bought with coins.
-  Entitlements are local (`StoreKitManager.applyEntitlement`), with restore support; no server receipt validation.
+- Free learners can check three English sentences and translate 20 words in the reader each day.
+  Counts reset at local midnight and are shared across profiles on this installation. A rejected batch,
+  missing word or failed tutor response uses no allowance. Ordinary dictionary searches remain free.
+- Plus includes unlimited local checks and reader taps, Writing Studio, free writing, written role-play,
+  dictation, exam packs and grammar unit/level tests. Basic lessons, vocabulary and topic tests stay free.
+- Pro adds five successful English tutor answers daily on supported iOS 26+ devices. The tutor uses the
+  on-device Foundation Models framework. No remote model key is required. Child profiles cannot ask it.
+- StoreKit 2 reconciles verified current entitlements at launch, on foreground, on updates and on restore.
+  The existing family product grants Plus. Remove Ads alone grants no paid study access.
 - Ads: Google UMP consent, then a Yandex → Google waterfall for banner / entry banner / interstitial, with an
-  availability circuit breaker and pacing; suppressed for child profiles and Plus/Remove Ads.
-- Referrals and 1-on-1 study buddies through Supabase RPCs; anonymous funnel telemetry opt-in (off by default).
+  availability circuit breaker and pacing; suppressed for child profiles and Plus/Pro/Remove Ads.
+- 1-on-1 study buddies through Supabase RPCs; anonymous funnel telemetry opt-in (off by default).
 
 **OS integration**
 - WidgetKit: illustrated Word of the Day + interactive flip/next card, weekly progress in the widget.
@@ -84,7 +91,7 @@
 │   ├── Core/
 │   │   ├── Ads/                              AdConfig, AdsManager, UMP consent, waterfall, pacing, sticky banner
 │   │   ├── Ambient/                          notification micro-lessons
-│   │   ├── Billing/                          StoreKit 2 manager + Plus catalog
+│   │   ├── Billing/                          StoreKit 2 manager + Plus and Pro catalog
 │   │   ├── Cloud/                            zero-PII Supabase HTTP actor
 │   │   ├── Database/                         SQLite3 C-API wrapper
 │   │   ├── Shortcuts/                        App Intents / AppShortcutsProvider
@@ -157,8 +164,7 @@ word-by-word (`:279`); Tajik Latin input is transliterated, Uzbek Cyrillic input
 **Trainer pipeline.** `WordGameView.startNewRound` (`:946`) loads candidates, calls
 `WordGameEngine.buildRoundQueue/buildDueRoundQueue/buildWeakRoundQueue`, then `makeRoundItems` to build
 multiple-choice/typing/cloze items. Answers go through `checkTypedAnswer` → `persistEvaluation` (`:1379`) →
-`WordGameEngine.evaluateAnswer` + `FsrsScheduler.review` → SwiftData flashcard + daily log. Round completion writes XP,
-coins and referral prompts.
+`WordGameEngine.evaluateAnswer` + `FsrsScheduler.review` → SwiftData flashcard + daily log. Round completion records XP and the daily round count.
 
 **External services.** Ads (Yandex, Google), StoreKit 2, and Supabase (`https://ieefeasxkdnvbjdhqbzz.supabase.co`,
 public anon key hard-coded in `Core/Cloud/SupabaseSyncClient.swift:45-50`). No Firebase, analytics SDK, auth, or
@@ -185,7 +191,7 @@ third-party networking library. All remote failures degrade offline.
 | SwiftData | per-profile user stores |
 | SQLite3 | read-only lexicon |
 | WidgetKit + AppIntents | Word of the Day / interactive card widget + Siri shortcuts |
-| StoreKit 2 | Plus and Remove Ads |
+| StoreKit 2 | Plus, Pro and Remove Ads |
 | CoreSpotlight | index top dictionary entries |
 | AVFoundation / MediaPlayer | TTS, listening session, now-playing/lock screen |
 | Speech | voice search |
@@ -239,7 +245,7 @@ placement keys (device + per profile + per profile+mode), `has_completed_placeme
 `profiles_json_v1`, `active_profile_id`, `profile_stats_json_v1`, `ask_who_is_learning`,
 `last_profile_switch_epoch`, plus ZABONOMUZ v2 keys: `install_id_v2`, `install_timestamp_epoch_v2`,
 `weekly_goal_days_v2`, `routine_anchor_v2`, notification keys, `lock_screen_private_v2`,
-`auto_learn_all_lookups_v2`, `ai_memory_enabled_v2`, `learner_goal_tag_v2`, `plus_active_v2`, `ads_removed_v2`,
+`auto_learn_all_lookups_v2`, `ai_memory_enabled_v2`, `learner_goal_tag_v2`, `study_daily_usage_v1`,
 `ad_free_until_epoch_v2`, referral keys, `sync_code_v2`, sprinter keys, `analytics_opt_in_v2`,
 `trial_start_epoch_v2`, `if_then_plan_v2`, `recurring_mistakes_v2`, per-profile `deleted_fav_ids_<id>`,
 `sender_tag_<id>`, `show_name_on_share_cards_<id>`, `streak_shields_available_<id>`.
@@ -296,8 +302,8 @@ python3 shared/tools/build_dictionary.py
 
 `Package.resolved` pins ad SDKs; Xcode resolves them on first open. There is no CocoaPods step, no `.storekit`
 configuration file, and no CI. StoreKit products (`zabonomuz_plus_monthly`, `_yearly`, `_family`,
-`zabonomuz_remove_ads`) and the AdMob app id must exist/be replaced in App Store Connect and
-`Config/TajikDictionary-Info.plist` before release.
+`jahon_pro_monthly`, `jahon_pro_yearly`, `zabonomuz_remove_ads`) and the AdMob app id must exist/be replaced in App Store Connect and
+`Config/TajikDictionary-Info.plist` before release. Configure Plus and Pro in one subscription group with Pro ranked above Plus.
 
 ## 7. Function dependency map — “which function depends where”
 
@@ -367,7 +373,7 @@ EntryDetailView :4
 └─ AiExplainSheet / ShareCardView
 ```
 
-### 7.4 Trainer round (deck → FSRS → XP/coins)
+### 7.4 Trainer round (deck → FSRS → XP)
 
 ```
 LearnView :4 / TodayView :4
@@ -385,9 +391,6 @@ LearnView :4 / TodayView :4
    │   └─ insertDailyLog (DailyStudyLog)
    ├─ revealAnswer :1207 / completeAnswerImmediate :1276 / markAlreadyKnown :1330
    └─ markRoundCompleted :1488
-       ├─ settings.grantLearningCoins :389
-       ├─ settings.spendCoins :433 (hints)
-       ├─ settings.syncPendingCoinTransactions :406 → Supabase record_coin_transaction
        └─ settings.refreshStats :1255
 ```
 
@@ -412,8 +415,7 @@ StudyView :28
 |---|---|
 | Sync backup | `YouView` Backup → `settings.exportAllProfilesData` :1114 → `saveCloudAndLocalSnapshot` :1447 → `SupabaseSyncClient.pushSyncSnapshot` :169/:177 → RPC |
 | Sync restore | `YouView` Restore → `pullSyncSnapshot` :184 → `settings.importProfilesBackup` :1201 (per-profile merge) |
-| Plus purchase | `PlusPaywallSheetView` → `StoreKitManager.purchase` :73 → `applyEntitlement` :142 → `SettingsStore.plusActive/adsRemoved` → `AdsManager.isAdsSuppressed` |
-| Coin sync | `settings.grantLearningCoins` :389 → `CoinTransactionRecord(synced:false)` → `syncPendingCoinTransactions` :406 → `recordCoinTransactionDetailed` :126 |
+| Subscription purchase | `PlusPaywallSheetView` → `StoreKitManager.purchase` → `recomputeEntitlements` → `SettingsStore.studyPlan` |
 | Ads | `AdsManager.start` :93 → `ConsentManager.gatherConsent` → SDK init → `StickyBannerAd` / interstitial waterfall |
 | Widget | Widget timeline → `WidgetDictionaryLoader.wordOfTheDay` :69 (direct SQLite) → `WordOfTheDayWidget`; `FlipWidgetCardIntent` / `NextWidgetCardIntent` update shared defaults |
 | Spotlight | `RootView.task` :157 → `repository.spotlightEntries` :662 → `SpotlightIndexer.indexEntries` |
@@ -448,7 +450,7 @@ StudyView :28
 | Profiles / family board | `Features/Study/ProfileSwitcherViews.swift:45`,`:95`,`:297` | parent gate |
 | Backup export/import | `Data/SettingsStore.swift:1114`,`:1201`, `Data/User/FavoritesBackup.swift` | cross-platform v1 |
 | Settings (language/theme/TTS/backup/privacy) | `Features/Settings/SettingsView.swift:5` | 4 locales |
-| Wallet / referral / Plus | `Features/Wallet/WalletAndReferralViews.swift:4`,`:82`,`:157` | coin balance, StoreKit |
+| Subscription plans | `Features/Wallet/WalletAndReferralViews.swift` | StoreKit |
 | You (sync/buddy/If-Then/AI memory) | `Features/You/YouView.swift:4` | sync code, buddy |
 | AI explain/compare/role-play | `Features/AI/AiExplainSheet.swift:3` | grounded prompt + fallback |
 | Billing | `Core/Billing/StoreKitManager.swift:39`,`:73`,`:142` | StoreKit 2 |
@@ -471,7 +473,7 @@ StudyView :28
 - **Change curriculum order** → `WordGameEngine` + `learn_rank_*` SQL + `shared/spec/learn_order_*.txt`; keep parity tests green.
 - **Add a dictionary field** → CSV/schema in `shared`, rebuild, update `Entry`/SQL and the Android twin.
 - **Add an exam pack** → `ipa_and_exams.csv`, `DictionaryRepository.examPackCandidates`, `GameDeckSource` labels.
-- **Add a product** → `PlusProductId` + App Store Connect + `StoreKitManager.applyEntitlement`.
+- **Add a product** → `PlusProductId` + App Store Connect + `StoreKitManager.recomputeEntitlements`.
 - **Add an ad slot** → `AdConfig.Slot`, `AdsManager`, `StickyBannerAd`/interstitial path, Info.plist AdMob id.
 - **Add a word illustration** → WebP in `Resources/word_images/` + manifest entry; no code change.
 
@@ -497,7 +499,7 @@ StudyView :28
 - **Ad IDs are empty in release.** `AdConfig.production` slots are blank → `isEnabled` is false unless a slot is
   filled. Debug always uses test/demo units. `GADApplicationIdentifier` in `Config/TajikDictionary-Info.plist` is
   Google's test app id.
-- **StoreKit is client-side only.** `applyEntitlement` trusts the verified transaction locally; there is no server
+- **StoreKit is client-side only.** `recomputeEntitlements` trusts the verified transaction locally; there is no server
   receipt validation or cross-device entitlement reconciliation. Restore uses `AppStore.sync()`.
 - **Weekly Challenges are dormant UI-wise.** Engine, SwiftData model, backup round-trip and tests exist, but no
   dedicated screen/route surfaces them; only challenge-code encode/decode helpers exist.
@@ -526,7 +528,7 @@ StudyView :28
 - Only 376 illustrated words; Picture Cards is a curated deck.
 - 2,322 examples for 18,649 Tajik entries at the pinned commit; 445 cloze cards.
 - Tajik TTS depends on an installed voice; no bundled audio pack.
-- AI assistant needs the deployed Edge Function + provider key; offline fallback is deterministic.
+- The study assistant uses local dictionary templates. Only Pro tutor questions invoke a generative model.
 - Parent PIN / child time limits / parent overview are not implemented.
 
 ## 11. Related projects

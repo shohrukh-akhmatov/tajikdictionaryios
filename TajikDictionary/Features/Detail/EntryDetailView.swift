@@ -272,7 +272,7 @@ struct EntryDetailView: View {
                             Button {
                                 showAiSheet = true
                             } label: {
-                                Label(AppLanguage.localized("Explain with AI"), systemImage: "sparkles")
+                                Label(AppLanguage.localized("Study assistant"), systemImage: "sparkles")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(AppTheme.secondary)
                                     .padding(.horizontal, 12)

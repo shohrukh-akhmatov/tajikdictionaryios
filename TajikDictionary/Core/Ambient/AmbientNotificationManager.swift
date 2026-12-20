@@ -55,7 +55,7 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         guard granted else { return }
 
-        let candidates = (try? repository.learningCandidates(mode: studyMode, limit: 15)) ?? []
+        let candidates = (try? await repository.learningCandidates(mode: studyMode, limit: 15)) ?? []
         guard let pick = candidates.first else { return }
 
         var hour = anchor.defaultHour
@@ -109,9 +109,8 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
+        didReceive response: UNNotificationResponse
+    ) async {
         let userInfo = response.notification.request.content.userInfo
         let entryId = (userInfo["entryId"] as? Int64) ?? Int64((userInfo["entryId"] as? Int) ?? 0)
         let lang = (userInfo["lang"] as? String) ?? "tg"
@@ -119,7 +118,7 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
         let preview = (userInfo["preview"] as? String) ?? ""
         let actionId = response.actionIdentifier
 
-        Task { @MainActor in
+        await MainActor.run {
             if entryId > 0, !headword.isEmpty, actionId == Self.knowActionId || actionId == Self.revealActionId {
                 let settings = SettingsStore()
                 if let ctx = settings.activeModelContainer?.mainContext {
@@ -135,7 +134,6 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
                     settings.ignoredNotificationCount = 0
                 }
             }
-            completionHandler()
         }
     }
 

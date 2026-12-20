@@ -63,14 +63,13 @@ actor SupabaseSyncClient {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    @MainActor
     func fetchRemoteConfigCached(settings: SettingsStore) async -> RemoteEconomyConfig {
         let now = Date().timeIntervalSince1970
-        let cachedRaw = settings.remoteConfigCacheJson
+        let cachedRaw = await settings.remoteConfigCacheJson
         if !cachedRaw.isEmpty, let data = cachedRaw.data(using: .utf8),
            let parsed = parseRemoteConfigData(data) {
             cachedConfig = parsed
-            if now - settings.remoteConfigFetchedAtEpoch < 86_400 {
+            if now - (await settings.remoteConfigFetchedAtEpoch) < 86_400 {
                 return parsed
             }
         }
@@ -80,8 +79,10 @@ actor SupabaseSyncClient {
             return cachedConfig
         }
         cachedConfig = parsed
-        settings.remoteConfigCacheJson = rawStr
-        settings.remoteConfigFetchedAtEpoch = now
+        await MainActor.run {
+            settings.remoteConfigCacheJson = rawStr
+            settings.remoteConfigFetchedAtEpoch = now
+        }
         return parsed
     }
 
@@ -404,6 +405,8 @@ actor SupabaseSyncClient {
         let text: String
         if action == "grammar_write_coach" {
             let words = userInput?.split(whereSeparator: { $0.isWhitespace }).count ?? 0
+            let feedback = WritingAnalyzer.analyze(text: userInput ?? "", dueWords: [], targetWords: [])
+                .issues.map { "\n• \($0.snippet) — \($0.suggestion)" }.joined()
             let checklist = rubric.isEmpty ? "" : "\nChecklist:\n" + rubric.map { "• \($0)" }.joined(separator: "\n")
             let ruleLine = (grammarRule?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
                 ? "\nRule reminder: \(String(grammarRule!.trimmingCharacters(in: .whitespacesAndNewlines).prefix(180)))"
@@ -411,7 +414,7 @@ actor SupabaseSyncClient {
             let modelLine = (modelAnswer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
                 ? "\nModel pattern: \(modelAnswer!)"
                 : ""
-            text = "Draft (\(words) words) received for \(headword) (\(learnerLevel)).\(checklist)\(ruleLine)\(modelLine)"
+            text = "Draft (\(words) words) received for \(headword) (\(learnerLevel)).\(feedback)\(checklist)\(ruleLine)\(modelLine)"
         } else if action == "roleplay" {
             let promptLine = targetLang == "ru" ? "Здравствуйте! Как я могу вам помочь?" : "Hello! How can I help you today?"
             let praise = (userInput?.isEmpty == false) ? "✓ Good line: \"\(userInput!)\".\n\n" : ""
@@ -432,13 +435,6 @@ actor SupabaseSyncClient {
             }
         } else if action == "compare", let compareWith, !compareWith.isEmpty {
             text = "\"\(headword)\" (\(pos ?? "word"): \(meanings)) vs \"\(compareWith)\" — focus on the verified primary meaning \"\(translations.first ?? "")\" for \(learnerGoal)."
-        } else if action == "correct", let userInput, !userInput.isEmpty {
-            if userInput.localizedCaseInsensitiveContains(headword) {
-                text = "Nice sentence using \"\(headword)\" (\(meanings)). Check word order for level \(learnerLevel)."
-            } else {
-                let exLine = (example?.isEmpty == false) ? "\nVerified example: \(example!)" : ""
-                text = "Try placing \"\(headword)\" (\(meanings)) directly in your sentence.\(exLine)"
-            }
         } else if baseLang == "ru" {
             let exLine = (example?.isEmpty == false) ? "\nПример: \(example!)" : ""
             let goalLabel = learnerGoal.isEmpty ? "общение" : learnerGoal
@@ -454,7 +450,7 @@ actor SupabaseSyncClient {
             source: "offline_grounded",
             label: action == "roleplay"
                 ? "Written Role-Play Coach"
-                : (action == "grammar_write_coach" ? "AI Writing Coach (Offline)" : "AI Assistant (Offline Verified)"),
+                : (action == "grammar_write_coach" ? "Offline writing coach" : "Offline dictionary"),
             text: text
         )
     }

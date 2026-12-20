@@ -494,7 +494,7 @@ struct InlineWordLookupSheet: View {
                 }
             }
             .task {
-                if let outcome = try? repository?.search(query: word, mode: settings.studyMode, limit: 5) {
+                if let outcome = try? await repository?.search(query: word, mode: settings.studyMode, limit: 5) {
                     hits = outcome.results
                 }
             }

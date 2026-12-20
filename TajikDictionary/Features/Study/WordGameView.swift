@@ -49,7 +49,6 @@ struct WordGameView: View {
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
     @Query private var progress: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
-    @Query private var coinRecords: [CoinTransactionRecord]
 
     @State private var queue: [GameRoundItem] = []
     @State private var initialCount: Int = 0
@@ -70,7 +69,6 @@ struct WordGameView: View {
     @State private var feedbackBanner: (text: String, isPositive: Bool)?
     @State private var progressiveHintText: String? = nil
     @State private var appealSent: Bool = false
-    @State private var coinsEarnedInRound: Int = 0
     @State private var consecutiveMisses: Int = 0
     @State private var mistakeExplanation: String? = nil
     @State private var mistakeAiLoading: Bool = false
@@ -677,7 +675,6 @@ struct WordGameView: View {
                         Spacer()
                     }
 
-                    let balance = coinRecords.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
                     HStack(spacing: 6) {
                         Button(AppLanguage.localized("Free hint (Category)")) {
                             progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
@@ -691,35 +688,29 @@ struct WordGameView: View {
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
 
-                        Button(AppLanguage.localized("Context clue (5 coins)")) {
-                            if settings.spendCoins(amount: 5, kind: "spend_hint_2", reason: "Context hint", context: modelContext) {
-                                progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
-                                    tier: .collocation,
-                                    posLabel: item.card.pos?.label,
-                                    topic: item.card.topic,
-                                    contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
-                                    targetAnswer: item.buildTarget
-                                )
-                            }
+                        Button(AppLanguage.localized("Context clue")) {
+                            progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
+                                tier: .collocation,
+                                posLabel: item.card.pos?.label,
+                                topic: item.card.topic,
+                                contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
+                                targetAnswer: item.buildTarget
+                            )
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
-                        .disabled(balance < 5)
 
-                        Button(AppLanguage.localized("First letter (5 coins)")) {
-                            if settings.spendCoins(amount: 5, kind: "spend_hint_3", reason: "Letter hint", context: modelContext) {
-                                progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
-                                    tier: .form,
-                                    posLabel: item.card.pos?.label,
-                                    topic: item.card.topic,
-                                    contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
-                                    targetAnswer: item.buildTarget
-                                )
-                            }
+                        Button(AppLanguage.localized("First letter")) {
+                            progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
+                                tier: .form,
+                                posLabel: item.card.pos?.label,
+                                topic: item.card.topic,
+                                contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
+                                targetAnswer: item.buildTarget
+                            )
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
-                        .disabled(balance < 5)
                     }
                 }
 
@@ -889,7 +880,7 @@ struct WordGameView: View {
                 .multilineTextAlignment(.center)
 
                 let weeklyHabit = ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
-                Text("\(weeklyHabit.completedDaysThisWeek) of \(weeklyHabit.goalDays) learning days this week" + (coinsEarnedInRound > 0 ? " · +\(coinsEarnedInRound) coins" : ""))
+                Text("\(weeklyHabit.completedDaysThisWeek) of \(weeklyHabit.goalDays) learning days this week")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.success)
 
@@ -1020,7 +1011,6 @@ struct WordGameView: View {
         firstTryCorrectCount = 0
         totalAttempts = 0
         newlyLearnedInRound = 0
-        coinsEarnedInRound = 0
         resetCardInputs()
 
         lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
@@ -1593,7 +1583,7 @@ struct WordGameView: View {
     }
 
     private func markRoundCompleted() {
-        guard let rewardID = roundRewardID else { return }
+        guard roundRewardID != nil else { return }
         roundRewardID = nil
         let key = WordGameEngine.dateKey(for: .now)
         let bonusXp = 20
@@ -1603,26 +1593,11 @@ struct WordGameView: View {
             today.xpEarned += bonusXp
         }
         try? modelContext.save()
-        let keyEarned = "round_" + rewardID.uuidString
-        if settings.grantLearningCoins(amount: 5, kind: "earn_learning_round", reason: "Completed practice round", idempotencyKey: keyEarned, context: modelContext) {
-            coinsEarnedInRound += 5
-        }
-        settings.referralPromptCount += max(1, initialCount)
         let inst = settings.installId
-        let ctx = modelContext
         let roundsCards = initialCount
         let firstTryRight = firstTryCorrectCount
         let analyticsOn = settings.analyticsOptIn
-        let refCode = settings.referredByCode
-        let needRefCheck = settings.referralPromptCount >= 5 && !refCode.isEmpty
-        let refPrompts = settings.referralPromptCount
         Task {
-            if needRefCheck {
-                if await SupabaseSyncClient.shared.activateQualifiedReferral(inviteeInstallId: inst, code: refCode, promptsCompleted: refPrompts) {
-                    _ = settings.grantLearningCoins(amount: 30, kind: "earn_referral", reason: "Referral welcome bonus", idempotencyKey: "ref_\(refCode)", context: ctx)
-                }
-            }
-            _ = await settings.syncPendingCoinTransactions(context: ctx)
             if analyticsOn {
                 _ = await SupabaseSyncClient.shared.logAnonymousFunnelEvent(
                     installId: inst,
@@ -1681,12 +1656,12 @@ struct WordGameView: View {
                     Text(mistakeExplanation)
                         .font(.caption)
                         .foregroundStyle(AppTheme.textPrimary)
-                    Button(mistakeAiLoading ? "..." : AppLanguage.localized("Ask AI for deeper contrast")) {
+                    Button(mistakeAiLoading ? "..." : AppLanguage.localized("Compare my answer offline")) {
                         mistakeAiLoading = true
                         let example = item.clozePrompt?.fullSentence ?? item.card.examplePartner
                         let targetLang = settings.studyMode.partner.rawValue
                         let baseLang = settings.appLanguage.rawValue
-                        let level = settings.placementLevel?.code ?? "A2"
+                        let level = settings.placementLevel?.rawValue ?? "A2"
                         Task {
                             let resp = await SupabaseSyncClient.shared.askAiAssistant(
                                 action: "explain_mistake",
@@ -1708,6 +1683,11 @@ struct WordGameView: View {
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.adaptiveBorderless)
                     .disabled(mistakeAiLoading)
+                    if settings.studyMode.partner == .english && LocalTutor.available {
+                        TutorQuestionView(word: item.card.language == .english ? item.card.headword : item.buildTarget,
+                                          example: item.clozePrompt?.fullSentence ?? item.card.examplePartner)
+                            .id(item.card.entryId)
+                    }
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)

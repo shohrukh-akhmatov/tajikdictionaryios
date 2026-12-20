@@ -61,6 +61,14 @@ struct WritingStudioView: View {
     }
 
     var body: some View {
+        if settings.plusActive {
+            studio
+        } else {
+            StudyLockScreen(message: "Unlock Writing Studio, timed prompts and offline feedback.")
+        }
+    }
+
+    private var studio: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {

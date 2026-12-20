@@ -45,11 +45,6 @@ private struct GradedReadersEnvelope: Codable {
     var stories: [GradedStory]
 }
 
-private struct StoryLookupTarget: Identifiable {
-    let id = UUID()
-    let word: String
-}
-
 struct KnownCoverageCalculator {
     private static let stopWords: Set<String> = [
         "a", "an", "the", "of", "to", "and", "or", "in", "on", "at", "for", "with", "from", "by",
@@ -120,7 +115,7 @@ struct GradedReaderView: View {
     @State private var selectedAnswers: [String: Int] = [:]
     @State private var quizSubmitted = false
     @State private var quizScore = 0
-    @State private var lookupTarget: StoryLookupTarget?
+    @State private var lookupTarget: ReadingTarget?
     @State private var statusBanner: String?
 
     private var knownKeys: Set<String> {
@@ -173,7 +168,7 @@ struct GradedReaderView: View {
                 }
             }
             .sheet(item: $lookupTarget) { target in
-                QuickLookupSheetView(query: target.word) { _ in }
+                QuickLookupSheetView(query: target.word, readerMode: settings.studyMode) { _ in }
             }
             .onAppear {
                 loadBundledStories()
@@ -232,7 +227,7 @@ struct GradedReaderView: View {
                         statusBanner = nil
                         selectedStory = story
                     } label: {
-                        AppCard(cornerRadius: 16, borderColor: item.isIdeal ? Color.green.opacity(0.45) : nil) {
+                        AppCard(cornerRadius: 16, borderColor: item.isIdeal ? Color.green.opacity(0.45) : AppTheme.border) {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 6) {
                                     PosBadge(label: story.level)
@@ -312,6 +307,7 @@ struct GradedReaderView: View {
                             }
                         }
 
+                        if !phraseMode { ReaderAllowanceLabel() }
                         Picker("Tap Mode", selection: $phraseMode) {
                             Text("Tap Word Lookup").tag(false)
                             Text("Mine Phrase (2–5w)").tag(true)
@@ -366,7 +362,7 @@ struct GradedReaderView: View {
                             } else {
                                 let lookup = raw.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
                                 if !lookup.isEmpty {
-                                    lookupTarget = StoryLookupTarget(word: lookup)
+                                    lookupTarget = ReadingTarget(word: lookup)
                                 }
                             }
                         }

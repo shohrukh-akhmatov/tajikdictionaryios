@@ -243,6 +243,9 @@ struct GrammarTopicLessonView: View {
                                             activeSession = GrammarSessionLaunch(scopeType: "practice", targetId: ex.id)
                                         } label: {
                                             HStack(spacing: 4) {
+                                                if !settings.plusActive && ex.items.contains(where: { $0.type == .freeWrite }) {
+                                                    Image(systemName: "lock.fill")
+                                                }
                                                 if done {
                                                     Image(systemName: "checkmark.circle.fill")
                                                         .foregroundStyle(AppTheme.success)

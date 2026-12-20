@@ -224,7 +224,7 @@ final class AdsManager {
 
     /// Preloads the next interstitial: Yandex first (unless its breaker is open or unit is empty), then AdMob.
     private func loadInterstitial() {
-        guard canShowAds, !isChildProfileActive, !isLoadingInterstitial else { return }
+        guard canShowAds, !isChildProfileActive, !isAdsSuppressed, !isLoadingInterstitial else { return }
         if let interstitial, InterstitialPacing.isFresh(loadedAt: interstitial.loadedAt, now: now) { return }
         interstitial = nil
         guard availability.isOnline, availability.shouldTryAds else { return }

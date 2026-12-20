@@ -128,8 +128,6 @@ final class SettingsStore {
         static let autoLearnAllLookups = "auto_learn_all_lookups_v2"
         static let aiMemoryEnabled = "ai_memory_enabled_v2"
         static let learnerGoalTag = "learner_goal_tag_v2"
-        static let plusActive = "plus_active_v2"
-        static let adsRemoved = "ads_removed_v2"
         static let adFreeUntilEpoch = "ad_free_until_epoch_v2"
         static let referralCode = "referral_code_v2"
         static let referredByCode = "referred_by_code_v2"
@@ -365,14 +363,30 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.learnerGoalTag) }
     }
 
-    var plusActive: Bool {
-        get { defaults.bool(forKey: Keys.plusActive) }
-        set { defaults.set(newValue, forKey: Keys.plusActive) }
+    // Access comes from verified StoreKit entitlements, never from a profile backup.
+    var studyPlan: StudyPlan = .free
+    var plusActive: Bool { studyPlan >= .plus }
+    var adsRemoved = false
+    private var dailyUsage: [String: Int] = [:] {
+        didSet { defaults.set(dailyUsage, forKey: "study_daily_usage_v1") }
     }
 
-    var adsRemoved: Bool {
-        get { defaults.bool(forKey: Keys.adsRemoved) || plusActive }
-        set { defaults.set(newValue, forKey: Keys.adsRemoved) }
+    // One allowance per installation, shared across profiles and entry points.
+    func remaining(_ feature: StudyAllowance, now: Date = .now) -> Int? {
+        guard let limit = feature.limit(for: studyPlan) else { return nil }
+        let day = Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970)
+        let used = dailyUsage["day"] == day ? dailyUsage[feature.rawValue, default: 0] : 0
+        return max(0, limit - used)
+    }
+
+    func consume(_ feature: StudyAllowance, count: Int = 1, now: Date = .now) -> Bool {
+        guard count > 0 else { return false }
+        guard let available = remaining(feature, now: now) else { return true }
+        guard count <= available else { return false }
+        let day = Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970)
+        if dailyUsage["day"] != day { dailyUsage = ["day": day] }
+        dailyUsage[feature.rawValue, default: 0] += count
+        return true
     }
 
     var adFreeUntilEpoch: TimeInterval {
@@ -381,7 +395,7 @@ final class SettingsStore {
     }
 
     var adsRemovedEffective: Bool {
-        adsRemoved || Date().timeIntervalSince1970 < adFreeUntilEpoch
+        plusActive || adsRemoved || Date().timeIntervalSince1970 < adFreeUntilEpoch
     }
 
     func syncWidgetWeeklyProgress(completedDays: Int, goalDays: Int) {
@@ -797,6 +811,7 @@ final class SettingsStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.dailyUsage = defaults.dictionary(forKey: "study_daily_usage_v1") as? [String: Int] ?? [:]
         let loadedProfiles: [LearnerProfile] = {
             if let data = defaults.data(forKey: Keys.profilesData),
                let list = try? JSONDecoder().decode([LearnerProfile].self, from: data),
@@ -1287,7 +1302,7 @@ final class SettingsStore {
     func exportAllProfilesData() throws -> Data {
         var entries: [FavoritesBackup.ProfileEntryBackup] = []
         for profile in profiles {
-            let ctx = modelContainer(for: profile.id).mainContext
+            let ctx = try modelContainer(for: profile.id).mainContext
             let favs = (try? ctx.fetch(FetchDescriptor<FavoriteItem>())) ?? []
             let cards = (try? ctx.fetch(FetchDescriptor<FlashcardProgress>())) ?? []
             let logs = (try? ctx.fetch(FetchDescriptor<DailyStudyLog>())) ?? []
@@ -1427,7 +1442,7 @@ final class SettingsStore {
                 settingsBackup: entry.settings,
                 makeActive: makeActive
             ) else { continue }
-            let ctx = modelContainer(for: targetProfile.id).mainContext
+            let ctx = try modelContainer(for: targetProfile.id).mainContext
             let tombstones = mergeDeletedFavoriteIds(entry.deletedFavoriteIds, profileId: targetProfile.id)
             if !tombstones.isEmpty {
                 let existingFavs = (try? ctx.fetch(FetchDescriptor<FavoriteItem>())) ?? []

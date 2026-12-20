@@ -3,6 +3,7 @@ import SwiftUI
 
 struct QuickLookupSheetView: View {
     let query: String
+    var readerMode: DictionaryMode? = nil
     let onOpenFullEntry: (Int64) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -10,6 +11,8 @@ struct QuickLookupSheetView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
 
+    @State private var readerSummary: String?
+    @State private var blocked = false
     @State private var isLoading = true
     @State private var detail: EntryDetail?
     @State private var saved = false
@@ -18,7 +21,9 @@ struct QuickLookupSheetView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if isLoading {
+                    if blocked && !settings.plusActive {
+                        StudyUpgrade("You’ve used today’s 20 translations. Read on for free or unlock unlimited taps.")
+                    } else if isLoading {
                         ProgressView()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if let detail {
@@ -39,11 +44,12 @@ struct QuickLookupSheetView: View {
                             }
                         }
 
-                        let summary = detail.translations.values.flatMap { $0 }.map(\.headword).prefix(4).joined(separator: ", ")
+                        let summary = readerSummary ?? detail.translations.values.flatMap { $0 }.map(\.headword).prefix(4).joined(separator: ", ")
                         Text(summary)
                             .font(.headline)
                             .foregroundStyle(AppTheme.textSecondary)
 
+                        if readerMode != nil { ReaderAllowanceLabel() }
                         if let ex = detail.examples.first {
                             let exLine = [ex.tg, ex.en, ex.ru, ex.uz].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — ")
                             Text(exLine)
@@ -64,13 +70,15 @@ struct QuickLookupSheetView: View {
                             .buttonStyle(.adaptiveBorderedProminent)
                             .disabled(saved)
 
-                            Button {
-                                dismiss()
-                                onOpenFullEntry(detail.entry.id)
-                            } label: {
-                                Label(AppLanguage.localized("Open full entry"), systemImage: "arrow.up.right.square")
+                            if readerMode == nil {
+                                Button {
+                                    dismiss()
+                                    onOpenFullEntry(detail.entry.id)
+                                } label: {
+                                    Label(AppLanguage.localized("Open full entry"), systemImage: "arrow.up.right.square")
+                                }
+                                .buttonStyle(.adaptiveBordered)
                             }
-                            .buttonStyle(.adaptiveBordered)
                         }
                     } else {
                         ContentUnavailableView(AppLanguage.localized("Word not found"), systemImage: "magnifyingglass")
@@ -89,6 +97,21 @@ struct QuickLookupSheetView: View {
         }
         .presentationDetents([.medium, .large])
         .task(id: query) {
+            if let readerMode {
+                guard isLoading else { return }
+                let result = try? await repository?.readingTranslation(query, mode: readerMode)
+                guard !Task.isCancelled else { return }
+                if let (loaded, summary) = result {
+                    blocked = !settings.consume(.translations)
+                    readerSummary = summary
+                    detail = loaded
+                    let id = loaded.entry.id
+                    let request = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+                    saved = (try? modelContext.fetch(request).first) != nil
+                }
+                isLoading = false
+                return
+            }
             isLoading = true
             saved = false
             let mode = settings.mode
