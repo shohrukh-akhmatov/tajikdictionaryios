@@ -16,6 +16,15 @@ enum Language: String, CaseIterable, Codable, Hashable, Sendable {
         }
     }
 
+    var flag: String {
+        switch self {
+        case .tajik: return "🇹🇯"
+        case .russian: return "🇷🇺"
+        case .english: return "🇬🇧"
+        case .uzbek: return "🇺🇿"
+        }
+    }
+
     var displayName: String {
         switch self {
         case .tajik: return AppLanguage.localized("Tajik")
@@ -84,6 +93,14 @@ enum DictionaryMode: String, CaseIterable, Identifiable, Codable, Sendable {
         case .uzEn: return "UZ ⇄ EN"
         case .ruEn: return "RU ⇄ EN"
         }
+    }
+
+    var compactTitle: String {
+        "\(base.tag)·\(partner.tag)"
+    }
+
+    var flagPair: String {
+        "\(base.flag) \(partner.flag)"
     }
 
     func translationTarget(for language: Language) -> Language {

@@ -1,4 +1,5 @@
 import Foundation
+import HarperBridge
 
 struct WritingGrammarIssue: Identifiable, Equatable, Sendable {
     let id: String
@@ -101,6 +102,16 @@ enum WritingAnalyzer {
         ),
     ]
 
+    static func analyzeAsync(
+        text: String,
+        dueWords: [String],
+        targetWords: [String]
+    ) async -> WritingAnalysisResult {
+        await HarperGrammarChecker.runOnGrammarThread {
+            analyze(text: text, dueWords: dueWords, targetWords: targetWords)
+        }
+    }
+
     static func analyze(
         text: String,
         dueWords: [String],
@@ -154,6 +165,35 @@ enum WritingAnalyzer {
                 suggestion: "End your final sentence with a period (.), question mark (?), or exclamation mark (!).",
                 explanation: "Clear sentence boundaries make writing easier to read and score higher on punctuation.",
                 grammarTopicId: "A1-U01-T01"
+            ))
+        }
+
+        // Merge customized offline Harper (harper-core) grammar & spellcheck lints,
+        // deduplicating against existing L1 rule snippets so each mistake appears once.
+        let harperIssues = HarperGrammarChecker.check(trimmed)
+        for h in harperIssues {
+            let cand = h.snippet.lowercased()
+            let overlapsExisting = !cand.isEmpty && issues.contains { existing in
+                let ex = existing.snippet.lowercased()
+                return !ex.isEmpty && (ex.contains(cand) || cand.contains(ex))
+            }
+            if overlapsExisting { continue }
+            let topicId: String = if !h.topicId.isEmpty {
+                h.topicId
+            } else {
+                switch h.kind {
+                case "Spelling": ""
+                case "Capitalization", "Punctuation": "A1-U01-T01"
+                default: "A1-U02-T01"
+                }
+            }
+            let suggestion = h.suggestion.isEmpty ? "" : "Try: \(h.suggestion)"
+            issues.append(WritingGrammarIssue(
+                id: h.id,
+                snippet: h.snippet,
+                suggestion: suggestion,
+                explanation: h.explanation,
+                grammarTopicId: topicId
             ))
         }
 

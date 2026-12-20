@@ -18,6 +18,8 @@ struct WritingStudioView: View {
     @State private var selectedLevel = "B1"
     @State private var userText = ""
     @State private var analysisResult: WritingAnalysisResult?
+    @State private var isAnalyzing = false
+    @State private var analysisTask: Task<Void, Never>?
     @State private var timerRemaining = 60
     @State private var timerActive = false
     @State private var timerTask: Task<Void, Never>?
@@ -169,13 +171,18 @@ struct WritingStudioView: View {
                     Button {
                         evaluateWriting()
                     } label: {
-                        Text("Check Grammar & Award FSRS Credit")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 8) {
+                            if isAnalyzing {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text("Check Grammar & Award FSRS Credit")
+                                .font(.headline)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
-                    .disabled(analysisResult != nil || userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isAnalyzing || analysisResult != nil || userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     if let result = analysisResult {
                         AppCard(backgroundColor: Color.blue.opacity(0.08)) {
@@ -236,6 +243,7 @@ struct WritingStudioView: View {
             }
             .onDisappear {
                 timerTask?.cancel()
+                analysisTask?.cancel()
             }
         }
     }
@@ -264,17 +272,34 @@ struct WritingStudioView: View {
     }
 
     private func evaluateWriting() {
-        guard analysisResult == nil else { return }
+        guard !isAnalyzing, analysisResult == nil else { return }
         timerActive = false
         timerTask?.cancel()
 
-        let result = WritingAnalyzer.analyze(
-            text: userText,
-            dueWords: dueWords,
-            targetWords: activePrompt.targetWords
-        )
-        analysisResult = result
+        let textSnapshot = userText
+        let dueSnapshot = dueWords
+        let targetSnapshot = activePrompt.targetWords
+        let promptId = activePrompt.id
+        isAnalyzing = true
 
+        analysisTask = Task { @MainActor in
+            let result = await WritingAnalyzer.analyzeAsync(
+                text: textSnapshot,
+                dueWords: dueSnapshot,
+                targetWords: targetSnapshot
+            )
+            guard !Task.isCancelled else {
+                isAnalyzing = false
+                return
+            }
+            isAnalyzing = false
+            analysisTask = nil
+            analysisResult = result
+            applyWritingEvaluation(result: result, promptId: promptId)
+        }
+    }
+
+    private func applyWritingEvaluation(result: WritingAnalysisResult, promptId: String) {
         let now = Date.now
         var updatedHeadwords: [String] = []
         for word in result.usedDueWords {
@@ -323,7 +348,7 @@ struct WritingStudioView: View {
                 context: modelContext,
                 category: "writing:\(issue.grammarTopicId)",
                 source: "writing_studio",
-                itemId: activePrompt.id,
+                itemId: promptId,
                 sessionId: sessionId,
                 expectedText: issue.suggestion,
                 actualText: issue.snippet

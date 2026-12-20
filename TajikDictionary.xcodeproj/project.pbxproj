@@ -21,6 +21,7 @@
 		7D0A00000000000000000511 /* YandexMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000521 /* YandexMobileAds */; };
 		7D0A00000000000000000512 /* GoogleUserMessagingPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000522 /* GoogleUserMessagingPlatform */; };
 		7D0A00000000000000000513 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000523 /* GoogleMobileAds */; };
+		7D0A00000000000000000514 /* HarperBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000524 /* HarperBridge */; };
 		82F80C292519FA42292433CC /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */; };
 		A5F0F45CB08DEE6C835726ED /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A915EEBB020937E52581F0D /* Foundation.framework */; };
 		B69CAAF597AA3D21770C58EE /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
@@ -97,6 +98,7 @@
 				7D0A00000000000000000511 /* YandexMobileAds in Frameworks */,
 				7D0A00000000000000000512 /* GoogleUserMessagingPlatform in Frameworks */,
 				7D0A00000000000000000513 /* GoogleMobileAds in Frameworks */,
+				7D0A00000000000000000514 /* HarperBridge in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -218,6 +220,7 @@
 				7D0A00000000000000000521 /* YandexMobileAds */,
 				7D0A00000000000000000522 /* GoogleUserMessagingPlatform */,
 				7D0A00000000000000000523 /* GoogleMobileAds */,
+				7D0A00000000000000000524 /* HarperBridge */,
 			);
 			productName = TajikDictionary;
 			productReference = 7D0A00000000000000000011 /* TajikDictionary.app */;
@@ -279,6 +282,7 @@
 				7D0A00000000000000000501 /* XCRemoteSwiftPackageReference "yandex-ads-sdk-ios" */,
 				7D0A00000000000000000502 /* XCRemoteSwiftPackageReference "swift-package-manager-google-user-messaging-platform" */,
 				7D0A00000000000000000503 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */,
+				7D0A00000000000000000504 /* XCLocalSwiftPackageReference "Packages/HarperBridge" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 7D0A00000000000000000003 /* Products */;
@@ -696,6 +700,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		7D0A00000000000000000504 /* XCLocalSwiftPackageReference "Packages/HarperBridge" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/HarperBridge;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		7D0A00000000000000000501 /* XCRemoteSwiftPackageReference "yandex-ads-sdk-ios" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -738,6 +749,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 7D0A00000000000000000503 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */;
 			productName = GoogleMobileAds;
+		};
+		7D0A00000000000000000524 /* HarperBridge */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7D0A00000000000000000504 /* XCLocalSwiftPackageReference "Packages/HarperBridge" */;
+			productName = HarperBridge;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

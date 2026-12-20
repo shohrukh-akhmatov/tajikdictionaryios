@@ -134,8 +134,62 @@ struct SectionHeader: View {
     }
 }
 
-/// Compact modern capsule menu for picking the active dictionary pair (intrinsic width, never full-screen).
+/// Compact flag + short-code trigger that opens a spacious language-pair sheet.
 struct ModeSwitcher: View {
+    @Binding var mode: DictionaryMode
+    @State private var showPicker = false
+
+    var body: some View {
+        Button {
+            showPicker = true
+        } label: {
+            triggerLabel
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(AppLanguage.localized("Dictionary language"))
+        .accessibilityValue("\(mode.base.displayName) ⇄ \(mode.partner.displayName)")
+        .sheet(isPresented: $showPicker) {
+            DictionaryModePickerSheet(mode: $mode)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    @ViewBuilder
+    private var triggerLabel: some View {
+        let content = HStack(spacing: 4) {
+            Text(verbatim: mode.base.flag)
+                .font(.system(size: 13))
+            Text(verbatim: mode.compactTitle)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(AppTheme.textPrimary)
+                .lineLimit(1)
+            Text(verbatim: mode.partner.flag)
+                .font(.system(size: 13))
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(AppTheme.textSecondary)
+        }
+        .fixedSize(horizontal: true, vertical: true)
+
+        if #available(iOS 26.0, *) {
+            content
+                .padding(.horizontal, 4)
+        } else {
+            content
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(AppTheme.cardSubtle, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(AppTheme.border.opacity(0.65), lineWidth: 1)
+                )
+        }
+    }
+}
+
+private struct DictionaryModePickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
     @Binding var mode: DictionaryMode
 
     private var groupedModes: [(Language, [DictionaryMode])] {
@@ -147,50 +201,75 @@ struct ModeSwitcher: View {
     }
 
     var body: some View {
-        Menu {
-            ForEach(groupedModes, id: \.0) { _, items in
-                Section {
-                    ForEach(items) { item in
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AppLanguage.localized("Dictionary language"))
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text(AppLanguage.localized("Choose your language pair"))
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+                .padding(.bottom, 6)
+
+                ForEach(Array(groupedModes.enumerated()), id: \.element.0) { groupIndex, group in
+                    if groupIndex > 0 {
+                        Divider()
+                            .padding(.vertical, 2)
+                    }
+                    ForEach(group.1) { item in
+                        let isSelected = item == mode
                         Button {
                             withAnimation(.easeInOut(duration: 0.16)) {
                                 mode = item
                             }
+                            dismiss()
                         } label: {
-                            HStack {
-                                Text(verbatim: "\(item.title) · \(item.base.displayName) ⇄ \(item.partner.displayName)")
-                                if item == mode {
-                                    Image(systemName: "checkmark")
+                            HStack(spacing: 12) {
+                                Text(verbatim: item.flagPair)
+                                    .font(.title3)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(verbatim: "\(item.base.displayName) ⇄ \(item.partner.displayName)")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                    Text(verbatim: item.title)
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(isSelected ? AppTheme.accent : AppTheme.textSecondary)
                                 }
+                                Spacer(minLength: 8)
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(isSelected ? AppTheme.accent : AppTheme.border)
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                            .background(
+                                isSelected ? AppTheme.accentSoft.opacity(0.45) : AppTheme.card,
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(
+                                        isSelected ? AppTheme.accent : AppTheme.border.opacity(0.75),
+                                        lineWidth: isSelected ? 1.5 : 1
+                                    )
+                            )
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(item.base.displayName) ⇄ \(item.partner.displayName)")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
             }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "globe")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.accent)
-                Text(verbatim: mode.title)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(AppTheme.textSecondary)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(AppTheme.cardSubtle, in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(AppTheme.border.opacity(0.65), lineWidth: 1)
-            )
-            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 18)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
         }
-        .accessibilityLabel(AppLanguage.localized("Dictionary language"))
-        .accessibilityValue(mode.title)
+        .background(AppTheme.background)
     }
 }
 

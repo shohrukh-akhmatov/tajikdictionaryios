@@ -1,4 +1,5 @@
 import SwiftUI
+import HarperBridge
 
 enum SentenceCheck {
     // Count punctuation runs once. Keep decimals, names and common titles intact.
@@ -17,10 +18,18 @@ enum SentenceCheck {
     }
 }
 
+private struct CheckedSentenceResult: Identifiable {
+    let id: Int
+    let sentence: String
+    let issues: [WritingGrammarIssue]
+}
+
 struct SentenceCheckView: View {
     @Environment(SettingsStore.self) private var settings
     @State private var draft = ""
-    @State private var checked: [String] = []
+    @State private var checked: [CheckedSentenceResult] = []
+    @State private var isChecking = false
+    @State private var checkTask: Task<Void, Never>?
     @State private var message: String?
     var word: String? = nil
 
@@ -36,6 +45,9 @@ struct SentenceCheckView: View {
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 .onChange(of: draft) { _, _ in
+                    checkTask?.cancel()
+                    checkTask = nil
+                    isChecking = false
                     message = nil
                     checked = []
                 }
@@ -48,32 +60,41 @@ struct SentenceCheckView: View {
                     if left == 0 {
                         StudyUpgrade("Check more sentences with Plus, or come back tomorrow.")
                     } else {
-                        Button("Check grammar", action: check)
-                            .buttonStyle(.adaptiveBorderedProminent)
-                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !checked.isEmpty)
+                        Button(action: check) {
+                            HStack(spacing: 8) {
+                                if isChecking {
+                                    ProgressView().controlSize(.small)
+                                }
+                                Text("Check grammar")
+                            }
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                        .disabled(isChecking || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !checked.isEmpty)
                     }
                 }
             }
             if let message { Text(message).font(.callout).foregroundStyle(.secondary) }
-            ForEach(checked.indices, id: \.self) { index in
-                let sentence = checked[index]
-                let issues = SentenceCheck.issues(in: sentence)
+            ForEach(checked) { result in
                 Divider()
-                Text(sentence).font(.subheadline.bold())
-                if issues.isEmpty {
+                Text(result.sentence).font(.subheadline.bold())
+                if result.issues.isEmpty {
                     Text("No common mistakes found.").foregroundStyle(.secondary)
                 }
-                ForEach(issues) { issue in
+                ForEach(result.issues) { issue in
                     Text("“\(issue.snippet)”").foregroundStyle(.orange)
-                    Text(issue.suggestion)
+                    if !issue.suggestion.isEmpty { Text(issue.suggestion) }
                     Text(issue.explanation).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
+        .onDisappear {
+            checkTask?.cancel()
+            checkTask = nil
+        }
     }
 
     private func check() {
-        guard checked.isEmpty else { return }
+        guard checked.isEmpty, !isChecking else { return }
         guard draft.utf8.count <= 4000 else {
             message = "Please check a shorter passage."
             return
@@ -87,6 +108,19 @@ struct SentenceCheckView: View {
             message = "This passage has \(sentences.count) sentences. Shorten it to fit today’s allowance. No checks were used."
             return
         }
-        checked = sentences
+        let snapshot = draft
+        message = nil
+        isChecking = true
+        checkTask = Task {
+            let results = await HarperGrammarChecker.runOnGrammarThread {
+                sentences.enumerated().map { index, sentence in
+                    CheckedSentenceResult(id: index, sentence: sentence, issues: SentenceCheck.issues(in: sentence))
+                }
+            }
+            guard !Task.isCancelled, draft == snapshot else { return }
+            checked = results
+            isChecking = false
+            checkTask = nil
+        }
     }
 }

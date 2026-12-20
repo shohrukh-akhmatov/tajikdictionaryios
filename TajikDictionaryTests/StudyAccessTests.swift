@@ -1,4 +1,5 @@
 import XCTest
+import HarperBridge
 @testable import TajikDictionary
 
 final class StudyAccessTests: XCTestCase {
@@ -98,6 +99,39 @@ final class StudyAccessTests: XCTestCase {
         XCTAssertTrue(SentenceCheck.issues(in: "He can goes").contains { $0.id == "modal_base" })
         XCTAssertTrue(SentenceCheck.issues(in: "Does she go to school").isEmpty)
         XCTAssertTrue(SentenceCheck.issues(in: "I went to school yesterday").isEmpty)
+    }
+
+    func testHarperCatchesGeneralGrammarSpellingAndJahonRules() {
+        XCTAssertTrue(SentenceCheck.issues(in: "This is an test").contains {
+            $0.suggestion.lowercased().contains("a")
+        })
+        XCTAssertFalse(SentenceCheck.issues(in: "I went to the the park").isEmpty)
+        XCTAssertTrue(SentenceCheck.issues(in: "She has a beautifull house").contains {
+            $0.suggestion.lowercased().contains("beautiful")
+        })
+        XCTAssertTrue(SentenceCheck.issues(in: "Yesterday I eat bread").contains {
+            $0.suggestion.lowercased().contains("ate")
+        })
+        XCTAssertTrue(SentenceCheck.issues(in: "He play football").contains {
+            $0.suggestion.lowercased().contains("plays")
+        })
+        XCTAssertTrue(SentenceCheck.issues(in: "I have went home").contains {
+            $0.suggestion.lowercased().contains("gone")
+        })
+    }
+
+    func testAsyncGrammarChecksRunOnDedicatedBackgroundThread() async {
+        let workerName = await HarperGrammarChecker.runOnGrammarThread {
+            Thread.current.name ?? ""
+        }
+        XCTAssertEqual(workerName, "jahon-harper-grammar")
+        let result = await WritingAnalyzer.analyzeAsync(
+            text: "This is an test. Yesterday I eat bread.",
+            dueWords: [],
+            targetWords: []
+        )
+        XCTAssertTrue(result.issues.contains { $0.suggestion.lowercased().contains("a") })
+        XCTAssertTrue(result.issues.contains { $0.suggestion.lowercased().contains("ate") })
     }
 
     func testReadingIgnoresPrefixAndFuzzySuggestions() {

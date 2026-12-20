@@ -112,8 +112,10 @@ struct TodayView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .topBarLeading) {
                         ModeSwitcher(mode: $settings.mode)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
                         HeaderProfileActions(onOpenYou: onOpenYou)
                     }
                 }

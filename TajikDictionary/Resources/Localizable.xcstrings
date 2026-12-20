@@ -3760,6 +3760,35 @@
         }
       }
     },
+    "Choose your language pair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose your language pair"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите языковую пару"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҷуфти забонро интихоб кунед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Til juftligini tanlang"
+          }
+        }
+      }
+    },
     "Classic Flip Flashcards": {
       "localizations": {
         "ru": {

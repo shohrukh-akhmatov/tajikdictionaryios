@@ -147,8 +147,10 @@ struct SearchView: View {
             .navigationTitle(AppLanguage.localized( "Dictionary"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     ModeSwitcher(mode: $settings.mode)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     HeaderProfileActions(onOpenYou: onOpenYou)
                 }
             }

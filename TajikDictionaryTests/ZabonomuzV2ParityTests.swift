@@ -164,6 +164,8 @@ final class ZabonomuzV2ParityTests: XCTestCase {
 
         XCTAssertEqual(DictionaryMode.allCases, [.tjRu, .tjEn, .uzRu, .uzEn, .ruEn])
         XCTAssertNil(DictionaryMode(rawValue: "tjUz"))
+        XCTAssertEqual(DictionaryMode.allCases.map(\.compactTitle), ["TJ·RU", "TJ·EN", "UZ·RU", "UZ·EN", "RU·EN"])
+        XCTAssertTrue(DictionaryMode.allCases.allSatisfy { !$0.flagPair.isEmpty && $0.base.flag != $0.partner.flag })
 
         let uzSearch = try await repo.search(query: "salom", mode: .uzEn)
         XCTAssertFalse(uzSearch.results.isEmpty)
