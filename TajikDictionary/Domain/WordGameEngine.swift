@@ -578,10 +578,14 @@ enum WordGameEngine {
         return plain.isEmpty ? nil : plain
     }
 
-    private static func selectDistinctSentences(_ ordered: [WordCardCandidate], limit: Int) -> [WordCardCandidate] {
+    private static func selectDistinctSentences(
+        _ ordered: [WordCardCandidate],
+        limit: Int,
+        avoidingSentences initialSentences: Set<String> = []
+    ) -> [WordCardCandidate] {
         var picked: [WordCardCandidate] = []
         var pickedIds = Set<Int64>()
-        var seenSentences = Set<String>()
+        var seenSentences = initialSentences
         var deferred: [WordCardCandidate] = []
         for item in ordered {
             if picked.count >= limit { break }
@@ -602,7 +606,7 @@ enum WordGameEngine {
         return picked
     }
 
-    /// Selects only overdue periodic reviews (sorted by lowest retrieval probability). Falls back to lowest stability active words.
+    /// Prioritizes due reviews (lowest retrieval probability first), then fills spare slots with the soonest studied words.
     static func buildDueRoundQueue(
         candidates: [WordCardCandidate],
         progressById: [Int64: WordProgressSnapshot],
@@ -628,18 +632,21 @@ enum WordGameEngine {
         }
         .map(\.0)
 
-        if dueSorted.count >= roundSize {
-            return selectDistinctSentences(dueSorted, limit: roundSize)
-        }
+        // Finish the due bucket, including repeated sentences, before admitting early reviews.
+        let due = selectDistinctSentences(dueSorted, limit: roundSize)
+        let remaining = roundSize - due.count
+        guard remaining > 0 else { return due }
 
         let soonest = activeStudied
+            .filter { (progressById[$0.entryId]?.nextReviewAt ?? .distantPast) > now }
             .sorted { lhs, rhs in
                 let dl = progressById[lhs.entryId]?.nextReviewAt ?? .distantFuture
                 let dr = progressById[rhs.entryId]?.nextReviewAt ?? .distantFuture
                 if dl != dr { return dl < dr }
                 return trainerOrder(lhs, rhs)
             }
-        return selectDistinctSentences(dueSorted + soonest, limit: roundSize)
+        let dueSentences = Set(due.compactMap { clozeSentenceKey(for: $0) })
+        return due + selectDistinctSentences(soonest, limit: remaining, avoidingSentences: dueSentences)
     }
 
     /// Selects the user's weakest / most-lapsed words so trouble vocabulary gets focused repetition.
