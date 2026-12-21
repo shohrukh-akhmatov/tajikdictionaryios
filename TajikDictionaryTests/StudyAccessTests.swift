@@ -32,7 +32,6 @@ final class StudyAccessTests: XCTestCase {
         for _ in 0..<20 { XCTAssertTrue(settings.consume(.translations)) }
         XCTAssertFalse(settings.consume(.translations))
         XCTAssertEqual(settings.remaining(.sentences), 3)
-        XCTAssertFalse(settings.consume(.deepQuestions))
         for plan in [StudyPlan.plus, .pro] {
             settings.studyPlan = plan
             XCTAssertTrue(settings.plusActive)
@@ -45,36 +44,51 @@ final class StudyAccessTests: XCTestCase {
     }
 
     @MainActor
-    func testProQuestionsChargeOnlyOnSuccess() async throws {
+    func testOneProfileUntilProAndSafeDowngrade() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
-        for plan in [StudyPlan.free, .plus] {
+        let primary = settings.activeProfile.id
+        for plan in [StudyPlan.free, .adFree, .plus] {
             settings.studyPlan = plan
-            do {
-                _ = try await LocalTutor.ask(settings: settings) { XCTFail("Model ran"); return "answer" }
-                XCTFail("Allowed without Pro")
-            } catch LocalTutor.Failure.restricted {}
+            XCTAssertNil(settings.addProfile(name: "Second", avatar: "", colorHex: ""))
         }
         settings.studyPlan = .pro
-        do {
-            _ = try await LocalTutor.ask(settings: settings) { throw LocalTutor.Failure.unavailable }
-            XCTFail("Expected failure")
-        } catch LocalTutor.Failure.unavailable {}
-        XCTAssertEqual(settings.remaining(.deepQuestions), 5)
-        for _ in 0..<5 {
-            let answer = try await LocalTutor.ask(settings: settings) { "reply" }
-            XCTAssertEqual(answer, "reply")
-        }
-        do {
-            _ = try await LocalTutor.ask(settings: settings) { XCTFail("Model ran"); return "reply" }
-            XCTFail("Allowed sixth question")
-        } catch LocalTutor.Failure.restricted {}
+        let second = try XCTUnwrap(settings.addProfile(name: "Second", avatar: "", colorHex: ""))
+        settings.studyPlan = .plus
+        settings.switchProfile(to: primary)
+        XCTAssertEqual(settings.activeProfile.id, second.id)
+        XCTAssertEqual(settings.profiles.count, 2)
+        settings.studyPlan = .pro
+        settings.switchProfile(to: primary)
+        XCTAssertEqual(settings.activeProfile.id, primary)
+    }
+
+    @MainActor
+    func testSingleProfileRestoreUsesActiveSlot() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.studyPlan = .plus
+        let primary = settings.activeProfile.id
+        var incoming = settings.activeProfile
+        incoming.id = "external"
+        incoming.name = "Imported"
+        let restored = settings.upsertImportedProfile(incoming,
+            settingsBackup: .init(studyMode: DictionaryMode.tjEn.rawValue, dailyGoal: 10), makeActive: true)
+        XCTAssertEqual(restored?.id, primary)
+        XCTAssertEqual(settings.activeProfile.name, "Imported")
+        XCTAssertEqual(settings.profiles.count, 1)
     }
 
     func testProductAndCourseAccess() {
-        XCTAssertEqual(PlusProductId.family.plan, .plus)
+        XCTAssertEqual(PlusProductId.family.plan, .pro)
+        XCTAssertEqual(PlusProductId.adFreeMonthly.plan, .adFree)
+        XCTAssertEqual(StudyAllowance.sentences.limit(for: .adFree), 3)
+        XCTAssertEqual(StudyAllowance.translations.limit(for: .adFree), 20)
+        XCTAssertTrue(StudyPlan.adFree.requiresUpgrade(scope: "unit_test", hasWriting: false))
         XCTAssertEqual(PlusProductId.proMonthly.plan, .pro)
         XCTAssertTrue(PlusProductId.yearly.isUnlocked(in: .pro, adsRemoved: false))
         XCTAssertFalse(PlusProductId.proYearly.isUnlocked(in: .plus, adsRemoved: true))
@@ -87,6 +101,17 @@ final class StudyAccessTests: XCTestCase {
             XCTAssertFalse(StudyPlan.free.requiresUpgrade(scope: scope, hasWriting: false))
             XCTAssertTrue(StudyPlan.free.requiresUpgrade(scope: scope, hasWriting: true))
             XCTAssertFalse(StudyPlan.pro.requiresUpgrade(scope: scope, hasWriting: true))
+        }
+    }
+
+    func testOfflineWrittenFeedbackUsesHarper() async {
+        for action in ["grammar_write_coach", "roleplay"] {
+            let result = await SupabaseSyncClient.shared.offlineStudyFeedback(
+                action: action, headword: "house", targetLang: "en", baseLang: "tg",
+                pos: nil, translations: [], example: nil, learnerLevel: "A2", learnerGoal: "everyday",
+                userInput: "She has a beautifull house."
+            )
+            XCTAssertTrue(result.text.contains("→ beautiful"))
         }
     }
 

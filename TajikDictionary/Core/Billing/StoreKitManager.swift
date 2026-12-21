@@ -3,6 +3,8 @@ import Observation
 import StoreKit
 
 enum PlusProductId: String, CaseIterable, Identifiable {
+    case adFreeMonthly = "jahon_adfree_monthly"
+    case adFreeYearly = "jahon_adfree_yearly"
     case monthly = "zabonomuz_plus_monthly"
     case yearly = "zabonomuz_plus_yearly"
     case family = "zabonomuz_plus_family"
@@ -18,14 +20,17 @@ enum PlusProductId: String, CaseIterable, Identifiable {
 
     var plan: StudyPlan {
         switch self {
-        case .monthly, .yearly, .family: .plus
+        case .adFreeMonthly, .adFreeYearly: .adFree
+        case .monthly, .yearly: .plus
+        case .family: .pro
         case .proMonthly, .proYearly: .pro
         case .removeAds: .free
         }
     }
 
     func isUnlocked(in plan: StudyPlan, adsRemoved: Bool) -> Bool {
-        self == .removeAds ? adsRemoved || plan >= .plus : plan >= self.plan
+        if self == .removeAds || self.plan == .adFree { return adsRemoved || plan >= .adFree }
+        return plan >= self.plan
     }
 }
 
@@ -65,7 +70,9 @@ final class StoreKitManager {
     }
 
     func purchase(_ productId: PlusProductId, settings: SettingsStore) async {
-        guard !isPurchasing, !productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
+        guard !settings.activeProfile.isChild, productId.isSubscription, productId != .family,
+              productId.plan != .adFree || AdConfig.isEnabled,
+              !isPurchasing, !productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
         statusMessage = nil
         isPurchasing = true
         defer { isPurchasing = false }
@@ -111,14 +118,18 @@ final class StoreKitManager {
     }
 
     func recomputeEntitlements(settings: SettingsStore, isRestore: Bool = false) async {
-        var plan = StudyPlan.free
-        var removed = false
+        var active: Set<PlusProductId> = []
         for await result in Transaction.currentEntitlements {
             guard case .verified(let tx) = result, tx.revocationDate == nil, !tx.isUpgraded,
                   let product = PlusProductId(rawValue: tx.productID) else { continue }
-            plan = max(plan, product.plan)
-            removed = removed || product == .removeAds
+            active.insert(product)
         }
+        apply(active, settings: settings, isRestore: isRestore)
+    }
+
+    func apply(_ active: Set<PlusProductId>, settings: SettingsStore, isRestore: Bool = false) {
+        let plan = active.map(\.plan).max() ?? .free
+        let removed = active.contains(.removeAds)
         settings.studyPlan = plan
         settings.adsRemoved = removed
         if isRestore {

@@ -9,23 +9,27 @@ struct PlusPaywallSheetView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Remove Ads") {
+                    if AdConfig.isEnabled {
+                        Text("Ad-free study on one profile.")
+                        purchaseRows([.adFreeMonthly, .adFreeYearly])
+                    } else {
+                        Text("All plans are currently ad-free.")
+                    }
+                }
                 Section("Jahon Plus") {
+                    Label("Online backup and restore", systemImage: "icloud")
                     Label("Unlimited English grammar checks and tap-to-translate", systemImage: "text.book.closed")
                     Label("Writing Studio, written role-play and dictation", systemImage: "pencil")
                     Label("Unit and level tests, exam packs and ad-free study", systemImage: "graduationcap")
                     purchaseRows([.monthly, .yearly])
                 }
                 Section("Jahon Pro") {
-                    Text("Everything in Plus, with 5 in-depth English tutoring questions per day on this device.")
-                    if LocalTutor.available {
-                        purchaseRows([.proMonthly, .proYearly])
-                    } else {
-                        Text(LocalTutor.requirements).foregroundStyle(.secondary)
-                    }
+                    Text("Everything in Plus, with up to 3 learner profiles on this phone. Switch freely and keep progress separate.")
+                    purchaseRows([.proMonthly, .proYearly])
                 }
                 Section("Free access") {
                     Text("Dictionary, basic lessons and vocabulary practice. Each day includes 3 English sentence checks and 20 reader translations.")
-                    if !settings.plusActive { purchaseRows([.removeAds]) }
                 }
                 if store.products.isEmpty {
                     Text("Prices are unavailable. Connect to the App Store to see plans.")
@@ -63,7 +67,7 @@ struct PlusPaywallSheetView: View {
                     Task { await store.purchase(item, settings: settings) }
                 } label: {
                     HStack {
-                        Text(product.displayName)
+                        Text(item == .yearly || item == .proYearly || item == .adFreeYearly ? "Yearly" : "Monthly")
                         Spacer()
                         Text(product.displayPrice).bold()
                     }

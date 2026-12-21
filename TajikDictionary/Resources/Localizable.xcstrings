@@ -5992,30 +5992,422 @@
         }
       }
     },
-    "Everything in Plus, with 5 in-depth English tutoring questions per day on this device.": {
+    "All plans are currently ad-free.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Everything in Plus, with 5 in-depth English tutoring questions per day on this device."
+            "value": "All plans are currently ad-free."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Всё из Plus и 5 вопросов репетитору по английскому в день на этом устройстве."
+            "value": "Сейчас во всех тарифах нет рекламы."
           }
         },
         "tg": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ҳамаи имкониятҳои Plus ва дар як рӯз 5 савол ба омӯзгори англисӣ дар ин дастгоҳ."
+            "value": "Ҳоло ҳамаи тарофаҳо бе рекламаанд."
           }
         },
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Plus imkoniyatlari va bu qurilmada ingliz tili o‘qituvchisiga kuniga 5 ta savol."
+            "value": "Hozir barcha tariflar reklamasiz."
+          }
+        }
+      }
+    },
+    "Remove Ads": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Ads"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Убрать рекламу"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бе реклама"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reklamasiz"
+          }
+        }
+      }
+    },
+    "Online backup and restore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Online backup and restore"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Резервное копирование и восстановление онлайн"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нусхабардорӣ ва барқарорсозии онлайн"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onlayn zaxiralash va tiklash"
+          }
+        }
+      }
+    },
+    "Ad-free study on one profile.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad-free study on one profile."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Один профиль без рекламы."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Як профил бе реклама."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitta reklamasiz profil."
+          }
+        }
+      }
+    },
+    "Monthly": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monthly"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ежемесячно"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳар моҳ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Har oy"
+          }
+        }
+      }
+    },
+    "Yearly": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yearly"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ежегодно"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳар сол"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Har yil"
+          }
+        }
+      }
+    },
+    "Everything in Plus, with up to 3 learner profiles on this phone. Switch freely and keep progress separate.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything in Plus, with up to 3 learner profiles on this phone. Switch freely and keep progress separate."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Всё из Plus и до 3 профилей на этом телефоне с отдельным прогрессом."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳамаи имкониятҳои Plus ва то 3 профил дар ин телефон бо пешрафти алоҳида."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plus imkoniyatlari va bu telefonda alohida natijalarga ega 3 tagacha profil."
+          }
+        }
+      }
+    },
+    "Use up to 3 profiles on this phone. Each learner has separate progress and saved words.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use up to 3 profiles on this phone. Each learner has separate progress and saved words."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "До 3 профилей на телефоне. У каждого свои результаты и сохранённые слова."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дар телефон то 3 профил бо пешрафт ва калимаҳои захирашудаи алоҳида истифода баред."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telefonda 3 tagacha profil. Har birida alohida natijalar va saqlangan so‘zlar."
+          }
+        }
+      }
+    },
+    "Your learner profile": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your learner profile"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваш профиль"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Профили шумо"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O‘quvchi profilingiz"
+          }
+        }
+      }
+    },
+    "Back up and restore your progress online with Jahon Plus.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back up and restore your progress online with Jahon Plus."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Резервное копирование и восстановление онлайн с Jahon Plus."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нусхабардорӣ ва барқарорсозии онлайн бо Jahon Plus."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jahon Plus bilan onlayn zaxiralash va tiklash."
+          }
+        }
+      }
+    },
+    "Restoring additional profiles requires Jahon Pro.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restoring additional profiles requires Jahon Pro."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для восстановления дополнительных профилей нужен Jahon Pro."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои барқарор кардани профилҳои иловагӣ Jahon Pro лозим аст."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qo‘shimcha profillarni tiklash uchun Jahon Pro kerak."
+          }
+        }
+      }
+    },
+    "Local backup": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local backup"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Локальная копия"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нусхаи маҳаллӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mahalliy zaxira nusxa"
+          }
+        }
+      }
+    },
+    "Export your profiles as a file. Online backup is available with Plus.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export your profiles as a file. Online backup is available with Plus."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохраните профили в файл. Резервная копия онлайн доступна с Plus."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Профилҳоро ҳамчун файл захира кунед. Нусхаи онлайн бо Plus дастрас аст."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profillarni fayl sifatida saqlang. Onlayn zaxiralash Plus bilan mavjud."
+          }
+        }
+      }
+    },
+    "Export your profiles anytime from Settings. Online backup is available with Plus.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export your profiles anytime from Settings. Online backup is available with Plus."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспортируйте профили в настройках. Копия онлайн доступна с Plus."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Профилҳоро дар танзимот содир кунед. Нусхаи онлайн бо Plus дастрас аст."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profillarni sozlamalardan eksport qiling. Onlayn zaxiralash Plus bilan mavjud."
+          }
+        }
+      }
+    },
+    "Online backup, unlimited grammar checks and translations, and extra profiles": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Online backup, unlimited grammar checks and translations, and extra profiles"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Онлайн-копия, проверки и переводы без ограничений, дополнительные профили"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нусхаи онлайн, санҷиш ва тарҷумаи бемаҳдуд, профилҳои иловагӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onlayn zaxira, cheksiz tekshiruv va tarjima, qo‘shimcha profillar"
           }
         }
       }

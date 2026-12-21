@@ -335,6 +335,12 @@ struct RootView: View {
             }
             return
         }
+        if url.scheme == BrandConfig.deepLinkScheme, url.host == "duels" {
+            guard !settings.activeProfile.isChild else { return }
+            // A board visit is not consent to join a match.
+            selectedTab = .duels
+            return
+        }
         if url.host == "duel" {
             let code = url.pathComponents.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !code.isEmpty, !settings.activeProfile.isChild {

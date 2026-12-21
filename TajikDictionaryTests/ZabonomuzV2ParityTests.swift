@@ -297,6 +297,8 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let store = SettingsStore(defaults: defaults)
+        // Import a second, isolated learner alongside the default device profile.
+        store.studyPlan = .pro
         let profileId = "p_sync_\(UUID().uuidString.prefix(8))"
         let profile = LearnerProfile(id: profileId, name: "SyncTester", avatar: "🦊", colorHex: "#087653", kind: .adult, createdAtMs: 1_700_000_000_000)
         defer { _ = store.deleteProfile(id: profileId) }
@@ -405,6 +407,8 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         store.clearRecurringMistakes()
         XCTAssertTrue(store.recurringFocusWords.isEmpty)
 
+        // Import a second, isolated learner alongside the default device profile.
+        store.studyPlan = .pro
         let profileId = "p_tomb_\(UUID().uuidString.prefix(8))"
         let profile = LearnerProfile(id: profileId, name: "TombTester", avatar: "🦊", colorHex: "#087653", kind: .adult, createdAtMs: 1_700_000_000_000)
         defer { _ = store.deleteProfile(id: profileId) }

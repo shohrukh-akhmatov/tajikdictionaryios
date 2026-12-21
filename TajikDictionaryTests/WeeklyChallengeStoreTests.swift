@@ -485,6 +485,7 @@ final class WeeklyChallengeStoreTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let settings = SettingsStore(defaults: defaults)
+        settings.studyPlan = .pro
         let defaultProfileId = settings.activeProfile.id
         let tag = settings.senderTag
         XCTAssertGreaterThanOrEqual(tag, 1)
@@ -519,6 +520,7 @@ final class WeeklyChallengeStoreTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let settings = SettingsStore(defaults: defaults)
+        settings.studyPlan = .pro
         let adultId = settings.activeProfile.id
         XCTAssertTrue(settings.showNameOnShareCards, "adult default is true")
 
@@ -552,6 +554,7 @@ final class WeeklyChallengeStoreTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let settings = SettingsStore(defaults: defaults)
+        settings.studyPlan = .pro
         let adultId = settings.activeProfile.id
         XCTAssertEqual(settings.streakShieldsAvailable, 0)
 

@@ -505,7 +505,7 @@ struct GrammarExercisePlayerView: View {
                     Button {
                         coachLoading = true
                         Task {
-                            let res = await SupabaseSyncClient.shared.askAiAssistant(
+                            let res = await SupabaseSyncClient.shared.offlineStudyFeedback(
                                 action: "grammar_write_coach",
                                 headword: session.title,
                                 targetLang: "en",

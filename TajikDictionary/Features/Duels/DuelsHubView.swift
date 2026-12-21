@@ -28,11 +28,24 @@ struct DuelsHubView: View {
 
     @State private var activeDuelConfig: DuelLaunchConfig?
     @State private var isQueueing = false
+    @State private var isStartingOnlineMatch = false
+    @State private var isCheckingMatches = false
+    @State private var didCheckMatches = false
     @State private var queueWaitSeconds = 0
     @State private var joinCodeInput = ""
     @State private var statusMessage: String?
     @State private var activeMatches: [SupabaseSyncClient.RemoteDuelMatch] = []
-    @State private var leagueCohort: SupabaseSyncClient.DuelLeagueCohort?
+    @State private var leagueSnapshot: (key: String, expires: Date, cohort: SupabaseSyncClient.DuelLeagueCohort)?
+
+    private var leagueKey: String {
+        "\(settings.activeProfileId)|\(settings.installId)|\(selectedLang)"
+    }
+
+    private var leagueCohort: SupabaseSyncClient.DuelLeagueCohort? {
+        guard !settings.activeProfile.isChild, let snapshot = leagueSnapshot,
+              snapshot.key == leagueKey, snapshot.expires > Date() else { return nil }
+        return snapshot.cohort
+    }
 
     init(onOpenYou: @escaping () -> Void = {}, pendingInviteCode: Binding<String> = .constant("")) {
         self.onOpenYou = onOpenYou
@@ -78,7 +91,10 @@ struct DuelsHubView: View {
                                 }
                             }
                         case .leagues:
-                            leaguesSection
+                            if !settings.activeProfile.isChild {
+                                leaguesSection
+                                    .task(id: leagueKey) { await refreshLeague() }
+                            }
                         case .sprint:
                             sprintSection
                         }
@@ -86,6 +102,14 @@ struct DuelsHubView: View {
                     .padding(16)
                 }
                 .background(AppTheme.background)
+                .refreshable {
+                    switch segment {
+                    case .chain:
+                        if didCheckMatches { await refreshActiveMatches() }
+                    case .leagues: await refreshLeague(force: true)
+                    case .sprint: break
+                    }
+                }
             }
             .navigationTitle(AppLanguage.localized("Duels"))
             .navigationBarTitleDisplayMode(.inline)
@@ -101,7 +125,10 @@ struct DuelsHubView: View {
                 if let engine = DuelWordEngine.shared {
                     DuelMatchView(config: cfg, engine: engine) {
                         activeDuelConfig = nil
-                        Task { await refreshMatchesAndLeague() }
+                        if cfg.isOnline {
+                            leagueSnapshot = nil
+                            Task { await refreshActiveMatches() }
+                        }
                     }
                 } else {
                     VStack(spacing: 12) {
@@ -111,19 +138,28 @@ struct DuelsHubView: View {
                     .padding()
                 }
             }
-            .task(id: "\(selectedLang)-\(settings.activeProfile.isChild)") {
-                await refreshMatchesAndLeague()
+            // Opening the hub for practice must not register a token or fetch online matches.
+            .onChange(of: settings.activeProfile.isChild) { _, isChild in
+                guard isChild else { return }
+                segment = .chain
+                isQueueing = false
+                activeMatches = []
+                didCheckMatches = false
+                leagueSnapshot = nil
             }
-            .task(id: pendingInviteCode) {
+            .task(id: activeDuelConfig == nil ? pendingInviteCode : "") {
+                guard activeDuelConfig == nil, !settings.activeProfile.isChild else { return }
                 let code = pendingInviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !code.isEmpty, !settings.activeProfile.isChild {
+                if !code.isEmpty {
                     joinCodeInput = code.uppercased()
-                    pendingInviteCode = ""
                     await joinFriendInvite(code: code)
+                    if pendingInviteCode.trimmingCharacters(in: .whitespacesAndNewlines) == code {
+                        pendingInviteCode = ""
+                    }
                 }
             }
             .task(id: isQueueing) {
-                guard isQueueing else { return }
+                guard isQueueing, !settings.activeProfile.isChild else { return }
                 queueWaitSeconds = 0
                 while isQueueing && !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -200,22 +236,39 @@ struct DuelsHubView: View {
                         choicePill(diff.label, selected: botDifficulty == diff) { botDifficulty = diff }
                     }
                 }
-                Button {
-                    activeDuelConfig = DuelLaunchConfig(
-                        isOnline: false,
-                        language: selectedLang,
-                        matchFormat: selectedFormat,
-                        timerPolicy: "per_turn_30s",
-                        topicFilter: selectedTopic,
-                        botDifficulty: botDifficulty
-                    )
-                } label: {
+                Button(action: startPractice) {
                     Text("Start Practice Bot Duel")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
+                .disabled(isStartingOnlineMatch)
             }
             .padding(16)
+        }
+    }
+
+    private func startPractice() {
+        // Leaving an existing human queue is the only online cleanup. Never enqueue a bot.
+        if isQueueing { cancelQueue() }
+        activeDuelConfig = DuelLaunchConfig(
+            isOnline: false,
+            language: selectedLang,
+            matchFormat: selectedFormat,
+            timerPolicy: "per_turn_30s",
+            topicFilter: selectedTopic,
+            botDifficulty: botDifficulty
+        )
+    }
+
+    private func cancelQueue() {
+        isQueueing = false
+        Task { [selectedLang] in
+            _ = await SupabaseSyncClient.shared.duelMatchmake(
+                installId: settings.installId,
+                secretToken: settings.duelSessionSecret,
+                action: "cancel",
+                language: selectedLang
+            )
         }
     }
 
@@ -232,39 +285,11 @@ struct DuelsHubView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.accent)
                     HStack(spacing: 8) {
-                        Button("Cancel") {
-                            isQueueing = false
-                            Task {
-                                _ = await SupabaseSyncClient.shared.duelMatchmake(
-                                    installId: settings.installId,
-                                    secretToken: settings.duelSessionSecret,
-                                    action: "cancel",
-                                    language: selectedLang
-                                )
-                            }
-                        }
-                        .buttonStyle(.adaptiveBordered)
+                        Button("Cancel", action: cancelQueue)
+                            .buttonStyle(.adaptiveBordered)
                         if queueWaitSeconds >= 16 {
-                            Button("Play Bot Instead") {
-                                isQueueing = false
-                                Task {
-                                    _ = await SupabaseSyncClient.shared.duelMatchmake(
-                                        installId: settings.installId,
-                                        secretToken: settings.duelSessionSecret,
-                                        action: "cancel",
-                                        language: selectedLang
-                                    )
-                                }
-                                activeDuelConfig = DuelLaunchConfig(
-                                    isOnline: false,
-                                    language: selectedLang,
-                                    matchFormat: selectedFormat,
-                                    timerPolicy: "per_turn_30s",
-                                    topicFilter: selectedTopic,
-                                    botDifficulty: botDifficulty
-                                )
-                            }
-                            .buttonStyle(.adaptiveBorderedProminent)
+                            Button("Play Bot Instead", action: startPractice)
+                                .buttonStyle(.adaptiveBorderedProminent)
                         }
                     }
                 } else {
@@ -294,6 +319,9 @@ struct DuelsHubView: View {
                     .font(.headline)
                 Button("Create Invite Code") {
                     Task {
+                        guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
+                        isStartingOnlineMatch = true
+                        defer { isStartingOnlineMatch = false }
                         let res = await SupabaseSyncClient.shared.duelMatchmake(
                             installId: settings.installId,
                             secretToken: settings.duelSessionSecret,
@@ -339,12 +367,28 @@ struct DuelsHubView: View {
 
     @ViewBuilder
     private var activeMatchesSection: some View {
-        if !activeMatches.isEmpty {
+        if activeMatches.isEmpty {
+            Button {
+                Task { await refreshActiveMatches() }
+            } label: {
+                if isCheckingMatches {
+                    ProgressView()
+                } else {
+                    Label("Check online matches", systemImage: "arrow.clockwise")
+                }
+            }
+            .disabled(isCheckingMatches || isQueueing)
+            if didCheckMatches && !isCheckingMatches {
+                Text("No online matches to show.")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+        } else {
             HStack {
                 Text("Active & Recent Matches")
                     .font(.subheadline.weight(.bold))
                 Spacer()
-                Button("Refresh") { Task { await refreshMatchesAndLeague() } }
+                Button("Refresh") { Task { await refreshActiveMatches() } }
                     .font(.caption.weight(.semibold))
             }
             ForEach(activeMatches) { m in
@@ -407,7 +451,8 @@ struct DuelsHubView: View {
                                     language: selectedLang,
                                     optOut: optOut
                                 )
-                                await refreshMatchesAndLeague()
+                                leagueSnapshot = nil
+                                if segment == .leagues { await refreshLeague() }
                             }
                         }
                     ))
@@ -464,6 +509,9 @@ struct DuelsHubView: View {
     }
 
     private func enqueue(timerPolicy: String, format: String) async {
+        guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
+        isStartingOnlineMatch = true
+        defer { isStartingOnlineMatch = false }
         let res = await SupabaseSyncClient.shared.duelMatchmake(
             installId: settings.installId,
             secretToken: settings.duelSessionSecret,
@@ -485,7 +533,7 @@ struct DuelsHubView: View {
         } else if res.status == "queued" {
             if timerPolicy.hasPrefix("async_") {
                 statusMessage = "Async match queued — check back anytime!"
-                await refreshMatchesAndLeague()
+                await refreshActiveMatches()
             } else {
                 isQueueing = true
             }
@@ -495,6 +543,9 @@ struct DuelsHubView: View {
     }
 
     private func joinFriendInvite(code: String) async {
+        guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
+        isStartingOnlineMatch = true
+        defer { isStartingOnlineMatch = false }
         let res = await SupabaseSyncClient.shared.duelMatchmake(
             installId: settings.installId,
             secretToken: settings.duelSessionSecret,
@@ -515,15 +566,35 @@ struct DuelsHubView: View {
         }
     }
 
-    private func refreshMatchesAndLeague() async {
-        guard !settings.activeProfile.isChild else { return }
-        activeMatches = await SupabaseSyncClient.shared.duelGetActiveMatches(
+    private func refreshActiveMatches() async {
+        guard !settings.activeProfile.isChild, !Task.isCancelled else { return }
+        guard activeDuelConfig == nil, !isCheckingMatches, !isQueueing else { return }
+        isCheckingMatches = true
+        defer { isCheckingMatches = false }
+        let profile = settings.activeProfileId
+        let matches = await SupabaseSyncClient.shared.duelGetActiveMatches(
             installId: settings.installId,
             secretToken: settings.duelSessionSecret
         )
-        leagueCohort = await SupabaseSyncClient.shared.duelGetLeagueCohort(
+        guard !Task.isCancelled, !settings.activeProfile.isChild, profile == settings.activeProfileId else { return }
+        didCheckMatches = true
+        activeMatches = matches
+    }
+
+    private func refreshLeague(force: Bool = false) async {
+        guard !settings.activeProfile.isChild, !Task.isCancelled else { return }
+        let key = leagueKey
+        if !force, leagueCohort != nil { return }
+        guard let cohort = await SupabaseSyncClient.shared.duelGetLeagueCohort(
             installId: settings.installId,
             language: selectedLang
-        )
+        ), !Task.isCancelled, !settings.activeProfile.isChild, key == leagueKey else { return }
+        // Never cache failures or carry a table across the UTC weekly season boundary.
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = .gmt
+        let now = Date()
+        let expiry = now.addingTimeInterval(600)
+        let weekEnd = calendar.dateInterval(of: .weekOfYear, for: now)?.end ?? expiry
+        leagueSnapshot = (key, min(expiry, weekEnd), cohort)
     }
 }

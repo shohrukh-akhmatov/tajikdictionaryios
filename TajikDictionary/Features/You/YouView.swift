@@ -65,7 +65,7 @@ struct YouView: View {
                                 .foregroundStyle(AppTheme.accent)
                         }
                         Spacer()
-                        ProfileHeaderChip(activeProfile: settings.activeProfile, profileCount: settings.profiles.count) {
+                        ProfileHeaderChip(activeProfile: settings.activeProfile, profileCount: min(settings.studyPlan.profileLimit, settings.profiles.count)) {
                             runGuarded { showProfileSwitcher = true }
                         }
                     }
@@ -149,9 +149,9 @@ struct YouView: View {
                         runGuarded { showPlus = true }
                     } label: {
                         HStack {
-                            Label(settings.plusActive ? settings.studyPlan.title : "Jahon Plus & Pro", systemImage: "crown.fill")
+                            Label(settings.studyPlan == .free ? "Jahon plans" : settings.studyPlan.title, systemImage: "crown.fill")
                             Spacer()
-                            if settings.plusActive {
+                            if settings.studyPlan != .free {
                                 Text("Active")
                                     .font(.caption.bold())
                                     .foregroundStyle(AppTheme.success)
@@ -161,36 +161,40 @@ struct YouView: View {
                 }
 
                 Section(AppLanguage.localized("Accountless Sync Code")) {
-                    Text(AppLanguage.localized("Back up and restore across Android & iOS without creating an account or storing personal data."))
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                    HStack {
-                        Text(settings.syncCode.isEmpty ? "Tap Backup to generate" : settings.syncCode)
-                            .font(.system(.subheadline, design: .monospaced).bold())
-                        Spacer()
-                        if !settings.syncCode.isEmpty {
-                            Button(AppLanguage.localized("Copy")) {
-                                UIPasteboard.general.string = settings.syncCode
-                                syncStatus = AppLanguage.localized("Copied")
-                            }
-                            .buttonStyle(.adaptiveBorderless)
-                        }
-                    }
-                    HStack {
-                        Button("Backup Now") {
-                            Task { await performCloudBackup() }
-                        }
-                        .disabled(syncBusy)
-                        Spacer()
-                        Button("Restore") {
-                            showRestoreAlert = true
-                        }
-                        .disabled(syncBusy)
-                    }
-                    if let syncStatus {
-                        Text(syncStatus)
+                    if settings.plusActive {
+                        Text(AppLanguage.localized("Back up and restore across Android & iOS without creating an account or storing personal data."))
                             .font(.caption)
-                            .foregroundStyle(AppTheme.accent)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        HStack {
+                            Text(settings.syncCode.isEmpty ? "Tap Backup to generate" : settings.syncCode)
+                                .font(.system(.subheadline, design: .monospaced).bold())
+                            Spacer()
+                            if !settings.syncCode.isEmpty {
+                                Button(AppLanguage.localized("Copy")) {
+                                    UIPasteboard.general.string = settings.syncCode
+                                    syncStatus = AppLanguage.localized("Copied")
+                                }
+                                .buttonStyle(.adaptiveBorderless)
+                            }
+                        }
+                        HStack {
+                            Button("Backup Now") {
+                                Task { await performCloudBackup() }
+                            }
+                            .disabled(syncBusy)
+                            Spacer()
+                            Button("Restore") {
+                                showRestoreAlert = true
+                            }
+                            .disabled(syncBusy)
+                        }
+                        if let syncStatus {
+                            Text(syncStatus)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.accent)
+                        }
+                    } else {
+                        StudyUpgrade("Back up and restore your progress online with Jahon Plus.")
                     }
                 }
 
@@ -202,41 +206,6 @@ struct YouView: View {
                     if !settings.ifThenPlan.isEmpty {
                         Button(AppLanguage.localized("Clear"), role: .destructive) {
                             settings.ifThenPlan = ""
-                        }
-                    }
-                }
-
-                Section(AppLanguage.localized("AI learning memory")) {
-                    Toggle(AppLanguage.localized("AI learning memory"), isOn: $settings.aiMemoryEnabled)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(["everyday", "travel", "work", "exam", "study"], id: \.self) { tag in
-                                let active = settings.learnerGoalTag.caseInsensitiveCompare(tag) == .orderedSame
-                                Button {
-                                    settings.learnerGoalTag = active ? "" : tag
-                                } label: {
-                                    Text(tag.capitalized)
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(active ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
-                                        .foregroundStyle(active ? AppTheme.onAccentSoft : AppTheme.textPrimary)
-                                }
-                                .buttonStyle(.adaptivePlain)
-                            }
-                        }
-                    }
-                    let focusWords = settings.recurringFocusWords
-                    if !focusWords.isEmpty {
-                        Text("Focus words: \(focusWords.joined(separator: ", "))")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                    if !settings.learnerGoalTag.isEmpty || !focusWords.isEmpty {
-                        Button(AppLanguage.localized("Clear AI memory"), role: .destructive) {
-                            settings.learnerGoalTag = ""
-                            settings.clearRecurringMistakes()
-                            settings.aiMemoryEnabled = true
                         }
                     }
                 }
@@ -446,9 +415,9 @@ struct YouView: View {
 
     @MainActor
     private func performCloudBackup() async {
+        guard settings.plusActive else { return }
         syncBusy = true
         defer { syncBusy = false }
-        let hadExistingCode = !settings.syncCode.isEmpty
         let code: String
         if settings.syncCode.isEmpty {
             let chars = Array("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
@@ -472,6 +441,7 @@ struct YouView: View {
 
     @MainActor
     private func performCloudRestore(code: String) async {
+        guard settings.plusActive else { return }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard trimmed.count >= 8 else { return }
         syncBusy = true
@@ -480,12 +450,15 @@ struct YouView: View {
         switch result {
         case .success(let data):
             guard let repository else { return }
-            if let imported = try? await settings.importProfilesBackup(from: data, resolve: { id, lang, word, preview in
-                try await repository.backupEntryID(id, lang, word, preview)
-            }) {
+            do {
+                let imported = try await settings.importProfilesBackup(from: data) { id, lang, word, preview in
+                    try await repository.backupEntryID(id, lang, word, preview)
+                }
                 settings.syncCode = trimmed
                 syncStatus = "Restored \(imported) words"
-            } else {
+            } catch SettingsStore.ProfileImportError.needsPro {
+                syncStatus = AppLanguage.localized("Restoring additional profiles requires Jahon Pro.")
+            } catch {
                 syncStatus = "Data corrupted"
             }
         case .notFound:

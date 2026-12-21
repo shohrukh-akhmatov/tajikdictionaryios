@@ -38,6 +38,7 @@ final class DictionaryTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
+        settings.studyPlan = .pro
         let profileA = settings.activeProfile.id
         let profileB = try XCTUnwrap(settings.addProfile(name: "Learner B", avatar: "", colorHex: "", switchToNew: false))
         let sharedConfig = ModelConfiguration(isStoredInMemoryOnly: true)
@@ -72,6 +73,7 @@ final class DictionaryTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
+        settings.studyPlan = .pro
         let profileA = settings.activeProfile.id
         let profileB = try XCTUnwrap(settings.addProfile(name: "Learner B", avatar: "", colorHex: "", switchToNew: false))
         let container = try ModelContainer(for: FavoriteItem.self, FlashcardProgress.self,
@@ -701,6 +703,7 @@ final class DictionaryTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let store = SettingsStore(defaults: defaults)
+        store.studyPlan = .pro
         XCTAssertEqual(store.profiles.count, 1)
         XCTAssertEqual(store.activeProfileId, LearnerProfile.defaultProfileId)
 

@@ -278,7 +278,7 @@ actor SupabaseSyncClient {
         return .success(payloadData)
     }
 
-    func askAiAssistant(
+    func offlineStudyFeedback(
         action: String,
         headword: String,
         targetLang: String,
@@ -297,7 +297,18 @@ actor SupabaseSyncClient {
         rubric: [String] = [],
         modelAnswer: String? = nil
     ) async -> AiAssistantResponse {
-        Self.offlineGroundedFallback(
+        var feedback = ""
+        if targetLang == "en", action == "roleplay" || action == "grammar_write_coach",
+           let input = userInput, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let result = await WritingAnalyzer.analyzeAsync(text: input, dueWords: [], targetWords: [])
+            feedback = result.issues.isEmpty ? "No common English mistakes found." :
+                result.issues.map { issue in
+                    let correction = issue.suggestion.isEmpty ? issue.explanation :
+                        String(issue.suggestion.dropFirst(issue.suggestion.hasPrefix("Try: ") ? 5 : 0))
+                    return "• \(issue.snippet) → \(correction)"
+                }.joined(separator: "\n")
+        }
+        return Self.offlineGroundedFallback(
             action: action,
             headword: headword,
             pos: pos,
@@ -312,7 +323,8 @@ actor SupabaseSyncClient {
             targetLang: targetLang,
             rubric: rubric,
             modelAnswer: modelAnswer,
-            grammarRule: grammarRule
+            grammarRule: grammarRule,
+            feedback: feedback
         )
     }
 
@@ -401,14 +413,13 @@ actor SupabaseSyncClient {
         targetLang: String = "en",
         rubric: [String] = [],
         modelAnswer: String? = nil,
-        grammarRule: String? = nil
+        grammarRule: String? = nil,
+        feedback: String = ""
     ) -> AiAssistantResponse {
         let meanings = translations.isEmpty ? "—" : translations.joined(separator: ", ")
         let text: String
         if action == "grammar_write_coach" {
             let words = userInput?.split(whereSeparator: { $0.isWhitespace }).count ?? 0
-            let feedback = WritingAnalyzer.analyze(text: userInput ?? "", dueWords: [], targetWords: [])
-                .issues.map { "\n• \($0.snippet) — \($0.suggestion)" }.joined()
             let checklist = rubric.isEmpty ? "" : "\nChecklist:\n" + rubric.map { "• \($0)" }.joined(separator: "\n")
             let ruleLine = (grammarRule?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
                 ? "\nRule reminder: \(String(grammarRule!.trimmingCharacters(in: .whitespacesAndNewlines).prefix(180)))"
@@ -416,11 +427,11 @@ actor SupabaseSyncClient {
             let modelLine = (modelAnswer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
                 ? "\nModel pattern: \(modelAnswer!)"
                 : ""
-            text = "Draft (\(words) words) received for \(headword) (\(learnerLevel)).\(feedback)\(checklist)\(ruleLine)\(modelLine)"
+            text = "Draft (\(words) words) received for \(headword) (\(learnerLevel)).\n\(feedback)\(checklist)\(ruleLine)\(modelLine)"
         } else if action == "roleplay" {
             let promptLine = targetLang == "ru" ? "Здравствуйте! Как я могу вам помочь?" : "Hello! How can I help you today?"
-            let praise = (userInput?.isEmpty == false) ? "✓ Good line: \"\(userInput!)\".\n\n" : ""
-            text = "\(praise)✍️ WRITTEN ROLE-PLAY — \(scenario.uppercased())\nPartner: \"\(promptLine)\"\n💡 Try answering with 1 short written sentence using \"\(headword)\"."
+            let review = feedback.isEmpty ? "" : feedback + "\n\n"
+            text = "\(review)✍️ WRITTEN ROLE-PLAY — \(scenario.uppercased())\nPartner: \"\(promptLine)\"\n💡 Try answering with 1 short written sentence using \"\(headword)\"."
         } else if action == "explain_mistake" {
             let expected = (compareWith?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? compareWith! : nil)
                 ?? translations.first

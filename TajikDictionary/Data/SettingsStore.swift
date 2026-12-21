@@ -336,6 +336,8 @@ final class SettingsStore {
         defaults.set(list.map { NSNumber(value: $0) }, forKey: Keys.deletedFavoriteIds(for: pid))
     }
 
+    enum ProfileImportError: Error { case needsPro }
+
     @discardableResult
     func mergeDeletedFavoriteIds(_ ids: [Int64], profileId: String) -> Set<Int64> {
         let existing = ((defaults.array(forKey: Keys.deletedFavoriteIds(for: profileId)) as? [NSNumber]) ?? []).map(\.int64Value)
@@ -395,7 +397,7 @@ final class SettingsStore {
     }
 
     var adsRemovedEffective: Bool {
-        plusActive || adsRemoved || Date().timeIntervalSince1970 < adFreeUntilEpoch
+        studyPlan >= .adFree || adsRemoved || Date().timeIntervalSince1970 < adFreeUntilEpoch
     }
 
     func syncWidgetWeeklyProgress(completedDays: Int, goalDays: Int) {
@@ -1047,7 +1049,7 @@ final class SettingsStore {
         switchToNew: Bool = true,
         now: Date = .now
     ) -> LearnerProfile? {
-        guard profiles.count < LearnerProfile.maxProfiles else { return nil }
+        guard profiles.count < studyPlan.profileLimit else { return nil }
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
         let cleanName = trimmed.isEmpty ? LearnerProfile.defaultName : trimmed
         let cleanAvatar = avatar.isEmpty ? LearnerProfile.defaultAvatar : avatar
@@ -1094,6 +1096,7 @@ final class SettingsStore {
     }
 
     func switchProfile(to id: String, now: Date = .now) {
+        guard id == activeProfile.id || studyPlan == .pro else { return }
         guard profiles.contains(where: { $0.id == id }) else { return }
         activeProfileId = id
         lastProfileSwitchEpoch = now.timeIntervalSince1970
@@ -1153,9 +1156,11 @@ final class SettingsStore {
         makeActive: Bool = false
     ) -> LearnerProfile? {
         let target: LearnerProfile
-        if let idx = profiles.firstIndex(where: {
-            $0.id == incoming.id || $0.name.caseInsensitiveCompare(incoming.name) == .orderedSame
-        }) {
+        let match = profiles.firstIndex { $0.id == incoming.id }
+            ?? profiles.firstIndex { $0.name.caseInsensitiveCompare(incoming.name) == .orderedSame }
+        if studyPlan != .pro, let match, profiles[match].id != activeProfile.id { return nil }
+        let singleSlot = studyPlan != .pro && profiles.count == 1
+        if let idx = match ?? (singleSlot ? 0 : nil) {
             let existing = profiles[idx]
             let merged = LearnerProfile(
                 id: existing.id,
@@ -1167,7 +1172,7 @@ final class SettingsStore {
             )
             profiles[idx] = merged
             target = merged
-        } else if profiles.count < LearnerProfile.maxProfiles {
+        } else if profiles.count < studyPlan.profileLimit {
             profiles.append(incoming)
             target = incoming
         } else {
@@ -1192,7 +1197,7 @@ final class SettingsStore {
             // A merge must never overwrite a newer session on this device.
             if defaults.data(forKey: key) == nil { defaults.set(data, forKey: key) }
         }
-        if makeActive {
+        if makeActive && studyPlan == .pro {
             activeProfileId = target.id
         }
         ensureSenderTag(for: target.id)
@@ -1443,6 +1448,7 @@ final class SettingsStore {
             records.append(try await resolved(live, entry.flashcards))
         }
         try Task.checkCancellation()
+        guard multi.profiles.count <= studyPlan.profileLimit else { throw ProfileImportError.needsPro }
         invalidateSavedWordRoutes()
         var totalImported = 0
         for (index, entry) in multi.profiles.enumerated() {
@@ -1451,7 +1457,7 @@ final class SettingsStore {
                 entry.profile,
                 settingsBackup: entry.settings,
                 makeActive: makeActive
-            ) else { continue }
+            ) else { throw ProfileImportError.needsPro }
             let ctx = try modelContainer(for: targetProfile.id).mainContext
             let tombstones = mergeDeletedFavoriteIds(entry.deletedFavoriteIds, profileId: targetProfile.id)
             if !tombstones.isEmpty {
@@ -1688,7 +1694,7 @@ final class SettingsStore {
             let fileURL = dir.appendingPathComponent("tajik-dictionary-profiles.json")
             try? data.write(to: fileURL, options: .atomic)
         }
-        if let ubiquity = fm.url(forUbiquityContainerIdentifier: nil) {
+        if plusActive, let ubiquity = fm.url(forUbiquityContainerIdentifier: nil) {
             let docs = ubiquity.appendingPathComponent("Documents", isDirectory: true)
             try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
             let cloudURL = docs.appendingPathComponent("tajik-dictionary-profiles.json")

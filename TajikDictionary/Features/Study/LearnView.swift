@@ -194,27 +194,29 @@ struct LearnView: View {
                         }
                     }
 
-                    FamilyLearnersCard(
-                        profiles: settings.profiles,
-                        activeProfile: settings.activeProfile,
-                        activeSummary: summary,
-                        statsByProfile: settings.profileStats,
-                        onSelectProfile: { targetId in
-                            runGuarded { settings.switchProfile(to: targetId) }
-                        },
-                        onOpenSwitcher: {
-                            runGuarded { showProfileSwitcher = true }
-                        },
-                        onAddProfile: {
-                            runGuarded {
-                                if settings.profiles.count < LearnerProfile.maxProfiles {
-                                    showAddProfileSheet = true
-                                } else {
-                                    showProfileSwitcher = true
+                    if settings.studyPlan == .pro {
+                        FamilyLearnersCard(
+                            profiles: settings.profiles,
+                            activeProfile: settings.activeProfile,
+                            activeSummary: summary,
+                            statsByProfile: settings.profileStats,
+                            onSelectProfile: { targetId in
+                                runGuarded { settings.switchProfile(to: targetId) }
+                            },
+                            onOpenSwitcher: {
+                                runGuarded { showProfileSwitcher = true }
+                            },
+                            onAddProfile: {
+                                runGuarded {
+                                    if settings.profiles.count < settings.studyPlan.profileLimit {
+                                        showAddProfileSheet = true
+                                    } else {
+                                        showProfileSwitcher = true
+                                    }
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
 
                             if !settings.hasCompletedPlacement {
                                 placementPromptCard
@@ -230,7 +232,7 @@ struct LearnView: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     ProfileHeaderChip(
                         activeProfile: settings.activeProfile,
-                        profileCount: settings.profiles.count
+                        profileCount: min(settings.studyPlan.profileLimit, settings.profiles.count)
                     ) {
                         runGuarded { showProfileSwitcher = true }
                     }
@@ -246,7 +248,7 @@ struct LearnView: View {
                 if !whoIsLearningChecked && settings.profiles.count >= 2 {
                     whoIsLearningChecked = true
                     let elapsed = Date().timeIntervalSince1970 - settings.lastProfileSwitchEpoch
-                    if settings.askWhoIsLearning && elapsed > LearnerProfile.whoIsLearningCooldownSeconds {
+                    if settings.studyPlan == .pro && settings.askWhoIsLearning && elapsed > LearnerProfile.whoIsLearningCooldownSeconds {
                         showProfileSwitcher = true
                     }
                 }

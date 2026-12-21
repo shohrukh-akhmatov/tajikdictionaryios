@@ -260,6 +260,7 @@ struct DuelMatchView: View {
                     opponentId: activeMatch.flatMap { $0.player1Id == settings.installId ? $0.player2Id : $0.player1Id },
                     onToggleSave: toggleSaveWord,
                     onReportMissingWord: { word in
+                        guard config.isOnline else { return }
                         Task {
                             _ = await SupabaseSyncClient.shared.submitContentFeedback(
                                 installId: settings.installId,
@@ -271,6 +272,7 @@ struct DuelMatchView: View {
                         }
                     },
                     onBlockOpponent: { oppId in
+                        guard config.isOnline else { return }
                         Task {
                             _ = await SupabaseSyncClient.shared.duelBlockOrReport(
                                 actorId: settings.installId,
@@ -313,10 +315,10 @@ struct DuelMatchView: View {
                     startOfflineBotMatch()
                 }
             }
-            .task(id: config.initialMatch?.id ?? "offline") {
-                if config.isOnline, let initial = config.initialMatch {
-                    activeMatch = initial
-                    await runOnlineSyncLoop(matchId: initial.id)
+            .task(id: activeMatch?.id ?? config.initialMatch?.id) {
+                if config.isOnline, let match = activeMatch ?? config.initialMatch {
+                    activeMatch = match
+                    await runOnlineSyncLoop(matchId: match.id)
                 }
             }
             .task(id: "\(turnSeq)-\(isMyTurn)-\(matchEndedReason ?? "")") {
@@ -653,14 +655,17 @@ struct DuelMatchView: View {
 
     private func runOnlineSyncLoop(matchId: String) async {
         let initial = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: matchId)
+        guard !Task.isCancelled, activeMatch?.id == matchId, matchEndedReason == nil else { return }
         if let m = initial.0 { await applyRemoteState(m, moves: initial.1) }
         let isAsync = timerPolicy.hasPrefix("async_")
         while !Task.isCancelled, (activeMatch?.status == "waiting" || activeMatch?.status == "active") {
             let delaySec: Double = activeMatch?.status == "waiting" ? 2.0
                 : isAsync ? (isMyTurn ? 30.0 : 10.0)
                 : (isMyTurn ? 4.5 : 1.5)
-            try? await Task.sleep(for: .seconds(delaySec))
+            do { try await Task.sleep(for: .seconds(delaySec)) } catch { return }
+            guard !Task.isCancelled, activeMatch?.id == matchId, matchEndedReason == nil else { return }
             let (m, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: matchId)
+            guard !Task.isCancelled, activeMatch?.id == matchId, matchEndedReason == nil else { return }
             if let m { await applyRemoteState(m, moves: mvs) }
         }
     }
@@ -879,17 +884,19 @@ private struct DuelPostMatchSheetView: View {
                     }
                 }
 
-                Section("Feedback & Safety") {
-                    HStack {
-                        TextField("Report missing valid word…", text: $reportWord)
-                        Button("Report") {
-                            let w = reportWord.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !w.isEmpty { onReportMissingWord(w); reportWord = "" }
+                if isOnline {
+                    Section("Feedback & Safety") {
+                        HStack {
+                            TextField("Report missing valid word…", text: $reportWord)
+                            Button("Report") {
+                                let w = reportWord.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !w.isEmpty { onReportMissingWord(w); reportWord = "" }
+                            }
+                            .disabled(reportWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
-                        .disabled(reportWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    if isOnline, let oppId = opponentId, !oppId.isEmpty {
-                        Button("Block & Report Opponent", role: .destructive) { onBlockOpponent(oppId) }
+                        if let oppId = opponentId, !oppId.isEmpty {
+                            Button("Block & Report Opponent", role: .destructive) { onBlockOpponent(oppId) }
+                        }
                     }
                 }
             }

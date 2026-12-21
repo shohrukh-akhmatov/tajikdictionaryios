@@ -1,0 +1,25 @@
+{
+  "hosting": {
+    "target": "word-duels",
+    "public": "public",
+    "ignore": ["**/.*", "**/node_modules/**"],
+    "rewrites": [
+      { "source": "/duels", "destination": "/index.html" },
+      { "source": "/champions", "destination": "/index.html" }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "no-referrer" },
+          { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+        ]
+      },
+      {
+        "source": "/champions.json",
+        "headers": [{ "key": "Cache-Control", "value": "public,max-age=600" }]
+      }
+    ]
+  }
+}

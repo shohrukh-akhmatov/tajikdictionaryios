@@ -994,11 +994,7 @@ struct WordGameView: View {
                     .controlSize(.large)
 
                     Button {
-                        if settings.activeProfile.isChild {
-                            dismiss()
-                        } else {
-                            AdsManager.shared.showInterstitialIfDue { dismiss() }
-                        }
+                        dismiss()
                     } label: {
                         Text(AppLanguage.localized( "Done"))
                             .frame(maxWidth: .infinity)
@@ -1666,9 +1662,6 @@ struct WordGameView: View {
                 )
             }
         }
-        if !settings.activeProfile.isChild {
-            AdsManager.shared.recordFinishedRound()
-        }
     }
 
     private func resetCardInputs() {
@@ -1720,7 +1713,7 @@ struct WordGameView: View {
                         let baseLang = settings.appLanguage.rawValue
                         let level = settings.placementLevel?.rawValue ?? "A2"
                         Task {
-                            let resp = await SupabaseSyncClient.shared.askAiAssistant(
+                            let resp = await SupabaseSyncClient.shared.offlineStudyFeedback(
                                 action: "explain_mistake",
                                 headword: item.card.headword,
                                 targetLang: targetLang,
@@ -1740,11 +1733,6 @@ struct WordGameView: View {
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.adaptiveBorderless)
                     .disabled(mistakeAiLoading)
-                    if settings.studyMode.partner == .english && LocalTutor.available {
-                        TutorQuestionView(word: item.card.language == .english ? item.card.headword : item.buildTarget,
-                                          example: item.clozePrompt?.fullSentence ?? item.card.examplePartner)
-                            .id(item.card.entryId)
-                    }
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)

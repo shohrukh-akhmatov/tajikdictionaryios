@@ -58,20 +58,27 @@
 - Ambient 3-second notification micro-lessons aligned to a routine anchor, with quiet hours and lock-screen privacy.
 - Family board / profile switcher / editor, parent gate, per-profile stats.
 
-**Accounts, sync, monetization**
-- Accountless: random `install_id`, no login. Optional 12-character sync code uploads/downloads a full
-  `ProfileBackup v1` JSON snapshot to Supabase; local file export/import and automatic local/iCloud snapshot exist.
-- Free learners can check three English sentences and translate 20 words in the reader each day.
-  Counts reset at local midnight and are shared across profiles on this installation. A rejected batch,
-  missing word or failed tutor response uses no allowance. Ordinary dictionary searches remain free.
-- Plus includes unlimited local checks and reader taps, Writing Studio, free writing, written role-play,
-  dictation, exam packs and grammar unit/level tests. Basic lessons, vocabulary and topic tests stay free.
-- Pro adds five successful English tutor answers daily on supported iOS 26+ devices. The tutor uses the
-  on-device Foundation Models framework. No remote model key is required. Child profiles cannot ask it.
-- StoreKit 2 reconciles verified current entitlements at launch, on foreground, on updates and on restore.
-  The existing family product grants Plus. Remove Ads alone grants no paid study access.
-- Ads: Google UMP consent, then a Yandex → Google waterfall for banner / entry banner / interstitial, with an
-  availability circuit breaker and pacing; suppressed for child profiles and Plus/Pro/Remove Ads.
+**Launch plans**
+
+| Tier | Monthly USD | Yearly USD | Monthly product | Yearly product |
+|---|---:|---:|---|---|
+| Remove Ads | $0.99 | $9.99 | `jahon_adfree_monthly` | `jahon_adfree_yearly` |
+| Jahon Plus | $1.99 | $19.99 | `zabonomuz_plus_monthly` | `zabonomuz_plus_yearly` |
+| Jahon Pro | $3.99 | $39.99 | `jahon_pro_monthly` | `jahon_pro_yearly` |
+
+- Store prices above are USD targets. Checkout uses the localized price returned by the store.
+- All ad placements are disabled at launch, including duels, rematches and profile switching.
+  Standalone ad removal stays unavailable for purchase until ads are enabled.
+- Free and Remove Ads include one learner, three English sentences and 20 tap translations per local day.
+  Reading, basic lessons, vocabulary and ordinary dictionary lookups remain free.
+- Plus adds online backup and restore via sync code, unlimited Harper English checks and reader taps,
+  writing, written role-play, dictation, exam packs and advanced tests. File backups remain free.
+- Pro adds up to three learners per phone with separate progress. A downgrade retains all data and
+  restricts access to the active learner. Restoring multiple learners requires Pro.
+- Legacy family purchases restore Pro. Legacy lifetime ad removal restores ad removal only.
+- Offline study help uses dictionary data, templates and Harper. No AI model or provider key is used.
+- Configure a single subscription group in App Store Connect, with Pro ranked first, Plus second
+  and Remove Ads third. The simulator test catalog is `TajikDictionaryTests/Jahon.storekit`.
 - 1-on-1 study buddies through Supabase RPCs; anonymous funnel telemetry opt-in (off by default).
 
 **OS integration**
@@ -300,10 +307,7 @@ python3 shared/tools/build_dictionary.py --check
 python3 shared/tools/build_dictionary.py
 ```
 
-`Package.resolved` pins ad SDKs; Xcode resolves them on first open. There is no CocoaPods step, no `.storekit`
-configuration file, and no CI. StoreKit products (`zabonomuz_plus_monthly`, `_yearly`, `_family`,
-`jahon_pro_monthly`, `jahon_pro_yearly`, `zabonomuz_remove_ads`) and the AdMob app id must exist/be replaced in App Store Connect and
-`Config/TajikDictionary-Info.plist` before release. Configure Plus and Pro in one subscription group with Pro ranked above Plus.
+`Package.resolved` pins ad SDKs. Xcode resolves them on first open. The test catalog is local to Xcode.
 
 ## 7. Function dependency map — “which function depends where”
 
@@ -433,7 +437,7 @@ StudyView :28
 | Normalization contract | `Core/Text/TextNormalizer.swift:5` | must match Python/Kotlin |
 | Stemming / edit distance | `Core/Text/WordStemmer.swift:5` | |
 | Tajik Latin / Uzbek Cyrillic transliteration | `Core/Text/TajikTransliterator.swift:4`, `UzbekTransliterator.swift:4` | |
-| Entry detail / save / queue | `Features/Detail/EntryDetailView.swift:4`,`:659`,`:725` | AI, share, illustration |
+| Entry detail / save / queue | `Features/Detail/EntryDetailView.swift:4`,`:659`,`:725` | offline study help, share, illustration |
 | Word of the Day (text/illustrated) | `DictionaryRepository.swift:629`,`:654` | freq ≥ 50 |
 | Picture Cards deck | `Features/Study/StudyView.swift:23`,`:324`, `WordImageCatalog.swift`, `WordIllustrationView.swift` | 376 WebP |
 | Today dashboard | `Features/Today/TodayView.swift:4` | goal, comeback, milestones |
@@ -451,8 +455,8 @@ StudyView :28
 | Backup export/import | `Data/SettingsStore.swift:1114`,`:1201`, `Data/User/FavoritesBackup.swift` | cross-platform v1 |
 | Settings (language/theme/TTS/backup/privacy) | `Features/Settings/SettingsView.swift:5` | 4 locales |
 | Subscription plans | `Features/Wallet/WalletAndReferralViews.swift` | StoreKit |
-| You (sync/buddy/If-Then/AI memory) | `Features/You/YouView.swift:4` | sync code, buddy |
-| AI explain/compare/role-play | `Features/AI/AiExplainSheet.swift:3` | grounded prompt + fallback |
+| You (sync/buddy/If-Then) | `Features/You/YouView.swift:4` | sync code, buddy |
+| Offline explanations, comparisons and role-play | `Features/AI/AiExplainSheet.swift:3` | grounded prompt + fallback |
 | Billing | `Core/Billing/StoreKitManager.swift:39`,`:73`,`:142` | StoreKit 2 |
 | Ads consent/waterfall | `Core/Ads/AdsManager.swift:13`,`:93`, `ConsentManager.swift`, `StickyBannerAd.swift` | child/Plus suppression |
 | Share cards / challenge code | `Features/Share/ShareCard.swift:7`,`:113` | QR, image |
@@ -496,9 +500,7 @@ StudyView :28
 - **Two deep-link schemes, two constants.** `BrandConfig.deepLinkScheme = "zabonomuz"` while
   `AppLinks.challengeDeepLink` builds `tajikdictionary://c/...`; both schemes are registered in Info.plist and handled
   by `handleIncomingURL`, but keep them aligned for share links.
-- **Ad IDs are empty in release.** `AdConfig.production` slots are blank → `isEnabled` is false unless a slot is
-  filled. Debug always uses test/demo units. `GADApplicationIdentifier` in `Config/TajikDictionary-Info.plist` is
-  Google's test app id.
+- **Ads are disabled in all builds.** Keep `AdConfig.isEnabled` off until banner placements are chosen.
 - **StoreKit is client-side only.** `recomputeEntitlements` trusts the verified transaction locally; there is no server
   receipt validation or cross-device entitlement reconciliation. Restore uses `AppStore.sync()`.
 - **Weekly Challenges are dormant UI-wise.** Engine, SwiftData model, backup round-trip and tests exist, but no
@@ -519,7 +521,7 @@ StudyView :28
   references the submodule copy, not this file.
 - No App Group / iCloud entitlements; widget shared state and iCloud backup need capability setup.
 - AdMob app id is the test id; all production Yandex/AdMob slots in `AdConfig` are empty.
-- StoreKit products must be created in App Store Connect; no `.storekit` test configuration exists.
+- Create the subscriptions in App Store Connect before launch.
 - No privacy manifest, no CI, no Fastlane; archive/export is manual.
 - `MARKETING_VERSION 1.0` while the product is still pre-launch; README/store copy is stale.
 

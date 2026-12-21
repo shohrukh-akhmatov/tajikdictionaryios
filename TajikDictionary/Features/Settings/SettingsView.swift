@@ -56,11 +56,11 @@ struct SettingsView: View {
                 Section("Subscriptions & Support") {
                     HStack {
                         VStack(alignment: .leading) {
-                            Text(settings.plusActive ? settings.studyPlan.title : "Jahon Plus & Pro").font(.body.weight(.medium))
-                            Text("Writing, dictation, exams and unlimited reader translations").font(.caption).foregroundStyle(.secondary)
+                            Text(settings.studyPlan == .free ? "Jahon plans" : settings.studyPlan.title).font(.body.weight(.medium))
+                            Text("Online backup, unlimited grammar checks and translations, and extra profiles").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(settings.plusActive ? "View" : "Upgrade") {
+                        Button(settings.studyPlan != .free ? "View" : "Upgrade") {
                             showPlusSheet = true
                         }
                         .buttonStyle(.adaptiveBordered)
@@ -111,7 +111,7 @@ struct SettingsView: View {
                                 Text(settings.activeProfile.localizedDisplayName)
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(AppTheme.textPrimary)
-                                Text(AppLanguage.localized( "\(settings.profiles.count) / \(LearnerProfile.maxProfiles) profiles"))
+                                Text(AppLanguage.localized( "\(min(settings.profiles.count, settings.studyPlan.profileLimit)) / \(settings.studyPlan.profileLimit) profiles"))
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textSecondary)
                             }
@@ -122,7 +122,7 @@ struct SettingsView: View {
                         }
                     }
 
-                    if settings.profiles.count >= 2 {
+                    if settings.studyPlan == .pro && settings.profiles.count >= 2 {
                         Toggle(AppLanguage.localized( "Ask “Who's learning?” on Learn tab"), isOn: $settings.askWhoIsLearning)
                     }
 
@@ -177,9 +177,9 @@ struct SettingsView: View {
                         Image(systemName: "icloud.and.arrow.up")
                             .foregroundStyle(AppTheme.accent)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(AppLanguage.localized( "iCloud Auto Backup"))
+                            Text(AppLanguage.localized( "Local backup"))
                                 .font(.subheadline.weight(.semibold))
-                            Text(AppLanguage.localized( "Up to \(LearnerProfile.maxProfiles) local profiles are backed up automatically & can be exported to iCloud Drive"))
+                            Text("Export your profiles as a file. Online backup is available with Plus.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -305,6 +305,8 @@ struct SettingsView: View {
                                 try await repository.backupEntryID(id, lang, word, preview)
                             }
                             backupMessage = AppLanguage.localized( "Imported \(importedCount) saved words")
+                        } catch SettingsStore.ProfileImportError.needsPro {
+                            backupMessage = AppLanguage.localized("Restoring additional profiles requires Jahon Pro.")
                         } catch {
                             backupMessage = AppLanguage.localized( "Could not read backup file")
                         }

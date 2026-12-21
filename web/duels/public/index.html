@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en" data-source="preview">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>Word duels · Zabonomuz</title>
+<style>
+:root{--ink:#112f40;--blue:#106889;--deep:#07334a;--muted:#526b7a;--line:#dfe7eb;--wash:#eaf5fa;--gold:#ffca5d;color:var(--ink);font:100%/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;background:#f3f7f9}
+*{box-sizing:border-box}body,h1,h2,h3,p{margin:0}button,select,a{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent}button,a,select{cursor:pointer}button,select{background:transparent;border:0;padding:0}a{text-decoration:none}button,a.btn,select{font-weight:650;font-size:.92rem}button:disabled{opacity:.5;cursor:default}button:hover:not(:disabled),a:hover{color:#1179a0}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #ce8314;outline-offset:3px}
+header{background:white;border-bottom:1px solid var(--line)}.wrap{max-width:1176px;padding:0 28px;margin:auto}.top,.flex,.between,.btn,.brand,.title,.line,.chip,.tools,.nav{display:flex;align-items:center}.between,.top{justify-content:space-between}.top{min-height:76px;gap:22px}.brand{gap:10px;font-size:1.35rem;letter-spacing:-.05em;font-weight:800}.brand b{color:white;background:var(--blue);border-radius:10px;display:grid;place-items:center;width:35px;height:35px;transform:rotate(-7deg);box-shadow:3px 3px #ffc250;font-size:1.45rem}.nav{gap:26px;align-self:stretch}.nav button{border-bottom:3px solid transparent;padding:4px 0 1px;color:var(--muted)}.nav button[aria-current=true]{color:var(--blue);border-color:var(--blue)}.tools{gap:16px}.select{position:relative;display:inline-flex;align-items:center}.select:after{position:absolute;content:"";width:6px;height:6px;border-right:2px solid;border-bottom:2px solid;right:13px;top:43%;transform:translateY(-50%) rotate(45deg);pointer-events:none}select{appearance:none;padding:10px 30px 10px 12px;background:white;border-radius:10px;border:1px solid var(--line);font-size:.875rem;max-width:100%}
+.btn{gap:8px;justify-content:center;padding:11px 17px;min-height:44px;border-radius:11px;background:var(--blue);color:white;text-align:center}.btn:hover:not(:disabled),a.btn:hover{background:#084d6a;color:white}.btn.soft{color:var(--blue);background:var(--wash)}.btn.soft:hover{background:#d6edf6;color:#0c506a}.btn.gold{color:var(--deep);background:var(--gold)}.btn.gold:hover{background:#ffdc89;color:#072e42}.icon{width:19px;height:19px;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.hero{position:relative;isolation:isolate;overflow:hidden;border-radius:25px;padding:35px 42px;margin:26px 0 22px;color:#fff;background:linear-gradient(105deg,#062e45 15%,#09516d 75%,#107d91)}.hero:after{content:"";position:absolute;inset:0;background:radial-gradient(#e6ffff4d 1px,transparent 1.4px) 0 0/15px 15px;mask-image:linear-gradient(95deg,transparent 40%,#000);z-index:-2}.hero .eyebrow{color:#9eddec;font-size:.81rem;letter-spacing:.13em;text-transform:uppercase;font-weight:750}.hero h1{font-size:clamp(2.4rem,5vw,3.75rem);line-height:1.12;letter-spacing:-.05em;margin:6px 0 9px;max-width:68%}.hero p{color:#e1f3fb;max-width:56%;font-size:1.05rem}.hero .btn{margin-top:22px}.art{width:44%;height:100%;position:absolute;right:1%;top:0;z-index:-1}.status{gap:10px;margin:0 3px 18px;flex-wrap:wrap;font-size:.875rem;color:var(--muted)}.chip{padding:4px 10px;color:#76500c;font-weight:700;border-radius:7px;background:#ffedc4;font-size:.825rem}.status .flex{gap:10px;flex-wrap:wrap}.link{color:var(--blue);min-height:36px}.layout{display:grid;grid-template-columns:1.84fr 1fr;gap:22px;align-items:start}
+.panel{background:white;border-radius:20px;border:1px solid var(--line);box-shadow:0 4px 14px #102e4005;overflow:hidden}.title{padding:23px 24px;gap:14px;justify-content:space-between;flex-wrap:wrap}.title h2,h2{font-size:1.35rem;letter-spacing:-.035em;line-height:1.25}.title .flex{gap:9px}.count{font-size:.85rem;font-weight:750;padding:3px 9px;border-radius:8px;background:var(--wash);color:var(--blue)}.line{border-top:1px solid var(--line);padding:18px 24px;gap:13px;min-height:87px}.who{flex:1;min-width:0}.name{font-weight:720;font-size:1.04rem;overflow-wrap:anywhere}.sub{font-size:.89rem;color:var(--muted);margin-top:2px}.avatar{width:45px;height:45px;flex:none;border-radius:50%;display:grid;place-items:center;font-weight:750;font-size:1rem}.clock{font-size:.9rem;color:var(--muted);font-variant-numeric:tabular-nums;margin-right:5px;display:flex;align-items:center;gap:6px}.clock svg{width:16px}.line .btn{padding:10px 16px}.action{display:flex;align-items:center;gap:14px}.prizes{padding:22px 23px 18px;background:linear-gradient(120deg,#fff4d6,#fffaf1);gap:12px;display:flex;align-items:center}.prizes svg{flex:none;width:57px}.prizes h2{font-size:1.25rem}.prizes .sub{color:#76501c}.award{gap:12px;min-height:78px;padding:14px 21px}.medal{display:grid;place-items:center;flex:none;border:3px double #a56a13;background:#ffdb78;color:#784507;font-weight:800;width:29px;height:29px;border-radius:50%;font-size:.88rem}.m2{color:#4a6175;background:#e0e9ef;border-color:#8199af}.m3{color:#773e20;background:#f4be95;border-color:#b06a43}.footaction:empty{display:none}.footaction{padding:13px 20px;border-top:1px solid var(--line);display:flex;justify-content:center;gap:16px;flex-wrap:wrap}.empty{padding:35px 24px;text-align:center;color:var(--muted);border-top:1px solid var(--line)}.empty .btn{margin:18px auto 0;width:fit-content}.mine{background:#f2fbf9}.foot{padding:24px 0 36px;color:var(--muted);font-size:.85rem;gap:10px;flex-wrap:wrap}.archive{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}.archive .line{padding:16px}.archive .prizes{padding:18px}
+dialog{width:min(450px,92vw);padding:26px;border:0;border-radius:20px;box-shadow:0 26px 100px #042a4040;color:var(--ink)}dialog::backdrop{background:#06212fb0;backdrop-filter:blur(3px)}dialog p,dialog .details{margin:16px 0;color:var(--muted)}.details{background:#f0f7fa;border-radius:13px;padding:15px;line-height:1.8}dialog .btn{width:100%;margin-top:16px}dialog .between{gap:10px}dialog select{margin-left:8px}.close{width:34px;height:34px;border-radius:50%;background:#f1f5f7;flex:none;font-size:1.35rem}.notice{color:#805007;font-size:.9rem}dialog h2{font-size:1.45rem}[hidden]{display:none!important}
+@media(max-width:940px){.layout{grid-template-columns:1fr}.nav{gap:15px}.tools{gap:8px}.hero{padding:28px}.hero p{max-width:59%}.top{gap:14px}.top .btn{padding:9px 12px}.brand{font-size:1.18rem}.wrap{padding:0 20px}}
+@media(max-width:760px){.top{flex-wrap:wrap;gap:0;padding-top:14px}.nav{order:3;width:100%;justify-content:space-around;min-height:50px;gap:10px}.nav button{font-size:.865rem}.hero{margin:16px 0 10px;padding:24px 21px;border-radius:19px}.hero h1{font-size:2.25rem;max-width:100%}.hero p{font-size:1rem;max-width:none}.art{display:none}.hero .btn{margin-top:18px}.wrap{padding:0 14px}.status{gap:0;margin-bottom:10px}.line,.title{padding:16px}.title h2{font-size:1.2rem}.line{gap:10px}.status .sub{display:none}.tools .btn{font-size:.84rem}.avatar{width:41px;height:41px}.layout{gap:16px}.sub{font-size:.84rem}.panel{border-radius:16px}.award{min-height:72px}}
+@media(max-width:540px){.line:not(.award){display:grid;grid-template-columns:42px 1fr auto;gap:0 10px}.action{display:contents}.line:not(.award) .avatar{grid-row:1/3}.clock{grid-column:2;grid-row:2;font-size:.82rem}.action .btn{grid-row:1/3;grid-column:3;max-width:110px;padding:10px 12px}.line .name{font-size:.98rem}.top .btn{display:none}.hero .eyebrow{font-size:.74rem}.art{display:block;right:-13px;width:39%;height:88px;top:auto;bottom:3px}.hero .btn{max-width:66%}.title{gap:10px}.title .select{max-width:100%}.title h2{font-size:1.14rem}.nav button{font-size:.82rem}.foot{justify-content:center}}
+</style>
+</head>
+<body>
+<header><div class="wrap top"><a class="brand" href="#board"><b>Z</b>Zabonomuz</a><nav class="nav"><button data-do="board" data-t="board"></button><button data-do="champions" data-t="champions"></button><button data-do="help" data-t="help"></button></nav><div class="tools"><span class="select"><select id="lang" aria-label="Language"><option value="en">EN</option><option value="ru">RU</option><option value="tg">TJ</option></select></span><a href="zabonomuz://duels" class="btn soft" data-t="app"></a></div></div></header>
+<main class="wrap">
+<section class="hero">
+<svg aria-hidden="true" class="art" viewBox="0 0 450 260">
+<defs><linearGradient id="face" x2=".4" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#d7eef8"/></linearGradient><linearGradient id="sun" x2=".4" y2="1"><stop stop-color="#ffe690"/><stop offset="1" stop-color="#ffb634"/></linearGradient><g id="tile"><rect y="9" width="89" height="89" rx="16" fill="#021e30" opacity=".35" transform="translate(0 9)"/><rect y="8" width="89" height="89" rx="16" fill="#7db2cb"/><rect width="89" height="89" rx="16" fill="url(#face)" stroke="#fff" stroke-width="2"/></g><path id="spark" d="M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15"/></defs>
+<g fill="none" stroke="#84d5e1" opacity=".34"><circle cx="243" cy="135" r="175"/><circle cx="243" cy="135" r="134"/><circle cx="243" cy="135" r="109"/></g>
+<path d="M12 205Q18 118 123 147T283 124T441 35" stroke="#96dbe6" stroke-width="3" stroke-dasharray="6 8" fill="none"/>
+<g font-size="56" font-family="Arial,sans-serif" font-weight="900" fill="#0a425f" text-anchor="middle">
+<g transform="translate(24 84) rotate(-14 45 45)"><use href="#tile"/><text x="44" y="65">D</text></g>
+<g transform="translate(122 118) rotate(8 45 45)"><use href="#tile"/><text x="44" y="65">U</text></g>
+<g transform="translate(216 65) rotate(-8 45 45)"><use href="#tile"/><text x="44" y="65">E</text></g>
+<g transform="translate(315 96) rotate(15 45 45)"><use href="#tile"/><rect y="7" width="89" height="90" rx="16" fill="#dc801b"/><rect width="89" height="89" rx="16" fill="url(#sun)" stroke="#ffe586" stroke-width="2"/><text x="44" y="65">L</text></g></g>
+<g fill="#ffda72"><use href="#spark" x="140" y="52"/><use href="#spark" x="298" y="207"/><use href="#spark" transform="translate(52 210) scale(.62)"/></g><g fill="#d4fbff"><use href="#spark" transform="translate(361 52) scale(.65)"/><use href="#spark" transform="translate(193 91) scale(.42)"/></g>
+</svg>
+<div class="eyebrow" data-t="english"></div><h1 id="heading"></h1><p id="intro"></p><button class="btn gold" id="primary"></button>
+</section>
+<div class="between status"><div class="flex"><span class="chip" id="mode"></span><span class="sub" id="hint"></span></div><button data-do="toggle" class="link" id="toggle"></button></div>
+<div id="page"></div>
+<footer class="between foot"><span>© Zabonomuz</span><a href="zabonomuz://duels" class="link" data-t="app"></a><button data-do="help" class="link" data-t="help"></button></footer>
+</main>
+<dialog id="dialog" aria-labelledby="popTitle"><div class="between"><h2 id="popTitle"></h2><button data-do="close" aria-label="Close" class="close">×</button></div><div id="content"></div></dialog>
+<noscript>Please enable JavaScript to view the challenge board.</noscript>
+<script>
+'use strict';
+const translations={
+board:['Challenge board','Вызовы','Даъватҳо'],champions:['Champions','Чемпионы','Қаҳрамонон'],help:['How to play','Как играть','Тарзи бозӣ'],app:['Open app','В приложение','Кушодани барнома'],
+title:['Word duels','Словесные дуэли','Рақобати калимаҳо'],english:['English · Word chain','Английский · Цепочка слов','Англисӣ · Занҷири калимаҳо'],
+intro:['Find an opponent or post a challenge. Each word starts with the last letter of the previous one.','Выберите соперника или бросьте вызов. Новое слово начинается с последней буквы предыдущего.','Ҳариф интихоб кунед ё даъват фиристед. Ҳар калима бо ҳарфи охирини калимаи пешина оғоз мешавад.'],
+hall:['Hall of champions','Зал чемпионов','Толори қаҳрамонон'],hallIntro:['Meet the medal winners of each weekly English word-chain championship.','Призёры еженедельных турниров по игре в английские слова.','Ғолибони мусобиқаҳои ҳарҳафтаинаи занҷири калимаҳои англисӣ.'],
+post:['Post a challenge','Бросить вызов','Даъват кардан'],preview:['Sample board','Пример доски','Намуна'],hint:['Practice the steps with fictional players.','Пример с вымышленными игроками.','Намуна бо бозигарони тахайюлӣ.'],
+live:['Exit preview','Выйти из примера','Баромадан аз намуна'],demo:['View sample board','Посмотреть пример','Дидани намуна'],
+calls:['Open challenges','Открытые вызовы','Даъватҳои кушода'],closest:['Closest level','Близкий уровень','Сатҳи наздик'],oldest:['Longest waiting','Дольше всех ждут','Интизории дарозтарин'],soon:['Ending soon','Скоро истекают','Ба зудӣ анҷом меёбанд'],
+classic:['Classic','Классика','Классикӣ'],turn:['30s per turn','30 с на ход','30 с барои навбат'],accept:['Accept','Принять','Қабул'],cancel:['Cancel','Отменить','Бекор кардан'],mine:['Your challenge','Ваш вызов','Даъвати шумо'],refresh:['Refresh','Обновить','Нав кардан'],more:['Show more','Показать ещё','Бештар'],all:['All champions','Все чемпионы','Ҳамаи қаҳрамонон'],weekly:['Weekly champions','Чемпионы недели','Қаҳрамонони ҳафта'],
+places:[['Gold','Silver','Bronze'],['Золото','Серебро','Бронза'],['Тилло','Нуқра','Биринҷӣ']],week:['Week of','Неделя с','Ҳафта аз'],none:['No open challenges right now.','Пока нет открытых вызовов.','Ҳоло даъвати кушода нест.'],noWinners:['Weekly results have not been published yet.','Результаты недели пока не опубликованы.','Натиҷаҳои ҳафта ҳанӯз нашр нашудаанд.'],
+stale:['Refresh to check which calls are still open.','Обновите список вызовов.','Рӯйхати даъватҳоро нав кунед.'],unavailable:['The online board is unavailable. Try again or explore the sample board.','Онлайн-вызовы недоступны. Повторите попытку или откройте пример.','Даъватҳои онлайн дастнорасанд. Бори дигар кӯшиш кунед ё намунаро кушоед.'],restricted:['Open the app to check eligibility for online matches.','Откройте приложение для проверки доступа к матчам.','Барои санҷиши дастрасӣ ба бозиҳои онлайн барномаро кушоед.'],
+resultsError:['Results are unavailable.','Результаты недоступны.','Натиҷаҳо дастнорасанд.'],loading:['Loading…','Загрузка…','Боргирӣ…'],offline:['Unavailable','Нет связи','Дастнорас'],updated:['Updated','Обновлено','Нав шуд'],
+expires:['Time left','Осталось','Вақти боқимонда'],availability:['Available for','Время ожидания','Вақти интизорӣ'],min:['min','мин','дақ'],review:['Review challenge','Условия вызова','Шартҳои даъват'],ready:['Ready check','Проверка готовности','Санҷиши омодагӣ'],
+wait:['Both players must confirm before the clock starts.','Таймер запустится после подтверждения обоих игроков.','Вақтсанҷ пас аз тасдиқи ҳар ду бозигар оғоз мешавад.'],
+sampleOnly:['Preview only. Nothing is sent to other players.','Это пример. Другие игроки ничего не получат.','Ин намуна аст. Ба дигар бозигарон чизе фиристода намешавад.'],
+sampleReady:['In a real match, both players confirm in the app. No match has started.','В настоящей игре оба участника подтверждают готовность в приложении. Матч не начат.','Дар бозии воқеӣ ҳар ду бозигар омодагиро дар барнома тасдиқ мекунанд. Бозӣ оғоз нашуд.'],
+expired:['This challenge has expired.','Срок вызова истёк.','Муҳлати даъват гузашт.'],back:['Back to board','К вызовам','Ба даъватҳо'],close:['Close','Закрыть','Пӯшидан'],
+rules:['Take turns naming English words. After apple, play a word starting with E, such as eject. Your opponent continues with T. You have 30 seconds per turn. Each root word can be used once.','Называйте английские слова по очереди. После apple нужно слово на E, например eject. Соперник продолжит с T. На ход даётся 30 секунд. Повторять слово или его формы нельзя.','Бо навбат калимаҳои англисӣ гӯед. Пас аз apple бо ҳарфи E оғоз кунед, масалан eject. Ҳариф бо T идома медиҳад. Барои ҳар навбат 30 сония доред. Калима ё шаклҳои онро такрор накунед.'],
+handoff:['Open Duels in the app to continue. Check availability there.','Продолжите в разделе дуэлей в приложении. Проверьте там доступность вызова.','Барои идома бахши рақобатҳоро дар барнома кушоед. Дастрасии даъватро дар он ҷо санҷед.'],
+reset:['Reset sample','Сбросить пример','Аз нав оғоз кардан'],samplePost:['Post sample','Создать пример','Сохтани намуна'],sampleAccept:['Try accepting','Попробовать принять','Озмоиши қабул']
+};
+const $=id=>document.getElementById(id),langs=['en','ru','tg'],escapeHTML=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const locationURL=new URL(location.href);
+let lang=langs.indexOf(locationURL.searchParams.get('lang')||navigator.language.slice(0,2));if(lang<0)lang=0;
+const previewOnly=document.documentElement.dataset.source==='preview'||location.protocol==='file:';
+let demo=locationURL.searchParams.has('demo')||previewOnly,calls=[],awards=[],sort='closest',pageSize=5,mine=null,loading=false,fail='',resultsError=false,lastSync=0,viewing='',loadId=0;
+const t=k=>translations[k][lang],fmt=(date,opt)=>new Intl.DateTimeFormat(langs[lang],{timeZone:'UTC',...opt}).format(date);
+const colors=[['#caeae9','#125c60'],['#e5dffc','#534092'],['#ffdfbf','#834714'],['#d2e7ff','#205092'],['#f7d7e6','#8d3760'],['#daeac3','#486722']];
+const icon=key=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24">'+({plus:'<path d="M12 5v14M5 12h14"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',refresh:'<path d="M21 11a9 9 0 1 0-2 7M21 4v7h-7"/>'})[key]+'</svg>';
+const cup='<svg viewBox="0 0 70 70" aria-hidden="true"><path d="M20 14H7Q6 37 28 36M50 14H63Q64 37 42 36" stroke="#dc8e1f" stroke-width="5" fill="none"/><path d="M31 36H39L41 48L50 53H20L29 48Z" fill="#d4871c"/><path d="M16 9H54Q53 41 35 42Q17 41 16 9" fill="#ffbf32"/><path d="M35 9H54Q53 41 35 42" fill="#f5a114"/><rect x="13" y="6" width="44" height="6" rx="3" fill="#ffda6d"/><path d="M35 15L38 21L45 22L40 27L41 34L35 30L29 34L30 27L25 22L32 21Z" fill="#fff6ce"/><rect x="17" y="52" width="36" height="11" rx="3" fill="#15394f"/><rect x="26" y="55" width="18" height="5" rx="1" fill="#ffcf55"/></svg>';
+function avatar(alias){
+ const [bg,fg]=colors[[...alias].reduce((v,c)=>v+c.charCodeAt(0),0)%colors.length];
+ return '<span class="avatar" aria-hidden="true" style="background:'+bg+';color:'+fg+'">'+escapeHTML(alias.split(' ').map(x=>x[0]).slice(0,2).join('').toUpperCase())+'</span>';
+}
+const btn=(act,label,classes='btn soft')=>'<button class="'+classes+'" data-do="'+act+'">'+label+'</button>';
+const empty=msg=>'<div class="empty">'+msg+'</div>';
+function samples(){
+ const now=Date.now();
+ calls=['Snow Falcon','Blue Lynx','River Otter','Amber Fox','Silver Pine','Swift Hawk','Red Maple','Lunar Owl'].map((alias,i)=>({alias,id:'sample'+i,level:['B1','B1','A2','B2','A2','C1','A1','C2'][i],created:now-[422,218,653,389,95,528,312,127][i]*1000,expires:now+[478,682,247,511,805,372,588,773][i]*1000,distance:[0,0,1,1,1,2,2,3][i]}));
+ const monday=new Date();monday.setUTCHours(0,0,0,0);monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+ awards=[['Golden Eagle','Arctic Wolf','Green Finch'],['River Otter','Amber Fox','Lunar Owl'],['Blue Lynx','Swift Hawk','Silver Pine']].map((winners,i)=>({week:new Date(+monday-604800000*(i+1)).toISOString().slice(0,10),winners}));
+}
+function safeAlias(a){return typeof a==='string'&&/^[A-Za-z][A-Za-z0-9]{1,11}( [A-Za-z0-9]{1,12})?$/.test(a)}
+function parseCalls(data,now){
+ if(!Array.isArray(data.calls)||data.calls.length>100)throw Error();
+ const ids=new Set();
+ return data.calls.filter(c=>{
+  if(!c||!safeAlias(c.alias)||c.language!=='en'||c.format!=='classic'||c.turnSeconds!==30||c.status!=='open'||!['A1','A2','B1','B2','C1','C2'].includes(c.level))return false;
+  if(typeof c.id!=='string'||!/^[A-Za-z0-9_-]{6,64}$/.test(c.id)||ids.has(c.id))return false;
+  if(!Number.isSafeInteger(c.created)||!Number.isSafeInteger(c.expires)||c.created>now||c.expires<=now||c.expires-c.created>3600000||!Number.isFinite(c.distance)||c.distance<0)return false;
+  ids.add(c.id);return true;
+ }).map(({alias,level,created,expires,distance,id})=>({alias,level,created,expires,distance,id}));
+}
+function parseAwards(data){
+ if(!Array.isArray(data.weeks)||data.weeks.length>104)throw Error();
+ return data.weeks.filter(w=>w&&typeof w.week==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(w.week)&&new Date(w.week).getUTCDay()===1&&Array.isArray(w.winners)&&w.winners.length>0&&w.winners.length<=3&&w.winners.every(safeAlias)).sort((a,b)=>b.week.localeCompare(a.week));
+}
+async function request(url,personal){
+ const response=await fetch(url,{credentials:personal?'same-origin':'omit',cache:personal?'no-store':'default',signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});
+ if(!response.ok)throw Error([401,403].includes(response.status)?'restricted':'unavailable');
+ return response.json();
+}
+async function load(){
+ const id=++loadId;fail='';resultsError=false;calls=[];awards=[];mine=null;pageSize=5;loading=!demo;
+ if(demo){samples();render();return}
+ if(previewOnly){loading=false;fail='unavailable';render();return}
+ render();
+ const hall=request('/champions.json',false).then(data=>{if(id===loadId){awards=parseAwards(data);render()}}).catch(()=>{if(id===loadId){resultsError=true;render()}});
+ try{const data=await request('/api/duels/calls',true);if(id!==loadId)return;calls=parseCalls(data,Date.now());lastSync=Date.now()}
+ catch(e){if(id===loadId)fail=e.message==='restricted'?'restricted':'unavailable'}
+ if(id===loadId){loading=false;render()}await hall;
+}
+function remaining(expires){const secs=Math.max(0,Math.ceil((expires-Date.now())/1000));return Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0')}
+function row(c){
+ const own=c===mine;
+ return '<div class="line '+(own?'mine':'')+'">'+avatar(c.alias)+'<div class="who"><div class="name">'+(own?t('mine'):escapeHTML(c.alias))+'</div><div class="sub">'+(own?'':c.level+' · ')+t('classic')+' · '+t('turn')+'</div></div><div class="action"><span class="clock" title="'+t('expires')+'">'+icon('clock')+'<time data-end="'+c.expires+'">'+remaining(c.expires)+'</time></span>'+btn(own?'cancel':'accept-'+c.id,own?t('cancel'):t(demo?'accept':'review'))+'</div></div>';
+}
+function prize(week,full){
+ const date=week?t('week')+' '+fmt(new Date(week.week),{day:'numeric',month:'short',year:'numeric'}):'';
+ return '<section class="panel"><div class="prizes">'+cup+'<div><h2>'+(full?date:t('weekly'))+'</h2>'+(full?'':'<p class="sub">'+date+'</p>')+'</div></div>'+
+ (week?week.winners.map((a,i)=>'<div class="line award"><span class="medal m'+(i+1)+'">'+(i+1)+'</span>'+avatar(a)+'<div class="who"><div class="name">'+escapeHTML(a)+'</div><div class="sub">'+t('places')[i]+'</div></div></div>').join(''):empty(t(resultsError?'resultsError':loading?'loading':'noWinners')))+
+ (full?'':'<div class="footaction">'+btn('champions',t('all'),'link')+'</div>')+'</section>';
+}
+function render(){
+ const hall=location.hash==='#champions'||(!location.hash&&location.pathname.startsWith('/champions'));
+ document.documentElement.lang=langs[lang];$('lang').value=langs[lang];document.title=t(hall?'hall':'title')+' · Zabonomuz';
+ document.querySelectorAll('[data-t]').forEach(el=>el.textContent=t(el.dataset.t));
+ document.querySelectorAll('.nav button').forEach(el=>el.setAttribute('aria-current',String(el.dataset.do===(hall?'champions':'board'))));
+ document.querySelector('.close').ariaLabel=t('close');
+ $('heading').textContent=t(hall?'hall':'title');$('intro').textContent=t(hall?'hallIntro':'intro');
+ $('primary').innerHTML=hall?t('back'):mine?t('mine'):icon('plus')+t('post');
+ $('primary').dataset.do=hall?'board':mine?'mine':'post';
+ $('mode').textContent=demo?t('preview'):loading?t('loading'):fail?t('offline'):t('updated')+' '+new Date(lastSync).toLocaleTimeString(langs[lang],{hour:'2-digit',minute:'2-digit'});
+ $('hint').textContent=demo?t('hint'):'';$('toggle').textContent=t(previewOnly?'reset':demo?'live':'demo');
+ if(hall){$('page').innerHTML='<div class="archive">'+(awards.length?awards.map(w=>prize(w,true)).join(''):prize(null,true))+'</div>';return}
+ const list=[...calls].sort((a,b)=>(sort==='closest'?a.distance-b.distance:sort==='soon'?a.expires-b.expires:0)||a.created-b.created||a.id.localeCompare(b.id));
+ $('page').innerHTML='<div class="layout"><section class="panel"><div class="title"><div class="flex"><h2>'+t('calls')+'</h2>'+(loading||fail?'':'<span class="count">'+list.length+'</span>')+'</div><span class="select"><select id="sort" aria-label="'+t('calls')+'">'+['closest','oldest','soon'].map(k=>'<option value="'+k+'" '+(k===sort?'selected':'')+'>'+t(k)+'</option>').join('')+'</select></span></div>'+
+ (mine?row(mine):'')+(list.length?list.slice(0,pageSize).map(row).join(''):empty(t(loading?'loading':fail||'none')))+
+ '<div class="footaction">'+(list.length>pageSize?btn('more',t('more'),'link'):'')+(!demo&&!loading?btn('refresh',icon('refresh')+' '+t('refresh'),'link'):'')+'</div></section>'+prize(awards[0],false)+'</div>';
+}
+function pop(key,body){$('popTitle').textContent=t(key);$('content').innerHTML=body;if(!$('dialog').open)$('dialog').showModal()}
+function closePop(){$('dialog').close();viewing=''}
+function details(id){
+ const call=calls.find(c=>c.id===id);if(id&&(!call||call.expires<=Date.now()||(!demo&&Date.now()-lastSync>60000))){pop('expired',btn('close',t('back')));return}
+ viewing=id;
+ const info='<div class="details">'+(call?'<strong>'+escapeHTML(call.alias)+'</strong> · '+call.level+'<br>':'')+t('english')+'<br>'+t('classic')+' · '+t('turn')+(call?'<br>'+t('expires')+' <time data-end="'+call.expires+'">'+remaining(call.expires)+'</time>':'')+'</div>';
+ const picker='<label>'+t('availability')+' <span class="select"><select id="minutes">'+[15,30,60].map(n=>'<option value="'+n+'" '+(n===30?'selected':'')+'>'+n+' '+t('min')+'</option>').join('')+'</select></span></label>';
+ pop(call?'review':'post',info+(demo&&!call?picker:'')+'<p>'+t('wait')+'</p>'+(demo?'<div class="notice">'+t('sampleOnly')+'</div>'+btn(call?'try':'publish',t(call?'sampleAccept':'samplePost'),'btn'):'<p>'+t('handoff')+'</p><a class="btn" href="zabonomuz://duels">'+t('app')+'</a>'));
+}
+document.addEventListener('click',e=>{
+ const act=e.target.closest('button')?.dataset.do;if(!act)return;
+ if(act==='board'||act==='champions'){location.hash=act;window.scrollTo(0,0);return}
+ if(act==='toggle'){if(previewOnly){load();return}demo=!demo;closePop();load();return}
+ if(act==='refresh'){if(!loading)load();return}
+ if(act==='help'){pop('help','<p>'+t('rules')+'</p><div class="details">apple · eject · tiger</div><p>'+t('wait')+'</p>'+btn('close',t('close')));return}
+ if(act==='post'){details('');return}
+ if(act.startsWith('accept-')){details(act.slice(7));return}
+ if(act==='close'){closePop();return}
+ if(act==='more'){pageSize+=5;render();return}
+ if(!demo)return;
+ if(act==='mine'){viewing='mine';pop('mine','<p>'+t('expires')+' <time data-end="'+mine.expires+'">'+remaining(mine.expires)+'</time></p>'+btn('cancel',t('cancel')));return}
+ if(act==='try'){if(!calls.some(c=>c.id===viewing&&c.expires>Date.now())){details(viewing);return}viewing='';pop('ready','<p>'+t('sampleReady')+'</p>'+btn('close',t('back')));return}
+ if(act==='publish'&&!mine){mine={alias:'You',expires:Date.now()+Number($('minutes').value)*60000};closePop();render()}
+ if(act==='cancel'){mine=null;closePop();render()}
+});
+document.addEventListener('change',e=>{
+ if(e.target.id==='lang'){lang=langs.indexOf(e.target.value);render()}
+ if(e.target.id==='sort'){sort=e.target.value;render();$('sort').focus()}
+});
+window.addEventListener('hashchange',render);
+$('dialog').addEventListener('close',()=>{viewing=''});
+function tick(){
+ if(document.hidden)return;
+ const now=Date.now(),n=calls.length;
+ calls=calls.filter(c=>c.expires>now);
+ const ended=mine&&mine.expires<=now;if(ended)mine=null;
+ if(!demo&&!loading&&!fail&&now-lastSync>60000){calls=[];fail='stale';render()}
+ if(n!==calls.length||ended)render();
+ if($('dialog').open&&viewing&&(viewing==='mine'?!mine:!calls.some(c=>c.id===viewing))){viewing='';pop('expired',btn('close',t('back')))}
+ document.querySelectorAll('[data-end]').forEach(el=>el.textContent=remaining(+el.dataset.end));
+}
+setInterval(tick,1000);document.addEventListener('visibilitychange',tick);
+load();
+</script>
+</body>
+</html>

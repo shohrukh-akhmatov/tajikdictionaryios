@@ -28,22 +28,22 @@ enum AdConfig {
         interstitial: Slot(yandex: "demo-interstitial-yandex", admob: "ca-app-pub-3940256099942544/4411468910")
     )
 
+    // No placements at launch. Enable only after choosing banner locations.
+    static let isEnabled = false
+
     #if DEBUG
-    static let isEnabled = true
     /// Pinned bottom banner on every screen except Settings and onboarding (tabs, word game, level test).
     static let banner = test.banner
     /// Pinned bottom banner on the word detail screen (separate unit so its revenue is reported apart).
     static let entryBanner = test.entryBanner
     /// Interstitial when leaving the word game.
-    static let interstitial = test.interstitial
+    static let interstitial = Slot(yandex: "", admob: "")
     /// Set to true to see the GDPR form on the simulator as if you were in the EEA.
     static let debugForceEEA = false
     #else
-    static let isEnabled = [production.banner, production.entryBanner, production.interstitial]
-        .contains { !$0.yandex.isEmpty || !$0.admob.isEmpty }
     static let banner = production.banner
     static let entryBanner = production.entryBanner
-    static let interstitial = production.interstitial
+    static let interstitial = Slot(yandex: "", admob: "")
     #endif
 
     /// Show an interstitial after every Nth finished game round…

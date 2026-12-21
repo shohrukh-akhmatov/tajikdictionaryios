@@ -75,6 +75,36 @@ final class DuelWordEngineTests: XCTestCase {
         guard case .invalid = peerBad else { return XCTFail("Expected peerInvalid") }
     }
 
+    func testBotDuelAcceptsBareEnglishInfinitives() throws {
+        let engine = try loadEngine()
+        let move = engine.validateLocalMove(lang: "en", rawInput: "eject", requiredLetter: "e", usedLemmaIds: [])
+        guard case .accepted(let norm, let display, let id, let next, let inflected, let pos, _, let fallback) = move else {
+            return XCTFail("Expected the dictionary entry 'to eject' to be playable as 'eject'")
+        }
+        XCTAssertEqual(norm, "eject")
+        XCTAssertEqual(display, "eject")
+        XCTAssertEqual(pos, "v")
+        XCTAssertFalse(inflected)
+        XCTAssertEqual(next, "t")
+        XCTAssertFalse(fallback)
+        let bot = OfflinePracticeBotEngine(engine: engine)
+        let reply = try XCTUnwrap(bot.pickReply(lang: "en", requiredLetter: next, usedLemmaIds: [id]))
+        XCTAssertEqual(reply.start, "t")
+
+        let repeatMove = engine.validateLocalMove(lang: "en", rawInput: "Eject", requiredLetter: "e", usedLemmaIds: [id])
+        guard case .rejected(.alreadyUsedLemma, _, _) = repeatMove else {
+            return XCTFail("A repeated verb must still be rejected")
+        }
+        for word in ["read", "write", "go"] {
+            let result = engine.validateLocalMove(lang: "en", rawInput: word, requiredLetter: String(word.prefix(1)), usedLemmaIds: [])
+            guard case .accepted = result else { return XCTFail("Expected playable verb: \(word)") }
+        }
+        for word in ["to eject", "give up", "writed"] {
+            let result = engine.validateLocalMove(lang: "en", rawInput: word, requiredLetter: "", usedLemmaIds: [])
+            guard case .rejected = result else { return XCTFail("Unexpected playable word: \(word)") }
+        }
+    }
+
     func testOfflinePracticeBotFindsChainWords() throws {
         let engine = try loadEngine()
         let bot = OfflinePracticeBotEngine(engine: engine)

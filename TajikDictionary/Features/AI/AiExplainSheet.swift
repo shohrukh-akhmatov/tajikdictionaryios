@@ -54,7 +54,6 @@ struct AiExplainSheet: View {
                     roleplaySection
                     inputSection
                     responseSection
-                    tutorSection
                     feedbackSection
                 }
                 .padding(16)
@@ -194,15 +193,6 @@ struct AiExplainSheet: View {
     }
 
     @ViewBuilder
-    private var tutorSection: some View {
-        if selectedAction == "explain" || selectedAction == "compare" {
-            if let word = detail.entry.language == .english ? detail.entry.headword : detail.translations[.english]?.first?.headword {
-                TutorQuestionView(word: word, example: detail.examples.first?.en)
-            }
-        }
-    }
-
-    @ViewBuilder
     private var feedbackSection: some View {
         if response != nil && selectedAction != "roleplay" {
             HStack {
@@ -253,7 +243,7 @@ struct AiExplainSheet: View {
             return
         }
         isLoading = true
-        let result = await SupabaseSyncClient.shared.askAiAssistant(
+        let result = await SupabaseSyncClient.shared.offlineStudyFeedback(
             action: action,
             headword: detail.entry.headword,
             targetLang: isRoleplay ? settings.studyMode.partner.rawValue : detail.entry.language.rawValue,

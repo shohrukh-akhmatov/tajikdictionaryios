@@ -308,11 +308,11 @@ struct ProfileSwitcherSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text(AppLanguage.localized( "Tap a profile to switch streaks, progress and saved words."))
+                        Text(AppLanguage.localized( settings.studyPlan == .pro ? "Tap a profile to switch streaks, progress and saved words." : "Your learner profile"))
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                         Spacer()
-                        Text(AppLanguage.localized( "\(settings.profiles.count) / \(LearnerProfile.maxProfiles) profiles"))
+                        Text(AppLanguage.localized( "\(min(settings.profiles.count, settings.studyPlan.profileLimit)) / \(settings.studyPlan.profileLimit) profiles"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
                             .padding(.horizontal, 10)
@@ -320,7 +320,7 @@ struct ProfileSwitcherSheet: View {
                             .background(AppTheme.accentSoft, in: Capsule())
                     }
 
-                    ForEach(settings.profiles) { profile in
+                    ForEach(settings.studyPlan == .pro ? settings.profiles : [settings.activeProfile]) { profile in
                         let isSelected = profile.id == settings.activeProfile.id
                         let accent = Color.fromProfileHex(profile.colorHex)
                         let stat = settings.profileStats[profile.id]
@@ -396,7 +396,9 @@ struct ProfileSwitcherSheet: View {
                         )
                     }
 
-                    if settings.profiles.count < LearnerProfile.maxProfiles {
+                    if settings.studyPlan != .pro {
+                        StudyUpgrade("Use up to 3 profiles on this phone. Each learner has separate progress and saved words.", pro: true)
+                    } else if settings.profiles.count < LearnerProfile.maxProfiles {
                         Button {
                             showingAddEditor = true
                         } label: {
@@ -420,7 +422,7 @@ struct ProfileSwitcherSheet: View {
                     HStack(spacing: 10) {
                         Image(systemName: "icloud.and.arrow.up")
                             .foregroundStyle(AppTheme.accent)
-                        Text(AppLanguage.localized( "Local profiles are automatically backed up with iCloud and can be exported anytime."))
+                        Text(AppLanguage.localized( "Export your profiles anytime from Settings. Online backup is available with Plus."))
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
