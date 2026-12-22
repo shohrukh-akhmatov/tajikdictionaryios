@@ -618,23 +618,22 @@ enum WordGameOwnedWriter {
             if let existing {
                 existing.isKnownSkipped = true
                 existing.masteryStage = 4
-                existing.stabilityDays = 180
-                existing.lastReviewedAt = now
-                existing.nextReviewAt = future
+                existing.stabilityDays = max(existing.stabilityDays, 180)
+                existing.nextReviewAt = max(existing.nextReviewAt, future)
             } else {
                 context.insert(FlashcardProgress(
                     entryId: card.entryId,
                     lang: card.language.rawValue,
                     headword: card.headword,
                     preview: card.preview,
-                    repetitions: 1,
+                    repetitions: 0,
                     intervalDays: 180,
                     easeFactor: 2.5,
                     nextReviewAt: future,
                     masteryStage: 4,
                     stabilityDays: 180,
                     lapses: 0,
-                    lastReviewedAt: now,
+                    lastReviewedAt: nil,
                     isKnownSkipped: true
                 ))
             }

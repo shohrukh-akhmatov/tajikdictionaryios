@@ -132,12 +132,9 @@ struct YouView: View {
                 }
 
                 Section("Skills & Real-World Progress") {
-                    HStack {
-                        skillStat("Recognition", flashcards.filter { $0.recognitionReps > 0 || $0.repetitions > 0 }.count)
-                        Spacer()
-                        skillStat("Context", flashcards.filter { $0.contextReps > 0 || $0.masteryStage >= 2 }.count)
-                        Spacer()
-                        skillStat("Production", flashcards.filter { $0.productionReps > 0 || $0.vocabState == VocabState.known.rawValue }.count)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) { skillCounts }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 12) { skillCounts }
                     }
                     .padding(.vertical, 4)
 
@@ -193,6 +190,19 @@ struct YouView: View {
                 }
 
                 Section("Subscriptions") {
+                    if let record = settings.practiceMilestones, record.until > .distantPast {
+                        TimelineView(.explicit([Date.now, record.until])) { timeline in
+                            if record.isGrantActive(nowEpochMs: Int64(timeline.date.timeIntervalSince1970 * 1000)) {
+                                Label {
+                                    VStack(alignment: .leading) {
+                                        Text(AppLanguage.localized("Practice reward · Ad-free until"))
+                                        Text(record.until, format: .dateTime.month().day().hour().minute())
+                                    }
+                                } icon: { Image(systemName: "checkmark.seal") }
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                    }
                     Button {
                         runGuarded { showPlus = true }
                     } label: {
@@ -386,6 +396,12 @@ struct YouView: View {
         }
     }
 
+    @ViewBuilder private var skillCounts: some View {
+        skillStat(AppLanguage.localized("Recognition"), flashcards.filter { $0.recognitionReps > 0 }.count)
+        skillStat(AppLanguage.localized("Context"), flashcards.filter { $0.contextReps > 0 }.count)
+        skillStat(AppLanguage.localized("Production"), flashcards.filter { $0.productionReps > 0 }.count)
+    }
+
     private func skillStat(_ title: String, _ count: Int) -> some View {
         VStack(spacing: 2) {
             Text("\(count)")
@@ -395,6 +411,7 @@ struct YouView: View {
                 .font(.caption2)
                 .foregroundStyle(AppTheme.textSecondary)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private func milestoneTitle(_ id: String) -> String {
