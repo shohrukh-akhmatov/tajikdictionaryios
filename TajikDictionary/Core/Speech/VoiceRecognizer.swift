@@ -291,14 +291,7 @@ final class VoiceRecognizer {
     }
 
     private static func requestMicrophoneAuthorization() async -> Bool {
-        if #available(iOS 17.0, *) {
-            return await AVAudioApplication.requestRecordPermission()
-        }
-        return await withCheckedContinuation { continuation in
-            AVAudioSession.sharedInstance().requestRecordPermission { granted in
-                continuation.resume(returning: granted)
-            }
-        }
+        await AVAudioApplication.requestRecordPermission()
     }
 
     // MARK: - Pronunciation scoring

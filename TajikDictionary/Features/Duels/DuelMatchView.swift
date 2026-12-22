@@ -235,7 +235,7 @@ struct DuelMatchView: View {
                                     action: "resign"
                                 ) {
                                     let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: m.id)
-                                    await applyRemoteState(res, moves: mvs)
+                                    applyRemoteState(res, moves: mvs)
                                 }
                             }
                         } label: {
@@ -303,7 +303,7 @@ struct DuelMatchView: View {
                                     disputeBanner = nil
                                     matchEndedReason = nil
                                     matchWon = nil
-                                    await applyRemoteState(next, moves: [])
+                                    applyRemoteState(next, moves: [])
                                 }
                             }
                         }
@@ -588,7 +588,7 @@ struct DuelMatchView: View {
                     await MainActor.run { isSubmitting = false }
                     if res.outcome == "ACCEPTED", let updated = res.match {
                         let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: match.id)
-                        await applyRemoteState(updated, moves: mvs)
+                        applyRemoteState(updated, moves: mvs)
                     } else {
                         await MainActor.run { localError = "Move rejected (\(res.outcome))." }
                     }
@@ -670,7 +670,7 @@ struct DuelMatchView: View {
     private func runOnlineSyncLoop(matchId: String) async {
         let initial = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: matchId)
         guard !Task.isCancelled, activeMatch?.id == matchId, matchEndedReason == nil else { return }
-        if let m = initial.0 { await applyRemoteState(m, moves: initial.1) }
+        if let m = initial.0 { applyRemoteState(m, moves: initial.1) }
         let isAsync = timerPolicy.hasPrefix("async_")
         while !Task.isCancelled, (activeMatch?.status == "waiting" || activeMatch?.status == "active") {
             let delaySec: Double = activeMatch?.status == "waiting" ? 2.0
@@ -680,7 +680,7 @@ struct DuelMatchView: View {
             guard !Task.isCancelled, activeMatch?.id == matchId, matchEndedReason == nil else { return }
             let (m, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: matchId)
             guard !Task.isCancelled, activeMatch?.id == matchId, matchEndedReason == nil else { return }
-            if let m { await applyRemoteState(m, moves: mvs) }
+            if let m { applyRemoteState(m, moves: mvs) }
         }
     }
 
@@ -716,7 +716,7 @@ struct DuelMatchView: View {
                         action: "claim_timeout"
                     ) {
                         let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: m.id)
-                        await applyRemoteState(claimed, moves: mvs)
+                        applyRemoteState(claimed, moves: mvs)
                     }
                 }
             }

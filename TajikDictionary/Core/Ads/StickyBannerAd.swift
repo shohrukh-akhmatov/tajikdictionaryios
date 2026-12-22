@@ -182,6 +182,7 @@ private struct BannerHost: UIViewRepresentable {
         switch provider {
         case .yandex:
             let view = BannerAdView(adSize: BannerAdSize.sticky(containerWidth: width))
+            coordinator.yandexView = view
             view.delegate = coordinator
             install(view, in: container)
             view.loadAd(with: AdRequest(adUnitID: slot.yandex))
@@ -221,6 +222,7 @@ private struct BannerHost: UIViewRepresentable {
     final class Coordinator: NSObject, BannerAdViewDelegate, BannerViewDelegate {
         var onEvent: @MainActor (BannerWaterfallEvent) -> Void
         var onHeight: @MainActor (CGFloat) -> Void
+        weak var yandexView: BannerAdView?
         var isActive = true
         private let attemptId: Int
 
@@ -251,8 +253,8 @@ private struct BannerHost: UIViewRepresentable {
         // Yandex
         nonisolated func bannerAdViewDidLoad(_ adView: BannerAdView) {
             runOnMain { [weak self] in
-                guard let self else { return }
-                self.send(.yandexLoaded(attemptId: self.attemptId), height: adView.adContentSize().height)
+                guard let self, self.isActive, let view = self.yandexView else { return }
+                self.send(.yandexLoaded(attemptId: self.attemptId), height: view.adContentSize().height)
             }
         }
 

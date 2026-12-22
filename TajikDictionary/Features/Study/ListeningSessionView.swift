@@ -228,7 +228,6 @@ struct ListeningSessionView: View {
     @ViewBuilder
     private func fillInBlankQuizView(card: WordCardCandidate) -> some View {
         let clozeData = WordGameEngine.clozePromptAndAnswers(for: card, studyMode: settings.studyMode)
-        let partnerLang = settings.studyMode.translationTarget(for: card.language)
 
         VStack(spacing: 20) {
             ProgressView(value: Double(currentIndex + 1), total: Double(max(1, cards.count)))
