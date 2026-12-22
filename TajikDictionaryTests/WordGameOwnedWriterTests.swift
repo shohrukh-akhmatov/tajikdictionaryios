@@ -27,6 +27,48 @@ final class WordGameOwnedWriterTests: XCTestCase {
               requireExistingCard: existing, requireMatchingFavorite: favorite, now: now)
     }
 
+    func testAssistedRetryGuessAndExplicitHardNeverEarnIndependentCredit() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        for index in 0..<4 {
+            let grade = WordGameGradeRequest(card: card(Int64(index + 1)), isCorrect: true,
+                usedHintOrNearMiss: index == 0, responseMs: 2000, wasRetriedInRound: index == 1,
+                skill: .production, confidence: index == 2 ? .guessed : nil, isCollocation: true,
+                isFormPrompt: true, ratingOverride: index == 3 ? .hard : .easy,
+                sessionID: "assist", actualText: "", requireExistingCard: false,
+                requireMatchingFavorite: false, now: now)
+            let ack = try WordGameOwnedWriter.grade(grade, container: container, authorize: { true })
+            XCTAssertFalse(ack.newlyLearned)
+        }
+        let context = reader(container)
+        let rows = try context.fetch(FetchDescriptor<FlashcardProgress>())
+        XCTAssertEqual(rows.count, 4)
+        let hard = FsrsScheduler.review(current: FsrsState(), rating: .hard, elapsedDays: 0,
+            now: now, context: ReviewContext(skill: .production, grantsIndependentSkillEvidence: false))
+        for row in rows {
+            XCTAssertEqual(row.stabilityDays, hard.state.stabilityDays, accuracy: 0.00001)
+            XCTAssertEqual(row.productionReps + row.formReps + row.collocationReps, 0)
+        }
+        let day = try XCTUnwrap(try context.fetch(FetchDescriptor<DailyStudyLog>()).first)
+        XCTAssertEqual(day.wordsReviewed, 4)
+        XCTAssertEqual(day.wordsLearned, 0)
+        XCTAssertEqual(day.correctReviews, 0)
+    }
+
+    func testOwnerLossAfterSaveIsUnconfirmedAndOriginalGradeRemains() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        var checks = 0
+        XCTAssertThrowsError(try WordGameOwnedWriter.grade(request(card(55), correct: true),
+            container: container, authorize: { checks += 1; return checks <= 2 })) {
+            XCTAssertEqual($0 as? WordGameOwnedWriteError, .saveUnconfirmed)
+        }
+        let log = try XCTUnwrap(try reader(container).fetch(FetchDescriptor<DailyStudyLog>()).first)
+        XCTAssertEqual(log.wordsReviewed, 1)
+    }
+
     private func makeContainer(_ url: URL) throws -> ModelContainer {
         let schema = Schema([FlashcardProgress.self, DailyStudyLog.self, ErrorEventRecord.self, FavoriteItem.self])
         return try ModelContainer(for: schema, configurations: [

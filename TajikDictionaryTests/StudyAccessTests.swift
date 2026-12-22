@@ -217,3 +217,61 @@ final class StudyAccessTests: XCTestCase {
         XCTAssertNil(missing)
     }
 }
+
+extension StudyAccessTests {
+    func testLocalMilestonesAreDistinctAndSurviveRoundTrips() throws {
+        let cal = PracticeMilestones.calendar
+        let monday = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 21)))
+        var state = PracticeMilestones(day: PracticeMilestones.localDay(monday), goal: 5)
+        for offset in [0, 2, 4] {
+            let date = try XCTUnwrap(cal.date(byAdding: .day, value: offset, to: monday))
+            for id in 1...5 {
+                state.record(now: date.addingTimeInterval(Double(id)), id: Int64(id), unaided: id <= 4, target: 5)
+            }
+            state = try JSONDecoder().decode(PracticeMilestones.self, from: JSONEncoder().encode(state))
+            if offset < 4 { XCTAssertEqual(state.until, .distantPast) }
+        }
+        let friday = try XCTUnwrap(cal.date(byAdding: .day, value: 4, to: monday))
+        XCTAssertEqual(state.until, friday.addingTimeInterval(86_401))
+        XCTAssertNil(state.suggestion(now: friday, target: 5))
+        var consecutive = PracticeMilestones(day: PracticeMilestones.localDay(monday), goal: 5)
+        for offset in 0..<3 {
+            let date = try XCTUnwrap(cal.date(byAdding: .day, value: offset, to: monday))
+            for id in 1...5 { consecutive.record(now: date, id: Int64(id), unaided: id <= 4, target: 5) }
+        }
+        let wednesday = try XCTUnwrap(cal.date(byAdding: .day, value: 2, to: monday))
+        XCTAssertEqual(consecutive.suggestion(now: wednesday, target: 5), 10)
+        XCTAssertNil(state.suggestion(now: friday, target: 10))
+        let previous = state
+        state.record(now: friday.addingTimeInterval(100), id: 5, unaided: true, target: 5)
+        state.record(now: monday, id: 6, unaided: true, target: 5)
+        XCTAssertEqual(state, previous)
+        for id in 6...49 {
+            state.record(now: friday.addingTimeInterval(Double(id)), id: Int64(id), unaided: true, target: 5)
+        }
+        XCTAssertEqual(state.until, previous.until)
+        state.record(now: friday.addingTimeInterval(50), id: 50, unaided: true, target: 5)
+        let full = state
+        XCTAssertEqual(full.until, friday.addingTimeInterval(86_450))
+        state.record(now: friday.addingTimeInterval(51), id: 51, unaided: true, target: 5)
+        XCTAssertEqual(state, full)
+        state.record(now: try XCTUnwrap(cal.date(byAdding: .day, value: 7, to: monday)),
+                     id: 1, unaided: true, target: 5)
+        XCTAssertEqual(state.weekDays, 1)
+        XCTAssertEqual(state.until, full.until)
+    }
+
+    func testMissedTargetsSuggestLowerGoalWithoutChangingIt() throws {
+        let cal = PracticeMilestones.calendar
+        let first = cal.startOfDay(for: Date())
+        var state = PracticeMilestones(day: PracticeMilestones.localDay(first), goal: 15)
+        for offset in 0..<3 {
+            let date = try XCTUnwrap(cal.date(byAdding: .day, value: offset, to: first))
+            state.record(now: date, id: 1, unaided: true, target: 15)
+        }
+        let third = try XCTUnwrap(cal.date(byAdding: .day, value: 2, to: first))
+        XCTAssertEqual(state.suggestion(now: third, target: 15), 10)
+        XCTAssertEqual(state.goal, 15)
+        XCTAssertNil(state.suggestion(now: first, target: 15))
+    }
+}

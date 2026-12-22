@@ -44,9 +44,10 @@ enum DocumentTextExtractor {
             var parts: [String] = []
             var units = 0
             for i in 0..<pdf.pageCount {
-                if let page = pdf.page(at: i), let text = page.string {
-                    try appendWhole(text, separatorUnits: 1, to: &parts, units: &units)
+                guard let page = pdf.page(at: i), let text = page.string else {
+                    throw ReaderDocumentError.cannotReadFile
                 }
+                try appendWhole(text, separatorUnits: 1, to: &parts, units: &units)
             }
             let final = parts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !final.isEmpty else { throw ReaderDocumentError.cannotReadFile }
@@ -55,7 +56,8 @@ enum DocumentTextExtractor {
             return try extractEpubText(from: url)
         } else {
             let data = try readBounded(from: url, maxBytes: maxTextSourceBytes)
-            guard let string = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii) else {
+            guard let string = String(data: data, encoding: .utf8), !string.utf8.contains(0),
+                  !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ReaderDocumentError.cannotReadFile
             }
             guard string.utf16.count <= maxExtractedChars else { throw ReaderDocumentError.tooLarge }

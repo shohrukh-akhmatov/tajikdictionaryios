@@ -57,6 +57,20 @@ final class PrivateCallCreatorWireTests: XCTestCase {
             let port = Port([data])
             let service = PrivateCallWireService(port: port)
             switch operation {
+            case .accept, .lookupAcceptReceipt:
+                let token = try XCTUnwrap(request["token"] as? String)
+                let url = try XCTUnwrap(URL(string: "https://jahon.web.app/duel/private?lang=en&fmt=classic#p-" + token))
+                guard case .privateCall(let capability)? = StrictAppLinks.parse(url) else { return XCTFail("token") }
+                let input = try XCTUnwrap(PrivateCallCreateRequest(requestId: try XCTUnwrap(request["requestId"] as? String),
+                    lexiconVersion: try XCTUnwrap(request["lexiconVersion"] as? String)))
+                let result = try await service.accept(capability, request: input, lookup: operation == .lookupAcceptReceipt,
+                                                      current: { true })
+                if response["status"] as? String == "taken" { XCTAssertEqual(result, .taken) }
+                else {
+                    XCTAssertEqual(result, .reserved(.init(matchId: try XCTUnwrap(response["matchId"] as? String),
+                        generation: try XCTUnwrap((response["generation"] as? NSNumber)?.int64Value),
+                        readyDeadlineMs: try XCTUnwrap((response["readyDeadlineMs"] as? NSNumber)?.int64Value))))
+                }
             case .create, .lookupCreateReceipt:
                 let input = try XCTUnwrap(PrivateCallCreateRequest(requestId: try XCTUnwrap(request["requestId"] as? String),
                     lexiconVersion: try XCTUnwrap(request["lexiconVersion"] as? String)))
@@ -84,6 +98,14 @@ final class PrivateCallCreatorWireTests: XCTestCase {
                 case "unknown": XCTAssertEqual(value, .unknown)
                 default: XCTFail("unexpected creator fixture")
                 }
+            case .join, .lookupJoinReceipt, .decline, .lookupDeclineReceipt:
+                let reservation = PrivateCallReservation(matchId: try XCTUnwrap(request["matchId"] as? String),
+                                                         generation: 1, readyDeadlineMs: 25000)
+                let result = try await service.participant(operation, reservation, requestId: request["requestId"] as? String,
+                                                           slot: "creator", lexicon: "synthetic-en-v1", current: { true })
+                XCTAssertEqual(result, response["status"] as? String == "ready" ? .ready : .closed)
+            case .reservationStatus, .startForParticipant, .lookupParticipantStartReceipt:
+                return XCTFail("unexpected fixture")
             case .cancel, .lookupCancel:
                 let input = try XCTUnwrap(PrivateCallCancelRequest(callId: try XCTUnwrap(request["callId"] as? String),
                     requestId: try XCTUnwrap(request["requestId"] as? String)))
@@ -98,7 +120,104 @@ final class PrivateCallCreatorWireTests: XCTestCase {
             XCTAssertEqual(encoded as NSDictionary, request as NSDictionary)
             count += 1
         }
-        XCTAssertEqual(count, 10) // Creator-only subset, no invented accept/start UI.
+        XCTAssertEqual(count, 18)
+    }
+
+    func testParticipantProjectionsRequireExactSlotGenerationTimingAndSchema() throws {
+        let source = #"[{"method":"reservationStatus","slot":"creator","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"reserved","matchId":"ZT37556FpnL95yIXCEGaPA","generation":1,"participantSlot":"creator","selfReady":false,"otherReady":true,"observedAtMs":10000,"readyDeadlineMs":25000}},{"method":"reservationStatus","slot":"acceptor","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"reserved","matchId":"ZT37556FpnL95yIXCEGaPA","generation":1,"participantSlot":"acceptor","selfReady":true,"otherReady":false,"observedAtMs":10000,"readyDeadlineMs":25000}},{"method":"reservationStatus","slot":"stranger","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"unknown"}},{"method":"startForParticipant","slot":"creator","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"unavailable"}},{"method":"lookupParticipantStartReceipt","slot":"acceptor","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"unknown"}},{"method":"reservationStatus","slot":"creator","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"countdown","matchId":"ZT37556FpnL95yIXCEGaPA","generation":1,"participantSlot":"creator","selfReady":true,"otherReady":true,"observedAtMs":10000,"readyDeadlineMs":25000,"countdownDeadlineMs":12000,"reservationExpiresAtMs":14000}},{"method":"reservationStatus","slot":"acceptor","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"countdown","matchId":"ZT37556FpnL95yIXCEGaPA","generation":1,"participantSlot":"acceptor","selfReady":true,"otherReady":true,"observedAtMs":10000,"readyDeadlineMs":25000,"countdownDeadlineMs":12000,"reservationExpiresAtMs":14000}},{"method":"startForParticipant","slot":"acceptor","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"unavailable"}},{"method":"startForParticipant","slot":"creator","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"started","matchId":"ZT37556FpnL95yIXCEGaPA","generation":1,"participantSlot":"creator","firstSlot":"creator","firstLetter":"A","startedAtMs":12000,"deadlineMs":42000,"lexiconVersion":"synthetic-en-v1","language":"en","format":"classic","timing":"fixed-live","turnDurationMs":30000}},{"method":"startForParticipant","slot":"acceptor","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"started","matchId":"ZT37556FpnL95yIXCEGaPA","generation":1,"participantSlot":"acceptor","firstSlot":"creator","firstLetter":"A","startedAtMs":12000,"deadlineMs":42000,"lexiconVersion":"synthetic-en-v1","language":"en","format":"classic","timing":"fixed-live","turnDurationMs":30000}},{"method":"lookupParticipantStartReceipt","slot":"creator","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"started","matchId":"ZT37556FpnL95yIXCEGaPA","generation":1,"participantSlot":"creator","firstSlot":"creator","firstLetter":"A","startedAtMs":12000,"deadlineMs":42000,"lexiconVersion":"synthetic-en-v1","language":"en","format":"classic","timing":"fixed-live","turnDurationMs":30000}},{"method":"lookupParticipantStartReceipt","slot":"acceptor","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"started","matchId":"ZT37556FpnL95yIXCEGaPA","generation":1,"participantSlot":"acceptor","firstSlot":"creator","firstLetter":"A","startedAtMs":12000,"deadlineMs":42000,"lexiconVersion":"synthetic-en-v1","language":"en","format":"classic","timing":"fixed-live","turnDurationMs":30000}},{"method":"startForParticipant","slot":"stranger","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"unavailable"}},{"method":"lookupParticipantStartReceipt","slot":"stranger","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"unknown"}},{"method":"reservationStatus","slot":"creator","request":{"matchId":"ZT37556FpnL95yIXCEGaPA","generation":1},"response":{"status":"unknown"}},{"method":"reservationStatus","slot":"creator","request":{"matchId":"MvxxQkNo_3Z1nxMUBGjZkQ","generation":1},"response":{"status":"closed"}},{"method":"reservationStatus","slot":"acceptor","request":{"matchId":"MvxxQkNo_3Z1nxMUBGjZkQ","generation":1},"response":{"status":"closed"}},{"method":"reservationStatus","slot":"stranger","request":{"matchId":"MvxxQkNo_3Z1nxMUBGjZkQ","generation":1},"response":{"status":"unknown"}}]"#
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(source.utf8)) as? [[String: Any]])
+        XCTAssertEqual(rows.count, 18)
+        for row in rows {
+            let slot = row["slot"] as? String == "acceptor" ? "acceptor" : "creator"
+            let op = try XCTUnwrap(PrivateCallWireOperation(rawValue: try XCTUnwrap(row["method"] as? String)))
+            let req = try XCTUnwrap(row["request"] as? [String: Any])
+            var response = try XCTUnwrap(row["response"] as? [String: Any])
+            let id = try XCTUnwrap(req["matchId"] as? String)
+            let r = PrivateCallReservation(matchId: id, generation: 1, readyDeadlineMs: 25000)
+            let data = try XCTUnwrap(PrivateCallWire.participantBody(r, requestId: nil))
+            XCTAssertEqual(try JSONSerialization.jsonObject(with: data) as? NSDictionary, req as NSDictionary)
+            func read(_ side: String) throws -> PrivateCallWire.ParticipantReply? {
+                PrivateCallWire.participantReply(op, try JSONSerialization.data(withJSONObject: response),
+                                                 r, slot: side, lexicon: "synthetic-en-v1")
+            }
+            let value = try XCTUnwrap(read(slot))
+            switch response["status"] as? String {
+            case "reserved":
+                XCTAssertEqual(value, .status(ready: slot == "acceptor", otherReady: slot == "creator",
+                                              observed: 10000, countdown: nil, expires: nil))
+            case "countdown":
+                XCTAssertEqual(value, .status(ready: true, otherReady: true, observed: 10000, countdown: 12000, expires: 14000))
+            case "started": XCTAssertEqual(value, .started(firstSlot: "creator", letter: "A", started: 12000, deadline: 42000))
+            case "unknown": XCTAssertEqual(value, .unknown)
+            case "unavailable": XCTAssertEqual(value, .unavailable)
+            case "closed": XCTAssertEqual(value, .closed)
+            default: XCTFail("unsupported fixture")
+            }
+            if response["participantSlot"] != nil {
+                XCTAssertNil(try read(slot == "creator" ? "acceptor" : "creator"))
+                response["generation"] = 2
+                XCTAssertNil(try read(slot))
+                response["generation"] = 1
+                if response["selfReady"] != nil { response["selfReady"] = 1 }
+                else { response["deadlineMs"] = 42001 }
+                XCTAssertNil(try read(slot))
+            }
+            response["uid"] = "invalid"
+            XCTAssertNil(try read(slot))
+        }
+    }
+
+    func testParticipantJoinLostAckLocksRequestUntilLookup() async throws {
+        let port = Port([Data(#"{"status":"reserved","matchId":"m","generation":1,"participantSlot":"creator","selfReady":false,"otherReady":true,"observedAtMs":10000,"readyDeadlineMs":25000}"#.utf8),
+                         nil, Data(#"{"status":"ready","matchId":"m","generation":1}"#.utf8)])
+        let service = PrivateCallWireService(port: port)
+        let session = ParticipantSession()
+        let reservation = PrivateCallReservation(matchId: "m", generation: 1, readyDeadlineMs: 25000)
+        func tap(_ op: PrivateCallWireOperation, _ rendered: UUID? = nil) async {
+            await session.send(op, rendered: rendered ?? session.revision, reservation: reservation, slot: "creator",
+                               version: "v1", service: service, current: { true })
+        }
+        let old = session.revision
+        await tap(.join)
+        await tap(.reservationStatus)
+        await tap(.join, old)
+        await tap(.join)
+        await tap(.decline)
+        XCTAssertEqual(session.actions, [.lookupJoinReceipt])
+        await tap(.lookupJoinReceipt)
+        XCTAssertEqual(session.reply, .ready)
+        XCTAssertEqual(session.actions, [.reservationStatus])
+        session.retire()
+        await tap(.reservationStatus)
+        XCTAssertEqual(port.calls.map(\.0), [.reservationStatus, .join, .lookupJoinReceipt])
+        XCTAssertEqual(port.calls.dropFirst().first?.1, port.calls.last?.1)
+    }
+
+    func testInvitationRequiresTapThenOnlyExactLookupAfterLostResponse() async throws {
+        let url = try XCTUnwrap(URL(string: "https://jahon.web.app/duel/private?lang=en&fmt=classic#p-" +
+            String(repeating: "A", count: 43)))
+        guard case .privateCall(let token)? = StrictAppLinks.parse(url) else { return XCTFail("syntax") }
+        let invitation = PrivateInvitation(token)
+        let visit = UUID()
+        let port = Port([nil, try response("lookupAcceptReceipt", status: "reserved")])
+        let service = PrivateCallWireService(port: port)
+        func tap(_ revision: UUID) async {
+            await invitation.submit(rendered: revision, mounted: visit, version: "synthetic-en-v1",
+                                    service: service, current: { true })
+        }
+        let first = invitation.revision
+        XCTAssertTrue(port.calls.isEmpty)
+        await tap(first)
+        XCTAssertEqual(invitation.reply, .unknown)
+        await tap(first)
+        XCTAssertEqual(port.calls.count, 1)
+        await tap(invitation.revision)
+        guard case .reserved? = invitation.reply else { return XCTFail("reservation only") }
+        await tap(invitation.revision)
+        XCTAssertEqual(port.calls.map { $0.0 }, [.accept, .lookupAcceptReceipt])
+        XCTAssertEqual(port.calls.first?.1, port.calls.last?.1)
+        XCTAssertNil(PrivateCallWire.decodeAcceptance(Data(#"{"status":"taken"}"#.utf8), lookup: true))
+        XCTAssertNil(PrivateCallWire.decodeAcceptance(Data(#"{"status":"taken","uid":"x"}"#.utf8), lookup: false))
     }
 
     func testStrictReplySchemaRejectsAmbiguousAndMalformedValues() throws {
@@ -230,6 +349,15 @@ final class PrivateCallCreatorWireTests: XCTestCase {
         XCTAssertEqual(callId, known.callId)
         XCTAssertEqual(port.calls.map { $0.0 }, [.create, .creatorStatus])
         state.retire(expected: next)
+        guard case .reservedUnknown(let retiredID, _) = state.stage else { return XCTFail("stale reservation") }
+        XCTAssertEqual(retiredID, known.callId)
+        let third = UUID()
+        XCTAssertTrue(state.mount(scope: original, visit: third))
+        port.replies.append(reserved)
+        await state.status(rendered: state.revision, service: service, share: false,
+                           current: { state.allowsVisit(third) }, publishShare: { _ in XCTFail("no share") })
+        guard case .reserved = state.stage else { return XCTFail("fresh reservation") }
+        state.retire(expected: third)
         XCTAssertFalse(state.mount(scope: scope(object, profile: "other"), visit: UUID()))
         XCTAssertFalse(state.mount(scope: original, visit: UUID())) // No remint after owner change.
         XCTAssertEqual(state.stage, .unavailable)
@@ -256,6 +384,50 @@ final class PrivateCallCreatorWireTests: XCTestCase {
         XCTAssertEqual(port.calls.map { $0.0 }, [.create, .creatorStatus, .lookupCreateReceipt])
         XCTAssertEqual(port.calls[0].1, port.calls[2].1)
         guard case .waiting = state.stage else { return XCTFail("original bearer only") }
+    }
+
+    func testFailedTokenRecoveryRequiresNewStatusBeforeExactRetry() async throws {
+        let waiting = try response("create", status: "waiting")
+        let status = try response("creatorStatus", status: "waiting")
+        let other = try response("create", status: "waiting", index: 1)
+        let changed = String(decoding: waiting, as: UTF8.self).replacingOccurrences(of: "910000", with: "910001")
+        let failures: [Data?] = [other, Data(changed.utf8), nil, Data(#"{"status":"unknown"}"#.utf8), waiting]
+        for (index, reply) in failures.enumerated() {
+            let port = Port([waiting, status, reply, status, waiting])
+            let service = PrivateCallWireService(port: port)
+            let state = PrivateCallCreatorController()
+            let object = NSObject()
+            let original = scope(object)
+            XCTAssertTrue(state.mount(scope: original, visit: UUID()))
+            await state.create(rendered: state.revision, lexiconVersion: original.lexiconVersion,
+                               service: service, current: { true })
+            state.retire()
+            XCTAssertTrue(state.mount(scope: original, visit: UUID()))
+            await state.status(rendered: state.revision, service: service, share: false,
+                               current: { true }, publishShare: { _ in XCTFail("no share") })
+            guard case .recoverToken(let known) = state.stage else { return XCTFail("waiting proof") }
+            let lookup = Task { @MainActor in
+                if index == failures.count - 1 {
+                    port.beforeReply = { withUnsafeCurrentTask { $0?.cancel() } }
+                }
+                await state.create(rendered: state.revision, lexiconVersion: original.lexiconVersion,
+                                   service: service, current: { true })
+            }
+            await lookup.value
+            port.beforeReply = nil
+            XCTAssertEqual(state.stage, .recoverKnown(known))
+            await state.create(rendered: state.revision, lexiconVersion: original.lexiconVersion,
+                               service: service, current: { true })
+            XCTAssertEqual(port.calls.count, 3)
+            await state.status(rendered: state.revision, service: service, share: false,
+                               current: { true }, publishShare: { _ in XCTFail("no share") })
+            await state.create(rendered: state.revision, lexiconVersion: original.lexiconVersion,
+                               service: service, current: { true })
+            XCTAssertEqual(port.calls.map { $0.0 }, [.create, .creatorStatus, .lookupCreateReceipt,
+                                                    .creatorStatus, .lookupCreateReceipt])
+            XCTAssertEqual(port.calls.last?.1, port.calls.first?.1)
+            guard case .waiting = state.stage else { return XCTFail("same request recovered") }
+        }
     }
 
     func testLocalDispatchDenialAndUnadmittedResponseRemainUnknown() async throws {

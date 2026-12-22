@@ -405,8 +405,43 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.adFreeUntilEpoch) }
     }
 
+    private var milestoneRevision = UUID()
+
+    private var milestoneKey: String? {
+        let matches = profiles.filter { $0.id.utf8.elementsEqual(activeProfileId.utf8) }
+        guard matches.count == 1, let profile = matches.first, profile.kind == .adult else { return nil }
+        return "practice_milestones_v1_\(profile.createdAtMs)_\(Data(profile.id.utf8).base64EncodedString())"
+    }
+
+    var practiceMilestones: PracticeMilestones? {
+        _ = milestoneRevision
+        guard let key = milestoneKey, let data = defaults.data(forKey: key), data.count <= 4096,
+              let state = try? JSONDecoder().decode(PracticeMilestones.self, from: data), state.valid
+        else { return nil }
+        return state
+    }
+
+    // One owner-specific value contains both the grant receipt and its expiry.
+    // Never recover an unknown grant by inspecting imported or legacy totals.
+    func recordCompletedItem(id: Int64, unaided: Bool, at now: Date, current: () -> Bool) {
+        guard current(), let key = milestoneKey else { return }
+        var record: PracticeMilestones
+        if defaults.object(forKey: key) == nil {
+            record = PracticeMilestones(day: PracticeMilestones.localDay(now), goal: dailyGoal)
+        } else {
+            guard let stored = practiceMilestones else { return }
+            record = stored
+        }
+        record.record(now: now, id: id, unaided: unaided, target: dailyGoal)
+        guard record.valid, record != practiceMilestones, let data = try? JSONEncoder().encode(record),
+              current(), key == milestoneKey else { return }
+        defaults.set(data, forKey: key)
+        if defaults.data(forKey: key) == data { milestoneRevision = UUID() }
+    }
+
     var adsRemovedEffective: Bool {
-        studyPlan >= .adFree || adsRemoved || Date().timeIntervalSince1970 < adFreeUntilEpoch
+        activeProfile.isChild || studyPlan >= .adFree || adsRemoved ||
+            Date().timeIntervalSince1970 < adFreeUntilEpoch || (practiceMilestones?.until ?? .distantPast) > Date()
     }
 
     func syncWidgetWeeklyProgress(completedDays: Int, goalDays: Int) {
@@ -1565,16 +1600,18 @@ final class SettingsStore {
         }
     }
 
-    /// Exports all learner profiles (up to 3) into a cross-platform `ProfileBackup v1` JSON Data payload,
-    /// and writes a local/iCloud backup snapshot automatically.
+    /// Return only the requested file. A failed query must never look like an empty profile.
     func exportAllProfilesData() throws -> Data {
         var entries: [FavoritesBackup.ProfileEntryBackup] = []
         for profile in profiles {
-            let ctx = try modelContainer(for: profile.id).mainContext
-            let favs = (try? ctx.fetch(FetchDescriptor<FavoriteItem>())) ?? []
-            let cards = (try? ctx.fetch(FetchDescriptor<FlashcardProgress>())) ?? []
-            let logs = (try? ctx.fetch(FetchDescriptor<DailyStudyLog>())) ?? []
-            let weeklyRecords = ((try? ctx.fetch(FetchDescriptor<WeeklyChallengeRecord>())) ?? [])
+            let container = try modelContainer(for: profile.id)
+            guard !container.mainContext.hasChanges else { throw CocoaError(.fileWriteUnknown) }
+            let ctx = ModelContext(container)
+            ctx.autosaveEnabled = false
+            let favs = try ctx.fetch(FetchDescriptor<FavoriteItem>())
+            let cards = try ctx.fetch(FetchDescriptor<FlashcardProgress>())
+            let logs = try ctx.fetch(FetchDescriptor<DailyStudyLog>())
+            let weeklyRecords = try ctx.fetch(FetchDescriptor<WeeklyChallengeRecord>())
                 .sorted { $0.weekKey < $1.weekKey }
             let favRecords = favs.map { item in
                 FavoritesBackup.Record(
@@ -1650,9 +1687,7 @@ final class SettingsStore {
                 )
             )
         }
-        let data = try FavoritesBackup.encodeProfiles(profiles: entries, activeProfileId: activeProfile.id)
-        saveCloudAndLocalSnapshot(data)
-        return data
+        return try FavoritesBackup.encodeProfiles(profiles: entries, activeProfileId: activeProfile.id)
     }
 
     /// Imports either a multi-profile `ProfileBackup v1` JSON or a legacy single-profile backup (v1/v2).
@@ -1941,19 +1976,87 @@ final class SettingsStore {
         return favorites.count + flashcards.count
     }
 
-    private func saveCloudAndLocalSnapshot(_ data: Data) {
-        let fm = FileManager.default
-        if let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            let dir = appSupport.appendingPathComponent("TajikDictionary/Backups", isDirectory: true)
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            let fileURL = dir.appendingPathComponent("tajik-dictionary-profiles.json")
-            try? data.write(to: fileURL, options: .atomic)
+}
+
+/// Local receipts only. A repeat of an already completed card cannot add another item.
+/// The calendar day and ISO week use the device time zone, including DST changes.
+struct PracticeMilestones: Codable, Equatable {
+    struct Counts: Codable, Equatable {
+        var completed = 0
+        var independent = 0
+    }
+
+    var day: Date
+    var weekDays = 0
+    var until: Date = .distantPast
+    var items: Set<Int64> = []
+    var independent = 0
+    var goal: Int
+    var previous: [Counts] = []
+
+    static var calendar: Calendar {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = .current
+        return calendar
+    }
+
+    // Store a civil day as a UTC date so changing offset cannot reopen the same date.
+    private static var civilCalendar: Calendar {
+        var value = Calendar(identifier: .iso8601)
+        value.timeZone = TimeZone(secondsFromGMT: 0)!
+        return value
+    }
+
+    static func localDay(_ now: Date) -> Date {
+        let local = calendar
+        let shifted = now.addingTimeInterval(Double(local.timeZone.secondsFromGMT(for: now)))
+        return civilCalendar.startOfDay(for: shifted)
+    }
+
+    var valid: Bool {
+        (1...7).contains(weekDays) && Self.civilCalendar.startOfDay(for: day) == day &&
+            weekDays <= (Self.civilCalendar.component(.weekday, from: day) + 5) % 7 + 1 && goal > 0 && (1...50).contains(items.count) &&
+            items.allSatisfy { $0 > 0 } && (0...items.count).contains(independent) &&
+            previous.count <= 2 && previous.allSatisfy {
+                (1...50).contains($0.completed) && (0...$0.completed).contains($0.independent)
+            }
+    }
+
+    mutating func record(now: Date, id: Int64, unaided: Bool, target: Int) {
+        let cal = Self.civilCalendar
+        let today = Self.localDay(now)
+        guard id > 0, target > 0, today >= day, now.timeIntervalSince1970 > 0 else { return }
+        let fresh = today > day
+        guard fresh || (items.count < 50 && !items.contains(id)) else { return }
+        if target != goal || today.timeIntervalSince(day) > 86_400 {
+            previous = []
+        } else if fresh && !items.isEmpty {
+            previous = Array((previous + [Counts(completed: items.count, independent: independent)]).suffix(2))
         }
-        if plusActive, let ubiquity = fm.url(forUbiquityContainerIdentifier: nil) {
-            let docs = ubiquity.appendingPathComponent("Documents", isDirectory: true)
-            try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
-            let cloudURL = docs.appendingPathComponent("tajik-dictionary-profiles.json")
-            try? data.write(to: cloudURL, options: .atomic)
+        if !cal.isDate(day, equalTo: today, toGranularity: .weekOfYear) { weekDays = 0 }
+        let thirdDay = (fresh || items.isEmpty) && weekDays == 2
+        if fresh || items.isEmpty { weekDays += 1 }
+        if fresh { items = []; independent = 0 }
+        goal = target
+        day = today
+        items.insert(id)
+        if unaided { independent += 1 }
+        if thirdDay || items.count == 50 { until = max(until, now.addingTimeInterval(86_400)) }
+    }
+
+    func suggestion(now: Date, target: Int) -> Int? {
+        guard valid, day == Self.localDay(now),
+              goal == target, previous.count == 2 else { return nil }
+        let days = previous + [Counts(completed: items.count, independent: independent)]
+        let count = days.reduce(0) { $0 + $1.completed }
+        let correct = days.reduce(0) { $0 + $1.independent }
+        let ladder = [5, 10, 15, 25, 35, 50]
+        if days.allSatisfy({ $0.completed >= goal }) && correct * 100 >= count * 80 {
+            return ladder.first { $0 > goal }
         }
+        if days.allSatisfy({ $0.completed < goal }) || correct * 100 < count * 65 {
+            return ladder.last { $0 < goal }
+        }
+        return nil
     }
 }

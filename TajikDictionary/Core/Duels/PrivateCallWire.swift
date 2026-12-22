@@ -1,9 +1,9 @@
 import Foundation
 
-/// Private creator wire only. No provider, auth/account fallback, preview,
-/// recipient acceptance, join/start or legacy DuelLaunchConfig is defined here.
+/// No provider or auth/account fallback. An acceptance receipt is never a start.
 enum PrivateCallWireOperation: String {
-    case create, lookupCreateReceipt, creatorStatus, cancel
+    case reservationStatus, join, lookupJoinReceipt, decline, lookupDeclineReceipt, startForParticipant, lookupParticipantStartReceipt
+    case create, lookupCreateReceipt, creatorStatus, cancel, accept, lookupAcceptReceipt
     case lookupCancel = "lookupCancelReceipt"
 }
 
@@ -62,6 +62,11 @@ struct PrivateCallReservation: Equatable {
     let readyDeadlineMs: Int64
 }
 
+enum InvitationReply: Equatable {
+    case reserved(PrivateCallReservation)
+    case taken, unavailable, unknown
+}
+
 enum PrivateCallCreateReply: Equatable {
     case waiting(PrivateCallWaiting)
     case unavailable
@@ -83,7 +88,7 @@ enum PrivateCallCancelReply: Equatable {
 
 /// Strict flat JSON schema for the actual creator wire. Every field is ASCII
 /// ID/status/token or an unsigned safe integer; no escapes, nesting, duplicate
-/// keys, trailing data, negative zero, booleans, lossy number conversions or
+/// keys, trailing data, negative zero, coerced booleans, lossy number conversions or
 /// unknown fields. Backend's exact emitted fixture is the acceptance baseline.
 enum PrivateCallWire {
     static let maxSafe: Int64 = 9_007_199_254_740_991
@@ -111,6 +116,8 @@ enum PrivateCallWire {
     }
 
     private enum Atom: Equatable {
+        case flag(Bool)
+        var flag: Bool? { if case .flag(let value) = self { return value }; return nil }
         case string(String)
         case integer(Int64)
         var string: String? { if case .string(let v) = self { return v }; return nil }
@@ -164,7 +171,13 @@ enum PrivateCallWire {
             while true {
                 guard let key = quoted(), !key.isEmpty, result[key] == nil, take(58) else { return nil }
                 whitespace()
-                if index < bytes.count, bytes[index] == 34 {
+                if bytes[index...].starts(with: "true".utf8) {
+                    index += 4
+                    result[key] = .flag(true)
+                } else if bytes[index...].starts(with: "false".utf8) {
+                    index += 5
+                    result[key] = .flag(false)
+                } else if index < bytes.count, bytes[index] == 34 {
                     guard let value = quoted() else { return nil }
                     result[key] = .string(value)
                 } else {
@@ -220,6 +233,74 @@ enum PrivateCallWire {
         }
     }
 
+    enum ParticipantReply: Equatable {
+        case status(ready: Bool, otherReady: Bool, observed: Int64, countdown: Int64?, expires: Int64?)
+        // Historical receipt only. No current-turn or active clock authority.
+        case started(firstSlot: String, letter: String, started: Int64, deadline: Int64)
+        case closed, ready, unknown, unavailable
+    }
+
+    static func participantBody(_ r: PrivateCallReservation, requestId: String?) -> Data? {
+        guard validID(r.matchId), validUInt(r.generation), requestId.map(validID) ?? true else { return nil }
+        let suffix = requestId.map { ",\"requestId\":\"\($0)\"" } ?? ""
+        return Data("{\"matchId\":\"\(r.matchId)\",\"generation\":\(r.generation)\(suffix)}".utf8)
+    }
+
+    static func participantReply(_ op: PrivateCallWireOperation, _ data: Data, _ r: PrivateCallReservation,
+                                 slot: String, lexicon: String) -> ParticipantReply? {
+        guard let f = fields(data), let status = f["status"]?.string, ["creator", "acceptor"].contains(slot),
+              validID(lexicon) else { return nil }
+        if f.count == 1 {
+            switch op {
+            case .reservationStatus:
+                if status == "closed" { return .closed }
+                return status == "unknown" ? .unknown : nil
+            case .lookupJoinReceipt, .lookupDeclineReceipt, .lookupParticipantStartReceipt:
+                if op == .lookupDeclineReceipt && status == "declined" { return .closed }
+                return status == "unknown" ? .unknown : nil
+            case .join, .decline, .startForParticipant:
+                if op == .decline && status == "declined" { return .closed }
+                return status == "unavailable" ? .unavailable : nil
+            default: return nil
+            }
+        }
+        guard f["matchId"]?.string == r.matchId, f["generation"]?.integer == r.generation else { return nil }
+        if op == .join || op == .lookupJoinReceipt {
+            return status == "ready" && f.count == 3 ? .ready : nil
+        }
+        guard f["participantSlot"]?.string == slot else { return nil }
+        if op == .reservationStatus {
+            guard let ready = f["selfReady"]?.flag, let other = f["otherReady"]?.flag,
+                  let observed = f["observedAtMs"]?.integer, f["readyDeadlineMs"]?.integer == r.readyDeadlineMs
+            else { return nil }
+            if status == "reserved", f.count == 8, !(ready && other), observed < r.readyDeadlineMs {
+                return .status(ready: ready, otherReady: other, observed: observed, countdown: nil, expires: nil)
+            }
+            guard status == "countdown", f.count == 10, ready, other,
+                  let countdown = f["countdownDeadlineMs"]?.integer, let expiry = f["reservationExpiresAtMs"]?.integer,
+                  (1...30_000).contains(expiry - countdown), countdown - observed <= 10_000, observed < expiry
+            else { return nil }
+            return .status(ready: true, otherReady: true, observed: observed, countdown: countdown, expires: expiry)
+        }
+        guard op == .startForParticipant || op == .lookupParticipantStartReceipt,
+              status == "started", f.count == 13, let first = f["firstSlot"]?.string,
+              ["creator", "acceptor"].contains(first), let letter = f["firstLetter"]?.string,
+              letter.utf8.count == 1, let byte = letter.utf8.first, (65...90).contains(byte),
+              let started = f["startedAtMs"]?.integer, let deadline = f["deadlineMs"]?.integer,
+              deadline - started == 30_000, f["turnDurationMs"]?.integer == 30_000, f["language"]?.string == "en",
+              f["format"]?.string == "classic", f["timing"]?.string == "fixed-live",
+              f["lexiconVersion"]?.string == lexicon else { return nil }
+        return .started(firstSlot: first, letter: letter, started: started, deadline: deadline)
+    }
+
+    static func decodeAcceptance(_ data: Data, lookup: Bool) -> InvitationReply? {
+        if case .reserved(let reservation)? = decodeStatus(data) { return .reserved(reservation) }
+        guard let f = fields(data), f.count == 1, let status = f["status"]?.string else { return nil }
+        if lookup { return status == "unknown" ? .unknown : nil }
+        if status == "taken" { return .taken }
+        return status == "unavailable" ? .unavailable : nil
+    }
+
     static func decodeCancel(_ data: Data, lookup: Bool) -> PrivateCallCancelReply? {
         guard let f = fields(data), f.count == 1, let status = f["status"]?.string else { return nil }
         if status == "cancelled" { return .cancelled }
@@ -266,6 +347,28 @@ final class PrivateCallWireService {
         }
         catch is CancellationError { throw CancellationError() }
         catch { throw PrivateCallWireError.unconfirmed } // Never export provider error text.
+    }
+
+    func participant(_ op: PrivateCallWireOperation, _ reservation: PrivateCallReservation, requestId: String?,
+                     slot: String, lexicon: String, current: @escaping @MainActor () -> Bool) async throws -> PrivateCallWire.ParticipantReply {
+        let needsID = [PrivateCallWireOperation.join, .lookupJoinReceipt, .decline, .lookupDeclineReceipt].contains(op)
+        guard needsID == (requestId != nil),
+              needsID || [PrivateCallWireOperation.reservationStatus, .startForParticipant, .lookupParticipantStartReceipt].contains(op),
+              let body = PrivateCallWire.participantBody(reservation, requestId: requestId)
+        else { throw PrivateCallWireError.unconfirmed }
+        let data = try await reply(op, body, current: current)
+        guard let value = PrivateCallWire.participantReply(op, data, reservation, slot: slot, lexicon: lexicon)
+        else { throw PrivateCallWireError.unconfirmed }
+        return value
+    }
+
+    func accept(_ token: PrivateCallCapability, request: PrivateCallCreateRequest, lookup: Bool,
+                current: @escaping @MainActor () -> Bool) async throws -> InvitationReply {
+        let data = try await reply(lookup ? .lookupAcceptReceipt : .accept,
+                                   token.acceptanceBody(request), current: current)
+        guard let value = PrivateCallWire.decodeAcceptance(data, lookup: lookup)
+        else { throw PrivateCallWireError.unconfirmed }
+        return value
     }
 
     func create(_ request: PrivateCallCreateRequest, lookup: Bool, current: @escaping @MainActor () -> Bool) async throws -> PrivateCallCreateReply {

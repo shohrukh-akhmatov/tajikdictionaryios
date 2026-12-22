@@ -34,13 +34,67 @@ struct PrivateCallIngressOwner: Equatable {
     }
 }
 
-/// The capability remains opaque, process-only, and never goes to legacy invite
-/// state, defaults, persistence, display, logs, or a provider from this route.
+/// All copies share revocable process-only custody. Only a separate explicit tap in
+/// the mounted Hub may invoke the acceptance port.
+@MainActor
+@Observable
+final class PrivateInvitation {
+    @ObservationIgnored private var token: PrivateCallCapability?
+    private var request: PrivateCallCreateRequest?
+    private var visit: UUID?
+    private var port: ObjectIdentifier?
+    private(set) var revision = UUID()
+    private(set) var busy = false
+    private(set) var reply: InvitationReply?
+    private let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+
+    init(_ capability: PrivateCallCapability) { token = capability }
+    var valid: Bool { ContinuousClock.now < deadline }
+
+    func retire() {
+        token = nil
+        reply = .unavailable
+        busy = false
+        revision = UUID()
+    }
+
+    func submit(rendered: UUID, mounted: UUID, version: String, service: PrivateCallWireService,
+                current: @escaping @MainActor () -> Bool) async {
+        guard rendered == revision, valid, !busy, current(), let token,
+              reply == nil || reply == .unknown else { return }
+        let lookup = request != nil
+        if !lookup {
+            request = PrivateCallCreateRequest(requestId: UUID().uuidString.lowercased(), lexiconVersion: version)
+            visit = mounted
+            port = ObjectIdentifier(service)
+        }
+        guard let request, request.lexiconVersion == version, visit == mounted,
+              port == ObjectIdentifier(service) else { retire(); return }
+        let attempted = UUID()
+        revision = attempted
+        busy = true
+        reply = .unknown
+        defer {
+            if revision == attempted { busy = false; revision = UUID() }
+        }
+        let result = try? await service.accept(token, request: request, lookup: lookup, current: {
+            self.revision == attempted && self.valid && current()
+        })
+        guard revision == attempted, valid, current(), !Task.isCancelled, let result else { return }
+        reply = result
+        if result != .unknown { self.token = nil }
+    }
+}
+
 struct PrivateCallIngressHandoff: Identifiable, Equatable {
     let id: UUID
     let rootVisit: UUID
     let owner: PrivateCallIngressOwner
-    let capability: PrivateCallCapability
+    let invitation: PrivateInvitation
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.rootVisit == rhs.rootVisit && lhs.owner == rhs.owner && lhs.invitation === rhs.invitation
+    }
 }
 
 struct PrivateCallIngressContext {
@@ -96,6 +150,8 @@ final class PrivateCallIngressState {
     /// All other VIEW events, modal/route departures and scene changes revoke
     /// both the open offer and any transferred receipt. No cleanup/persistence.
     func revokeRoute() {
+        pending?.invitation.retire()
+        handoff?.invitation.retire()
         pending = nil
         handoff = nil
         routeEpoch = UUID()
@@ -110,13 +166,21 @@ final class PrivateCallIngressState {
             renderedEpoch == routeEpoch && observedOwner != nil && observedOwner == firstOwner
         revokeRoute()
         guard eligible, let capability, let owner = observedOwner, let rootVisit else { return false }
-        pending = .init(id: UUID(), rootVisit: rootVisit, owner: owner, capability: capability)
+        let offer = PrivateCallIngressHandoff(id: UUID(), rootVisit: rootVisit, owner: owner,
+                                               invitation: PrivateInvitation(capability))
+        pending = offer
+        let id = offer.id
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard let self, self.pending?.id == id || self.handoff?.id == id else { return }
+            self.revokeRoute()
+        }
         return true
     }
 
     func isPending(_ offer: PrivateCallIngressHandoff, observedOwner: PrivateCallIngressOwner?) -> Bool {
         !permanentlyRetired && rootVisit == offer.rootVisit && firstOwner == offer.owner &&
-            observedOwner == offer.owner && pending == offer && handoff == nil
+            offer.invitation.valid && observedOwner == offer.owner && pending == offer && handoff == nil
     }
 
     /// Explicit neutral Open button only. Transfer once, no network, no claim.
@@ -130,7 +194,7 @@ final class PrivateCallIngressState {
 
     func isCurrent(_ receipt: PrivateCallIngressHandoff, observedOwner: PrivateCallIngressOwner?) -> Bool {
         !permanentlyRetired && rootVisit == receipt.rootVisit && firstOwner == receipt.owner &&
-            observedOwner == receipt.owner && handoff == receipt && pending == nil
+            receipt.invitation.valid && observedOwner == receipt.owner && handoff == receipt && pending == nil
     }
 
     /// Stale close callbacks cannot dismiss a replacement offer/handoff.

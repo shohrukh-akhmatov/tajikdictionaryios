@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import XCTest
 @testable import TajikDictionary
 
@@ -92,6 +93,31 @@ final class BoundedEpubExtractorTests: XCTestCase {
         XCTAssertTrue(text.contains("continued"))
         XCTAssertFalse(text.contains("hide CSS"))
         XCTAssertFalse(text.contains("hide JS"))
+    }
+
+    @MainActor
+    func testReaderImportRejectsRetiredVisitCollisionAndLostAck() throws {
+        let container = try ModelContainer(for: ReaderDocumentRecord.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        func save(_ content: String, _ current: () -> Bool) throws {
+            try ReaderView.persistImport(in: container, id: "doc", title: "Sample", format: "txt",
+                                         content: content, current: current)
+        }
+        let query = FetchDescriptor<ReaderDocumentRecord>()
+        var calls = 0
+        XCTAssertThrowsError(try save("stale") { calls += 1; return calls < 2 })
+        XCTAssertEqual(try ModelContext(container).fetchCount(query), 0)
+        calls = 0
+        XCTAssertThrowsError(try save("китоб") { calls += 1; return calls < 3 })
+        XCTAssertThrowsError(try save("overwrite") { true })
+        let reader = ModelContext(container)
+        XCTAssertEqual(try reader.fetch(query).map(\.bodyText), ["китоб"])
+    }
+
+    func testEmptyBinaryAndTruncatedUtf8AreRejected() {
+        for data in [Data(), Data(" \n".utf8), Data([65, 0, 66]), Data([65, 0xc3])] {
+            assertError(data, fileExtension: "txt", .cannotReadFile)
+        }
     }
 
     func testTextMarkdownWholeOutputLimitAndActualSourceBound() throws {

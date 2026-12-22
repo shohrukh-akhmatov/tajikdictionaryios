@@ -15,6 +15,10 @@ enum BrandConfig {
 struct PrivateCallCapability: Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     fileprivate let canonical: String
 
+    func acceptanceBody(_ request: PrivateCallCreateRequest) -> Data {
+        Data(#"{"token":"\#(canonical)","requestId":"\#(request.requestId)","lexiconVersion":"\#(request.lexiconVersion)"}"#.utf8)
+    }
+
     fileprivate init?(_ raw: String) {
         guard raw.utf8.count == 43, raw.utf8.allSatisfy({
             (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95

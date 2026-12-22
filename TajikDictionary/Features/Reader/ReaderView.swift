@@ -36,6 +36,8 @@ struct ReaderView: View {
     @State private var importError: String?
     @State private var isBuildingDeck = false
     @State private var showFileImporter = false
+    @State private var importVisit: UUID?
+    @State private var importing = false
     @State private var readerMode: DictionaryMode = .tjEn
     @State private var readerModeInitialized = false
 
@@ -82,7 +84,10 @@ struct ReaderView: View {
                         }
 
                         Button {
+                            guard !importing, let renderedSentenceVisit, renderedSentenceVisit == sentenceVisit,
+                                  sentenceReaderAuthorityCurrent() else { return }
                             rotateSentenceExplanation()
+                            importVisit = sentenceVisit
                             showFileImporter = true
                         } label: {
                             Image(systemName: "square.and.arrow.down")
@@ -304,27 +309,55 @@ struct ReaderView: View {
                 retireSentenceExplanation()
             }
             .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .text, .utf8PlainText, UTType.pdf, UTType(filenameExtension: "epub")].compactMap { $0 }) { result in
+                guard let visit = importVisit, !importing else { return }
+                importVisit = nil
+                guard visit == sentenceVisit, sentenceReaderAuthorityCurrent() else { return }
                 importError = nil
-                if let url = try? result.get(), url.startAccessingSecurityScopedResource() {
-                    defer { url.stopAccessingSecurityScopedResource() }
+                guard let url = try? result.get() else { return }
+                importing = true
+                Task { @MainActor in
+                    defer { importing = false }
                     do {
-                        let content = try DocumentTextExtractor.extractText(from: url)
+                        let content = try await Task.detached(priority: .userInitiated) {
+                            guard url.startAccessingSecurityScopedResource() else {
+                                throw ReaderDocumentError.cannotReadFile
+                            }
+                            defer { url.stopAccessingSecurityScopedResource() }
+                            return try DocumentTextExtractor.extractText(from: url)
+                        }.value
+                        try Task.checkCancellation()
+                        try Self.persistImport(in: modelContext.container, title: url.lastPathComponent,
+                                               format: url.pathExtension.lowercased(), content: content) {
+                            visit == sentenceVisit && sentenceReaderAuthorityCurrent()
+                        }
                         updateSentenceReaderText(content)
-                        let format = url.pathExtension.lowercased()
-                        let doc = ReaderDocumentRecord(
-                            title: url.lastPathComponent,
-                            format: format,
-                            bodyText: content,
-                            scrollOffset: 0
-                        )
-                        modelContext.insert(doc)
-                        try? modelContext.save()
                     } catch {
-                        importError = error.localizedDescription
+                        if visit == sentenceVisit, sentenceReaderAuthorityCurrent() {
+                            importError = String(localized: "Could not confirm the import. Check your library.")
+                        }
                     }
                 }
             }
         }
+    }
+
+    @MainActor
+    static func persistImport(in container: ModelContainer, id: String = UUID().uuidString, title: String,
+                              format: String, content: String, current: () -> Bool) throws {
+        guard current() else { throw CancellationError() }
+        let writer = ModelContext(container)
+        writer.autosaveEnabled = false
+        var query = FetchDescriptor<ReaderDocumentRecord>(predicate: #Predicate { $0.id == id })
+        query.fetchLimit = 2
+        guard try writer.fetch(query).isEmpty else { throw ReaderDocumentError.invalidFormat }
+        writer.insert(ReaderDocumentRecord(id: id, title: title, format: format, bodyText: content))
+        guard current() else { throw CancellationError() }
+        try writer.save()
+        let reader = ModelContext(container)
+        let rows = try reader.fetch(query)
+        guard rows.count == 1, let row = rows.first, row.title.utf8.elementsEqual(title.utf8),
+              row.format == format, row.bodyText.utf8.elementsEqual(content.utf8), row.scrollOffset == 0,
+              current() else { throw ReaderDocumentError.cannotReadFile }
     }
 
     // Synchronous changes retire old rendered controls even across A→B→A.

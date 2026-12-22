@@ -1,6 +1,566 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Join and confirm readiness": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Join and confirm readiness"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Присоединиться и подтвердить готовность"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пайвастан ва тасдиқи омодагӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qoʻshilish va tayyorlikni tasdiqlash"
+          }
+        }
+      }
+    },
+    "Decline challenge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decline challenge"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отклонить вызов"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рад кардани даъват"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taklifni rad etish"
+          }
+        }
+      }
+    },
+    "Request match start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request match start"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запросить начало матча"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дархости оғози бозӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oʻyinni boshlashni soʻrash"
+          }
+        }
+      }
+    },
+    "Check match start": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check match start"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить начало матча"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷидани оғози бозӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oʻyin boshlanganini tekshirish"
+          }
+        }
+      }
+    },
+    "Both players confirmed readiness.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Both players confirmed readiness."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оба игрока подтвердили готовность."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳар ду бозигар омодагиро тасдиқ карданд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ikkala oʻyinchi ham tayyorligini tasdiqladi."
+          }
+        }
+      }
+    },
+    "Ready. Waiting for the other player.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready. Waiting for the other player."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готовность подтверждена. Ждём второго игрока."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Омодагӣ тасдиқ шуд. Бозигари дигарро интизорем."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tayyorlik tasdiqlandi. Ikkinchi oʻyinchini kutyapmiz."
+          }
+        }
+      }
+    },
+    "Start confirmed. Live turns are unavailable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start confirmed. Live turns are unavailable."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Начало подтверждено. Ходы в реальном времени недоступны."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оғоз тасдиқ шуд. Бозӣ дар вақти воқеӣ дастрас нест."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Boshlanish tasdiqlandi. Jonli oʻyin mavjud emas."
+          }
+        }
+      }
+    },
+    "Could not confirm the import. Check your library.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm the import. Check your library."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить импорт. Проверьте библиотеку."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Воридкунӣ тасдиқ нашуд. Китобхонаро санҷед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import tasdiqlanmadi. Kutubxonani tekshiring."
+          }
+        }
+      }
+    },
+    "English Classic. 30 seconds per turn, unrated. Play fairly and respectfully. Accepting marks you ready.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English Classic. 30 seconds per turn, unrated. Play fairly and respectfully. Accepting marks you ready."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Английский, классика. 30 секунд на ход, без рейтинга. Играйте честно и уважайте соперника. Приняв вызов, вы подтверждаете готовность."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Англисӣ, бозии классикӣ. Барои ҳар навбат 30 сония, бе рейтинг. Боинсофона бозӣ кунед ва рақибро эҳтиром кунед. Бо қабули даъват омодагии худро тасдиқ мекунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingliz tili, klassik oʻyin. Har yurish uchun 30 soniya, reytingsiz. Halol oʻynang va raqibni hurmat qiling. Taklifni qabul qilib, tayyorligingizni tasdiqlaysiz."
+          }
+        }
+      }
+    },
+    "Accept challenge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accept challenge"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Принять вызов"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Қабули даъват"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taklifni qabul qilish"
+          }
+        }
+      }
+    },
+    "Check acceptance": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check acceptance"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить принятие"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷидани қабули даъват"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qabul qilinganini tekshirish"
+          }
+        }
+      }
+    },
+    "This challenge was already taken.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This challenge was already taken."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вызов уже принят другим игроком."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бозигари дигар аллакай даъватро қабул кард."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taklifni boshqa oʻyinchi qabul qilgan."
+          }
+        }
+      }
+    },
+    "Choose where to save a JSON file. Automatic cloud backup is unavailable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose where to save a JSON file. Automatic cloud backup is unavailable."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите, куда сохранить JSON-файл. Автоматическое облачное копирование недоступно."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҷойи сабти файли JSON-ро интихоб кунед. Нусхабардории худкор ба абр дастрас нест."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JSON fayli qayerga saqlanishini tanlang. Avtomatik bulutli nusxalash mavjud emas."
+          }
+        }
+      }
+    },
+    "Check backup file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check backup file"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить файл резервной копии"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷидани файли эҳтиётӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaxira faylini tekshirish"
+          }
+        }
+      }
+    },
+    "Keep the original file. Restore is unavailable until saved words can be matched safely. No data was changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the original file. Restore is unavailable until saved words can be matched safely. No data was changed."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохраните исходный файл. Восстановление недоступно до безопасного сопоставления слов. Данные не изменены."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Файли аслиро нигоҳ доред. То мутобиқсозии боэътимоди калимаҳо барқароркунӣ дастрас нест. Маълумот тағйир наёфт."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asl faylni saqlang. Soʻzlar ishonchli moslashtirilmaguncha tiklash mumkin emas. Maʼlumotlar oʻzgarmadi."
+          }
+        }
+      }
+    },
+    "JSON file exported": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JSON file exported"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JSON-файл экспортирован"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Файли JSON содир шуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JSON fayli eksport qilindi"
+          }
+        }
+      }
+    },
+    "Export profiles as JSON": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export profiles as JSON"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспорт профилей в JSON"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Содир кардани профилҳо ба JSON"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Profillarni JSON formatida eksport qilish"
+          }
+        }
+      }
+    },
+    "50 items today. Sleep helps memory. Rest or keep practising.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "50 items today. Sleep helps memory. Rest or keep practising."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сегодня уже 50 заданий. Сон помогает запоминать. Можно отдохнуть или продолжить."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имрӯз 50 супоришро иҷро кардед. Хоб ба хотира кумак мекунад. Истироҳат кунед ё идома диҳед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bugun 50 ta mashqni bajardingiz. Uyqu eslab qolishga yordam beradi. Dam oling yoki davom eting."
+          }
+        }
+      }
+    },
+    "Change daily goal to %d": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change daily goal to %d"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменить цель на %d заданий в день"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳадафи рӯзонаро ба %d расондан"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunlik maqsadni %d taga oʻzgartirish"
+          }
+        }
+      }
+    },
+    "Keep my goal": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep my goal"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оставить мою цель"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нигоҳ доштани ҳадаф"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maqsadimni saqlash"
+          }
+        }
+      }
+    },
     "Challenge by link": {
       "localizations": {
         "en": {

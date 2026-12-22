@@ -54,6 +54,7 @@ struct RootView: View {
     @State private var requestedMediaId: MediaSheetTarget?
     @State private var pendingDuelInviteCode = ""
     @State private var privateCallIngress = PrivateCallIngressState()
+    @Environment(\.privateCallService) private var privateService
 
     private var quickLookupBinding: Binding<String?> { $quickLookupQuery }
 
@@ -195,10 +196,9 @@ struct RootView: View {
             } else if let receipt = privateCallIngress.handoff,
                       selectedTab == .duels,
                       privateCallIngress.isCurrent(receipt, observedOwner: privateRouteOwner) {
-                // There is no admitted live provider in this build. Show a
-                // neutral local preview only, never an Accept/start action.
+                // A missing provider never exposes an acceptance action.
                 HStack {
-                    Text(verbatim: privateCopy.unavailable)
+                    Text(verbatim: privateService == nil ? privateCopy.unavailable : privateCopy.offer)
                         .font(.caption)
                     Spacer()
                     Button(AppLanguage.localized("Close")) { privateCallIngress.close(receipt) }

@@ -354,6 +354,7 @@ struct WordGameGradeRequest {
 }
 
 struct WordGameGradeACK {
+    let independentCorrect: Bool
     let xpAwarded: Int
     let newlyLearned: Bool
 }
@@ -442,22 +443,31 @@ enum WordGameOwnedWriter {
 
     static func grade(_ request: WordGameGradeRequest, container: ModelContainer,
                       authorize: () -> Bool, beforeSave: () throws -> Void = {}) throws -> WordGameGradeACK {
-        try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
+        guard request.responseMs >= 0,
+              request.isCorrect ? request.ratingOverride != .again :
+                (request.ratingOverride == nil || request.ratingOverride == .again)
+        else { throw WordGameOwnedWriteError.notAttempted }
+        let (ack, day, progress, skills) = try transaction(
+            container: container, authorize: authorize, beforeSave: beforeSave
+        ) { context in
             let card = request.card
             let now = request.now
             let isCorrect = request.isCorrect
-            let usedHintOrNearMiss = request.usedHintOrNearMiss
+            let assisted = isCorrect && (request.usedHintOrNearMiss || request.wasRetriedInRound ||
+                request.confidence == .guessed || request.ratingOverride == .hard)
+            let independent = isCorrect && !assisted
+            let usedHintOrNearMiss = request.usedHintOrNearMiss || assisted
             let responseMs = request.responseMs
             let wasRetriedInRound = request.wasRetriedInRound
             let skill = request.skill
             let confidence = request.confidence
             let isCollocation = request.isCollocation
             let isFormPrompt = request.isFormPrompt
-            let ratingOverride = request.ratingOverride
+            let ratingOverride: FsrsRating? = assisted ? .hard : request.ratingOverride
             let existing = try checkedCard(card, context: context,
                                            requireExisting: request.requireExistingCard,
                                            requireFavorite: request.requireMatchingFavorite)
-            let (updated, xpAwarded, newlyLearned) = WordGameEngine.evaluateAnswer(
+            let (updated, xpAwarded, firstReview) = WordGameEngine.evaluateAnswer(
                 existing: existing?.snapshot,
                 entryId: card.entryId,
                 isCorrect: isCorrect,
@@ -466,23 +476,8 @@ enum WordGameOwnedWriter {
                 wasRetriedInRound: wasRetriedInRound,
                 now: now
             )
-            let currentFsrs = existing.map {
-                FsrsState(
-                    stabilityDays: $0.stabilityDays,
-                    difficulty: $0.difficulty,
-                    reps: $0.repetitions,
-                    lapses: $0.lapses,
-                    vocabState: VocabState(rawValue: $0.vocabState) ?? .learning,
-                    recognitionReps: $0.recognitionReps,
-                    productionReps: $0.productionReps,
-                    contextReps: $0.contextReps,
-                    listeningReps: $0.listeningReps,
-                    formReps: $0.formReps,
-                    collocationReps: $0.collocationReps,
-                    calibratedGuesses: $0.calibratedGuesses,
-                    overconfidentErrors: $0.overconfidentErrors
-                )
-            } ?? FsrsState()
+            let newlyLearned = independent && firstReview
+            let currentFsrs = existing.map { skillState($0) } ?? FsrsState()
             let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
             let fsrsRating = FsrsScheduler.ratingForGameOutcome(
                 isCorrect: isCorrect,
@@ -500,11 +495,13 @@ enum WordGameOwnedWriter {
                     confidence: confidence,
                     isCollocation: isCollocation,
                     isFormPrompt: isFormPrompt,
-                    grantsIndependentSkillEvidence: !usedHintOrNearMiss
+                    grantsIndependentSkillEvidence: independent
                 )
             )
 
+            let saved: FlashcardProgress
             if let existing {
+                saved = existing
                 existing.masteryStage = updated.masteryStage
                 existing.stabilityDays = fsrsRes.state.stabilityDays
                 existing.repetitions = fsrsRes.state.reps
@@ -523,7 +520,7 @@ enum WordGameOwnedWriter {
                 existing.calibratedGuesses = fsrsRes.state.calibratedGuesses
                 existing.overconfidentErrors = fsrsRes.state.overconfidentErrors
             } else {
-                context.insert(FlashcardProgress(
+                saved = FlashcardProgress(
                     entryId: card.entryId,
                     lang: card.language.rawValue,
                     headword: card.headword,
@@ -547,7 +544,8 @@ enum WordGameOwnedWriter {
                     collocationReps: fsrsRes.state.collocationReps,
                     calibratedGuesses: fsrsRes.state.calibratedGuesses,
                     overconfidentErrors: fsrsRes.state.overconfidentErrors
-                ))
+                )
+                context.insert(saved)
             }
 
             if !isCorrect {
@@ -565,14 +563,46 @@ enum WordGameOwnedWriter {
             }
 
             let today = try checkedDay(WordGameEngine.dateKey(for: now), context: context)
-            let activeSecs = Int(min(60, max(1, (responseMs + 500) / 1000)))
+            let activeSecs = Int(max(1, (min(responseMs, 60_000) + 500) / 1000))
+            guard today.wordsReviewed >= 0, today.wordsReviewed < Int.max,
+                  today.wordsLearned >= 0, today.wordsLearned < Int.max,
+                  today.xpEarned >= 0, today.xpEarned <= Int.max - xpAwarded,
+                  today.studySeconds >= 0, today.studySeconds <= Int.max - activeSecs,
+                  (0...today.wordsReviewed).contains(today.correctReviews)
+            else { throw WordGameOwnedWriteError.notAttempted }
             today.wordsReviewed += 1
             if newlyLearned { today.wordsLearned += 1 }
             today.xpEarned += xpAwarded
             today.studySeconds += activeSecs
-            if isCorrect { today.correctReviews += 1 }
-            return WordGameGradeACK(xpAwarded: xpAwarded, newlyLearned: newlyLearned)
+            if independent { today.correctReviews += 1 }
+            return (WordGameGradeACK(independentCorrect: independent, xpAwarded: xpAwarded, newlyLearned: newlyLearned),
+                    today.snapshot, saved.snapshot, skillState(saved))
         }
+        // A lost admission or failed read after save is ambiguous. Never replay this exercise.
+        let reader = ModelContext(container)
+        reader.autosaveEnabled = false
+        let key = day.dateKey
+        do {
+            let days = try reader.fetch(FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == key }))
+            guard authorize(), days.count == 1, days.first?.snapshot == day,
+                  let card = try checkedCard(request.card, context: reader, requireExisting: true,
+                                             requireFavorite: request.requireMatchingFavorite),
+                  card.snapshot == progress, skillState(card) == skills, authorize()
+            else { throw WordGameOwnedWriteError.saveUnconfirmed }
+            return ack
+        } catch {
+            throw WordGameOwnedWriteError.saveUnconfirmed
+        }
+    }
+
+    private static func skillState(_ row: FlashcardProgress) -> FsrsState {
+        FsrsState(stabilityDays: row.stabilityDays, difficulty: row.difficulty,
+                  reps: row.repetitions, lapses: row.lapses,
+                  vocabState: VocabState(rawValue: row.vocabState) ?? .learning,
+                  recognitionReps: row.recognitionReps, productionReps: row.productionReps,
+                  contextReps: row.contextReps, listeningReps: row.listeningReps,
+                  formReps: row.formReps, collocationReps: row.collocationReps,
+                  calibratedGuesses: row.calibratedGuesses, overconfidentErrors: row.overconfidentErrors)
     }
 
     static func markKnown(_ card: WordCardCandidate, now: Date, requireExisting: Bool,
@@ -714,6 +744,7 @@ struct WordGameView: View {
     @State private var comboCount: Int = 0
     @State private var sessionXp: Int = 0
     @State private var firstTryCorrectCount: Int = 0
+    @State private var dismissedGoal = false
     @State private var totalAttempts: Int = 0
     @State private var newlyLearnedInRound: Int = 0
     @State private var roundFinished = false
@@ -1742,6 +1773,26 @@ struct WordGameView: View {
                     }
                 }
 
+                if let record = settings.practiceMilestones, PracticeMilestones.localDay(.now) == record.day {
+                    if record.items.count == 50 {
+                        Text(AppLanguage.localized("50 items today. Sleep helps memory. Rest or keep practising."))
+                            .multilineTextAlignment(.center)
+                    }
+                    if !dismissedGoal, let target = record.suggestion(now: .now, target: settings.dailyGoal) {
+                        Button {
+                            guard !dismissedGoal, let shownReceipt, let shownScope, roundFinished,
+                                  categoryHintViewVisible, readyRoundActionReceipt == shownReceipt,
+                                  activeRoundLoadReceipt == shownReceipt, roundLoadScope == shownScope,
+                                  settings.practiceMilestones == record,
+                                  record.suggestion(now: .now, target: settings.dailyGoal) == target else { return }
+                            dismissedGoal = true
+                            settings.dailyGoal = target
+                        } label: {
+                            Text(String(format: AppLanguage.localized("Change daily goal to %d"), target))
+                        }
+                        Button(AppLanguage.localized("Keep my goal")) { dismissedGoal = true }
+                    }
+                }
                 if newlyLearnedInRound > 0 {
                     Text("New words started: \(newlyLearnedInRound) · Periodic reviews scheduled automatically.")
                         .font(.caption)
@@ -1896,6 +1947,7 @@ struct WordGameView: View {
         consecutiveMisses = 0
         sessionXp = 0
         firstTryCorrectCount = 0
+        dismissedGoal = false
         totalAttempts = 0
         newlyLearnedInRound = 0
         resetCardInputs()
@@ -2144,7 +2196,7 @@ struct WordGameView: View {
             ) else { return }
             KeyboardDismisser.dismiss()
             totalAttempts += 1
-            if !item.hadMistakeInRound && wrongAttemptCountOnCard == 0 && !usedHint {
+            if ack.independentCorrect && item.correctInRound == 0 {
                 firstTryCorrectCount += 1
             }
             if !usedHint && wrongAttemptCountOnCard == 0 && !item.hadMistakeInRound {
@@ -2286,9 +2338,9 @@ struct WordGameView: View {
             }
         }
 
-        guard persistEvaluation(item: originalItem, authority: authority, isCorrect: isCorrect,
+        guard let ack = persistEvaluation(item: originalItem, authority: authority, isCorrect: isCorrect,
                                 usedHintOrNearMiss: usedHintOrNearMiss, ratingOverride: ratingOverride,
-                                wasRetriedOverride: item.hadMistakeInRound) != nil else {
+                                wasRetriedOverride: item.hadMistakeInRound) else {
             pendingMultipleChoice = false
             pendingMcGuessWindow = false
             selectedChoice = nil
@@ -2298,8 +2350,7 @@ struct WordGameView: View {
         pendingMcGuessWindow = false
         queue.removeFirst()
         totalAttempts += 1
-        if !originalItem.hadMistakeInRound && isCorrect &&
-            !progressiveHintProgress.assistanceForGrade(isCorrect: isCorrect, existingAssistance: usedHintOrNearMiss) {
+        if ack.independentCorrect && originalItem.correctInRound == 0 {
             firstTryCorrectCount += 1
         }
         if isCorrect {
@@ -2398,6 +2449,12 @@ struct WordGameView: View {
         do {
             let ack = try WordGameOwnedWriter.grade(request, container: modelContext.container,
                                                     authorize: { canCommitEvaluation(authority, item: item) })
+            if isCorrect && ratingOverride != .hard && selectedConfidence != .guessed &&
+                item.correctInRound == item.requiredCorrectInRound - 1 {
+                settings.recordCompletedItem(id: item.card.entryId, unaided: ack.independentCorrect, at: request.now) {
+                    canCommitEvaluation(authority, item: item)
+                }
+            }
             committedEvaluationExercise = authority.exercise
             writeFailure = nil
             sessionXp += ack.xpAwarded

@@ -72,12 +72,12 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openURL) private var openURL
     @Environment(SettingsStore.self) private var settings
-    @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
-    @Query private var flashcards: [FlashcardProgress]
+
     @Query private var dailyLogs: [DailyStudyLog]
     @State private var info: DictionaryInfo?
     @State private var exportDocument: FavoritesBackupDocument?
     @State private var isExporting = false
+    @State private var backupOwner: WordGameMountedOwner?
     @State private var isImporting = false
     @State private var backupMessage: String?
     @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
@@ -347,25 +347,33 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(AppLanguage.localized( "Local backup"))
                                 .font(.subheadline.weight(.semibold))
-                            Text("Export your profiles as a file. Online backup is available with Plus.")
+                            Text(AppLanguage.localized("Choose where to save a JSON file. Automatic cloud backup is unavailable."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
 
                     Button {
-                        if let data = try? settings.exportAllProfilesData() {
+                        guard renderedExternalScope == externalScope, let owner = renderedExternalScope?.owner,
+                              owner.kind == .adult, !isImporting, !isExporting else { return }
+                        if let data = try? settings.exportAllProfilesData(), currentExternalOwner == owner {
+                            backupOwner = owner
                             exportDocument = FavoritesBackupDocument(data: data)
                             isExporting = true
+                        } else {
+                            backupMessage = AppLanguage.localized("Could not save backup file")
                         }
                     } label: {
-                        Label(AppLanguage.localized( "Export all profiles (iCloud Drive / JSON)"), systemImage: "square.and.arrow.up")
+                        Label(AppLanguage.localized( "Export profiles as JSON"), systemImage: "square.and.arrow.up")
                     }
 
                     Button {
+                        guard renderedExternalScope == externalScope, let owner = renderedExternalScope?.owner,
+                              owner.kind == .adult, !isImporting, !isExporting else { return }
+                        backupOwner = owner
                         isImporting = true
                     } label: {
-                        Label(AppLanguage.localized( "Restore profiles from backup (JSON)"), systemImage: "square.and.arrow.down")
+                        Label(AppLanguage.localized( "Check backup file"), systemImage: "square.and.arrow.down")
                     }
 
                     if let backupMessage {
@@ -374,6 +382,8 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+
+                .disabled(externalScope?.owner.kind != .adult)
 
                 Section(AppLanguage.localized( "About")) {
                     LabeledContent(AppLanguage.localized( "App"), value: "\(BrandConfig.appDisplayName) 0.3.0")
@@ -478,9 +488,11 @@ struct SettingsView: View {
                 contentType: .json,
                 defaultFilename: "zabonomuz-profiles"
             ) { result in
+                defer { exportDocument = nil; backupOwner = nil }
+                guard let backupOwner, currentExternalOwner == backupOwner else { return }
                 switch result {
                 case .success:
-                    backupMessage = AppLanguage.localized( "Exported \(favorites.count + flashcards.count) saved words")
+                    backupMessage = AppLanguage.localized("JSON file exported")
                 case .failure:
                     backupMessage = AppLanguage.localized( "Could not save backup file")
                 }
@@ -490,27 +502,31 @@ struct SettingsView: View {
                 allowedContentTypes: [.json],
                 allowsMultipleSelection: false
             ) { result in
-                switch result {
-                case .success(let urls):
-                    guard let url = urls.first else { return }
-                    guard let repository else { return }
-                    Task { @MainActor in
+                guard let owner = backupOwner, currentExternalOwner == owner else { return }
+                backupOwner = nil
+                guard case .success(let urls) = result, let url = urls.first else { return }
+                Task { @MainActor in
+                    let valid = await Task.detached(priority: .userInitiated) {
                         let scoped = url.startAccessingSecurityScopedResource()
                         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                         do {
-                            let data = try Data(contentsOf: url)
-                            let importedCount = try await settings.importProfilesBackup(from: data) { id, lang, word, preview in
-                                try await repository.backupEntryID(id, lang, word, preview)
+                            let input = try FileHandle(forReadingFrom: url)
+                            defer { try? input.close() }
+                            var data = Data()
+                            let limit = FavoritesBackupImportPreflight.maxBytes
+                            while data.count <= limit {
+                                guard let part = try input.read(upToCount: min(65536, limit + 1 - data.count)),
+                                      !part.isEmpty else { break }
+                                data.append(part)
                             }
-                            backupMessage = AppLanguage.localized( "Imported \(importedCount) saved words")
-                        } catch SettingsStore.ProfileImportError.needsPro {
-                            backupMessage = AppLanguage.localized("Restoring additional profiles requires Jahon Pro.")
-                        } catch {
-                            backupMessage = AppLanguage.localized( "Could not read backup file")
-                        }
-                    }
-                case .failure:
-                    backupMessage = AppLanguage.localized( "Could not read backup file")
+                            if case .refused = FavoritesBackupImportPreflight.inspect(data) { return false }
+                            return true
+                        } catch { return false }
+                    }.value
+                    guard currentExternalOwner == owner else { return }
+                    backupMessage = valid
+                        ? AppLanguage.localized("Keep the original file. Restore is unavailable until saved words can be matched safely. No data was changed.")
+                        : AppLanguage.localized("Could not read backup file")
                 }
             }
             .sheet(item: $supportPayload) { payload in

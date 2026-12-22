@@ -113,6 +113,8 @@ final class PrivateCallCreatorController {
                 stage = .recoverCancel(.init(request: originalRequest, callId: receipt.callId,
                                              expiresAtMs: receipt.expiresAtMs), pending)
             } else { permanentlyBlocked = true; stage = .unavailable }
+        case .reserved(let callId, let reservation):
+            stage = .reservedUnknown(callId: callId, reservation: reservation)
         case .recoverToken(let known): stage = .recoverKnown(known)
         default: break
         }
@@ -147,7 +149,8 @@ final class PrivateCallCreatorController {
         }
         guard let id = begin(rendered, current: current) else { return }
         originalRequest = request
-        stage = known.map { .recoverToken($0) } ?? .createUnknown(request)
+        // Consume the waiting proof before suspension. Only an exact receipt restores the bearer.
+        stage = known.map { .recoverKnown($0) } ?? .createUnknown(request)
         defer { finish(id) }
         guard eligible(id, current: current) else { return }
         do {
@@ -320,6 +323,7 @@ struct PrivateCallSection: View {
     @Environment(\.modelContext) private var context
     @Environment(\.savedWordProfileOrigin) private var mountedOrigin
     @Environment(\.privateCallService) private var service
+    @Environment(\.privateCallIngressHandoff) private var incoming
     @Environment(\.scenePhase) private var scenePhase
 
     let controller: PrivateCallCreatorController
@@ -354,7 +358,10 @@ struct PrivateCallSection: View {
 
     @MainActor
     private func retire() {
-        if let mounted { controller.retire(expected: mounted.visit) }
+        if let mounted {
+            incoming?.handoff.invitation.retire()
+            controller.retire(expected: mounted.visit)
+        }
         mounted = nil
         share = nil
     }
@@ -390,7 +397,11 @@ struct PrivateCallSection: View {
                     Text(AppLanguage.localized("Private English challenge (Classic)."))
                         .font(.caption).foregroundStyle(AppTheme.textSecondary)
                     if let rendered, let service, admits(rendered) {
-                        controls(rendered, revision: revision, service: service)
+                        if let incoming {
+                            invitationControls(incoming, rendered, service)
+                        } else {
+                            controls(rendered, revision: revision, service: service)
+                        }
                     } else {
                         Text(AppLanguage.localized("Private challenges are unavailable."))
                             .font(.caption).foregroundStyle(AppTheme.textSecondary)
@@ -418,6 +429,44 @@ struct PrivateCallSection: View {
                         if share?.id == exact.id { share = nil }
                     }).id(presented.id)
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func invitationControls(_ context: PrivateCallIngressContext, _ rendered: PrivateCallMountedReceipt,
+                                    _ service: PrivateCallWireService) -> some View {
+        let invitation = context.handoff.invitation
+        let revision = invitation.revision
+        let eligible: @MainActor () -> Bool = {
+            admits(rendered) && context.parentCurrent() && context.handoff.owner.origin == rendered.scope.owner &&
+                context.handoff.owner.profileIDBytes == rendered.scope.activeProfileID
+        }
+        if !eligible() {
+            Text(AppLanguage.localized("Private challenges are unavailable."))
+        } else if invitation.busy {
+            ProgressView()
+        } else {
+            switch invitation.reply {
+            case .none, .some(.unknown):
+                if invitation.reply == nil {
+                    Text(AppLanguage.localized("English Classic. 30 seconds per turn, unrated. Play fairly and respectfully. Accepting marks you ready."))
+                } else {
+                    Text(AppLanguage.localized("Challenge status could not be confirmed."))
+                }
+                Button(invitation.reply == nil ? AppLanguage.localized("Accept challenge") : AppLanguage.localized("Check acceptance")) {
+                    Task { @MainActor in
+                        await invitation.submit(rendered: revision, mounted: rendered.visit, version: rendered.lexiconVersion,
+                                                service: service, current: eligible)
+                    }
+                }
+            case .some(.taken): Text(AppLanguage.localized("This challenge was already taken."))
+            case .some(.reserved(let reservation)):
+                ParticipantControls(reservation: reservation, slot: "acceptor", version: rendered.lexiconVersion,
+                                    service: service, current: {
+                    eligible() && invitation.reply == .reserved(reservation)
+                }).id(rendered.visit)
+            case .some(.unavailable): Text(AppLanguage.localized("Private challenges are unavailable."))
             }
         }
     }
@@ -452,12 +501,12 @@ struct PrivateCallSection: View {
         case .cancelUnknown:
             Text(AppLanguage.localized("Challenge cancellation could not be confirmed.")).font(.caption)
             cancelButton(rendered, revision: revision, service: service, lookup: true)
-        case .reserved:
-            Text(AppLanguage.localized("Challenge reserved. Waiting for readiness."))
-                .font(.caption)
-            statusButton(rendered, revision: revision, service: service)
-            // No Join/Start action until actual admitted participant flow
-            // and sender alias/delivery are implemented and verified.
+        case .reserved(let call, let reservation):
+            ParticipantControls(reservation: reservation, slot: "creator", version: rendered.lexiconVersion,
+                                service: service, current: {
+                admits(rendered) && incoming == nil && controller.revision == revision && !controller.busy &&
+                    controller.stage == .reserved(callId: call, reservation: reservation)
+            }).id(rendered.visit)
         case .recoverKnown:
             Text(AppLanguage.localized("Challenge status could not be confirmed.")).font(.caption)
             statusButton(rendered, revision: revision, service: service)
@@ -519,5 +568,116 @@ struct PrivateCallSection: View {
         }
         .buttonStyle(.adaptivePlain)
         .disabled(controller.busy)
+    }
+}
+
+@MainActor
+@Observable
+final class ParticipantSession {
+    typealias Operation = PrivateCallWireOperation
+    private var pending: (Operation, String?)?
+    private var observed: Int64 = -1
+    private var window: Range<Int64>?
+    private var retired = false
+    private(set) var revision = UUID()
+    private(set) var reply: PrivateCallWire.ParticipantReply?
+    private(set) var busy = false
+
+    func retire() { retired = true; revision = UUID() }
+
+    var actions: [Operation] {
+        if retired || busy || reply == .closed { return [] }
+        if case .started? = reply { return [] }
+        if let pending { return [pending.0] }
+        var result: [Operation] = [.reservationStatus]
+        if case .status(let ready, _, _, let countdown, _)? = reply {
+            if !ready { result.append(.join) }
+            if countdown != nil { result.append(.startForParticipant) }
+            result.append(.decline)
+        } else if reply == .unknown {
+            result.append(.lookupParticipantStartReceipt)
+        }
+        return result
+    }
+
+    func send(_ op: Operation, rendered: UUID, reservation: PrivateCallReservation, slot: String,
+              version: String, service: PrivateCallWireService, current: @escaping @MainActor () -> Bool) async {
+        guard revision == rendered, actions.contains(op), current(), !Task.isCancelled else { return }
+        switch op {
+        case .join: pending = (.lookupJoinReceipt, UUID().uuidString.lowercased())
+        case .decline: pending = (.lookupDeclineReceipt, UUID().uuidString.lowercased())
+        case .startForParticipant: pending = (.lookupParticipantStartReceipt, nil)
+        default: break
+        }
+        let ticket = UUID()
+        revision = ticket
+        busy = true
+        reply = .unknown
+        defer {
+            if revision == ticket { busy = false; revision = UUID() }
+        }
+        guard let value = try? await service.participant(op, reservation, requestId: pending?.1,
+            slot: slot, lexicon: version, current: { self.revision == ticket && current() }),
+            revision == ticket, !Task.isCancelled, current(), value != .unknown else { return }
+        if case .status(_, _, let time, let countdown, let expiry) = value {
+            guard time >= observed else { return }
+            if let window, countdown != window.lowerBound || expiry != window.upperBound { return }
+            observed = time
+            if let countdown, let expiry { window = countdown..<expiry }
+        }
+        if case .started(_, _, let start, _) = value, let window, !window.contains(start) { return }
+        pending = nil
+        reply = value
+    }
+}
+
+private struct ParticipantControls: View {
+    let reservation: PrivateCallReservation
+    let slot: String
+    let version: String
+    let service: PrivateCallWireService
+    let current: @MainActor () -> Bool
+    @State private var session = ParticipantSession()
+
+    private var message: String.LocalizationValue {
+        switch session.reply {
+        case .closed?: return "Private challenge closed."
+        case .started?: return "Start confirmed. Live turns are unavailable."
+        case .unknown?, .unavailable?: return "Challenge status could not be confirmed."
+        case .status(let ready, _, _, let countdown, _)?:
+            if countdown != nil { return "Both players confirmed readiness." }
+            if ready { return "Ready. Waiting for the other player." }
+            return "Challenge reserved. Waiting for readiness."
+        default: return "Challenge reserved. Waiting for readiness."
+        }
+    }
+
+    private func label(_ op: PrivateCallWireOperation) -> String.LocalizationValue {
+        switch op {
+        case .join: return "Join and confirm readiness"
+        case .decline: return "Decline challenge"
+        case .startForParticipant: return "Request match start"
+        case .lookupParticipantStartReceipt: return "Check match start"
+        default: return "Check challenge status"
+        }
+    }
+
+    var body: some View {
+        let revision = session.revision
+        VStack(alignment: .leading) {
+            if session.busy {
+                ProgressView()
+            } else {
+                Text(AppLanguage.localized(message))
+                ForEach(session.actions, id: \.rawValue) { op in
+                    Button(AppLanguage.localized(label(op))) {
+                        Task { @MainActor in
+                            await session.send(op, rendered: revision, reservation: reservation, slot: slot,
+                                               version: version, service: service, current: current)
+                        }
+                    }
+                }
+            }
+        }.onDisappear { session.retire() }
     }
 }
