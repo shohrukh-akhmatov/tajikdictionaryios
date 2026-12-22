@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import TajikDictionary
 
@@ -573,5 +574,65 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         XCTAssertThrowsError(try decode(["prompt": "A ___ and ___", "blanks": [["hotel"]]]))
         XCTAssertThrowsError(try decode(["question_type": "mcq", "blanks": [["hotel"]]]))
         XCTAssertEqual(try decode(["question_type": "true_false", "answer": false]).answer, .bool(false))
+    }
+
+    func testFirebaseRemoteConfigParsingAndLegacySupabaseRetirement() async {
+        let json = """
+        {
+          "brand": "Jahon",
+          "duelsBackend": "firebase",
+          "duelLeaguesEnabled": false,
+          "interstitialsEnabled": true,
+          "maxInterstitialsPerDay": 4
+        }
+        """
+        let parsed = SupabaseSyncClient.parseFirebaseRemoteConfig(Data(json.utf8))
+        XCTAssertEqual(parsed?.duelsBackend, "firebase")
+        XCTAssertEqual(parsed?.duelLeaguesEnabled, false)
+        XCTAssertEqual(parsed?.interstitialsEnabled, true)
+        XCTAssertEqual(parsed?.interstitialMaxPerDay, 4)
+
+        XCTAssertFalse(SupabaseSyncClient.legacySupabaseEnabled)
+        let matchesResult = await SupabaseSyncClient.shared.duelFetchActiveMatchesResult(
+            installId: "test-install",
+            secretToken: "test-secret"
+        )
+        XCTAssertNil(matchesResult)
+        let optOutOk = await SupabaseSyncClient.shared.duelSetLeagueOptOut(
+            installId: "test-install",
+            secretToken: "test-secret",
+            language: "en",
+            optOut: true
+        )
+        XCTAssertFalse(optOutOk)
+        let mm = await SupabaseSyncClient.shared.duelMatchmake(
+            installId: "test-install",
+            secretToken: "test-secret",
+            action: "enqueue"
+        )
+        XCTAssertEqual(mm.status, "error")
+        XCTAssertEqual(mm.error, "OFFLINE")
+    }
+
+    func testAudioSessionRouteStateTracksCategoryTransitions() {
+        var state = AudioSessionRouteState()
+        XCTAssertTrue(state.needsCategoryUpdate(category: .playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers]))
+
+        state.markApplied(category: .playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers], active: true)
+        XCTAssertFalse(state.needsCategoryUpdate(category: .playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers]))
+
+        // Switching to .record (Voice Search) must require re-applying .playback afterward.
+        XCTAssertTrue(state.needsCategoryUpdate(category: .record, mode: .measurement, options: [.duckOthers]))
+        state.markApplied(category: .record, mode: .measurement, options: [.duckOthers], active: true)
+        XCTAssertTrue(state.needsCategoryUpdate(category: .playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers]))
+
+        state.markInactive()
+        XCTAssertFalse(state.isActive)
+    }
+
+    @MainActor
+    func testSpeechSpeakerUzbekCapabilityConsistency() {
+        let hasVoice = AVSpeechSynthesisVoice(language: "uz-UZ") != nil || AVSpeechSynthesisVoice(language: "tr-TR") != nil
+        XCTAssertEqual(SpeechSpeaker.shared.canSpeak(.uzbek), hasVoice)
     }
 }

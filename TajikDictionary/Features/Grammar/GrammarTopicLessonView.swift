@@ -241,48 +241,7 @@ struct GrammarTopicLessonView: View {
                         }
                     }
 
-                    AppCard {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(AppLanguage.localized("Practice & Mastery Check")).font(.headline)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    let stageNames = [
-                                        AppLanguage.localized("P1 Recognition"),
-                                        AppLanguage.localized("P2 Controlled"),
-                                        AppLanguage.localized("P3 Semi-Controlled"),
-                                        AppLanguage.localized("P4 Free Write"),
-                                    ]
-                                    ForEach(Array(detail.practice.enumerated()), id: \.element.id) { idx, ex in
-                                        let label = stageNames[safe: idx] ?? "Practice \(idx + 1)"
-                                        let done = ((topicProgress?.lessonStageMask ?? 0) & (1 << (4 + idx))) != 0
-                                        Button {
-                                            activeSession = GrammarSessionLaunch(scopeType: "practice", targetId: ex.id)
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                if !settings.plusActive && ex.items.contains(where: { $0.type == .freeWrite }) {
-                                                    Image(systemName: "lock.fill")
-                                                }
-                                                if done {
-                                                    Image(systemName: "checkmark.circle.fill")
-                                                        .foregroundStyle(AppTheme.success)
-                                                }
-                                                Text("\(label) (\(ex.items.count))")
-                                            }
-                                        }
-                                        .buttonStyle(.adaptiveBordered)
-                                    }
-                                }
-                            }
-                            if let test = detail.test {
-                                Button(String(format: AppLanguage.localized("Topic Mastery Test (%d%% pass)"), Int(test.passMark * 100))) {
-                                    activeSession = GrammarSessionLaunch(scopeType: "topic_test", targetId: detail.index.id)
-                                }
-                                .buttonStyle(.adaptiveBorderedProminent)
-                                .frame(maxWidth: .infinity)
-                            }
-                        }
-                        .padding(14)
-                    }
+                    practiceAndMasteryCard(detail: detail)
 
                     HStack {
                         if stepIndex > 0 {
@@ -293,9 +252,14 @@ struct GrammarTopicLessonView: View {
                         if stepIndex < steps.count - 1 {
                             Button(AppLanguage.localized("Next Step")) { selectStep(stepIndex + 1, scope: scope) }
                                 .buttonStyle(.adaptiveBorderedProminent)
-                        } else if let firstPractice = detail.practice.first {
-                            Button(AppLanguage.localized("Start P1 Practice")) {
-                                activeSession = GrammarSessionLaunch(scopeType: "practice", targetId: firstPractice.id)
+                        } else if let nextPractice = nextUncompletedPractice(detail: detail) {
+                            Button(AppLanguage.localized("Continue Practice")) {
+                                activeSession = GrammarSessionLaunch(scopeType: "practice", targetId: nextPractice.id)
+                            }
+                            .buttonStyle(.adaptiveBorderedProminent)
+                        } else if detail.test != nil {
+                            Button(AppLanguage.localized("Take Mastery Test")) {
+                                activeSession = GrammarSessionLaunch(scopeType: "topic_test", targetId: detail.index.id)
                             }
                             .buttonStyle(.adaptiveBorderedProminent)
                         }
@@ -354,6 +318,149 @@ struct GrammarTopicLessonView: View {
                 scopeType: launch.scopeType,
                 targetId: launch.targetId
             )
+        }
+    }
+
+    private func nextUncompletedPractice(detail: GrammarTopicDetail) -> GrammarExerciseSet? {
+        let mask = topicProgress?.lessonStageMask ?? 0
+        return detail.practice.enumerated().first { (mask & (1 << (4 + $0.offset))) == 0 }?.element
+            ?? detail.practice.first
+    }
+
+    @ViewBuilder
+    private func practiceAndMasteryCard(detail: GrammarTopicDetail) -> some View {
+        let mask = topicProgress?.lessonStageMask ?? 0
+        let totalPractice = detail.practice.count
+        let donePractice = (0..<totalPractice).count(where: { (mask & (1 << (4 + $0))) != 0 })
+        let stageInfo: [(title: String, subtitle: String)] = [
+            (AppLanguage.localized("Recognition"), AppLanguage.localized("Spot the right form")),
+            (AppLanguage.localized("Controlled Practice"), AppLanguage.localized("Guided gap-fills & choices")),
+            (AppLanguage.localized("Sentence Building"), AppLanguage.localized("Build & fix sentences")),
+            (AppLanguage.localized("Free Writing"), AppLanguage.localized("Use the rule in your own words")),
+        ]
+
+        AppCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center) {
+                    Text(AppLanguage.localized("Practice & Mastery Check"))
+                        .font(.headline)
+                    Spacer()
+                    if totalPractice > 0 {
+                        Text("\(donePractice)/\(totalPractice) \(AppLanguage.localized("done"))")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(donePractice == totalPractice ? AppTheme.success : AppTheme.accent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background((donePractice == totalPractice ? AppTheme.success : AppTheme.accent).opacity(0.14), in: Capsule())
+                    }
+                }
+
+                if totalPractice > 0 {
+                    ProgressView(value: Double(donePractice), total: Double(max(1, totalPractice)))
+                        .tint(donePractice == totalPractice ? AppTheme.success : AppTheme.accent)
+                }
+
+                VStack(spacing: 8) {
+                    ForEach(Array(detail.practice.enumerated()), id: \.element.id) { idx, ex in
+                        let info = stageInfo[safe: idx] ?? (title: "Practice \(idx + 1)", subtitle: "")
+                        let done = (mask & (1 << (4 + idx))) != 0
+                        let locked = !settings.plusActive && ex.items.contains(where: { $0.type == .freeWrite })
+                        Button {
+                            activeSession = GrammarSessionLaunch(scopeType: "practice", targetId: ex.id)
+                        } label: {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    Circle()
+                                        .fill(done ? AppTheme.success.opacity(0.16) : (locked ? AppTheme.cardSubtle : AppTheme.accentSoft))
+                                        .frame(width: 34, height: 34)
+                                    if done {
+                                        Image(systemName: "checkmark")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(AppTheme.success)
+                                    } else if locked {
+                                        Image(systemName: "lock.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    } else {
+                                        Text("\(idx + 1)")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(AppTheme.accent)
+                                    }
+                                }
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(info.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    let detailLine = info.subtitle.isEmpty
+                                        ? String(format: AppLanguage.localized("%d exercises"), ex.items.count)
+                                        : "\(ex.items.count) · \(info.subtitle)"
+                                    Text(detailLine)
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                        .lineLimit(1)
+                                }
+
+                                Spacer()
+
+                                if done {
+                                    Text(AppLanguage.localized("Done"))
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(AppTheme.success)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(AppTheme.success.opacity(0.12), in: Capsule())
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.adaptivePlain)
+                    }
+                }
+
+                if let test = detail.test {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: (topicProgress?.passed == true) ? "checkmark.seal.fill" : "trophy.fill")
+                                .font(.title3)
+                                .foregroundStyle((topicProgress?.passed == true) ? AppTheme.success : AppTheme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(AppLanguage.localized("Topic Mastery Test"))
+                                    .font(.subheadline.weight(.bold))
+                                let best = topicProgress?.bestScorePct ?? 0
+                                let meta = best > 0
+                                    ? String(format: AppLanguage.localized("Pass mark: %d%% · Best: %d%%"), Int(test.passMark * 100), best)
+                                    : String(format: AppLanguage.localized("Pass mark: %d%%"), Int(test.passMark * 100))
+                                Text(meta)
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                            Spacer()
+                        }
+                        Button {
+                            activeSession = GrammarSessionLaunch(scopeType: "topic_test", targetId: detail.index.id)
+                        } label: {
+                            Label(
+                                topicProgress?.passed == true
+                                    ? AppLanguage.localized("Retake Mastery Test")
+                                    : AppLanguage.localized("Take Mastery Test"),
+                                systemImage: "play.fill"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                    }
+                }
+            }
+            .padding(16)
         }
     }
 

@@ -66,6 +66,29 @@ struct GrammarExercisePlayerView: View {
         return session.title
     }
 
+    private func friendlyTypeLabel(_ type: GrammarItemType) -> String {
+        switch type {
+        case .mcq: return AppLanguage.localized("Multiple Choice")
+        case .trueFalse: return AppLanguage.localized("True / False")
+        case .match: return AppLanguage.localized("Match Pairs")
+        case .gapFill: return AppLanguage.localized("Fill in the Blank")
+        case .transform: return AppLanguage.localized("Rewrite")
+        case .orderWords: return AppLanguage.localized("Word Order")
+        case .errorCorrection: return AppLanguage.localized("Error Correction")
+        case .freeWrite: return AppLanguage.localized("Free Writing")
+        }
+    }
+
+    private func canCheckAnswer(_ item: GrammarItem) -> Bool {
+        switch item.type {
+        case .freeWrite: return true
+        case .gapFill: return blankAnswers.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        case .match: return matchedPairs.count == item.pairs.count && !item.pairs.isEmpty
+        case .orderWords: return !orderedIndices.isEmpty
+        default: return !textAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -135,10 +158,13 @@ struct GrammarExercisePlayerView: View {
                     Text(
                         session.fsrsMode == "interleaved"
                             ? String(format: AppLanguage.localized("Topic: %@"), activeTopicId)
-                            : item.type.rawValue.replacingOccurrences(of: "_", with: " ").uppercased()
+                            : friendlyTypeLabel(item.type)
                     )
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(AppTheme.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(AppTheme.accentSoft, in: Capsule())
                 }
                 ProgressView(value: Double(currentIndex + 1), total: Double(session.items.count))
 
@@ -173,30 +199,31 @@ struct GrammarExercisePlayerView: View {
 
                         if lastGrade == nil && item.type.isAutoGraded {
                             let selectedConf = confidenceByIndex[currentIndex]
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(AppLanguage.localized("How sure are you? (optional)"))
+                            HStack(spacing: 6) {
+                                Text(AppLanguage.localized("Confidence:"))
                                     .font(.caption2)
                                     .foregroundStyle(AppTheme.textSecondary)
-                                HStack(spacing: 8) {
-                                    ForEach([
-                                        ("certain", AppLanguage.localized("Certain")),
-                                        ("unsure", AppLanguage.localized("Unsure")),
-                                        ("guessed", AppLanguage.localized("Guessed")),
-                                    ], id: \.0) { key, label in
-                                        let selected = selectedConf == key
-                                        Button(label) {
-                                            if selected {
-                                                confidenceByIndex.removeValue(forKey: currentIndex)
-                                            } else {
-                                                confidenceByIndex[currentIndex] = key
-                                            }
+                                ForEach([
+                                    ("certain", AppLanguage.localized("Certain")),
+                                    ("unsure", AppLanguage.localized("Unsure")),
+                                    ("guessed", AppLanguage.localized("Guessed")),
+                                ], id: \.0) { key, label in
+                                    let selected = selectedConf == key
+                                    Button(label) {
+                                        if selected {
+                                            confidenceByIndex.removeValue(forKey: currentIndex)
+                                        } else {
+                                            confidenceByIndex[currentIndex] = key
                                         }
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
                                     }
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(selected ? AppTheme.onAccentSoft : AppTheme.textSecondary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
+                                    .buttonStyle(.adaptivePlain)
                                 }
+                                Spacer(minLength: 0)
                             }
                         }
 
@@ -274,6 +301,7 @@ struct GrammarExercisePlayerView: View {
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
                                 .frame(maxWidth: .infinity)
+                                .disabled(!canCheckAnswer(item))
                             } else {
                                 Button(currentIndex + 1 < session.items.count ? AppLanguage.localized("Next") : AppLanguage.localized("Finish")) {
                                     let finalWrong = item.type.isAutoGraded &&
@@ -303,6 +331,7 @@ struct GrammarExercisePlayerView: View {
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
                                 .frame(maxWidth: .infinity)
+                                .disabled(!canCheckAnswer(item))
                             }
                         }
                     }
@@ -347,47 +376,76 @@ struct GrammarExercisePlayerView: View {
         case .trueFalse:
             HStack(spacing: 10) {
                 ForEach([(AppLanguage.localized("True"), "true"), (AppLanguage.localized("False"), "false")], id: \.1) { label, val in
-                    Button(textAnswer == val ? "● \(label)" : label) {
+                    let selected = textAnswer == val
+                    Button {
                         if lastGrade == nil { textAnswer = val }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selected ? AppTheme.accent : AppTheme.textSecondary)
+                            Text(label)
+                                .font(.subheadline.weight(selected ? .bold : .medium))
+                                .foregroundStyle(AppTheme.textPrimary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(selected ? AppTheme.accent : Color.clear, lineWidth: 1.5)
+                        )
                     }
-                    .buttonStyle(.adaptiveBordered)
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.adaptivePlain)
                 }
             }
 
         case .match:
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(AppLanguage.localized("Tap a left item, then tap its matching right item:"))
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(item.pairs, id: \.left) { pair in
-                            let matched = matchedPairs[pair.left]
-                            Button(matched != nil ? "\(pair.left) → \(matched!)" : pair.left) {
-                                guard lastGrade == nil else { return }
-                                if matched != nil {
-                                    matchedPairs.removeValue(forKey: pair.left)
-                                } else {
-                                    selectedLeft = selectedLeft == pair.left ? nil : pair.left
-                                }
+                WrappingHStack(spacing: 8) {
+                    ForEach(item.pairs, id: \.left) { pair in
+                        let matched = matchedPairs[pair.left]
+                        let isSelected = selectedLeft == pair.left
+                        Button {
+                            guard lastGrade == nil else { return }
+                            if matched != nil {
+                                matchedPairs.removeValue(forKey: pair.left)
+                            } else {
+                                selectedLeft = isSelected ? nil : pair.left
                             }
-                            .buttonStyle(.adaptiveBordered)
+                        } label: {
+                            Text(matched != nil ? "\(pair.left) → \(matched!)" : pair.left)
+                                .font(.subheadline.weight(isSelected || matched != nil ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? AppTheme.onAccentSoft : AppTheme.textPrimary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(
+                                    matched != nil ? AppTheme.success.opacity(0.16)
+                                    : (isSelected ? AppTheme.accentSoft : AppTheme.cardSubtle),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(isSelected ? AppTheme.accent : Color.clear, lineWidth: 1.5)
+                                )
                         }
+                        .buttonStyle(.adaptivePlain)
                     }
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(item.pairs.map(\.right).sorted(), id: \.self) { right in
-                            let used = matchedPairs.values.contains(right)
-                            Button(right) {
-                                guard let left = selectedLeft, lastGrade == nil else { return }
-                                matchedPairs[left] = right
-                                selectedLeft = nil
-                            }
-                            .buttonStyle(.adaptiveBordered)
-                            .disabled(used || selectedLeft == nil || lastGrade != nil)
+                Divider()
+                WrappingHStack(spacing: 8) {
+                    ForEach(item.pairs.map(\.right).sorted(), id: \.self) { right in
+                        let used = matchedPairs.values.contains(right)
+                        Button(right) {
+                            guard let left = selectedLeft, lastGrade == nil else { return }
+                            matchedPairs[left] = right
+                            selectedLeft = nil
                         }
+                        .buttonStyle(.adaptiveBordered)
+                        .disabled(used || selectedLeft == nil || lastGrade != nil)
+                        .opacity(used ? 0.45 : 1.0)
                     }
                 }
             }
@@ -405,6 +463,7 @@ struct GrammarExercisePlayerView: View {
                     ))
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
                     .focused($focusedBlankIndex, equals: idx)
                     .onChange(of: focusedBlankIndex) { _, newVal in
                         if let newVal { activeBlankIndex = newVal }
@@ -422,6 +481,7 @@ struct GrammarExercisePlayerView: View {
             VStack(alignment: .leading, spacing: 8) {
                 TextField(AppLanguage.localized("Your corrected sentence"), text: $textAnswer)
                     .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled(true)
                     .disabled(lastGrade != nil)
                 apostropheChips { ch in
                     if lastGrade == nil { textAnswer += ch }
@@ -429,30 +489,29 @@ struct GrammarExercisePlayerView: View {
             }
 
         case .orderWords:
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 let built = orderedIndices.map { item.tokens[$0] }.joined(separator: " ")
                 Text(built.isEmpty ? AppLanguage.localized("Tap words below in order…") : built)
                     .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(built.isEmpty ? AppTheme.textSecondary : AppTheme.textPrimary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .padding(12)
                     .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12))
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(item.tokens.enumerated()), id: \.offset) { idx, token in
-                            let used = orderedIndices.contains(idx)
-                            Button(token) {
-                                guard lastGrade == nil else { return }
-                                if let pos = orderedIndices.firstIndex(of: idx) {
-                                    orderedIndices.remove(at: pos)
-                                } else {
-                                    orderedIndices.append(idx)
-                                }
-                                textAnswer = orderedIndices.map { item.tokens[$0] }.joined(separator: " ")
+                WrappingHStack(spacing: 8) {
+                    ForEach(Array(item.tokens.enumerated()), id: \.offset) { idx, token in
+                        let used = orderedIndices.contains(idx)
+                        Button(token) {
+                            guard lastGrade == nil else { return }
+                            if let pos = orderedIndices.firstIndex(of: idx) {
+                                orderedIndices.remove(at: pos)
+                            } else {
+                                orderedIndices.append(idx)
                             }
-                            .buttonStyle(.adaptiveBordered)
-                            .opacity(used ? 0.5 : 1.0)
+                            textAnswer = orderedIndices.map { item.tokens[$0] }.joined(separator: " ")
                         }
+                        .buttonStyle(.adaptiveBordered)
+                        .opacity(used ? 0.45 : 1.0)
                     }
                 }
             }
@@ -1026,4 +1085,47 @@ private struct GrammarTopicLaunch: Identifiable {
     let topicId: String
     let step: Int
     var id: String { "\(topicId):\(step)" }
+}
+
+private struct WrappingHStack: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var widthUsed: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            x += size.width + spacing
+            widthUsed = max(widthUsed, x - spacing)
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(width: maxWidth.isFinite ? maxWidth : widthUsed, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
 }

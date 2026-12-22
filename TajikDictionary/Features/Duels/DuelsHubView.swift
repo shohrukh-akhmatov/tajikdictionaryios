@@ -7,15 +7,25 @@ extension BotDifficulty {
 }
 
 enum DuelsSegment: String, CaseIterable, Identifiable {
-    case chain, leagues, sprint
+    case chain, championship, leagues
     var id: String { rawValue }
     var title: String {
         switch self {
         case .chain: return AppLanguage.localized("Word-Chain")
+        case .championship: return AppLanguage.localized("Championship")
         case .leagues: return AppLanguage.localized("Leagues")
-        case .sprint: return AppLanguage.localized("Sprint")
         }
     }
+}
+
+private struct ChampionsArchiveResponse: Decodable {
+    let weeks: [ChampionWeek]
+}
+
+private struct ChampionWeek: Decodable, Identifiable {
+    var id: String { week }
+    let week: String
+    let winners: [String]
 }
 
 /// Public static archive only; no learner, query, referral or live roster is sent.
@@ -48,26 +58,53 @@ struct DuelsHubView: View {
     @State private var segment: DuelsSegment = .chain
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
+    @Environment(\.privateCallService) private var privateCallService
+    @Environment(\.privateCallIngressHandoff) private var privateCallIncoming
     @Environment(\.openURL) private var openURL
     @State private var hallMount: UUID?
     @State private var privateCallEpoch = UUID()
     @State private var privateCallController = PrivateCallCreatorController()
-    @State private var sprintReceipt: WordGameLaunchReceipt?
 
-    // EN and RU only per product rule
-    @State private var selectedLang = "en"
+    private let selectedLang = "en"
+    private let selectedFormat = "classic"
     @State private var botDifficulty: BotDifficulty = .medium
-    @State private var selectedFormat = "escalating"
-    @State private var selectedTopic = ""
+    @State private var selectedTimerPolicy = "per_turn_45s"
+
+    private enum MatchesCheckState: Equatable {
+        case notChecked, checking, unconfirmed, available
+    }
 
     @State private var activeDuelConfig: DuelLaunchConfig?
     @State private var isStartingOnlineMatch = false
-    @State private var isCheckingMatches = false
-    @State private var didCheckMatches = false
-    @State private var joinCodeInput = ""
+    @State private var matchesCheckState: MatchesCheckState = .notChecked
     @State private var statusMessage: String?
     @State private var activeMatches: [SupabaseSyncClient.RemoteDuelMatch] = []
     @State private var leagueSnapshot: (key: String, expires: Date, cohort: SupabaseSyncClient.DuelLeagueCohort)?
+    @State private var leaguesEnabled = false
+    @State private var leagueUnavailable = false
+    @State private var updatingLeagueOptOut = false
+
+    @State private var championWeeks: [ChampionWeek] = []
+    @State private var isLoadingChampions = false
+    @State private var didLoadChampions = false
+
+    private let turnLengthChoices: [(policy: String, label: String)] = [
+        ("per_turn_60s", "Usual · 60s"),
+        ("per_turn_45s", "Standard · 45s"),
+        ("per_turn_30s", "Blitz · 30s"),
+    ]
+
+    private var selectedTurnSeconds: Int {
+        Int(DuelWordEngine.turnDurationSeconds(forTimerPolicy: selectedTimerPolicy))
+    }
+
+    private var currentWeekKey: String {
+        SettingsStore.currentUtcIsoWeekKey()
+    }
+
+    private var isEnrolledThisWeek: Bool {
+        settings.championshipEnrolledWeek == currentWeekKey
+    }
 
     private var leagueKey: String {
         "\(settings.activeProfileId)|\(settings.installId)|\(selectedLang)"
@@ -90,60 +127,63 @@ struct DuelsHubView: View {
         privateCallEpoch = UUID()
     }
 
-    private var topicChoices: [(String, String)] {
-        if selectedLang == "ru" {
-            return [("", "All Words"), ("torfl", "TORFL"), ("food", "Food"), ("travel", "Travel")]
-        }
-        return [("", "All Words"), ("ielts", "IELTS"), ("toefl", "TOEFL"), ("food", "Food"), ("travel", "Travel")]
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("", selection: Binding(get: { segment }, set: { value in
-                    if segment != value { rotatePrivateCallVisit() }
-                    segment = value
-                })) {
-                    ForEach(DuelsSegment.allCases.filter { !settings.activeProfile.isChild || $0 != .leagues }) { item in
-                        Text(item.title).tag(item)
+                if !settings.activeProfile.isChild {
+                    Picker("", selection: Binding(get: { segment }, set: { value in
+                        if segment != value { rotatePrivateCallVisit() }
+                        segment = value
+                    })) {
+                        ForEach(DuelsSegment.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(AppTheme.card)
                 }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(AppTheme.card)
 
                 ScrollView {
                     VStack(spacing: 12) {
                         switch segment {
                         case .chain:
-                            languageAndFormatCard
+                            duelLengthCard
+                            if !settings.activeProfile.isChild {
+                                callForChallengeCard
+                            }
                             practiceBotCard
                             if !settings.activeProfile.isChild {
-                                onlineDuelsCard
                                 friendChallengeCard
-                                PrivateCallSection(hubEpoch: privateCallEpoch, hubCurrent: { expected in
-                                    expected == privateCallEpoch && segment == .chain && selectedLang == "en" &&
-                                        !settings.activeProfile.isChild &&
-                                        activeDuelConfig == nil && sprintReceipt == nil && !isStartingOnlineMatch
-                                }, controller: privateCallController)
+                                if privateCallService != nil || privateCallIncoming != nil {
+                                    PrivateCallSection(hubEpoch: privateCallEpoch, hubCurrent: { expected in
+                                        expected == privateCallEpoch && segment == .chain &&
+                                            !settings.activeProfile.isChild &&
+                                            activeDuelConfig == nil && !isStartingOnlineMatch
+                                    }, controller: privateCallController)
+                                }
                                 activeMatchesSection
-                                hallOfChampionsCard
                             } else {
                                 AppCard {
-                                    Text("Child Mode keeps public 1v1 matchmaking and leagues turned off. Enjoy unlimited offline Practice Bot duels above!")
+                                    Text("Child Mode keeps public 1v1 matchmaking, championships, and leagues turned off. Enjoy unlimited offline Practice Bot duels above!")
                                         .font(.caption)
                                         .foregroundStyle(AppTheme.textSecondary)
                                         .padding(16)
                                 }
+                            }
+                        case .championship:
+                            if !settings.activeProfile.isChild {
+                                championshipSection
+                                    .task {
+                                        if !didLoadChampions { await loadChampions() }
+                                    }
                             }
                         case .leagues:
                             if !settings.activeProfile.isChild {
                                 leaguesSection
                                     .task(id: leagueKey) { await refreshLeague() }
                             }
-                        case .sprint:
-                            sprintSection
                         }
                     }
                     .padding(16)
@@ -152,9 +192,11 @@ struct DuelsHubView: View {
                 .refreshable {
                     switch segment {
                     case .chain:
-                        if didCheckMatches { await refreshActiveMatches() }
-                    case .leagues: await refreshLeague(force: true)
-                    case .sprint: break
+                        if matchesCheckState != .notChecked { await refreshActiveMatches() }
+                    case .championship:
+                        await loadChampions()
+                    case .leagues:
+                        await refreshLeague(force: true)
                     }
                 }
             }
@@ -164,12 +206,6 @@ struct DuelsHubView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     HeaderProfileActions(onOpenYou: { rotatePrivateCallVisit(); onOpenYou() })
                 }
-            }
-            .fullScreenCover(item: Binding(get: { sprintReceipt }, set: { value in
-                rotatePrivateCallVisit()
-                sprintReceipt = value
-            })) { receipt in
-                WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
             }
             .fullScreenCover(item: Binding(get: { activeDuelConfig }, set: { value in
                 rotatePrivateCallVisit()
@@ -206,22 +242,20 @@ struct DuelsHubView: View {
             }
             .onDisappear { rotatePrivateCallVisit() }
             .onChange(of: settings.activeProfileId) { _, _ in rotatePrivateCallVisit() }
-            .onChange(of: selectedLang) { _, _ in rotatePrivateCallVisit() }
-            // Opening the hub for practice must not register a token or fetch online matches.
             .onChange(of: settings.activeProfile.isChild) { _, isChild in
                 guard isChild else { return }
                 rotatePrivateCallVisit()
                 segment = .chain
                 if activeDuelConfig?.searchForOpponent == true { activeDuelConfig = nil }
                 activeMatches = []
-                didCheckMatches = false
+                matchesCheckState = .notChecked
                 leagueSnapshot = nil
+                leagueUnavailable = false
             }
             .task(id: activeDuelConfig == nil ? pendingInviteCode : "") {
                 guard activeDuelConfig == nil, !settings.activeProfile.isChild else { return }
                 let code = pendingInviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !code.isEmpty {
-                    joinCodeInput = code.uppercased()
                     await joinFriendInvite(code: code)
                     if pendingInviteCode.trimmingCharacters(in: .whitespacesAndNewlines) == code {
                         pendingInviteCode = ""
@@ -236,6 +270,259 @@ struct DuelsHubView: View {
         }
     }
 
+    private var duelLengthCard: some View {
+        AppCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(AppLanguage.localized("Duel Length"), systemImage: "timer")
+                    .font(.subheadline.weight(.bold))
+                HStack(spacing: 8) {
+                    ForEach(turnLengthChoices, id: \.policy) { choice in
+                        choicePill(AppLanguage.localized(String.LocalizationValue(choice.label)), selected: selectedTimerPolicy == choice.policy) {
+                            selectedTimerPolicy = choice.policy
+                        }
+                    }
+                }
+                Text(AppLanguage.localized("Default is 45s per turn. Whoever calls for a challenge or starts a duel sets the turn length."))
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+        }
+    }
+
+    private var callForChallengeCard: some View {
+        AppCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(AppLanguage.localized("Call for Challenge"), systemImage: "bolt.horizontal.fill")
+                    .font(.headline)
+                Text(String(format: AppLanguage.localized("Find a live opponent (%ds/turn). After 10 seconds you can practice with a bot while searching."), selectedTurnSeconds))
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                Button {
+                    startPractice(searchForOpponent: true)
+                } label: {
+                    Label(AppLanguage.localized("Call for Challenge"), systemImage: "magnifyingglass")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
+                .disabled(isStartingOnlineMatch)
+            }
+            .padding(16)
+        }
+    }
+
+    private var practiceBotCard: some View {
+        AppCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(AppLanguage.localized("Practice with Bot"), systemImage: "cpu")
+                    .font(.headline)
+                Picker(AppLanguage.localized("Bot"), selection: $botDifficulty) {
+                    ForEach(BotDifficulty.allCases) { diff in
+                        Text("\(diff.opponentLabel) · \(diff.label)").tag(diff)
+                    }
+                }
+                .pickerStyle(.menu)
+                Text(String(format: AppLanguage.localized("Offline practice (%ds/turn). Wins and losses do not affect your ranking."), selectedTurnSeconds))
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                Button(action: { startPractice() }) {
+                    Label(botDifficulty.practiceTitle, systemImage: "cpu")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.adaptiveBordered)
+                .disabled(isStartingOnlineMatch)
+            }
+            .padding(16)
+        }
+    }
+
+    private func startPractice(searchForOpponent: Bool = false, timerPolicyOverride: String? = nil) {
+        guard activeDuelConfig == nil, !isStartingOnlineMatch else { return }
+        guard !searchForOpponent || !settings.activeProfile.isChild else { return }
+        rotatePrivateCallVisit()
+        activeDuelConfig = DuelLaunchConfig(
+            isOnline: false,
+            language: selectedLang,
+            matchFormat: selectedFormat,
+            timerPolicy: timerPolicyOverride ?? selectedTimerPolicy,
+            topicFilter: "",
+            botDifficulty: botDifficulty,
+            searchForOpponent: searchForOpponent
+        )
+    }
+
+    private var friendChallengeCard: some View {
+        AppCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(AppLanguage.localized("Challenge a Friend"), systemImage: "link")
+                    .font(.headline)
+                Text(String(format: AppLanguage.localized("Create a shareable challenge link (%ds/turn) and send it to a friend. No code needed."), selectedTurnSeconds))
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                Button {
+                    Task {
+                        guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
+                        rotatePrivateCallVisit()
+                        isStartingOnlineMatch = true
+                        defer { rotatePrivateCallVisit(); isStartingOnlineMatch = false }
+                        let res = await SupabaseSyncClient.shared.duelMatchmake(
+                            installId: settings.installId,
+                            secretToken: settings.duelSessionSecret,
+                            action: "create_friend_invite",
+                            language: selectedLang,
+                            timerPolicy: selectedTimerPolicy,
+                            matchFormat: selectedFormat,
+                            topicFilter: ""
+                        )
+                        if let m = res.match {
+                            rotatePrivateCallVisit()
+                            activeDuelConfig = DuelLaunchConfig(
+                                isOnline: true,
+                                language: m.language,
+                                matchFormat: m.matchFormat,
+                                timerPolicy: m.timerPolicy,
+                                topicFilter: m.topicFilter,
+                                initialMatch: m,
+                                friendInviteCode: res.code
+                            )
+                        } else {
+                            statusMessage = res.error ?? "Offline"
+                        }
+                    }
+                } label: {
+                    Label(AppLanguage.localized("Create Challenge Link"), systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.adaptiveBordered)
+                .disabled(isStartingOnlineMatch)
+            }
+            .padding(16)
+        }
+    }
+
+    private var championshipSection: some View {
+        VStack(spacing: 12) {
+            AppCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "trophy.fill")
+                            .font(.title2)
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(AppLanguage.localized("Weekly Championship"))
+                                .font(.headline)
+                            Text("English Word-Chain · \(currentWeekKey)")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        Spacer()
+                        if isEnrolledThisWeek {
+                            Text(AppLanguage.localized("Enrolled"))
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(AppTheme.success)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(AppTheme.success.opacity(0.14), in: Capsule())
+                        }
+                    }
+
+                    Text(AppLanguage.localized("Compete in weekly 45-second Word-Chain matches. Top 3 players earn a spot in the Hall of Champions."))
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.textSecondary)
+
+                    HStack(spacing: 6) {
+                        metaBadge(AppLanguage.localized("Weekly Season"))
+                        metaBadge("45s / turn")
+                        metaBadge(AppLanguage.localized("Top 3 Podium"))
+                    }
+
+                    if isEnrolledThisWeek {
+                        HStack(spacing: 10) {
+                            Button {
+                                startPractice(searchForOpponent: true, timerPolicyOverride: "per_turn_45s")
+                            } label: {
+                                Label(AppLanguage.localized("Play Championship Match"), systemImage: "play.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.adaptiveBorderedProminent)
+
+                            Button(AppLanguage.localized("Withdraw")) {
+                                settings.championshipEnrolledWeek = ""
+                            }
+                            .buttonStyle(.adaptiveBordered)
+                        }
+                    } else {
+                        Button {
+                            settings.championshipEnrolledWeek = currentWeekKey
+                            statusMessage = AppLanguage.localized("You are enrolled in this week's championship!")
+                        } label: {
+                            Label(AppLanguage.localized("Enroll to Championship"), systemImage: "checkmark.seal.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(18)
+            }
+
+            AppCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label(AppLanguage.localized("Champions"), systemImage: "rosette")
+                            .font(.headline)
+                        Spacer()
+                        Button {
+                            Task { await loadChampions() }
+                        } label: {
+                            if isLoadingChampions {
+                                ProgressView()
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                            }
+                        }
+                        .disabled(isLoadingChampions)
+                    }
+
+                    if championWeeks.isEmpty {
+                        Text(AppLanguage.localized("No weekly champions have been published yet. Enroll now to compete for the first podium!"))
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .padding(.vertical, 6)
+                    } else {
+                        ForEach(championWeeks) { entry in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Week of \(entry.week)")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                ForEach(Array(entry.winners.enumerated()), id: \.offset) { idx, name in
+                                    HStack(spacing: 10) {
+                                        Text(medalSymbol(for: idx))
+                                            .font(.subheadline)
+                                        Text(name)
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        Text(placeLabel(for: idx))
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+
+            hallOfChampionsCard
+        }
+    }
+
     @ViewBuilder
     private var hallOfChampionsCard: some View {
         // Do not expose the external action on a missing/fallback or child profile.
@@ -244,7 +531,7 @@ struct DuelsHubView: View {
             let renderedMount = hallMount
             AppCard {
                 Button {
-                    guard segment == .chain,
+                    guard segment == .championship,
                           let destination = HallOfChampionsAccess.destination(
                             renderedOrigin: renderedOrigin, settings: settings, context: modelContext,
                             mountedOrigin: wordGameOrigin, renderedMount: renderedMount, currentMount: hallMount
@@ -265,168 +552,24 @@ struct DuelsHubView: View {
         }
     }
 
-    private var languageAndFormatCard: some View {
-        AppCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Duel Language (EN / RU)")
-                    .font(.subheadline.weight(.bold))
-                HStack(spacing: 8) {
-                    choicePill("English (EN)", selected: selectedLang == "en") { if selectedLang != "en" { rotatePrivateCallVisit() }; selectedLang = "en"; selectedTopic = "" }
-                    choicePill("Русский (RU)", selected: selectedLang == "ru") { if selectedLang != "ru" { rotatePrivateCallVisit() }; selectedLang = "ru"; selectedTopic = "" }
-                }
-                Text("Format")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.textSecondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        choicePill("Escalating (30s→15s)", selected: selectedFormat == "escalating") { selectedFormat = "escalating" }
-                        choicePill("3 Lives", selected: selectedFormat == "three_lives") { selectedFormat = "three_lives" }
-                        choicePill("Classic 30s", selected: selectedFormat == "classic") { selectedFormat = "classic" }
-                    }
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(topicChoices, id: \.0) { key, label in
-                            choicePill(label, selected: selectedTopic == key) { selectedTopic = key }
-                        }
-                    }
-                }
-            }
-            .padding(16)
-        }
-    }
-
-    private var practiceBotCard: some View {
-        AppCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(AppLanguage.localized("Bot practice"), systemImage: "cpu")
-                    .font(.headline)
-                Picker(AppLanguage.localized("Bot"), selection: $botDifficulty) {
-                    ForEach(BotDifficulty.allCases) { diff in
-                        Text("\(diff.opponentLabel) · \(diff.label)").tag(diff)
-                    }
-                }
-                .pickerStyle(.menu)
-                Text("Practice on this device. Wins and losses do not affect your ranking.")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                Button(action: { startPractice() }) {
-                    Label(botDifficulty.practiceTitle, systemImage: "cpu")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.adaptiveBorderedProminent)
-                .disabled(isStartingOnlineMatch)
-            }
-            .padding(16)
-        }
-    }
-
-    private func startPractice(searchForOpponent: Bool = false) {
-        guard activeDuelConfig == nil, !isStartingOnlineMatch else { return }
-        guard !searchForOpponent || !settings.activeProfile.isChild else { return }
-        rotatePrivateCallVisit()
-        activeDuelConfig = DuelLaunchConfig(
-            isOnline: false,
-            language: selectedLang,
-            matchFormat: selectedFormat,
-            timerPolicy: "per_turn_30s",
-            topicFilter: selectedTopic,
-            botDifficulty: botDifficulty,
-            searchForOpponent: searchForOpponent
-        )
-    }
-
-    private var onlineDuelsCard: some View {
-        AppCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("1v1 Ranked & Async Duels", systemImage: "globe")
-                    .font(.headline)
-                Text("After 10 seconds you can practice with a local bot while the search continues.")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                HStack(spacing: 8) {
-                    Button("Live 1v1") { startPractice(searchForOpponent: true) }
-                        .buttonStyle(.adaptiveBorderedProminent)
-                        .frame(maxWidth: .infinity)
-                    Button("Async 24h") { Task { await enqueueAsync() } }
-                        .buttonStyle(.adaptiveBordered)
-                        .frame(maxWidth: .infinity)
-                }
-                .disabled(isStartingOnlineMatch)
-            }
-            .padding(16)
-        }
-    }
-
-    private var friendChallengeCard: some View {
-        AppCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Friend Challenge", systemImage: "person.2.fill")
-                    .font(.headline)
-                Button("Create Invite Code") {
-                    Task {
-                        guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
-                        rotatePrivateCallVisit()
-                        isStartingOnlineMatch = true
-                        defer { rotatePrivateCallVisit(); isStartingOnlineMatch = false }
-                        let res = await SupabaseSyncClient.shared.duelMatchmake(
-                            installId: settings.installId,
-                            secretToken: settings.duelSessionSecret,
-                            action: "create_friend_invite",
-                            language: selectedLang,
-                            timerPolicy: "per_turn_45s",
-                            matchFormat: selectedFormat,
-                            topicFilter: selectedTopic
-                        )
-                        if let m = res.match {
-                            rotatePrivateCallVisit()
-                            activeDuelConfig = DuelLaunchConfig(
-                                isOnline: true,
-                                language: m.language,
-                                matchFormat: m.matchFormat,
-                                timerPolicy: m.timerPolicy,
-                                topicFilter: m.topicFilter,
-                                initialMatch: m,
-                                friendInviteCode: res.code
-                            )
-                        } else {
-                            statusMessage = res.error ?? "Offline"
-                        }
-                    }
-                }
-                .buttonStyle(.adaptiveBorderedProminent)
-
-                HStack {
-                    TextField("Enter 6-char code", text: $joinCodeInput)
-                        .textFieldStyle(.roundedBorder)
-                        .autocapitalization(.allCharacters)
-                    Button("Join") {
-                        let code = joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                        joinCodeInput = ""
-                        Task { await joinFriendInvite(code: code) }
-                    }
-                    .buttonStyle(.adaptiveBordered)
-                    .disabled(joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).count < 4)
-                }
-            }
-            .padding(16)
-        }
-    }
-
     @ViewBuilder
     private var activeMatchesSection: some View {
         if activeMatches.isEmpty {
             Button {
                 Task { await refreshActiveMatches() }
             } label: {
-                if isCheckingMatches {
+                if matchesCheckState == .checking {
                     ProgressView()
                 } else {
                     Label("Check online matches", systemImage: "arrow.clockwise")
                 }
             }
-            .disabled(isCheckingMatches)
-            if didCheckMatches && !isCheckingMatches {
+            .disabled(matchesCheckState == .checking)
+            if matchesCheckState == .unconfirmed {
+                Text("Online matches are currently unavailable.")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            } else if matchesCheckState == .available {
                 Text("No online matches to show.")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
@@ -485,6 +628,14 @@ struct DuelsHubView: View {
                         Text("\(c.myDivision.capitalized) · \(Int(c.myRating)) Glicko-2 · \(c.myWins)/\(c.myMatches) W")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
+                    } else if !leaguesEnabled {
+                        Text("Leagues roll out via Firebase remote config once enough active players join. Play practice duels to stay sharp!")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    } else if leagueUnavailable {
+                        Text("League standings are currently unavailable.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
                     }
                     Text("Separate skill ratings per language. Zero pay-to-win and optional public visibility.")
                         .font(.subheadline)
@@ -492,19 +643,27 @@ struct DuelsHubView: View {
                     Toggle("Opt out of public leaderboards", isOn: Binding(
                         get: { settings.duelLeagueOptOut },
                         set: { optOut in
-                            settings.duelLeagueOptOut = optOut
+                            guard leaguesEnabled, !updatingLeagueOptOut else { return }
+                            updatingLeagueOptOut = true
                             Task {
-                                _ = await SupabaseSyncClient.shared.duelSetLeagueOptOut(
+                                defer { updatingLeagueOptOut = false }
+                                let ok = await SupabaseSyncClient.shared.duelSetLeagueOptOut(
                                     installId: settings.installId,
                                     secretToken: settings.duelSessionSecret,
                                     language: selectedLang,
                                     optOut: optOut
                                 )
+                                guard ok else {
+                                    statusMessage = "Could not update leaderboard preference right now."
+                                    return
+                                }
+                                settings.duelLeagueOptOut = optOut
                                 leagueSnapshot = nil
-                                if segment == .leagues { await refreshLeague() }
+                                if segment == .leagues { await refreshLeague(force: true) }
                             }
                         }
                     ))
+                    .disabled(!leaguesEnabled || updatingLeagueOptOut)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
@@ -527,70 +686,58 @@ struct DuelsHubView: View {
         }
     }
 
-    private var sprintSection: some View {
-        let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
-        return AppCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Weekly Vocabulary Sprint", systemImage: "bolt.fill")
-                    .font(.headline)
-                Text("Test your fast lexical recall in a focused 10-card round.")
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.textSecondary)
-                Button(AppLanguage.localized("Study")) {
-                    guard sprintReceipt == nil, let renderedOrigin,
-                          renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
-                    rotatePrivateCallVisit()
-                    sprintReceipt = renderedOrigin.receipt(source: .smartMix, roundSize: 10)
-                }
-                .buttonStyle(.adaptiveBorderedProminent)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(18)
-        }
-    }
-
     private func choicePill(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(selected ? AppTheme.onAccentSoft : AppTheme.textPrimary)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+                .padding(.vertical, 8)
                 .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
         }
         .buttonStyle(.adaptivePlain)
     }
 
-    private func enqueueAsync() async {
-        guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
-        rotatePrivateCallVisit()
-        isStartingOnlineMatch = true
-        defer { rotatePrivateCallVisit(); isStartingOnlineMatch = false }
-        let res = await SupabaseSyncClient.shared.duelMatchmake(
-            installId: settings.installId,
-            secretToken: settings.duelSessionSecret,
-            action: "enqueue",
-            language: selectedLang,
-            timerPolicy: "async_24h",
-            matchFormat: "async_24h",
-            topicFilter: selectedTopic
-        )
-        if let m = res.match {
-            rotatePrivateCallVisit()
-            activeDuelConfig = DuelLaunchConfig(
-                isOnline: true,
-                language: m.language,
-                matchFormat: m.matchFormat,
-                timerPolicy: m.timerPolicy,
-                topicFilter: m.topicFilter,
-                initialMatch: m
-            )
-        } else if res.status == "queued" {
-            statusMessage = "Async match queued — check back anytime!"
-            await refreshActiveMatches()
-        } else {
-            statusMessage = res.error ?? "Offline"
+    private func metaBadge(_ title: String) -> some View {
+        Text(title)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(AppTheme.accent)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(AppTheme.accentSoft.opacity(0.6), in: Capsule())
+    }
+
+    private func medalSymbol(for index: Int) -> String {
+        switch index {
+        case 0: return "🥇"
+        case 1: return "🥈"
+        default: return "🥉"
         }
+    }
+
+    private func placeLabel(for index: Int) -> String {
+        switch index {
+        case 0: return AppLanguage.localized("Gold")
+        case 1: return AppLanguage.localized("Silver")
+        default: return AppLanguage.localized("Bronze")
+        }
+    }
+
+    private func loadChampions() async {
+        guard !isLoadingChampions, let url = URL(string: "https://jahon.web.app/champions.json") else { return }
+        isLoadingChampions = true
+        defer {
+            isLoadingChampions = false
+            didLoadChampions = true
+        }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.cachePolicy = .reloadRevalidatingCacheData
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let decoded = try? JSONDecoder().decode(ChampionsArchiveResponse.self, from: data) else {
+            return
+        }
+        championWeeks = decoded.weeks.sorted { $0.week > $1.week }
     }
 
     private func joinFriendInvite(code: String) async {
@@ -621,27 +768,48 @@ struct DuelsHubView: View {
 
     private func refreshActiveMatches() async {
         guard !settings.activeProfile.isChild, !Task.isCancelled else { return }
-        guard activeDuelConfig == nil, !isCheckingMatches else { return }
-        isCheckingMatches = true
-        defer { isCheckingMatches = false }
+        guard activeDuelConfig == nil, matchesCheckState != .checking else { return }
+        matchesCheckState = .checking
         let profile = settings.activeProfileId
-        let matches = await SupabaseSyncClient.shared.duelGetActiveMatches(
+        let result = await SupabaseSyncClient.shared.duelFetchActiveMatchesResult(
             installId: settings.installId,
             secretToken: settings.duelSessionSecret
         )
-        guard !Task.isCancelled, !settings.activeProfile.isChild, profile == settings.activeProfileId else { return }
-        didCheckMatches = true
-        activeMatches = matches
+        guard !Task.isCancelled, !settings.activeProfile.isChild, profile == settings.activeProfileId else {
+            matchesCheckState = .notChecked
+            return
+        }
+        if let matches = result {
+            activeMatches = matches
+            matchesCheckState = .available
+        } else {
+            activeMatches = []
+            matchesCheckState = .unconfirmed
+        }
     }
 
     private func refreshLeague(force: Bool = false) async {
         guard !settings.activeProfile.isChild, !Task.isCancelled else { return }
         let key = leagueKey
+        let config = await SupabaseSyncClient.shared.fetchRemoteConfigCached()
+        guard !Task.isCancelled, !settings.activeProfile.isChild, key == leagueKey else { return }
+        leaguesEnabled = config.duelLeaguesEnabled
+        guard config.duelLeaguesEnabled else {
+            leagueSnapshot = nil
+            leagueUnavailable = false
+            return
+        }
         if !force, leagueCohort != nil { return }
         guard let cohort = await SupabaseSyncClient.shared.duelGetLeagueCohort(
             installId: settings.installId,
             language: selectedLang
-        ), !Task.isCancelled, !settings.activeProfile.isChild, key == leagueKey else { return }
+        ), !Task.isCancelled, !settings.activeProfile.isChild, key == leagueKey else {
+            if !Task.isCancelled, !settings.activeProfile.isChild, key == leagueKey {
+                leagueUnavailable = true
+            }
+            return
+        }
+        leagueUnavailable = false
         // Never cache failures or carry a table across the UTC weekly season boundary.
         var calendar = Calendar(identifier: .iso8601)
         calendar.timeZone = .gmt

@@ -466,43 +466,57 @@ struct PronunciationLabView: View {
         case .record(let take):
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("zabonomuz_shadow_clip-\(take.id.uuidString).m4a")
-            do {
-                playbackPlayer?.stop()
-                playbackPlayer = nil
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-                try session.setActive(true)
-                let settings: [String: Any] = [
-                    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                    AVSampleRateKey: 16000,
-                    AVNumberOfChannelsKey: 1,
-                    AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
-                ]
-                let rec = try AVAudioRecorder(url: url, settings: settings)
-                guard rec.record(forDuration: 4.0) else {
-                    rec.stop()
+            playbackPlayer?.stop()
+            playbackPlayer = nil
+            AudioSessionCoordinator.shared.activate(
+                category: .playAndRecord,
+                mode: .default,
+                options: [.defaultToSpeaker]
+            ) { error in
+                guard shadowMic.activeTake?.id == take.id, take.scope == currentShadowScope else {
                     _ = shadowMic.finishTake(take.id)
                     try? FileManager.default.removeItem(at: url)
-                    micStatusMessage = "Could not start recording."
                     return
                 }
-                releaseOwnedClip()
-                ownedClip = ShadowOwnedClip(scope: take.scope, url: url)
-                recorder = rec
-                recorderTimeout?.cancel()
-                recorderTimeout = Task { @MainActor in
-                    do {
-                        try await Task.sleep(for: .seconds(4.1))
-                    } catch {
+                if let error {
+                    _ = shadowMic.finishTake(take.id)
+                    try? FileManager.default.removeItem(at: url)
+                    micStatusMessage = "Could not start recording: \(error.localizedDescription)"
+                    return
+                }
+                do {
+                    let settings: [String: Any] = [
+                        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                        AVSampleRateKey: 16000,
+                        AVNumberOfChannelsKey: 1,
+                        AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
+                    ]
+                    let rec = try AVAudioRecorder(url: url, settings: settings)
+                    guard rec.record(forDuration: 4.0) else {
+                        rec.stop()
+                        _ = shadowMic.finishTake(take.id)
+                        try? FileManager.default.removeItem(at: url)
+                        micStatusMessage = "Could not start recording."
                         return
                     }
-                    guard !Task.isCancelled else { return }
-                    finishRecording(takeID: take.id)
+                    releaseOwnedClip()
+                    ownedClip = ShadowOwnedClip(scope: take.scope, url: url)
+                    recorder = rec
+                    recorderTimeout?.cancel()
+                    recorderTimeout = Task { @MainActor in
+                        do {
+                            try await Task.sleep(for: .seconds(4.1))
+                        } catch {
+                            return
+                        }
+                        guard !Task.isCancelled else { return }
+                        finishRecording(takeID: take.id)
+                    }
+                } catch {
+                    _ = shadowMic.finishTake(take.id)
+                    try? FileManager.default.removeItem(at: url)
+                    micStatusMessage = "Could not start recording: \(error.localizedDescription)"
                 }
-            } catch {
-                _ = shadowMic.finishTake(take.id)
-                try? FileManager.default.removeItem(at: url)
-                micStatusMessage = "Could not start recording: \(error.localizedDescription)"
             }
         }
     }
@@ -550,14 +564,28 @@ struct PronunciationLabView: View {
     private func playRecordedShadow(expectedURL: URL) {
         guard hasRecordedClip, let ownedClip, ownedClip.url == expectedURL,
               ownedClip.scope == currentShadowScope else { return }
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-            try AVAudioSession.sharedInstance().setActive(true)
-            let p = try AVAudioPlayer(contentsOf: ownedClip.url)
-            p.play()
-            playbackPlayer = p
-        } catch {
-            micStatusMessage = "Playback failed: \(error.localizedDescription)"
+        let expectedScope = ownedClip.scope
+        playbackPlayer?.stop()
+        playbackPlayer = nil
+        AudioSessionCoordinator.shared.activate(
+            category: .playback,
+            mode: .default,
+            options: []
+        ) { error in
+            guard hasRecordedClip, let liveClip = self.ownedClip,
+                  liveClip.url == expectedURL, liveClip.scope == expectedScope,
+                  liveClip.scope == currentShadowScope else { return }
+            if let error {
+                micStatusMessage = "Playback failed: \(error.localizedDescription)"
+                return
+            }
+            do {
+                let p = try AVAudioPlayer(contentsOf: liveClip.url)
+                p.play()
+                playbackPlayer = p
+            } catch {
+                micStatusMessage = "Playback failed: \(error.localizedDescription)"
+            }
         }
     }
 

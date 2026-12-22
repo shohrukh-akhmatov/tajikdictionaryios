@@ -58,7 +58,6 @@ struct DuelMatchView: View {
     @State private var matchWon: Bool?
     @State private var disputeBanner: String?
     @State private var peerReaction: String?
-    @State private var nowEpoch: TimeInterval = Date().timeIntervalSince1970
     @State private var botTurnDeadlineEpoch: TimeInterval = 0
     @State private var verifiedPeerTurns: Set<Int> = []
     @State private var botRestartNonce = 0
@@ -85,23 +84,23 @@ struct DuelMatchView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if config.isOnline, activeMatch?.status == "waiting" {
-                    HStack {
+                    let turnSec = Int(DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy))
+                    HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Waiting for friend to join…")
+                            Text(AppLanguage.localized("Waiting for friend to join…"))
                                 .font(.subheadline.weight(.bold))
-                            if !config.friendInviteCode.isEmpty {
-                                Text("Invite Code: \(config.friendInviteCode)")
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.textSecondary)
-                            }
+                            Text("\(turnSec)s / turn · \(AppLanguage.localized("Share the link below — no code needed"))")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
                         }
                         Spacer()
                         if !config.friendInviteCode.isEmpty {
-                            ShareLink(
-                                item: "Challenge me in Zabonomuz Word-Chain! Code: \(config.friendInviteCode) — zabonomuz://duel/\(config.friendInviteCode)"
-                            ) {
-                                Image(systemName: "square.and.arrow.up")
+                            let msg = "Challenge me to a Jahon Word-Chain Duel (\(turnSec)s/turn)!\nJoin: zabonomuz://duel/\(config.friendInviteCode)?lang=en&fmt=classic\nDownload Jahon: \(AppLinks.downloadURL().absoluteString)"
+                            ShareLink(item: msg) {
+                                Label(AppLanguage.localized("Share Link"), systemImage: "link")
+                                    .font(.caption.weight(.semibold))
                             }
+                            .buttonStyle(.adaptiveBorderedProminent)
                         }
                     }
                     .padding(12)
@@ -186,16 +185,15 @@ struct DuelMatchView: View {
                         typedWord += tok
                     }
                     HStack {
-                        TextField(
-                            "Word starting with '\(requiredLetter.uppercased())'\(minWordLength > 2 ? " (\(minWordLength)+)" : "")",
-                            text: $typedWord
+                        NoSuggestionsTextField(
+                            placeholder: "Word starting with '\(requiredLetter.uppercased())'\(minWordLength > 2 ? " (\(minWordLength)+)" : "")",
+                            text: $typedWord,
+                            asciiOnly: duelLanguage == "en",
+                            isEnabled: isMyTurn && !isBotThinking && !isSubmitting && matchEndedReason == nil,
+                            onSubmit: submitMove
                         )
-                        .textFieldStyle(.roundedBorder)
-                        .autocapitalization(.none)
-                        .autocorrectionDisabled(true)
-                        .disabled(!isMyTurn || isBotThinking || isSubmitting || matchEndedReason != nil)
+                        .frame(minHeight: 36)
                         .onChange(of: typedWord) { _, _ in localError = nil }
-                        .onSubmit { submitMove() }
 
                         Button { submitMove() } label: {
                             Image(systemName: "paperplane.fill")
@@ -257,6 +255,8 @@ struct DuelMatchView: View {
                 DuelPostMatchSheetView(
                     won: matchWon,
                     endReason: matchEndedReason ?? "",
+                    duelLanguage: duelLanguage,
+                    turnSeconds: Int(DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: 0)),
                     moves: chainMoves,
                     favIds: favIds,
                     glossCache: glossCache,
@@ -338,12 +338,15 @@ struct DuelMatchView: View {
 
     private var statusHeaderBar: some View {
         let deadline = config.isOnline ? (activeMatch?.turnDeadlineEpoch ?? 0) : botTurnDeadlineEpoch
-        let remSec = deadline > 0 ? max(0, Int(deadline - nowEpoch)) : nil
-        let windowSec: Double = timerPolicy.hasPrefix("async_") ? 86400 : (matchFormat == "escalating" && turnSeq >= 24 ? 15 : (matchFormat == "escalating" && turnSeq >= 12 ? 20 : 30))
+        let windowSec: Double = timerPolicy.hasPrefix("async_")
+            ? 86400
+            : max(1, DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq))
+        let isAsync = timerPolicy.hasPrefix("async_")
+        let isEnded = matchEndedReason != nil
         return VStack(spacing: 6) {
             HStack {
                 Text(
-                    matchEndedReason != nil ? "Match Ended"
+                    isEnded ? "Match Ended"
                     : isBotThinking ? "Bot thinking…"
                     : isMyTurn ? "Your Turn · '\(requiredLetter.uppercased())'"
                     : "Opponent's Turn · '\(requiredLetter.uppercased())'"
@@ -364,19 +367,16 @@ struct DuelMatchView: View {
                     }
                 }
                 Spacer()
-                if let remSec, matchEndedReason == nil {
-                    Text(remSec >= 3600 ? "\(remSec / 3600)h" : "\(remSec)s")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(remSec <= 5 ? AppTheme.error : AppTheme.textPrimary)
+                if deadline > 0 && !isEnded {
+                    DuelCountdownLabel(deadline: deadline)
                 }
                 Button(showGlosses ? "Gloss: On" : "Gloss: Off") {
                     showGlosses.toggle()
                 }
                 .font(.caption2.weight(.semibold))
             }
-            if let remSec, matchEndedReason == nil, !timerPolicy.hasPrefix("async_") {
-                ProgressView(value: min(1.0, max(0.0, Double(remSec) / windowSec)))
-                    .tint(remSec <= 5 ? AppTheme.error : AppTheme.accent)
+            if deadline > 0 && !isEnded && !isAsync {
+                DuelCountdownBar(deadline: deadline, windowSec: windowSec)
             }
         }
         .padding(.horizontal, 16)
@@ -469,7 +469,9 @@ struct DuelMatchView: View {
             turnSeq = 1
             minWordLength = 2
             isMyTurn = true
-            botTurnDeadlineEpoch = matchFormat == "three_lives" ? Date().timeIntervalSince1970 + 35 : (timerPolicy == "untimed" ? 0 : Date().timeIntervalSince1970 + 30)
+            let turnDuration = DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq)
+            let now = Date().timeIntervalSince1970
+            botTurnDeadlineEpoch = turnDuration > 0 ? now + turnDuration : 0
         } else {
             matchEndedReason = "empty_topic"
             showPostMatchSheet = true
@@ -514,17 +516,17 @@ struct DuelMatchView: View {
             requiredLetter = next
             isBotThinking = false
             isMyTurn = true
-            let duration: TimeInterval = (matchFormat == "escalating" && turnSeq >= 24) ? 15
-                : (matchFormat == "escalating" && turnSeq >= 12) ? 20
-                : matchFormat == "three_lives" ? 35 : (timerPolicy == "untimed" ? 0 : 30)
-            nowEpoch = Date().timeIntervalSince1970
-            botTurnDeadlineEpoch = duration > 0 ? nowEpoch + duration : 0
+            let duration = DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq)
+            let now = Date().timeIntervalSince1970
+            botTurnDeadlineEpoch = duration > 0 ? now + duration : 0
         }
     }
 
     private func submitMove() {
         guard isMyTurn, !isBotThinking, !isSubmitting, matchEndedReason == nil else { return }
-        let raw = typedWord
+        let raw = duelLanguage == "en"
+            ? DuelWordEngine.stripSingleTrailingAsciiSpace(typedWord)
+            : typedWord.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
 
         switch engine.validateLocalMove(
@@ -685,10 +687,11 @@ struct DuelMatchView: View {
     }
 
     private func runTimerLoop() async {
+        var lastClaimAttempt: ContinuousClock.Instant? = nil
         while !Task.isCancelled && matchEndedReason == nil {
-            await MainActor.run { nowEpoch = Date().timeIntervalSince1970 }
+            let now = Date().timeIntervalSince1970
             let deadline = config.isOnline ? (activeMatch?.turnDeadlineEpoch ?? 0) : botTurnDeadlineEpoch
-            if deadline > 0 && nowEpoch > deadline + 0.85 {
+            if deadline > 0 && now > deadline + 0.85 {
                 if !config.isOnline {
                     await MainActor.run {
                         guard !Task.isCancelled, isMyTurn, !isBotThinking, matchEndedReason == nil else { return }
@@ -700,7 +703,8 @@ struct DuelMatchView: View {
                                 showPostMatchSheet = true
                             } else {
                                 localError = "Time's up! Lost 1 life (\(myLives) left)."
-                                botTurnDeadlineEpoch = Date().timeIntervalSince1970 + 35
+                                let dur = DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq)
+                                botTurnDeadlineEpoch = dur > 0 ? Date().timeIntervalSince1970 + dur : 0
                             }
                         } else {
                             matchEndedReason = "timeout"
@@ -709,14 +713,18 @@ struct DuelMatchView: View {
                         }
                     }
                 } else if !isMyTurn, let m = activeMatch, m.status == "active" {
-                    if let claimed = await SupabaseSyncClient.shared.duelFinishOrClaim(
-                        matchId: m.id,
-                        actorId: settings.installId,
-                        secretToken: settings.duelSessionSecret,
-                        action: "claim_timeout"
-                    ) {
-                        let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: m.id)
-                        applyRemoteState(claimed, moves: mvs)
+                    let shouldAttempt = lastClaimAttempt.map { $0.duration(to: .now) >= .seconds(3) } ?? true
+                    if shouldAttempt {
+                        lastClaimAttempt = .now
+                        if let claimed = await SupabaseSyncClient.shared.duelFinishOrClaim(
+                            matchId: m.id,
+                            actorId: settings.installId,
+                            secretToken: settings.duelSessionSecret,
+                            action: "claim_timeout"
+                        ) {
+                            let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: m.id)
+                            applyRemoteState(claimed, moves: mvs)
+                        }
                     }
                 }
             }
@@ -758,6 +766,32 @@ struct DuelMatchView: View {
         case "thinking": return "Opponent: Thinking…"
         case "rematch": return "Opponent wants a rematch!"
         default: return code
+        }
+    }
+}
+
+private struct DuelCountdownLabel: View {
+    let deadline: TimeInterval
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            let remSec = max(0, Int(deadline - context.date.timeIntervalSince1970))
+            Text(remSec >= 3600 ? "\(remSec / 3600)h" : "\(remSec)s")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(remSec <= 5 ? AppTheme.error : AppTheme.textPrimary)
+        }
+    }
+}
+
+private struct DuelCountdownBar: View {
+    let deadline: TimeInterval
+    let windowSec: Double
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            let remSec = max(0, Int(deadline - context.date.timeIntervalSince1970))
+            ProgressView(value: min(1.0, max(0.0, Double(remSec) / max(1, windowSec))))
+                .tint(remSec <= 5 ? AppTheme.error : AppTheme.accent)
         }
     }
 }
@@ -846,6 +880,8 @@ private struct UsedWordsSheetView: View {
 private struct DuelPostMatchSheetView: View {
     let won: Bool?
     let endReason: String
+    let duelLanguage: String
+    let turnSeconds: Int
     let moves: [BoardChainMove]
     let favIds: Set<Int64>
     let glossCache: [Int64: String]
@@ -883,11 +919,22 @@ private struct DuelPostMatchSheetView: View {
                         HStack(spacing: 12) {
                             Button(practiceBot == nil ? "Rematch" : AppLanguage.localized("Replay with bot"), action: onRematch)
                                 .buttonStyle(.adaptiveBorderedProminent)
-                            let mode = practiceBot?.opponentLabel ?? "1v1"
-                            ShareLink(item: "Jahon Word Chain · \(mode) · \(moves.count) words · Longest word: \(longest)") {
-                                Label("Share", systemImage: "square.and.arrow.up")
-                            }
-                            .buttonStyle(.bordered)
+                            let oppLabel = practiceBot?.opponentLabel ?? AppLanguage.localized("Live opponent")
+                            let myWordsCount = moves.count(where: { $0.isMine })
+                            ShareCardButton(
+                                content: .duelResult(
+                                    won: won,
+                                    endReason: endReason,
+                                    opponentLabel: oppLabel,
+                                    language: duelLanguage,
+                                    turnSeconds: turnSeconds,
+                                    totalWords: moves.count,
+                                    longestWord: longest,
+                                    myWordsCount: myWordsCount
+                                ),
+                                title: AppLanguage.localized("Share"),
+                                style: .pill
+                            )
                         }
                         .padding(.top, 6)
                     }

@@ -97,14 +97,15 @@ struct ListeningSessionView: View {
             cards = (try? await repository?.learningCandidates(mode: settings.studyMode, limit: 25)) ?? []
             isLoading = false
         }
-        .task(id: "\(currentIndex)_\(isPlaying)_\(slowMode)_\(selectedTab)") {
-            guard selectedTab == .handsFree, isPlaying, let card = currentCard else { return }
+        .task(id: "\(isLoading)_\(cards.count)_\(currentIndex)_\(isPlaying)_\(slowMode)_\(selectedTab)") {
+            guard !isLoading, selectedTab == .handsFree, isPlaying, let card = currentCard else { return }
             showMeaning = false
             let rate: Float = slowMode ? 0.35 : AVSpeechUtteranceDefaultSpeechRate
+            let bundledRate: Float = slowMode ? 0.65 : 1.0
 
             let partnerLang = settings.studyMode.translationTarget(for: card.language)
             if SentenceAudioPlayer.shared.hasAudio(for: card.language, text: card.headword) {
-                SentenceAudioPlayer.shared.playSentence(language: card.language, text: card.headword)
+                SentenceAudioPlayer.shared.playSentence(language: card.language, text: card.headword, rate: bundledRate)
             } else if SpeechSpeaker.shared.canSpeak(card.language) {
                 SpeechSpeaker.shared.speak(card.headword, language: card.language, rate: rate)
             }
@@ -113,7 +114,7 @@ struct ListeningSessionView: View {
 
             showMeaning = true
             if SentenceAudioPlayer.shared.hasAudio(for: partnerLang, text: card.preview) {
-                SentenceAudioPlayer.shared.playSentence(language: partnerLang, text: card.preview)
+                SentenceAudioPlayer.shared.playSentence(language: partnerLang, text: card.preview, rate: bundledRate)
             } else if SpeechSpeaker.shared.canSpeak(partnerLang) {
                 SpeechSpeaker.shared.speak(card.preview, language: partnerLang, rate: rate)
             }
@@ -138,7 +139,13 @@ struct ListeningSessionView: View {
             selectedTileIndices = []
             updateNowPlaying()
         }
-        .onChange(of: isPlaying) { _, _ in updateNowPlaying() }
+        .onChange(of: isPlaying) { _, newValue in
+            if !newValue {
+                SpeechSpeaker.shared.stop()
+                SentenceAudioPlayer.shared.stop()
+            }
+            updateNowPlaying()
+        }
         .onChange(of: showMeaning) { _, _ in updateNowPlaying() }
         .onDisappear {
             isPlaying = false
@@ -410,7 +417,8 @@ struct ListeningSessionView: View {
                 }
             }
         }
-        .onAppear {
+        .task(id: "\(currentIndex)_\(selectedTab)") {
+            guard selectedTab == .fillInBlank else { return }
             playCardAudio(card: card, clozeData: clozeData)
         }
     }
@@ -470,9 +478,11 @@ struct ListeningSessionView: View {
     // MARK: - Lock screen / Bluetooth / headset controls
 
     private func configureAudioSession() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? session.setActive(true)
+        AudioSessionCoordinator.shared.activate(
+            category: .playback,
+            mode: .spokenAudio,
+            options: [.duckOthers]
+        ) { _ in }
     }
 
     private func updateNowPlaying() {
@@ -492,6 +502,7 @@ struct ListeningSessionView: View {
     }
 
     private func registerRemoteCommands() {
+        unregisterRemoteCommands()
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.isEnabled = true
         center.pauseCommand.isEnabled = true

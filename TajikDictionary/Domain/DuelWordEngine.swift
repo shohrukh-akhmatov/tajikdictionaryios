@@ -367,12 +367,14 @@ final class DuelWordEngine: @unchecked Sendable {
             return .rejected(reason: .unsupportedLang, expectedLetter: requiredLetter, minLength: minLength)
         }
         // Validate committed English input before the legacy transition analyzer normalizes it.
-        if lang == "en" && (rawInput.isEmpty || !rawInput.utf8.allSatisfy({ byte in
+        // Allow at most a single trailing ASCII space (common with mobile keyboards).
+        let candidateInput = lang == "en" ? Self.stripSingleTrailingAsciiSpace(rawInput) : rawInput
+        if lang == "en" && (candidateInput.isEmpty || !candidateInput.utf8.allSatisfy({ byte in
             (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
         })) {
             return .rejected(reason: .invalidScript, expectedLetter: requiredLetter, minLength: minLength)
         }
-        let analysis = LetterTransitionEngine.analyze(lang: lang, raw: rawInput)
+        let analysis = LetterTransitionEngine.analyze(lang: lang, raw: candidateInput)
         guard analysis.valid else {
             return .rejected(reason: analysis.reason ?? .invalidScript, expectedLetter: requiredLetter, minLength: minLength)
         }
@@ -484,6 +486,30 @@ final class DuelWordEngine: @unchecked Sendable {
         case "toefl": return entry.examTag.lowercased() == "toefl"
         case "torfl", "torfl_patent": return entry.examTag.lowercased().hasPrefix("torfl")
         default: return entry.topic.lowercased() == f
+        }
+    }
+
+    /// Removes at most one trailing ASCII space so mobile keyboard auto-space after a word is accepted.
+    static func stripSingleTrailingAsciiSpace(_ raw: String) -> String {
+        if raw.hasSuffix(" ") && !raw.hasSuffix("  ") {
+            return String(raw.dropLast())
+        }
+        return raw
+    }
+
+    /// Resolves turn length in seconds for the given timer policy and format (default: 45s).
+    static func turnDurationSeconds(forTimerPolicy policy: String, matchFormat: String = "classic", turnSeq: Int = 0) -> TimeInterval {
+        if policy == "untimed" { return 0 }
+        if matchFormat == "escalating" && turnSeq >= 24 { return 15 }
+        if matchFormat == "escalating" && turnSeq >= 12 { return 20 }
+        if matchFormat == "three_lives" { return 35 }
+        switch policy {
+        case "per_turn_60s": return 60
+        case "per_turn_45s": return 45
+        case "per_turn_30s": return 30
+        case "per_turn_20s": return 20
+        case "per_turn_15s": return 15
+        default: return 45
         }
     }
 }

@@ -3,26 +3,36 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Public links used on share cards and in share text.
-/// The download page will live on GitHub Pages — replace `shareURL` once it is published (single source of truth).
 enum AppLinks {
-    static let shareURL = URL(string: "https://shohrukh-akhmatov.github.io/tajikdictionary/download/")!
-    static let hashtag = "#LearnTajik"
+    static let downloadBaseURL = "https://jahon.web.app/download/"
+    static let supportedDownloadLanguages: Set<String> = ["en", "tg", "ru", "uz"]
+    static let hashtag = "#JahonApp"
+
+    /// Download page URL localized to the device language, defaulting to Russian when unsupported.
+    static func downloadURL(forLanguageCode code: String? = nil) -> URL {
+        let raw = code ?? Locale.preferredLanguages.first ?? Locale.current.language.languageCode?.identifier ?? ""
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let langPrefix = trimmed.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
+        let resolved = supportedDownloadLanguages.contains(langPrefix) ? langPrefix : "ru"
+        return URL(string: "\(downloadBaseURL)?lang=\(resolved)")!
+    }
+
+    static var shareURL: URL { downloadURL() }
 
     static func challengeURL(code: String) -> URL {
-        URL(string: "\(shareURL.absoluteString)?c=\(code)") ?? shareURL
+        var components = URLComponents(url: downloadURL(), resolvingAgainstBaseURL: false)
+        var items = components?.queryItems ?? []
+        items.append(URLQueryItem(name: "c", value: code))
+        components?.queryItems = items
+        return components?.url ?? downloadURL()
     }
 
     static func challengeDeepLink(code: String) -> String {
-        "tajikdictionary://c/\(code)"
+        "zabonomuz://c/\(code)"
     }
 
-    /// Host + path without scheme, for printing on the card ("shohrukh-akhmatov.github.io/tajikdictionary/download").
-    static var displayURL: String {
-        var text = shareURL.absoluteString
-        for prefix in ["https://", "http://"] where text.hasPrefix(prefix) { text.removeFirst(prefix.count) }
-        if text.hasSuffix("/") { text.removeLast() }
-        return text
-    }
+    /// Host + path without scheme, for printing on the card ("jahon.web.app/download").
+    static var displayURL: String { "jahon.web.app/download" }
 }
 
 struct ShareCardStat: Hashable, Sendable {
@@ -30,21 +40,29 @@ struct ShareCardStat: Hashable, Sendable {
     let label: String
 }
 
-/// Everything a share card shows. Built from round results, placement results, streaks and badges.
+/// Everything a share card shows. Built from round results, duel results, placement results, streaks and badges.
 struct ShareCardContent: Hashable, Sendable {
     var symbol: String
     var headline: String
     var subtitle: String?
     var stats: [ShareCardStat]
     var date: Date = Calendar.current.startOfDay(for: .now)
+    var badge: String? = nil
+    var tagline: String? = nil
+    var customShareURL: URL? = nil
+
+    var effectiveShareURL: URL { customShareURL ?? AppLinks.downloadURL() }
 
     /// Text that accompanies the image (many apps drop the image or the text, so both carry the link).
     var shareText: String {
         var lines = [headline]
         if let subtitle { lines.append(subtitle) }
-        lines.append(stats.map { "\($0.label): \($0.value)" }.joined(separator: " · "))
-        lines.append("\(AppLanguage.localized( "Learn Tajik for free, even offline")) \(AppLinks.hashtag)")
-        lines.append(AppLinks.shareURL.absoluteString)
+        if !stats.isEmpty {
+            lines.append(stats.map { "\($0.label): \($0.value)" }.joined(separator: " · "))
+        }
+        let cta = tagline ?? AppLanguage.localized("Download Jahon — offline dictionary, grammar & word duels")
+        lines.append("\(cta) \(AppLinks.hashtag)")
+        lines.append(effectiveShareURL.absoluteString)
         return lines.joined(separator: "\n")
     }
 }
@@ -106,6 +124,39 @@ extension ShareCardContent {
             ]
         )
     }
+
+    static func duelResult(
+        won: Bool?,
+        endReason: String,
+        opponentLabel: String,
+        language: String,
+        turnSeconds: Int,
+        totalWords: Int,
+        longestWord: String,
+        myWordsCount: Int
+    ) -> ShareCardContent {
+        let headline: String = switch won {
+        case true: AppLanguage.localized("Duel Victory!")
+        case false: AppLanguage.localized("Word-Chain Duel")
+        default: endReason == "peer_dispute"
+            ? AppLanguage.localized("Match Voided")
+            : AppLanguage.localized("Duel Draw")
+        }
+        return ShareCardContent(
+            symbol: "trophy.fill",
+            headline: headline,
+            subtitle: "vs \(opponentLabel) · \(turnSeconds)s/turn · \(language.uppercased())",
+            stats: [
+                ShareCardStat(value: "\(totalWords)", label: AppLanguage.localized("Words chained")),
+                ShareCardStat(value: longestWord.isEmpty ? "—" : longestWord, label: AppLanguage.localized("Longest word")),
+                ShareCardStat(value: "\(myWordsCount)", label: AppLanguage.localized("My words")),
+                ShareCardStat(value: "\(turnSeconds)s", label: AppLanguage.localized("Turn time")),
+            ],
+            badge: "WORD-CHAIN DUEL · \(turnSeconds)S",
+            tagline: AppLanguage.localized("Can you beat my word chain? Play on Jahon!"),
+            customShareURL: AppLinks.downloadURL()
+        )
+    }
 }
 
 // MARK: - Card view (rendered off-screen, fixed light palette so it looks the same everywhere)
@@ -122,23 +173,36 @@ struct ShareCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "character.book.closed.fill")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(deep)
-                    .frame(width: 30, height: 30)
-                    .background(mint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(AppLanguage.localized("Tajik Dictionary"))
-                        .font(.system(size: 14, weight: .bold))
-                    Text(verbatim: "Луғати тоҷикӣ")
-                        .font(.system(size: 11, weight: .medium))
-                        .opacity(0.75)
+            HStack(spacing: 10) {
+                Image("JahonLogo")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(.white.opacity(0.35), lineWidth: 1)
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(BrandConfig.appDisplayName)
+                        .font(.system(size: 15, weight: .bold))
+                    Text(AppLanguage.localized("Dictionary · Grammar · Duels"))
+                        .font(.system(size: 10, weight: .medium))
+                        .opacity(0.8)
                 }
                 Spacer()
-                Text(content.date.formatted(date: .abbreviated, time: .omitted))
-                    .font(.system(size: 11, weight: .medium))
-                    .opacity(0.75)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(content.date.formatted(date: .abbreviated, time: .omitted))
+                        .font(.system(size: 10, weight: .medium))
+                        .opacity(0.75)
+                    if let badge = content.badge, !badge.isEmpty {
+                        Text(badge)
+                            .font(.system(size: 8.5, weight: .bold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.white.opacity(0.18), in: Capsule())
+                    }
+                }
             }
 
             Spacer(minLength: 18)
@@ -184,30 +248,51 @@ struct ShareCardView: View {
 
             Spacer(minLength: 16)
 
-            Text(verbatim: "Забони тоҷикиро меомӯзам!")
-                .font(.system(size: 15, weight: .bold, design: .rounded))
+            Text(content.tagline ?? AppLanguage.localized("Offline dictionary, grammar & word duels"))
+                .font(.system(size: 14, weight: .bold, design: .rounded))
                 .foregroundStyle(mint)
+                .lineLimit(2)
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
 
             HStack(alignment: .bottom, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(AppLanguage.localized( "Learn Tajik for free, even offline"))
-                        .font(.system(size: 12, weight: .semibold))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        ForEach([
+                            AppLanguage.localized("Offline"),
+                            AppLanguage.localized("Free"),
+                            "iOS & Android"
+                        ], id: \.self) { pill in
+                            Text(pill)
+                                .font(.system(size: 9.5, weight: .bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(.white.opacity(0.16), in: Capsule())
+                        }
+                    }
+                    Text(AppLanguage.localized("Download Jahon"))
+                        .font(.system(size: 12, weight: .bold))
                     Text(AppLinks.displayURL)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .opacity(0.8)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .opacity(0.85)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
                 Spacer(minLength: 0)
                 if let qrCode {
-                    Image(uiImage: qrCode)
-                        .interpolation(.none)
-                        .resizable()
-                        .frame(width: 58, height: 58)
-                        .padding(5)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(spacing: 3) {
+                        Image(uiImage: qrCode)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 60, height: 60)
+                        Text(AppLanguage.localized("SCAN TO DOWNLOAD"))
+                            .font(.system(size: 6.5, weight: .heavy))
+                            .foregroundStyle(Color(red: 0.06, green: 0.09, blue: 0.13))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .padding(5)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
         }
@@ -229,14 +314,14 @@ struct ShareCardImage: Transferable {
 
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .png) { $0.png }
-            .suggestedFileName("tajik-dictionary.png")
+            .suggestedFileName("jahon-result.png")
     }
 }
 
 @MainActor
 enum ShareCardRenderer {
     static func render(_ content: ShareCardContent) -> (image: Image, payload: ShareCardImage)? {
-        let renderer = ImageRenderer(content: ShareCardView(content: content, qrCode: qrCode(for: AppLinks.shareURL)))
+        let renderer = ImageRenderer(content: ShareCardView(content: content, qrCode: qrCode(for: content.effectiveShareURL)))
         renderer.scale = 3
         renderer.proposedSize = ProposedViewSize(ShareCardView.size)
         guard let uiImage = renderer.uiImage, let png = uiImage.pngData() else { return nil }

@@ -21,12 +21,80 @@ struct AiAssistantResponse: Sendable {
     let text: String
 }
 
-/// Zero-PII HTTP client for ZABONOMUZ's Supabase project (`ieefeasxkdnvbjdhqbzz`).
+struct RemoteEconomyConfig: Sendable, Equatable {
+    var duelsBackend: String = "firebase"
+    var duelLeaguesEnabled: Bool = false
+    var interstitialsEnabled: Bool = false
+    var interstitialMaxPerDay: Int = 3
+}
+
+/// Zero-PII HTTP client. Legacy Supabase calls are retired behind `legacySupabaseEnabled`
+/// while static configuration is loaded from Firebase Hosting CDN.
 actor SupabaseSyncClient {
     static let shared = SupabaseSyncClient()
+    static let firebaseRemoteConfigURL = "https://jahon.web.app/config/remote_config.json"
+    static let legacySupabaseEnabled = false
     static let supabaseURL = "https://ieefeasxkdnvbjdhqbzz.supabase.co"
     static let supabaseAnonKey =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImllZWZlYXN4a2RudmJqZGhxYnp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5MTYyMjQsImV4cCI6MjExMjQ5MjIyNH0.doCiXqjMkItcsPrcyfMNNMrUtXNW6QDsHlfnAAEwL4k"
+
+    private static let remoteConfigCacheKey = "firebase_remote_config_json_v1"
+    private static let remoteConfigFetchedAtKey = "firebase_remote_config_fetched_at_v1"
+    private static let remoteConfigTTLSeconds: TimeInterval = 24 * 60 * 60
+
+    private(set) var cachedConfig = RemoteEconomyConfig()
+    private var registeredDuelTokens: Set<String> = []
+
+    private var isLegacySupabaseActive: Bool {
+        Self.legacySupabaseEnabled && cachedConfig.duelsBackend == "supabase"
+    }
+
+    static func parseFirebaseRemoteConfig(_ data: Data, base: RemoteEconomyConfig = RemoteEconomyConfig()) -> RemoteEconomyConfig? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var cfg = base
+        if let backend = obj["duelsBackend"] as? String, !backend.isEmpty {
+            cfg.duelsBackend = backend.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        if let leagues = obj["duelLeaguesEnabled"] as? Bool {
+            cfg.duelLeaguesEnabled = leagues
+        }
+        if let interstitials = obj["interstitialsEnabled"] as? Bool {
+            cfg.interstitialsEnabled = interstitials
+        }
+        if let maxPerDay = obj["maxInterstitialsPerDay"] as? Int {
+            cfg.interstitialMaxPerDay = maxPerDay
+        } else if let maxPerDayNum = obj["maxInterstitialsPerDay"] as? NSNumber {
+            cfg.interstitialMaxPerDay = maxPerDayNum.intValue
+        }
+        return cfg
+    }
+
+    func fetchRemoteConfigCached(defaults: UserDefaults = .standard) async -> RemoteEconomyConfig {
+        let now = Date().timeIntervalSince1970
+        let cachedRaw = defaults.string(forKey: Self.remoteConfigCacheKey)
+        let fetchedAt = defaults.double(forKey: Self.remoteConfigFetchedAtKey)
+        if let cachedRaw, let data = cachedRaw.data(using: .utf8),
+           let parsed = Self.parseFirebaseRemoteConfig(data, base: cachedConfig) {
+            cachedConfig = parsed
+            if now - fetchedAt >= 0, now - fetchedAt < Self.remoteConfigTTLSeconds {
+                return cachedConfig
+            }
+        }
+        guard let url = URL(string: Self.firebaseRemoteConfigURL) else { return cachedConfig }
+        var req = URLRequest(url: url, timeoutInterval: 6)
+        req.httpMethod = "GET"
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let parsed = Self.parseFirebaseRemoteConfig(data, base: cachedConfig) else {
+            return cachedConfig
+        }
+        cachedConfig = parsed
+        if let raw = String(data: data, encoding: .utf8) {
+            defaults.set(raw, forKey: Self.remoteConfigCacheKey)
+            defaults.set(now, forKey: Self.remoteConfigFetchedAtKey)
+        }
+        return cachedConfig
+    }
 
     static func sha256Hex(_ raw: String) -> String {
         let data = Data(raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().utf8)
@@ -396,6 +464,15 @@ actor SupabaseSyncClient {
         )
     }
 
+    private func ensureDuelTokenRegistered(installId: String, secretToken: String) async -> Bool {
+        guard isLegacySupabaseActive else { return false }
+        let key = "\(installId)|\(Self.sha256RawHex(secretToken))"
+        if registeredDuelTokens.contains(key) { return true }
+        let ok = await duelRegisterToken(installId: installId, secretToken: secretToken)
+        if ok { registeredDuelTokens.insert(key) }
+        return ok
+    }
+
     func duelRegisterToken(installId: String, secretToken: String) async -> Bool {
         let body: [String: Any] = [
             "p_install_id": installId,
@@ -418,7 +495,9 @@ actor SupabaseSyncClient {
         topicFilter: String = "",
         code: String? = nil
     ) async -> DuelMatchmakeResult {
-        _ = await duelRegisterToken(installId: installId, secretToken: secretToken)
+        guard await ensureDuelTokenRegistered(installId: installId, secretToken: secretToken) else {
+            return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE")
+        }
         var body: [String: Any] = [
             "p_install_id": installId,
             "p_token": secretToken,
@@ -542,7 +621,9 @@ actor SupabaseSyncClient {
     }
 
     func duelSetLeagueOptOut(installId: String, secretToken: String, language: String, optOut: Bool) async -> Bool {
-        _ = await duelRegisterToken(installId: installId, secretToken: secretToken)
+        guard await ensureDuelTokenRegistered(installId: installId, secretToken: secretToken) else {
+            return false
+        }
         let body: [String: Any] = [
             "p_install_id": installId,
             "p_token": secretToken,
@@ -580,13 +661,19 @@ actor SupabaseSyncClient {
         )
     }
 
-    func duelGetActiveMatches(installId: String, secretToken: String) async -> [RemoteDuelMatch] {
-        _ = await duelRegisterToken(installId: installId, secretToken: secretToken)
+    func duelFetchActiveMatchesResult(installId: String, secretToken: String) async -> [RemoteDuelMatch]? {
+        guard await ensureDuelTokenRegistered(installId: installId, secretToken: secretToken) else {
+            return nil
+        }
         let body: [String: Any] = ["p_install_id": installId, "p_token": secretToken]
         guard let data = await post(path: "/rest/v1/rpc/duel_get_active_matches", body: body),
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let arr = o["matches"] as? [[String: Any]] else { return [] }
+              let arr = o["matches"] as? [[String: Any]] else { return nil }
         return arr.compactMap { parseMatch($0) }
+    }
+
+    func duelGetActiveMatches(installId: String, secretToken: String) async -> [RemoteDuelMatch] {
+        await duelFetchActiveMatchesResult(installId: installId, secretToken: secretToken) ?? []
     }
 
     func duelFetchMatchAndMoves(matchId: String) async -> (RemoteDuelMatch?, [RemoteDuelMove]) {
@@ -598,7 +685,8 @@ actor SupabaseSyncClient {
     }
 
     private func get(path: String) async -> Data? {
-        guard let url = URL(string: Self.supabaseURL + path) else { return nil }
+        guard isLegacySupabaseActive,
+              let url = URL(string: Self.supabaseURL + path) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 6)
         req.httpMethod = "GET"
         req.setValue(Self.supabaseAnonKey, forHTTPHeaderField: "apikey")
@@ -609,7 +697,8 @@ actor SupabaseSyncClient {
     }
 
     private func post(path: String, body: [String: Any]) async -> Data? {
-        guard let url = URL(string: Self.supabaseURL + path),
+        guard isLegacySupabaseActive,
+              let url = URL(string: Self.supabaseURL + path),
               let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 8)
         req.httpMethod = "POST"

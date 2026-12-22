@@ -120,7 +120,7 @@ extension DuelWordEngineTests {
     func testEnglishOriginalInputMustBeASCIIBeforeNormalization() throws {
         let engine = try loadEngine()
         let invalid = [
-            " apple", "apple ", "apple\n", "\tapple", "a\u{0301}pple", "ápple",
+            " apple", "apple  ", "app le", "apple\n", "\tapple", "a\u{0301}pple", "ápple",
             "аpple", "apple0", "apple\u{200B}", "𝖆pple", ""
         ]
         for input in invalid {
@@ -141,6 +141,27 @@ extension DuelWordEngineTests {
                                                         requiredLetter: "a", usedLemmaIds: []) else {
             return XCTFail("Expected ASCII Apple to remain accepted")
         }
+        guard case .accepted(let norm, _, _, _, _, _, _, _) = engine.validateLocalMove(
+            lang: "en", rawInput: "Apple ", requiredLetter: "a", usedLemmaIds: []
+        ) else {
+            return XCTFail("Expected single trailing ASCII space to be accepted")
+        }
+        XCTAssertEqual(norm, "apple")
+    }
+
+    func testDuelTurnDurationsAndDownloadURLFallback() {
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "per_turn_60s"), 60)
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "per_turn_45s"), 45)
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "per_turn_30s"), 30)
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "unknown"), 45)
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "untimed"), 0)
+
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "en-US").absoluteString, "https://jahon.web.app/download/?lang=en")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "tg-TJ").absoluteString, "https://jahon.web.app/download/?lang=tg")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "ru-RU").absoluteString, "https://jahon.web.app/download/?lang=ru")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "uz_UZ").absoluteString, "https://jahon.web.app/download/?lang=uz")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "fr-FR").absoluteString, "https://jahon.web.app/download/?lang=ru")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "").absoluteString, "https://jahon.web.app/download/?lang=ru")
     }
 
     func testBotCanMissWithoutFabricatingAnInvalidWord() throws {

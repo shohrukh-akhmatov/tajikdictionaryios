@@ -1,64 +1,88 @@
 {
-  "sourceLanguage": "en",
-  "strings": {
-    "CFBundleDisplayName": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+  "sourceLanguage" : "en",
+  "strings" : {
+    "CFBundleDisplayName" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         }
       }
     },
-    "CFBundleName": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+    "CFBundleName" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "comment" : "Privacy - Microphone Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Used for optional voice search and pronunciation practice."
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription" : {
+      "comment" : "Privacy - Speech Recognition Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Used for optional voice search and spoken pronunciation checks."
           }
         }
       }
     }
   },
-  "version": "1.0"
+  "version" : "1.0"
 }

@@ -6,6 +6,7 @@ import SwiftUI
 @Observable
 final class BundledSentenceAudioPlayer: NSObject, AVAudioPlayerDelegate {
     private var audioPlayer: AVAudioPlayer?
+    private var playToken = 0
     var isPlaying: Bool = false
     var playbackRate: Float = 1.0
     var replayCount: Int = 0
@@ -31,13 +32,10 @@ final class BundledSentenceAudioPlayer: NSObject, AVAudioPlayerDelegate {
             isPlaying = true
             return
         }
-        play(filename: filename)
-        if loadError == nil, let player = audioPlayer, startMs > 0 {
-            player.currentTime = Double(startMs) / 1000.0
-        }
+        play(filename: filename, startMs: startMs)
     }
 
-    func play(filename: String) {
+    func play(filename: String, startMs: Int = 0) {
         loadError = nil
         loadedFilename = filename
         let cleanPath = filename.hasPrefix("audio/") ? String(filename.dropFirst(6)) : filename
@@ -58,26 +56,46 @@ final class BundledSentenceAudioPlayer: NSObject, AVAudioPlayerDelegate {
             isPlaying = false
             return
         }
-        play(url: url)
+        play(url: url, startMs: startMs)
     }
 
-    private func play(url: URL) {
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-            try AVAudioSession.sharedInstance().setActive(true)
+    private func play(url: URL, startMs: Int = 0) {
+        playToken += 1
+        let token = playToken
+        audioPlayer?.stop()
+        audioPlayer = nil
+        isPlaying = false
+        let targetRate = max(0.5, min(2.0, playbackRate))
+        let targetStart = max(0, Double(startMs) / 1000.0)
 
-            audioPlayer?.stop()
-            let player = try AVAudioPlayer(contentsOf: url)
-            player.delegate = self
-            player.enableRate = true
-            player.rate = max(0.5, min(2.0, playbackRate))
-            player.play()
-            audioPlayer = player
-            isPlaying = true
-            replayCount += 1
-        } catch {
-            loadError = error.localizedDescription
-            isPlaying = false
+        AudioSessionCoordinator.shared.activate(
+            category: .playback,
+            mode: .default,
+            options: []
+        ) { [weak self] error in
+            guard let self, self.playToken == token else { return }
+            if let error {
+                self.loadError = error.localizedDescription
+                self.isPlaying = false
+                return
+            }
+            do {
+                let player = try AVAudioPlayer(contentsOf: url)
+                player.delegate = self
+                player.enableRate = true
+                player.rate = targetRate
+                player.prepareToPlay()
+                if targetStart > 0 {
+                    player.currentTime = targetStart
+                }
+                player.play()
+                self.audioPlayer = player
+                self.isPlaying = true
+                self.replayCount += 1
+            } catch {
+                self.loadError = error.localizedDescription
+                self.isPlaying = false
+            }
         }
     }
 
@@ -89,6 +107,7 @@ final class BundledSentenceAudioPlayer: NSObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        playToken += 1
         audioPlayer?.stop()
         audioPlayer = nil
         isPlaying = false
@@ -96,7 +115,8 @@ final class BundledSentenceAudioPlayer: NSObject, AVAudioPlayerDelegate {
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
-            self?.isPlaying = false
+            guard let self, self.audioPlayer === player else { return }
+            self.isPlaying = false
         }
     }
 }

@@ -140,6 +140,7 @@ final class SettingsStore {
         static let duelSessionSecret = "duel_session_secret_v1"
         static let lastSyncedBuddySig = "last_synced_buddy_sig_v1"
         static let duelLeagueOptOut = "duel_league_opt_out_v1"
+        static func championshipEnrolledWeek(for profileId: String) -> String { "championship_enrolled_week_\(profileId)" }
         static func deletedFavoriteIds(for profileId: String) -> String { "deleted_fav_ids_\(profileId)" }
     }
 
@@ -570,6 +571,19 @@ final class SettingsStore {
     var duelLeagueOptOut: Bool {
         get { defaults.bool(forKey: Keys.duelLeagueOptOut) }
         set { defaults.set(newValue, forKey: Keys.duelLeagueOptOut) }
+    }
+
+    var championshipEnrolledWeek: String {
+        get { defaults.string(forKey: Keys.championshipEnrolledWeek(for: activeProfileId)) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.championshipEnrolledWeek(for: activeProfileId)) }
+    }
+
+    static func currentUtcIsoWeekKey(date: Date = Date()) -> String {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = .gmt
+        let year = calendar.component(.yearForWeekOfYear, from: date)
+        let week = calendar.component(.weekOfYear, from: date)
+        return String(format: "%04d-W%02d", year, week)
     }
 
     func recordAmbientReview(
