@@ -49,6 +49,11 @@ def compare(reference, rebuilt):
                 # Build time varies. Windows and macOS use different path separators.
                 query = "SELECT key, CASE WHEN key='source' THEN replace(value,char(92),'/') ELSE value END " \
                         "FROM {}.metadata WHERE key != 'built_at'"
+            elif table in {"phrase_tokens", "word_families"}:
+                # These tables have no primary key. EXCEPT alone ignores duplicates.
+                columns = db.execute(f'PRAGMA main.table_info("{table}")').fetchall()
+                positions = ", ".join(str(i + 1) for i in range(len(columns)))
+                query = f'SELECT *, COUNT(*) FROM {{}}."{table}" GROUP BY {positions}'
             count = db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
             require(count > 0, f"Empty table: {table}")
             for a, b in (("main", "rebuilt"), ("rebuilt", "main")):
