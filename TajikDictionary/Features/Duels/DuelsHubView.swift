@@ -50,6 +50,8 @@ struct DuelsHubView: View {
     @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
     @Environment(\.openURL) private var openURL
     @State private var hallMount: UUID?
+    @State private var privateCallEpoch = UUID()
+    @State private var privateCallController = PrivateCallCreatorController()
     @State private var sprintReceipt: WordGameLaunchReceipt?
 
     // EN and RU only per product rule
@@ -82,6 +84,12 @@ struct DuelsHubView: View {
         self._pendingInviteCode = pendingInviteCode
     }
 
+    @MainActor
+    private func rotatePrivateCallVisit() {
+        privateCallController.retire()
+        privateCallEpoch = UUID()
+    }
+
     private var topicChoices: [(String, String)] {
         if selectedLang == "ru" {
             return [("", "All Words"), ("torfl", "TORFL"), ("food", "Food"), ("travel", "Travel")]
@@ -92,7 +100,10 @@ struct DuelsHubView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("", selection: $segment) {
+                Picker("", selection: Binding(get: { segment }, set: { value in
+                    if segment != value { rotatePrivateCallVisit() }
+                    segment = value
+                })) {
                     ForEach(DuelsSegment.allCases.filter { !settings.activeProfile.isChild || $0 != .leagues }) { item in
                         Text(item.title).tag(item)
                     }
@@ -111,6 +122,10 @@ struct DuelsHubView: View {
                             if !settings.activeProfile.isChild {
                                 onlineDuelsCard
                                 friendChallengeCard
+                                PrivateCallSection(hubEpoch: privateCallEpoch, hubCurrent: { expected in
+                                    expected == privateCallEpoch && segment == .chain && selectedLang == "en" &&
+                                        activeDuelConfig == nil && sprintReceipt == nil && !isStartingOnlineMatch
+                                }, controller: privateCallController)
                                 activeMatchesSection
                                 hallOfChampionsCard
                             } else {
@@ -146,16 +161,23 @@ struct DuelsHubView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HeaderProfileActions(onOpenYou: onOpenYou)
+                    HeaderProfileActions(onOpenYou: { rotatePrivateCallVisit(); onOpenYou() })
                 }
             }
-            .fullScreenCover(item: $sprintReceipt) { receipt in
+            .fullScreenCover(item: Binding(get: { sprintReceipt }, set: { value in
+                rotatePrivateCallVisit()
+                sprintReceipt = value
+            })) { receipt in
                 WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
             }
-            .fullScreenCover(item: $activeDuelConfig) { cfg in
+            .fullScreenCover(item: Binding(get: { activeDuelConfig }, set: { value in
+                rotatePrivateCallVisit()
+                activeDuelConfig = value
+            })) { cfg in
                 if let engine = DuelWordEngine.shared {
                     if cfg.searchForOpponent {
                         LiveDuelSearchView(practice: cfg, engine: engine) { playedOnline in
+                            rotatePrivateCallVisit()
                             activeDuelConfig = nil
                             if playedOnline {
                                 leagueSnapshot = nil
@@ -165,6 +187,7 @@ struct DuelsHubView: View {
                         .interactiveDismissDisabled()
                     } else {
                         DuelMatchView(config: cfg, engine: engine) {
+                            rotatePrivateCallVisit()
                             activeDuelConfig = nil
                             if cfg.isOnline {
                                 leagueSnapshot = nil
@@ -175,7 +198,7 @@ struct DuelsHubView: View {
                 } else {
                     VStack(spacing: 12) {
                         Text("Duel lexicon not loaded.")
-                        Button("Close") { activeDuelConfig = nil }
+                        Button("Close") { rotatePrivateCallVisit(); activeDuelConfig = nil }
                     }
                     .padding()
                 }
@@ -183,6 +206,7 @@ struct DuelsHubView: View {
             // Opening the hub for practice must not register a token or fetch online matches.
             .onChange(of: settings.activeProfile.isChild) { _, isChild in
                 guard isChild else { return }
+                rotatePrivateCallVisit()
                 segment = .chain
                 if activeDuelConfig?.searchForOpponent == true { activeDuelConfig = nil }
                 activeMatches = []
@@ -243,8 +267,8 @@ struct DuelsHubView: View {
                 Text("Duel Language (EN / RU)")
                     .font(.subheadline.weight(.bold))
                 HStack(spacing: 8) {
-                    choicePill("English (EN)", selected: selectedLang == "en") { selectedLang = "en"; selectedTopic = "" }
-                    choicePill("Русский (RU)", selected: selectedLang == "ru") { selectedLang = "ru"; selectedTopic = "" }
+                    choicePill("English (EN)", selected: selectedLang == "en") { if selectedLang != "en" { rotatePrivateCallVisit() }; selectedLang = "en"; selectedTopic = "" }
+                    choicePill("Русский (RU)", selected: selectedLang == "ru") { if selectedLang != "ru" { rotatePrivateCallVisit() }; selectedLang = "ru"; selectedTopic = "" }
                 }
                 Text("Format")
                     .font(.caption.weight(.semibold))
@@ -296,6 +320,7 @@ struct DuelsHubView: View {
     private func startPractice(searchForOpponent: Bool = false) {
         guard activeDuelConfig == nil, !isStartingOnlineMatch else { return }
         guard !searchForOpponent || !settings.activeProfile.isChild else { return }
+        rotatePrivateCallVisit()
         activeDuelConfig = DuelLaunchConfig(
             isOnline: false,
             language: selectedLang,
@@ -337,8 +362,9 @@ struct DuelsHubView: View {
                 Button("Create Invite Code") {
                     Task {
                         guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
+                        rotatePrivateCallVisit()
                         isStartingOnlineMatch = true
-                        defer { isStartingOnlineMatch = false }
+                        defer { rotatePrivateCallVisit(); isStartingOnlineMatch = false }
                         let res = await SupabaseSyncClient.shared.duelMatchmake(
                             installId: settings.installId,
                             secretToken: settings.duelSessionSecret,
@@ -349,6 +375,7 @@ struct DuelsHubView: View {
                             topicFilter: selectedTopic
                         )
                         if let m = res.match {
+                            rotatePrivateCallVisit()
                             activeDuelConfig = DuelLaunchConfig(
                                 isOnline: true,
                                 language: m.language,
@@ -426,6 +453,7 @@ struct DuelsHubView: View {
                         }
                         Spacer()
                         Button("Open") {
+                            rotatePrivateCallVisit()
                             activeDuelConfig = DuelLaunchConfig(
                                 isOnline: true,
                                 language: m.language,
@@ -507,6 +535,7 @@ struct DuelsHubView: View {
                 Button(AppLanguage.localized("Study")) {
                     guard sprintReceipt == nil, let renderedOrigin,
                           renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
+                    rotatePrivateCallVisit()
                     sprintReceipt = renderedOrigin.receipt(source: .smartMix, roundSize: 10)
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
@@ -530,8 +559,9 @@ struct DuelsHubView: View {
 
     private func enqueueAsync() async {
         guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
+        rotatePrivateCallVisit()
         isStartingOnlineMatch = true
-        defer { isStartingOnlineMatch = false }
+        defer { rotatePrivateCallVisit(); isStartingOnlineMatch = false }
         let res = await SupabaseSyncClient.shared.duelMatchmake(
             installId: settings.installId,
             secretToken: settings.duelSessionSecret,
@@ -542,6 +572,7 @@ struct DuelsHubView: View {
             topicFilter: selectedTopic
         )
         if let m = res.match {
+            rotatePrivateCallVisit()
             activeDuelConfig = DuelLaunchConfig(
                 isOnline: true,
                 language: m.language,
@@ -560,8 +591,9 @@ struct DuelsHubView: View {
 
     private func joinFriendInvite(code: String) async {
         guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
+        rotatePrivateCallVisit()
         isStartingOnlineMatch = true
-        defer { isStartingOnlineMatch = false }
+        defer { rotatePrivateCallVisit(); isStartingOnlineMatch = false }
         let res = await SupabaseSyncClient.shared.duelMatchmake(
             installId: settings.installId,
             secretToken: settings.duelSessionSecret,
@@ -569,6 +601,7 @@ struct DuelsHubView: View {
             code: code
         )
         if let m = res.match {
+            rotatePrivateCallVisit()
             activeDuelConfig = DuelLaunchConfig(
                 isOnline: true,
                 language: m.language,
