@@ -133,4 +133,130 @@ final class PrivateCallIngressTests: XCTestCase {
         XCTAssertFalse(state.receive(token, renderedVisit: oldVisit, renderedEpoch: state.routeEpoch,
                                      observedOwner: composed))
     }
+
+    func testColdOfferUnboundCaptureIsRedactedAndSingleSlot() throws {
+        let rawToken = String(repeating: "A", count: 43)
+        let url = try XCTUnwrap(URL(string: "https://jahon.web.app/duel/private?lang=en&fmt=classic#p-" + rawToken))
+        guard case .privateCall(let token)? = StrictAppLinks.parse(url) else {
+            return XCTFail("token parse")
+        }
+        let state = PrivateCallIngressState()
+        XCTAssertTrue(state.captureColdOffer(token))
+        let first = try XCTUnwrap(state.coldOffer)
+        XCTAssertFalse(String(describing: first).contains(rawToken))
+        XCTAssertFalse(String(reflecting: first).contains(rawToken))
+        XCTAssertNil(state.pending)
+        XCTAssertNil(state.handoff)
+        // Second cold arrival replaces and revokes the first slot.
+        XCTAssertTrue(state.captureColdOffer(token))
+        let second = try XCTUnwrap(state.coldOffer)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertTrue(first.revoked)
+        XCTAssertFalse(first.isValid())
+        XCTAssertTrue(second.isValid())
+    }
+
+    func testColdOfferBindsOnceOnlyWhenAllProofsHold() throws {
+        let token = try capability()
+        let adult = owner()
+        let now = ContinuousClock.now
+        let state = PrivateCallIngressState()
+        XCTAssertTrue(state.captureColdOffer(token, now: now))
+
+        // Missing any single proof must leave cold offer unbound.
+        XCTAssertFalse(state.bindColdOffer(defaultTabApplied: false, hasCompletedOnboarding: true,
+                                           competingModal: false, sceneActive: true, observedOwner: adult, now: now))
+        XCTAssertFalse(state.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: false,
+                                           competingModal: false, sceneActive: true, observedOwner: adult, now: now))
+        XCTAssertFalse(state.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: true,
+                                           competingModal: true, sceneActive: true, observedOwner: adult, now: now))
+        XCTAssertFalse(state.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: true,
+                                           competingModal: false, sceneActive: false, observedOwner: adult, now: now))
+        XCTAssertFalse(state.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: true,
+                                           competingModal: false, sceneActive: true, observedOwner: nil, now: now))
+        XCTAssertNotNil(state.coldOffer)
+        XCTAssertNil(state.pending)
+        XCTAssertNil(state.handoff)
+
+        // All proofs simultaneously true binds ONCE into neutral pending offer (not handoff).
+        XCTAssertTrue(state.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: true,
+                                          competingModal: false, sceneActive: true, observedOwner: adult, now: now))
+        XCTAssertNil(state.coldOffer)
+        let bound = try XCTUnwrap(state.pending)
+        XCTAssertNil(state.handoff)
+
+        // Second bind attempt always fails.
+        XCTAssertFalse(state.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: true,
+                                           competingModal: false, sceneActive: true, observedOwner: adult, now: now))
+
+        // Explicit neutral Open tap transfers to handoff; acceptance still requires separate Hub tap.
+        XCTAssertTrue(state.transfer(bound, observedOwner: adult))
+        XCTAssertNil(state.pending)
+        XCTAssertTrue(state.isCurrent(bound, observedOwner: adult))
+        XCTAssertNil(bound.invitation.reply)
+    }
+
+    func testColdOfferRevokedByCompetingURLOwnerRoleChangeSceneDepartureAndExpiry() throws {
+        let token = try capability()
+        let adult = owner()
+        let now = ContinuousClock.now
+
+        // Competing/malformed URL revokes cold offer.
+        let competingState = PrivateCallIngressState()
+        XCTAssertTrue(competingState.captureColdOffer(token, now: now))
+        XCTAssertFalse(competingState.captureColdOffer(nil, now: now))
+        XCTAssertNil(competingState.coldOffer)
+
+        // Child role immediately revokes and permanently retires.
+        let childState = PrivateCallIngressState()
+        XCTAssertTrue(childState.captureColdOffer(token, now: now))
+        XCTAssertFalse(childState.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: true,
+                                                competingModal: false, sceneActive: true,
+                                                observedOwner: owner(kind: .child), now: now))
+        XCTAssertNil(childState.coldOffer)
+        XCTAssertFalse(childState.captureColdOffer(token, now: now))
+
+        // Owner switch A -> B -> A revokes and permanently retires.
+        let ownerState = PrivateCallIngressState()
+        ownerState.appear(adult)
+        XCTAssertTrue(ownerState.captureColdOffer(token, now: now))
+        ownerState.ownerChanged(owner(id: "other"))
+        ownerState.ownerChanged(adult)
+        XCTAssertNil(ownerState.coldOffer)
+        XCTAssertFalse(ownerState.captureColdOffer(token, now: now))
+
+        // Scene departure revokes cold offer immediately.
+        let sceneState = PrivateCallIngressState()
+        XCTAssertTrue(sceneState.captureColdOffer(token, now: now))
+        sceneState.revokeRoute()
+        XCTAssertNil(sceneState.coldOffer)
+
+        // Monotonic 60s expiry revokes cold offer.
+        let expiryState = PrivateCallIngressState()
+        XCTAssertTrue(expiryState.captureColdOffer(token, now: now))
+        let expired = now.advanced(by: .seconds(60))
+        XCTAssertFalse(expiryState.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: true,
+                                                 competingModal: false, sceneActive: true,
+                                                 observedOwner: adult, now: expired))
+        XCTAssertNil(expiryState.coldOffer)
+        XCTAssertNil(expiryState.pending)
+    }
+
+    func testColdOfferCannotBeExtendedPastOriginalDeadlineAfterBind() throws {
+        let token = try capability()
+        let adult = owner()
+        let start = ContinuousClock.now
+        let state = PrivateCallIngressState()
+        XCTAssertTrue(state.captureColdOffer(token, now: start))
+        let justBeforeExpiry = start.advanced(by: .seconds(59))
+        XCTAssertTrue(state.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: true,
+                                          competingModal: false, sceneActive: true,
+                                          observedOwner: adult, now: justBeforeExpiry))
+        XCTAssertNotNil(state.pending)
+        XCTAssertNil(state.coldOffer)
+        // Even after expiry check via bind with nil, no second offer exists.
+        XCTAssertFalse(state.bindColdOffer(defaultTabApplied: true, hasCompletedOnboarding: true,
+                                           competingModal: false, sceneActive: true,
+                                           observedOwner: adult, now: start.advanced(by: .seconds(61))))
+    }
 }

@@ -297,6 +297,10 @@ final class DuelWordEngine: @unchecked Sendable {
         Array(wordsByLang[lang]?.values ?? [:].values)
     }
 
+    func entry(lang: String, id: Int64) -> DuelLexiconEntry? {
+        entriesById[lang]?[id]
+    }
+
     func candidatesForLetter(
         lang: String,
         startLetter: String,

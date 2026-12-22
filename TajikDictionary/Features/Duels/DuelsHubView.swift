@@ -124,6 +124,7 @@ struct DuelsHubView: View {
                                 friendChallengeCard
                                 PrivateCallSection(hubEpoch: privateCallEpoch, hubCurrent: { expected in
                                     expected == privateCallEpoch && segment == .chain && selectedLang == "en" &&
+                                        !settings.activeProfile.isChild &&
                                         activeDuelConfig == nil && sprintReceipt == nil && !isStartingOnlineMatch
                                 }, controller: privateCallController)
                                 activeMatchesSection
@@ -203,6 +204,9 @@ struct DuelsHubView: View {
                     .padding()
                 }
             }
+            .onDisappear { rotatePrivateCallVisit() }
+            .onChange(of: settings.activeProfileId) { _, _ in rotatePrivateCallVisit() }
+            .onChange(of: selectedLang) { _, _ in rotatePrivateCallVisit() }
             // Opening the hub for practice must not register a token or fetch online matches.
             .onChange(of: settings.activeProfile.isChild) { _, isChild in
                 guard isChild else { return }

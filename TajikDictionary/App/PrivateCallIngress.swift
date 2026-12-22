@@ -43,15 +43,20 @@ final class PrivateInvitation {
     private var request: PrivateCallCreateRequest?
     private var visit: UUID?
     private var port: ObjectIdentifier?
+    private var retired = false
     private(set) var revision = UUID()
     private(set) var busy = false
     private(set) var reply: InvitationReply?
-    private let deadline = ContinuousClock.now.advanced(by: .seconds(60))
+    private let deadline: ContinuousClock.Instant
 
-    init(_ capability: PrivateCallCapability) { token = capability }
-    var valid: Bool { ContinuousClock.now < deadline }
+    init(_ capability: PrivateCallCapability, deadline: ContinuousClock.Instant = ContinuousClock.now.advanced(by: .seconds(60))) {
+        token = capability
+        self.deadline = deadline
+    }
+    var valid: Bool { !retired && ContinuousClock.now < deadline }
 
     func retire() {
+        retired = true
         token = nil
         reply = .unavailable
         busy = false
@@ -60,7 +65,7 @@ final class PrivateInvitation {
 
     func submit(rendered: UUID, mounted: UUID, version: String, service: PrivateCallWireService,
                 current: @escaping @MainActor () -> Bool) async {
-        guard rendered == revision, valid, !busy, current(), let token,
+        guard rendered == revision, valid, !retired, !busy, current(), let token,
               reply == nil || reply == .unknown else { return }
         let lookup = request != nil
         if !lookup {
@@ -78,12 +83,52 @@ final class PrivateInvitation {
             if revision == attempted { busy = false; revision = UUID() }
         }
         let result = try? await service.accept(token, request: request, lookup: lookup, current: {
-            self.revision == attempted && self.valid && current()
+            !self.retired && self.revision == attempted && self.valid && current()
         })
-        guard revision == attempted, valid, current(), !Task.isCancelled, let result else { return }
+        guard !retired, revision == attempted, valid, current(), !Task.isCancelled, let result else { return }
         reply = result
         if result != .unknown { self.token = nil }
     }
+}
+
+/// Strictly isolated, single-slot, process-only, monotonic-expiring unbound cold offer.
+/// Never persisted to UserDefaults, AppStorage, state restoration, or logs.
+@MainActor
+final class ColdOffer: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    let id = UUID()
+    fileprivate let deadline: ContinuousClock.Instant
+    private var token: PrivateCallCapability?
+    private(set) var consumed = false
+    private(set) var revoked = false
+
+    init(_ capability: PrivateCallCapability, ttl: Duration = .seconds(60),
+         now: ContinuousClock.Instant = ContinuousClock.now) {
+        self.token = capability
+        self.deadline = now.advanced(by: ttl)
+    }
+
+    func isValid(now: ContinuousClock.Instant = ContinuousClock.now) -> Bool {
+        !consumed && !revoked && token != nil && now < deadline
+    }
+
+    func revoke() {
+        revoked = true
+        token = nil
+    }
+
+    fileprivate func consume(now: ContinuousClock.Instant = ContinuousClock.now) -> (PrivateCallCapability, ContinuousClock.Instant)? {
+        guard isValid(now: now), let token else {
+            revoke()
+            return nil
+        }
+        consumed = true
+        self.token = nil
+        return (token, deadline)
+    }
+
+    var description: String { "<private cold offer>" }
+    var debugDescription: String { description }
+    var customMirror: Mirror { Mirror(self, children: ["redacted": true]) }
 }
 
 struct PrivateCallIngressHandoff: Identifiable, Equatable {
@@ -119,10 +164,13 @@ final class PrivateCallIngressState {
     private var firstOwner: PrivateCallIngressOwner?
     private var didObserveMount = false
     private var permanentlyRetired = false
+    @ObservationIgnored private var coldOfferTask: Task<Void, Never>?
+    @ObservationIgnored private var offerExpiryTask: Task<Void, Never>?
     private(set) var rootVisit: UUID?
     private(set) var routeEpoch = UUID()
     private(set) var pending: PrivateCallIngressHandoff?
     private(set) var handoff: PrivateCallIngressHandoff?
+    private(set) var coldOffer: ColdOffer?
 
     func appear(_ observed: PrivateCallIngressOwner?) {
         guard !permanentlyRetired else { return }
@@ -137,7 +185,9 @@ final class PrivateCallIngressState {
     }
 
     func ownerChanged(_ observed: PrivateCallIngressOwner?) {
-        guard didObserveMount, observed != firstOwner else { return }
+        guard didObserveMount || coldOffer != nil else { return }
+        if didObserveMount && observed == firstOwner { return }
+        if !didObserveMount && observed?.origin.owner.kind == .adult { return }
         permanentlyRetired = true
         disappear()
     }
@@ -147,14 +197,117 @@ final class PrivateCallIngressState {
         revokeRoute()
     }
 
+    func revokeColdOffer(expectedID: UUID? = nil) {
+        if let expectedID, coldOffer?.id != expectedID { return }
+        coldOfferTask?.cancel()
+        coldOfferTask = nil
+        coldOffer?.revoke()
+        coldOffer = nil
+    }
+
     /// All other VIEW events, modal/route departures and scene changes revoke
-    /// both the open offer and any transferred receipt. No cleanup/persistence.
+    /// the cold offer, open offer and any transferred receipt. No cleanup/persistence.
     func revokeRoute() {
+        revokeColdOffer()
+        offerExpiryTask?.cancel()
+        offerExpiryTask = nil
         pending?.invitation.retire()
         handoff?.invitation.retire()
         pending = nil
         handoff = nil
         routeEpoch = UUID()
+    }
+
+    /// Process-only single-slot capture when a private-call URL arrives before
+    /// defaultTabApplied, onboarding, or the registered adult owner settles.
+    /// Any new cold arrival always revokes prior cold/warm offers first.
+    @discardableResult
+    func captureColdOffer(_ capability: PrivateCallCapability?,
+                          now: ContinuousClock.Instant = ContinuousClock.now) -> Bool {
+        revokeRoute()
+        guard !permanentlyRetired, let capability else { return false }
+        let offer = ColdOffer(capability, ttl: .seconds(60), now: now)
+        coldOffer = offer
+        let offerID = offer.id
+        coldOfferTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard let self else { return }
+            self.revokeColdOffer(expectedID: offerID)
+        }
+        return true
+    }
+
+    /// Bind the single unbound cold offer ONCE, only when ALL proofs hold
+    /// simultaneously and within the original 60s monotonic deadline.
+    /// Always binds into neutral `pending` (requiring explicit Open then Accept).
+    @discardableResult
+    func bindColdOffer(defaultTabApplied: Bool,
+                       hasCompletedOnboarding: Bool,
+                       competingModal: Bool,
+                       sceneActive: Bool,
+                       observedOwner: PrivateCallIngressOwner?,
+                       now: ContinuousClock.Instant = ContinuousClock.now) -> Bool {
+        guard let offer = coldOffer else { return false }
+        if !offer.isValid(now: now) || permanentlyRetired {
+            revokeColdOffer(expectedID: offer.id)
+            return false
+        }
+        if let observedOwner, observedOwner.origin.owner.kind != .adult {
+            permanentlyRetired = true
+            disappear()
+            return false
+        }
+        if didObserveMount, let firstOwner {
+            if firstOwner.origin.owner.kind != .adult {
+                permanentlyRetired = true
+                disappear()
+                return false
+            }
+            if let observedOwner, observedOwner != firstOwner {
+                permanentlyRetired = true
+                disappear()
+                return false
+            }
+        }
+        guard defaultTabApplied, hasCompletedOnboarding, !competingModal, sceneActive,
+              let owner = observedOwner, owner.origin.owner.kind == .adult else {
+            return false
+        }
+        guard let (capability, deadline) = offer.consume(now: now) else {
+            revokeColdOffer(expectedID: offer.id)
+            return false
+        }
+        revokeColdOffer(expectedID: offer.id)
+        if !didObserveMount || firstOwner == nil {
+            didObserveMount = true
+            firstOwner = owner
+        }
+        guard firstOwner == owner else {
+            permanentlyRetired = true
+            disappear()
+            return false
+        }
+        if rootVisit == nil {
+            rootVisit = UUID()
+        }
+        guard let rootVisit else { return false }
+        pending?.invitation.retire()
+        handoff?.invitation.retire()
+        pending = nil
+        handoff = nil
+        routeEpoch = UUID()
+        let bound = PrivateCallIngressHandoff(id: UUID(), rootVisit: rootVisit, owner: owner,
+                                              invitation: PrivateInvitation(capability, deadline: deadline))
+        pending = bound
+        let id = bound.id
+        let remaining = now.duration(to: deadline)
+        offerExpiryTask?.cancel()
+        offerExpiryTask = Task { [weak self] in
+            try? await Task.sleep(for: max(remaining, .zero))
+            guard let self, self.pending?.id == id || self.handoff?.id == id else { return }
+            self.revokeRoute()
+        }
+        return true
     }
 
     /// Exact pre-existing rendered warm mount. New VIEW always retires the
@@ -170,7 +323,7 @@ final class PrivateCallIngressState {
                                                invitation: PrivateInvitation(capability))
         pending = offer
         let id = offer.id
-        Task { [weak self] in
+        offerExpiryTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(60))
             guard let self, self.pending?.id == id || self.handoff?.id == id else { return }
             self.revokeRoute()

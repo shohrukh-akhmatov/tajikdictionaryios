@@ -53,10 +53,23 @@ final class PrivateCallCreatorController {
     private var originalRequest: PrivateCallCreateRequest?
     private var origin: PrivateCallMountedScope?
     private var visit: UUID?
+    private var usedVisits: Set<UUID> = []
     private var permanentlyBlocked = false
 
-    private func begin(_ rendered: UUID, current: () -> Bool) -> UUID? {
+    private func serviceMatches(_ service: PrivateCallWireService) -> Bool {
+        guard let origin else { return true }
+        return origin.service === service
+    }
+
+    private func begin(_ rendered: UUID, service: PrivateCallWireService, current: () -> Bool) -> UUID? {
         guard !retired, !busy, revision == rendered, current() else { return nil }
+        guard serviceMatches(service) else {
+            permanentlyBlocked = true
+            retire()
+            stage = .unavailable
+            originalRequest = nil
+            return nil
+        }
         let id = UUID()
         operation = id
         revision = UUID()
@@ -75,9 +88,9 @@ final class PrivateCallCreatorController {
         revision = UUID()
     }
 
-    /// Admit a genuinely visible visit, never an ambient replacement owner.
+    /// Admit a genuinely visible visit, never an ambient replacement owner or retired visit UUID.
     func mount(scope: PrivateCallMountedScope, visit: UUID) -> Bool {
-        guard !permanentlyBlocked, self.visit == nil else { return false }
+        guard !permanentlyBlocked, self.visit == nil, !usedVisits.contains(visit) else { return false }
         if let origin, origin != scope {
             permanentlyBlocked = true
             retire()
@@ -92,10 +105,25 @@ final class PrivateCallCreatorController {
         return true
     }
 
-    func allowsVisit(_ expected: UUID) -> Bool { !retired && visit == expected }
+    /// Permanently block this controller if an observed owner/service/repository/lexicon
+    /// diverges from the original mounted scope (prevents A->B->A revival).
+    func invalidateIfScopeChanged(_ observed: PrivateCallMountedScope?) {
+        guard let origin else { return }
+        if observed != origin {
+            permanentlyBlocked = true
+            retire()
+            stage = .unavailable
+            originalRequest = nil
+        }
+    }
+
+    func allowsVisit(_ expected: UUID) -> Bool { !permanentlyBlocked && !retired && visit == expected }
 
     func retire(expected: UUID? = nil) {
         if let expected, expected != visit { return }
+        if let currentVisit = visit {
+            usedVisits.insert(currentVisit)
+        }
         retired = true
         visit = nil
         operation = nil
@@ -141,13 +169,17 @@ final class PrivateCallCreatorController {
             lookup = true
             known = nil
         case .recoverToken(let value):
-            guard value.request.lexiconVersion == lexiconVersion else { return }
+            guard value.request.lexiconVersion == lexiconVersion else {
+                stage = .recoverKnown(value)
+                revision = UUID()
+                return
+            }
             request = value.request
             lookup = true
             known = value
         default: return
         }
-        guard let id = begin(rendered, current: current) else { return }
+        guard let id = begin(rendered, service: service, current: current) else { return }
         originalRequest = request
         // Consume the waiting proof before suspension. Only an exact receipt restores the bearer.
         stage = known.map { .recoverKnown($0) } ?? .createUnknown(request)
@@ -187,7 +219,7 @@ final class PrivateCallCreatorController {
             receipt = nil; previousReservation = nil; known = value; callId = value.callId
         default: return
         }
-        guard let id = begin(rendered, current: current) else { return }
+        guard let id = begin(rendered, service: service, current: current) else { return }
         if let receipt { stage = .statusUnknown(receipt) }
         else if let previousReservation { stage = .reservedUnknown(callId: callId, reservation: previousReservation) }
         else if let known { stage = .recoverKnown(known) }
@@ -234,7 +266,7 @@ final class PrivateCallCreatorController {
             receipt = nil; known = value; request = pending; lookup = true
         default: return
         }
-        guard let id = begin(rendered, current: current) else { return }
+        guard let id = begin(rendered, service: service, current: current) else { return }
         if let receipt { stage = .cancelUnknown(receipt, request) }
         else if let known { stage = .recoverCancel(known, request) }
         defer { finish(id) }
@@ -357,10 +389,23 @@ struct PrivateCallSection: View {
     }
 
     @MainActor
+    private func observedScope() -> PrivateCallMountedScope? {
+        guard let owner = observedOwner, let service, let engine = DuelWordEngine.shared,
+              PrivateCallWire.validID(engine.lexiconVersion) else { return nil }
+        return PrivateCallMountedScope(owner: owner, activeProfileID: Data(owner.owner.profileID.utf8),
+                                       repository: engine, lexiconVersion: engine.lexiconVersion,
+                                       service: service)
+    }
+
+    @MainActor
     private func retire() {
+        let latestScope = observedScope()
         if let mounted {
             incoming?.handoff.invitation.retire()
             controller.retire(expected: mounted.visit)
+            if latestScope != mounted.scope {
+                controller.invalidateIfScopeChanged(latestScope)
+            }
         }
         mounted = nil
         share = nil
@@ -420,6 +465,15 @@ struct PrivateCallSection: View {
                 if phase != .active { retire() } else { mountVisibleVisit() }
             }
             .onChange(of: hubEpoch) { _, _ in retire() }
+            .onChange(of: observedOwner) { _, _ in
+                controller.invalidateIfScopeChanged(observedScope())
+                retire()
+            }
+            .onChange(of: service.map(ObjectIdentifier.init)) { _, _ in
+                controller.invalidateIfScopeChanged(observedScope())
+                retire()
+            }
+            .onChange(of: incoming?.handoff.id) { _, _ in retire() }
             .background {
                 if let presented = share {
                     PrivateCallShareHost(share: presented, current: {
@@ -575,6 +629,15 @@ struct PrivateCallSection: View {
 @Observable
 final class ParticipantSession {
     typealias Operation = PrivateCallWireOperation
+
+    private struct BoundScope: Equatable {
+        let reservation: PrivateCallReservation
+        let slot: String
+        let version: String
+        let serviceID: ObjectIdentifier
+    }
+
+    private var boundScope: BoundScope?
     private var pending: (Operation, String?)?
     private var observed: Int64 = -1
     private var window: Range<Int64>?
@@ -583,7 +646,14 @@ final class ParticipantSession {
     private(set) var reply: PrivateCallWire.ParticipantReply?
     private(set) var busy = false
 
-    func retire() { retired = true; revision = UUID() }
+    func retire() {
+        retired = true
+        busy = false
+        revision = UUID()
+    }
+
+    var pendingLookupOperation: Operation? { pending?.0 }
+    var pendingLookupRequestId: String? { pending?.1 }
 
     var actions: [Operation] {
         if retired || busy || reply == .closed { return [] }
@@ -602,12 +672,32 @@ final class ParticipantSession {
 
     func send(_ op: Operation, rendered: UUID, reservation: PrivateCallReservation, slot: String,
               version: String, service: PrivateCallWireService, current: @escaping @MainActor () -> Bool) async {
-        guard revision == rendered, actions.contains(op), current(), !Task.isCancelled else { return }
+        guard !retired, revision == rendered, actions.contains(op), current(), !Task.isCancelled else { return }
+        let candidateScope = BoundScope(reservation: reservation, slot: slot, version: version,
+                                        serviceID: ObjectIdentifier(service))
+        if let boundScope, boundScope != candidateScope {
+            retire()
+            return
+        }
+        boundScope = candidateScope
         switch op {
-        case .join: pending = (.lookupJoinReceipt, UUID().uuidString.lowercased())
-        case .decline: pending = (.lookupDeclineReceipt, UUID().uuidString.lowercased())
-        case .startForParticipant: pending = (.lookupParticipantStartReceipt, nil)
-        default: break
+        case .join:
+            guard pending == nil else { return }
+            pending = (.lookupJoinReceipt, UUID().uuidString.lowercased())
+        case .decline:
+            guard pending == nil else { return }
+            pending = (.lookupDeclineReceipt, UUID().uuidString.lowercased())
+        case .startForParticipant:
+            guard pending == nil else { return }
+            pending = (.lookupParticipantStartReceipt, nil)
+        case .lookupJoinReceipt, .lookupDeclineReceipt, .lookupParticipantStartReceipt:
+            if let existing = pending {
+                guard existing.0 == op else { return }
+            }
+        case .reservationStatus:
+            guard pending == nil else { return }
+        default:
+            return
         }
         let ticket = UUID()
         revision = ticket
@@ -617,8 +707,8 @@ final class ParticipantSession {
             if revision == ticket { busy = false; revision = UUID() }
         }
         guard let value = try? await service.participant(op, reservation, requestId: pending?.1,
-            slot: slot, lexicon: version, current: { self.revision == ticket && current() }),
-            revision == ticket, !Task.isCancelled, current(), value != .unknown else { return }
+            slot: slot, lexicon: version, current: { !self.retired && self.revision == ticket && current() }),
+            !retired, revision == ticket, !Task.isCancelled, current(), value != .unknown else { return }
         if case .status(_, _, let time, let countdown, let expiry) = value {
             guard time >= observed else { return }
             if let window, countdown != window.lowerBound || expiry != window.upperBound { return }
@@ -631,18 +721,30 @@ final class ParticipantSession {
     }
 }
 
+private struct PrivateMatchPresentation: Identifiable {
+    let id = UUID()
+    let controller: PrivateMatchController
+    let service: PrivateMatchWireService
+}
+
 private struct ParticipantControls: View {
     let reservation: PrivateCallReservation
     let slot: String
     let version: String
     let service: PrivateCallWireService
     let current: @MainActor () -> Bool
+    @Environment(\.privateMatchService) private var matchService
     @State private var session = ParticipantSession()
+    @State private var liveMatch: PrivateMatchPresentation?
 
     private var message: String.LocalizationValue {
         switch session.reply {
         case .closed?: return "Private challenge closed."
-        case .started?: return "Start confirmed. Live turns are unavailable."
+        case .started?:
+            if matchService != nil, DuelWordEngine.shared != nil {
+                return "Start confirmed. Ready to open live match."
+            }
+            return "Start confirmed. Live turns are unavailable."
         case .unknown?, .unavailable?: return "Challenge status could not be confirmed."
         case .status(let ready, _, _, let countdown, _)?:
             if countdown != nil { return "Both players confirmed readiness." }
@@ -669,6 +771,21 @@ private struct ParticipantControls: View {
                 ProgressView()
             } else {
                 Text(AppLanguage.localized(message))
+                if case .started? = session.reply,
+                   let matchService, let engine = DuelWordEngine.shared {
+                    Button(AppLanguage.localized("Open live match")) {
+                        guard liveMatch == nil, current(),
+                              let controller = PrivateMatchController(
+                                matchId: reservation.matchId,
+                                generation: reservation.generation,
+                                slot: slot,
+                                lexiconVersion: version,
+                                resolver: DuelWordEnginePrivateMatchResolver(engine: engine)
+                              ) else { return }
+                        liveMatch = .init(controller: controller, service: matchService)
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
+                }
                 ForEach(session.actions, id: \.rawValue) { op in
                     Button(AppLanguage.localized(label(op))) {
                         Task { @MainActor in
@@ -678,6 +795,33 @@ private struct ParticipantControls: View {
                     }
                 }
             }
-        }.onDisappear { session.retire() }
+        }
+        .onDisappear {
+            liveMatch?.controller.retire()
+            liveMatch = nil
+            session.retire()
+        }
+        .onChange(of: current()) { _, allowed in
+            if !allowed {
+                liveMatch?.controller.retire()
+                liveMatch = nil
+                session.retire()
+            }
+        }
+        .fullScreenCover(item: $liveMatch) { presentation in
+            PrivateMatchView(
+                controller: presentation.controller,
+                service: presentation.service,
+                parentCurrent: {
+                    current() && liveMatch?.id == presentation.id && matchService === presentation.service
+                },
+                onClose: {
+                    if liveMatch?.id == presentation.id {
+                        liveMatch = nil
+                    }
+                }
+            )
+            .id(presentation.id)
+        }
     }
 }

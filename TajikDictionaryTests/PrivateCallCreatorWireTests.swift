@@ -447,4 +447,188 @@ final class PrivateCallCreatorWireTests: XCTestCase {
                             service: PrivateCallWireService(port: bypass), current: { true })
         guard case .createUnknown = second.stage else { return XCTFail("no unadmitted response") }
     }
+
+    func testProfileABASwitchAndRetiredVisitCannotReviveController() async throws {
+        let waiting = try response("create", status: "waiting")
+        let port = Port([waiting])
+        let service = PrivateCallWireService(port: port)
+        let objA = NSObject()
+        let objB = NSObject()
+        let scopeA = scope(objA, profile: "profile-a")
+        let scopeB = scope(objB, profile: "profile-b")
+        let state = PrivateCallCreatorController()
+        let visit1 = UUID()
+        XCTAssertTrue(state.mount(scope: scopeA, visit: visit1))
+        await state.create(rendered: state.revision, lexiconVersion: scopeA.lexiconVersion,
+                           service: service, current: { state.allowsVisit(visit1) })
+        state.retire(expected: visit1)
+        // Reusing a retired visit UUID must fail even on the same scope.
+        XCTAssertFalse(state.mount(scope: scopeA, visit: visit1))
+        // Profile switch A -> B -> A must permanently block the controller.
+        state.invalidateIfScopeChanged(scopeB)
+        XCTAssertEqual(state.stage, .unavailable)
+        XCTAssertFalse(state.mount(scope: scopeA, visit: UUID()))
+        XCTAssertFalse(state.allowsVisit(visit1))
+    }
+
+    func testServiceSwapStaleCallbackCannotMutateState() async throws {
+        let waiting = try response("create", status: "waiting")
+        let port1 = Port([waiting])
+        let service1 = PrivateCallWireService(port: port1)
+        let port2 = Port([waiting])
+        let service2 = PrivateCallWireService(port: port2)
+        let obj = NSObject()
+        let identity = ObjectIdentifier(obj)
+        let session = UUID()
+        let owner = WordGameMountedOwner(settingsID: identity, profileID: "adult", createdAtMs: 1,
+            kind: .adult, activation: session, contextID: identity, containerID: identity)
+        let initialScope = PrivateCallMountedScope(
+            owner: .init(owner: owner, practiceSessionID: session, mode: .tjEn),
+            activeProfileID: Data("adult".utf8),
+            repository: obj,
+            lexiconVersion: "synthetic-en-v1",
+            service: service1
+        )
+        let state = PrivateCallCreatorController()
+        let visit = UUID()
+        XCTAssertTrue(state.mount(scope: initialScope, visit: visit))
+        port1.beforeReply = {
+            let swappedScope = PrivateCallMountedScope(
+                owner: initialScope.owner,
+                activeProfileID: initialScope.activeProfileID,
+                repository: obj,
+                lexiconVersion: initialScope.lexiconVersion,
+                service: service2
+            )
+            state.invalidateIfScopeChanged(swappedScope)
+        }
+        await state.create(rendered: state.revision, lexiconVersion: initialScope.lexiconVersion,
+                           service: service1, current: { state.allowsVisit(visit) })
+        XCTAssertEqual(state.stage, .unavailable)
+        // Attempting to call with swapped service or returning to service1 fails.
+        await state.create(rendered: state.revision, lexiconVersion: initialScope.lexiconVersion,
+                           service: service2, current: { true })
+        await state.create(rendered: state.revision, lexiconVersion: initialScope.lexiconVersion,
+                           service: service1, current: { true })
+        XCTAssertEqual(port1.calls.count, 1)
+        XCTAssertTrue(port2.calls.isEmpty)
+        XCTAssertFalse(state.mount(scope: initialScope, visit: UUID()))
+    }
+
+    func testRecoverKnownResetsOnMismatchedLexiconDuringTokenRecovery() async throws {
+        let waiting = try response("create", status: "waiting")
+        let status = try response("creatorStatus", status: "waiting")
+        let port = Port([waiting, status, status, waiting])
+        let service = PrivateCallWireService(port: port)
+        let obj = NSObject()
+        let original = scope(obj)
+        let state = PrivateCallCreatorController()
+        XCTAssertTrue(state.mount(scope: original, visit: UUID()))
+        await state.create(rendered: state.revision, lexiconVersion: original.lexiconVersion,
+                           service: service, current: { true })
+        state.retire()
+        XCTAssertTrue(state.mount(scope: original, visit: UUID()))
+        await state.status(rendered: state.revision, service: service, share: false,
+                           current: { true }, publishShare: { _ in XCTFail("no share") })
+        guard case .recoverToken(let known) = state.stage else { return XCTFail("expected recoverToken") }
+        await state.create(rendered: state.revision, lexiconVersion: "wrong-lexicon",
+                           service: service, current: { true })
+        XCTAssertEqual(state.stage, .recoverKnown(known))
+        XCTAssertEqual(port.calls.count, 2)
+    }
+
+    func testParticipantDeclineAndStartLostAckLockExactLookup() async throws {
+        let reservedJSON = Data(#"{"status":"reserved","matchId":"m1","generation":1,"participantSlot":"creator","selfReady":false,"otherReady":true,"observedAtMs":10000,"readyDeadlineMs":25000}"#.utf8)
+        let declinePort = Port([reservedJSON, nil, Data(#"{"status":"declined"}"#.utf8)])
+        let declineService = PrivateCallWireService(port: declinePort)
+        let declineSession = ParticipantSession()
+        let reservation = PrivateCallReservation(matchId: "m1", generation: 1, readyDeadlineMs: 25000)
+        await declineSession.send(.reservationStatus, rendered: declineSession.revision, reservation: reservation,
+                                  slot: "creator", version: "synthetic-en-v1", service: declineService, current: { true })
+        await declineSession.send(.decline, rendered: declineSession.revision, reservation: reservation,
+                                  slot: "creator", version: "synthetic-en-v1", service: declineService, current: { true })
+        let capturedDeclineId = try XCTUnwrap(declineSession.pendingLookupRequestId)
+        XCTAssertEqual(declineSession.actions, [.lookupDeclineReceipt])
+        // Blind retry of decline or join must be ignored.
+        await declineSession.send(.decline, rendered: declineSession.revision, reservation: reservation,
+                                  slot: "creator", version: "synthetic-en-v1", service: declineService, current: { true })
+        await declineSession.send(.join, rendered: declineSession.revision, reservation: reservation,
+                                  slot: "creator", version: "synthetic-en-v1", service: declineService, current: { true })
+        XCTAssertEqual(declinePort.calls.count, 2)
+        await declineSession.send(.lookupDeclineReceipt, rendered: declineSession.revision, reservation: reservation,
+                                  slot: "creator", version: "synthetic-en-v1", service: declineService, current: { true })
+        XCTAssertEqual(declineSession.reply, .closed)
+        XCTAssertEqual(declineSession.actions, [])
+        XCTAssertEqual(declinePort.calls.map(\.0), [.reservationStatus, .decline, .lookupDeclineReceipt])
+        XCTAssertEqual(declinePort.calls[1].1, declinePort.calls[2].1)
+        XCTAssertTrue(String(decoding: declinePort.calls[2].1, as: UTF8.self).contains(capturedDeclineId))
+
+        let countdownJSON = Data(#"{"status":"countdown","matchId":"m1","generation":1,"participantSlot":"creator","selfReady":true,"otherReady":true,"observedAtMs":10000,"readyDeadlineMs":25000,"countdownDeadlineMs":12000,"reservationExpiresAtMs":14000}"#.utf8)
+        let startedJSON = Data(#"{"status":"started","matchId":"m1","generation":1,"participantSlot":"creator","firstSlot":"creator","firstLetter":"A","startedAtMs":12000,"deadlineMs":42000,"lexiconVersion":"synthetic-en-v1","language":"en","format":"classic","timing":"fixed-live","turnDurationMs":30000}"#.utf8)
+        let startPort = Port([countdownJSON, nil, startedJSON])
+        let startService = PrivateCallWireService(port: startPort)
+        let startSession = ParticipantSession()
+        await startSession.send(.reservationStatus, rendered: startSession.revision, reservation: reservation,
+                                slot: "creator", version: "synthetic-en-v1", service: startService, current: { true })
+        await startSession.send(.startForParticipant, rendered: startSession.revision, reservation: reservation,
+                                slot: "creator", version: "synthetic-en-v1", service: startService, current: { true })
+        XCTAssertEqual(startSession.actions, [.lookupParticipantStartReceipt])
+        XCTAssertNil(startSession.pendingLookupRequestId)
+        await startSession.send(.startForParticipant, rendered: startSession.revision, reservation: reservation,
+                                slot: "creator", version: "synthetic-en-v1", service: startService, current: { true })
+        XCTAssertEqual(startPort.calls.count, 2)
+        await startSession.send(.lookupParticipantStartReceipt, rendered: startSession.revision, reservation: reservation,
+                                slot: "creator", version: "synthetic-en-v1", service: startService, current: { true })
+        guard case .started(firstSlot: "creator", letter: "A", started: 12000, deadline: 42000)? = startSession.reply else {
+            return XCTFail("expected started reply")
+        }
+        XCTAssertEqual(startSession.actions, [])
+        XCTAssertEqual(startPort.calls.map(\.0), [.reservationStatus, .startForParticipant, .lookupParticipantStartReceipt])
+    }
+
+    func testParticipantSessionRetiresOnScopeOrServiceSwap() async throws {
+        let reservedJSON = Data(#"{"status":"reserved","matchId":"m1","generation":1,"participantSlot":"creator","selfReady":false,"otherReady":true,"observedAtMs":10000,"readyDeadlineMs":25000}"#.utf8)
+        let service1 = PrivateCallWireService(port: Port([reservedJSON]))
+        let port2 = Port([reservedJSON])
+        let service2 = PrivateCallWireService(port: port2)
+        let reservation = PrivateCallReservation(matchId: "m1", generation: 1, readyDeadlineMs: 25000)
+        let session = ParticipantSession()
+        await session.send(.reservationStatus, rendered: session.revision, reservation: reservation,
+                           slot: "creator", version: "synthetic-en-v1", service: service1, current: { true })
+        // Swapping service must retire and never invoke service2.
+        await session.send(.reservationStatus, rendered: session.revision, reservation: reservation,
+                           slot: "creator", version: "synthetic-en-v1", service: service2, current: { true })
+        XCTAssertTrue(port2.calls.isEmpty)
+        XCTAssertEqual(session.actions, [])
+        // Even switching back to service1 must remain retired.
+        await session.send(.reservationStatus, rendered: session.revision, reservation: reservation,
+                           slot: "creator", version: "synthetic-en-v1", service: service1, current: { true })
+        XCTAssertEqual(session.actions, [])
+    }
+
+    func testReservedRetirementTransitionsToReservedUnknownAndCannotShare() async throws {
+        let created = try response("create", status: "waiting")
+        let reserved = try response("creatorStatus", status: "reserved")
+        let port = Port([created, reserved])
+        let service = PrivateCallWireService(port: port)
+        let state = PrivateCallCreatorController()
+        let obj = NSObject()
+        let s = scope(obj)
+        let visit1 = UUID()
+        XCTAssertTrue(state.mount(scope: s, visit: visit1))
+        await state.create(rendered: state.revision, lexiconVersion: s.lexiconVersion,
+                           service: service, current: { state.allowsVisit(visit1) })
+        await state.status(rendered: state.revision, service: service, share: false,
+                           current: { state.allowsVisit(visit1) }, publishShare: { _ in XCTFail("no share") })
+        guard case .reserved(let callId, let reservation) = state.stage else {
+            return XCTFail("expected reserved")
+        }
+        state.retire(expected: visit1)
+        XCTAssertEqual(state.stage, .reservedUnknown(callId: callId, reservation: reservation))
+        let visit2 = UUID()
+        XCTAssertTrue(state.mount(scope: s, visit: visit2))
+        await state.status(rendered: state.revision, service: service, share: true,
+                           current: { state.allowsVisit(visit2) }, publishShare: { _ in XCTFail("no share after reservation") })
+        XCTAssertEqual(port.calls.map(\.0), [.create, .creatorStatus])
+    }
 }

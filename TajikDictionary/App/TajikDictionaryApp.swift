@@ -207,13 +207,32 @@ struct RootView: View {
                 .background(AppTheme.card)
             }
         }
-        .onAppear { privateCallIngress.appear(privateRegisteredOwner) }
+        .onAppear {
+            privateCallIngress.appear(privateRegisteredOwner)
+            attemptBindColdOffer()
+        }
         .onDisappear { privateCallIngress.disappear() }
-        .onChange(of: registeredPrivateOwner) { _, _ in
-            privateCallIngress.ownerChanged(privateRegisteredOwner)
+        .onChange(of: registeredPrivateOwner) { oldOwner, newOwner in
+            if oldOwner == nil && privateCallIngress.coldOffer != nil && newOwner?.origin.owner.kind == .adult {
+                attemptBindColdOffer()
+            } else {
+                privateCallIngress.ownerChanged(newOwner)
+            }
+        }
+        .onChange(of: defaultTabApplied) { _, applied in
+            if applied { attemptBindColdOffer() }
+        }
+        .onChange(of: settings.hasCompletedOnboarding) { _, completed in
+            if completed { attemptBindColdOffer() }
+        }
+        .onChange(of: settings.savedWordActivation) { _, _ in
+            privateCallIngress.revokeRoute()
+        }
+        .onChange(of: pendingDuelInviteCode) { _, code in
+            if !code.isEmpty { privateCallIngress.revokeRoute() }
         }
         .onChange(of: privateCompetingModal) { _, shown in
-            if shown { privateCallIngress.revokeRoute() }
+            if shown { privateCallIngress.revokeRoute() } else { attemptBindColdOffer() }
         }
         .onChange(of: selectedTab) { _, tab in
             if tab != .duels { privateCallIngress.revokeRoute() }
@@ -254,9 +273,10 @@ struct RootView: View {
         .onChange(of: settings.adsRemovedEffective) { _, removed in
             AdsManager.shared.isAdsSuppressed = removed || settings.plusActive
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { privateCallIngress.revokeRoute() }
+        .onChange(of: scenePhase) { oldPhase, phase in
+            if oldPhase == .active && phase != .active { privateCallIngress.revokeRoute() }
             if phase == .active {
+                attemptBindColdOffer()
                 Task { await StoreKitManager.shared.recomputeEntitlements(settings: settings) }
             }
         }
@@ -443,11 +463,28 @@ struct RootView: View {
     }
 
     @MainActor
+    private func attemptBindColdOffer() {
+        privateCallIngress.bindColdOffer(
+            defaultTabApplied: defaultTabApplied,
+            hasCompletedOnboarding: settings.hasCompletedOnboarding,
+            competingModal: privateCompetingModal,
+            sceneActive: scenePhase == .active && UIApplication.shared.applicationState == .active,
+            observedOwner: pendingDuelInviteCode.isEmpty ? privateRegisteredOwner : nil
+        )
+    }
+
+    @MainActor
     private func handleIncomingURL(_ url: URL, renderedPrivateVisit: UUID?, renderedPrivateEpoch: UUID) {
         let parsed = StrictAppLinks.parse(url)
         if case .privateCall(let capability)? = parsed {
-            privateCallIngress.receive(capability, renderedVisit: renderedPrivateVisit,
-                                       renderedEpoch: renderedPrivateEpoch, observedOwner: privateRouteOwner)
+            let isColdStartup = !defaultTabApplied || !settings.hasCompletedOnboarding ||
+                privateRegisteredOwner == nil || renderedPrivateVisit == nil
+            if isColdStartup {
+                privateCallIngress.captureColdOffer(capability)
+            } else {
+                privateCallIngress.receive(capability, renderedVisit: renderedPrivateVisit,
+                                           renderedEpoch: renderedPrivateEpoch, observedOwner: privateRouteOwner)
+            }
             return
         }
         // Even malformed or competing VIEW deliveries retire the prior
