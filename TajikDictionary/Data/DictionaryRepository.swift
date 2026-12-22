@@ -1016,7 +1016,7 @@ actor DictionaryRepository {
 
     func preview(id: Int64, mode: DictionaryMode) throws -> String {
         let rows = try db.query(
-            "SELECT \(Self.previewColumn(entry: "e", limit: 4)) FROM entries e WHERE e.id = ?",
+            "SELECT \(Self.previewColumn(entry: "e", limit: 4, baseCode: mode.base.rawValue)) FROM entries e WHERE e.id = ?",
             bindings: [.text(mode.partner.rawValue), .int64(id)]
         ) { $0.stringOrNil(0) ?? "" }
         return rows.first ?? ""
@@ -1596,6 +1596,16 @@ actor DictionaryRepository {
         mode: DictionaryMode,
         canonicalizeToTajik: Bool = false
     ) throws -> [WordCardCandidate] {
+        try candidates(ids: ids, mode: mode, canonicalize: canonicalizeToTajik, saved: nil)
+    }
+
+    func savedPracticeCandidates(_ sources: [SavedPracticeSource], mode: DictionaryMode) throws -> [WordCardCandidate] {
+        let unique = Dictionary(grouping: sources, by: \.entryID).compactMapValues { $0.count == 1 ? $0.first : nil }
+        return try candidates(ids: sources.map(\.entryID), mode: mode, canonicalize: true, saved: unique)
+    }
+
+    private func candidates(ids: [Int64], mode: DictionaryMode, canonicalize: Bool,
+                            saved: [Int64: SavedPracticeSource]?) throws -> [WordCardCandidate] {
         guard !ids.isEmpty else { return [] }
         let partnerCol = Self.exampleColumn(for: mode.partner)
         let baseExCol = Self.exampleColumn(for: mode.base)
@@ -1603,6 +1613,12 @@ actor DictionaryRepository {
         let bridge = Self.conceptBridge(base: mode.base)
         let rankCol = Self.learnRankColumn(for: mode)
         let clozeCol = mode.partner == .english ? "en_cloze" : "ru_cloze"
+        // Resolve the saved side and the practice side in the same read. Include the
+        // extra projection only for Saved, leaving ordinary review queries unchanged.
+        let savedColumns = saved == nil ? "" : """
+            , req.lang, req.headword,
+              \(Self.previewColumn(entry: "req", limit: 4, baseCode: baseLang))
+            """
         var allRows: [WordCardCandidate] = []
         var seenIds = Set<Int64>()
 
@@ -1620,6 +1636,7 @@ actor DictionaryRepository {
                    cc.en_cloze, cc.ru_cloze, cc.tg_sentence, cc.hint_en, cc.hint_ru,
                    cc.accepted_en, cc.accepted_ru, cc.difficulty,
                    cc.uz_cloze, cc.hint_uz, cc.accepted_uz
+                   \(savedColumns)
             FROM entries req
             JOIN entries e ON e.id = CASE
                 WHEN req.lang = '\(baseLang)' THEN req.id
@@ -1640,10 +1657,19 @@ actor DictionaryRepository {
             ORDER BY (e.\(rankCol) IS NULL) ASC, e.\(rankCol) ASC, e.frequency DESC, req.id ASC
             """
             var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text("ru")]
+            if saved != nil { bindings.append(.text(mode.partner.rawValue)) }
             chunk.forEach { bindings.append(.int64($0)) }
 
-            let rows = try db.query(sql, bindings: bindings) { row -> WordCardCandidate in
-                let resolvedId = canonicalizeToTajik ? row.int64(10) : row.int64(0)
+            let rows = try db.query(sql, bindings: bindings) { row -> WordCardCandidate? in
+                let requested = row.int64(0)
+                let source = saved?[requested]
+                if saved != nil {
+                    guard let source, source.lang == row.string(23),
+                          source.lang == baseLang || source.lang == mode.partner.rawValue,
+                          source.headword == row.string(24), !source.preview.isEmpty,
+                          source.preview == row.stringOrNil(25) else { return nil }
+                }
+                let resolvedId = canonicalize ? row.int64(10) : requested
                 let rank = row.intOrNil(9)
                 return WordCardCandidate(
                     entryId: resolvedId,
@@ -1669,10 +1695,11 @@ actor DictionaryRepository {
                     clozeDifficulty: row.intOrNil(19),
                     clozeUz: row.stringOrNil(20),
                     clozeHintUz: row.stringOrNil(21),
-                    clozeAcceptedUz: Self.splitAcceptedList(row.stringOrNil(22))
+                    clozeAcceptedUz: Self.splitAcceptedList(row.stringOrNil(22)),
+                    savedSource: source
                 )
             }
-            for row in rows {
+            for case let row? in rows {
                 guard !row.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 if seenIds.insert(row.entryId).inserted {
                     allRows.append(row)

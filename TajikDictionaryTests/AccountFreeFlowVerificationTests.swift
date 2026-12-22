@@ -49,25 +49,16 @@ final class AccountFreeFlowVerificationTests: XCTestCase {
             preview: preview
         ))
 
-        // 3. Save entry locally as FavoriteItem (zero account/sync state).
-        context.insert(FavoriteItem(
-            entryId: detail.entry.id,
-            lang: detail.entry.language.rawValue,
-            headword: detail.entry.headword,
-            preview: preview
-        ))
         try context.save()
-
-        let savedFavorites = try context.fetch(FetchDescriptor<FavoriteItem>())
+        let saved = try EntryDetailOwnedWriter.toggleFavorite(
+            entryId: hit.id, lang: hit.language.rawValue, headword: hit.headword, preview: preview,
+            container: container, authorize: { true })
+        XCTAssertEqual(saved, .saved)
+        let savedFavorites = try ModelContext(container).fetch(FetchDescriptor<FavoriteItem>())
         XCTAssertEqual(savedFavorites.map(\.entryId), [detail.entry.id])
-
-        // 4. Build a practice exercise round from saved words (matching WordGameView .saved source).
-        let savedIds = savedFavorites.map(\.entryId)
-        let savedCandidates = try await repo.learningCandidates(
-            forEntryIds: savedIds,
-            mode: .tjEn,
-            canonicalizeToTajik: true
-        )
+        let savedCandidates = try await repo.savedPracticeCandidates(savedFavorites.map {
+            .init(entryID: $0.entryId, lang: $0.lang, headword: $0.headword, preview: $0.preview)
+        }, mode: .tjEn)
         XCTAssertFalse(savedCandidates.isEmpty)
 
         let distractorPool = try await repo.learningCandidates(topic: nil, mode: .tjEn, limit: 30)
@@ -112,5 +103,73 @@ final class AccountFreeFlowVerificationTests: XCTestCase {
         XCTAssertEqual(try read.fetch(FetchDescriptor<DailyStudyLog>()).first?.wordsReviewed, 1)
         XCTAssertEqual(try read.fetchCount(FetchDescriptor<CoinTransactionRecord>()), 0)
         XCTAssertEqual(settings.syncCode, "")
+    }
+
+    func testBothDirectionsOfEveryBundledPair() async throws {
+        let repo = try DictionaryRepository()
+        let words: [Language: String] = [.tajik: "китоб", .russian: "книга", .english: "book", .uzbek: "kitob"]
+        for mode in DictionaryMode.allCases {
+            for lang in [mode.base, mode.partner] {
+                let query = try XCTUnwrap(words[lang])
+                let translation = try XCTUnwrap(words[mode.translationTarget(for: lang)])
+                let hits = try await repo.search(query: query, mode: mode)
+                let hit = try XCTUnwrap(hits.results.first { $0.headword == query && $0.language == lang }, mode.title)
+                XCTAssertTrue(hit.preview.contains(translation), "\(mode.title) \(query) → \(hit.preview)")
+                let preview = try await repo.preview(id: hit.id, mode: mode)
+                XCTAssertEqual(preview, hit.preview)
+                let source = SavedPracticeSource(entryID: hit.id, lang: lang.rawValue, headword: query, preview: preview)
+                let cards = try await repo.savedPracticeCandidates([source], mode: mode)
+                XCTAssertEqual(cards.first?.savedSource, source)
+                XCTAssertEqual(cards.first?.language, mode.base)
+            }
+        }
+    }
+
+    @MainActor
+    func testReverseFavoriteSurvivesRestartAndCannotGradeAfterMeaningChanges() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let schema = Schema([FlashcardProgress.self, DailyStudyLog.self, ErrorEventRecord.self, FavoriteItem.self])
+        let config = ModelConfiguration(schema: schema, url: dir.appendingPathComponent("user.store"), cloudKitDatabase: .none)
+        let repo = try DictionaryRepository()
+        let hits = try await repo.search(query: "book", mode: .tjEn)
+        let hit = try XCTUnwrap(hits.results.first { $0.headword == "book" && $0.language == .english })
+        let source = SavedPracticeSource(entryID: hit.id, lang: hit.language.rawValue,
+                                         headword: hit.headword, preview: hit.preview)
+        let candidates = try await repo.savedPracticeCandidates([source], mode: .tjEn)
+        let card = try XCTUnwrap(candidates.first)
+        XCTAssertNotEqual(card.entryId, source.entryID)
+        let request = WordGameGradeRequest(
+            card: card, isCorrect: true, usedHintOrNearMiss: false,
+            responseMs: 2000, wasRetriedInRound: false, skill: .production, confidence: nil,
+            isCollocation: false, isFormPrompt: true, ratingOverride: nil, sessionID: "reverse",
+            actualText: "book", requireExistingCard: false, requireMatchingFavorite: true, now: .now)
+        do {
+            let container = try ModelContainer(for: schema, configurations: [config])
+            _ = try EntryDetailOwnedWriter.toggleFavorite(entryId: hit.id, lang: source.lang,
+                headword: source.headword, preview: source.preview, container: container, authorize: { true })
+            _ = try WordGameOwnedWriter.grade(request, container: container, authorize: { true })
+        }
+
+        let reopened = try ModelContainer(for: schema, configurations: [config])
+        let context = reopened.mainContext
+        let favorite = try XCTUnwrap(context.fetch(FetchDescriptor<FavoriteItem>()).first)
+        XCTAssertEqual(favorite.entryId, source.entryID)
+        XCTAssertEqual(favorite.preview, source.preview)
+        let progress = try XCTUnwrap(context.fetch(FetchDescriptor<FlashcardProgress>()).first)
+        XCTAssertEqual(progress.entryId, card.entryId)
+        XCTAssertEqual(progress.productionReps, 1)
+        let due = progress.nextReviewAt
+        favorite.preview = "another sense"
+        try context.save()
+        let changed = SavedPracticeSource(entryID: hit.id, lang: source.lang, headword: hit.headword, preview: favorite.preview)
+        let stale = try await repo.savedPracticeCandidates([changed], mode: .tjEn)
+        XCTAssertTrue(stale.isEmpty)
+        XCTAssertThrowsError(try WordGameOwnedWriter.grade(request, container: reopened, authorize: { true }))
+        let fresh = ModelContext(reopened)
+        let after = try XCTUnwrap(fresh.fetch(FetchDescriptor<FlashcardProgress>()).first)
+        XCTAssertEqual(after.nextReviewAt, due)
+        XCTAssertEqual(after.productionReps, 1)
     }
 }

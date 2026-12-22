@@ -93,17 +93,18 @@ final class WordGameOptionalRoundReadTests: XCTestCase {
         let stable = WordProgressSnapshot(entryId: 3, masteryStage: 3, stabilityDays: 5,
                                           lastReviewedAt: now, nextReviewAt: now)
         let untouched = WordProgressSnapshot(entryId: 4, masteryStage: 0, stabilityDays: 0, nextReviewAt: now)
+        let favorites = [4, 2].map { SavedPracticeSource(entryID: Int64($0), lang: "tg", headword: "word", preview: "meaning") }
         let snapshot = try WordGameRoundReadSnapshot(progress: [known, weak, stable, untouched],
-                                                     favoriteIDs: [4, 2], completedRounds: 3, startOffset: 7)
+                                                     favorites: favorites, completedRounds: 3, startOffset: 7)
         XCTAssertEqual(Set(snapshot.progressByID.keys), Set([1, 2, 3, 4]))
         XCTAssertEqual(snapshot.studiedOrSkippedIDs, Set([1, 2, 3]))
         XCTAssertEqual(snapshot.activeIDs, [2, 3])
         XCTAssertEqual(snapshot.weakIDs, [2, 4])
-        XCTAssertEqual(snapshot.favoriteIDs, [4, 2])
+        XCTAssertEqual(snapshot.favorites, favorites)
         XCTAssertEqual(snapshot.completedRounds, 3)
         XCTAssertEqual(snapshot.startOffset, 7)
         XCTAssertThrowsError(try WordGameRoundReadSnapshot(progress: [known, known],
-                                                            favoriteIDs: [], completedRounds: 0, startOffset: 0))
+                                                            favorites: [], completedRounds: 0, startOffset: 0))
     }
 
     func testUnregisteredContainerCannotMintOwnerOrOpenAStore() throws {

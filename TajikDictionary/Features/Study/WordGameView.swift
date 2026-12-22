@@ -304,11 +304,11 @@ struct WordGameRoundReadSnapshot {
     let studiedOrSkippedIDs: Set<Int64>
     let activeIDs: [Int64]
     let weakIDs: [Int64]
-    let favoriteIDs: [Int64]
+    let favorites: [SavedPracticeSource]
     let completedRounds: Int
     let startOffset: Int
 
-    init(progress: [WordProgressSnapshot], favoriteIDs: [Int64], completedRounds: Int,
+    init(progress: [WordProgressSnapshot], favorites: [SavedPracticeSource], completedRounds: Int,
          startOffset: Int) throws {
         var byID: [Int64: WordProgressSnapshot] = [:]
         for row in progress {
@@ -322,7 +322,7 @@ struct WordGameRoundReadSnapshot {
         self.weakIDs = progress.filter {
             !$0.isKnownSkipped && ($0.lapses > 0 || ($0.lastReviewedAt != nil && $0.masteryStage <= 1) || $0.stabilityDays < 2.0)
         }.map(\.entryId)
-        self.favoriteIDs = favoriteIDs
+        self.favorites = favorites
         self.completedRounds = completedRounds
         self.startOffset = startOffset
     }
@@ -420,12 +420,15 @@ enum WordGameOwnedWriter {
             throw WordGameOwnedWriteError.notAttempted
         }
         if requireFavorite {
-            var favorites = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+            let source = card.savedSource ?? SavedPracticeSource(entryID: id, lang: card.language.rawValue,
+                                                               headword: card.headword, preview: card.preview)
+            let favoriteID = source.entryID
+            var favorites = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == favoriteID })
             favorites.fetchLimit = 2
             let matching = try context.fetch(favorites)
             guard matching.count == 1, let favorite = matching.first,
-                  favorite.lang == card.language.rawValue, favorite.headword == card.headword,
-                  favorite.preview == card.preview else { throw WordGameOwnedWriteError.notAttempted }
+                  favorite.lang == source.lang, favorite.headword == source.headword,
+                  favorite.preview == source.preview else { throw WordGameOwnedWriteError.notAttempted }
         }
         return existing
     }
@@ -789,14 +792,14 @@ struct WordGameView: View {
         let readContext = ModelContext(modelContext.container)
         readContext.autosaveEnabled = false
         let cards = try readContext.fetch(FetchDescriptor<FlashcardProgress>()).map(\.snapshot)
-        let savedIDs = try readContext.fetch(FetchDescriptor<FavoriteItem>(
+        let saved = try readContext.fetch(FetchDescriptor<FavoriteItem>(
             sortBy: [SortDescriptor(\FavoriteItem.addedAt, order: .reverse)]
-        )).map(\.entryId)
+        )).map { SavedPracticeSource(entryID: $0.entryId, lang: $0.lang, headword: $0.headword, preview: $0.preview) }
         let completed = try readContext.fetch(FetchDescriptor<DailyStudyLog>())
             .reduce(0) { $0 + $1.roundsCompleted }
         let offset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
         guard roundLoadScope == scope else { throw WordGameRoundReadError.staleOwner }
-        return try .init(progress: cards, favoriteIDs: savedIDs, completedRounds: completed,
+        return try .init(progress: cards, favorites: saved, completedRounds: completed,
                          startOffset: offset)
     }
 
@@ -2081,8 +2084,7 @@ struct WordGameView: View {
                     priorityHeadwords: focusHeadwords
                 )
             case .saved:
-                let ids = inputs.favoriteIDs
-                pool = try await repository.learningCandidates(forEntryIds: ids, mode: mode, canonicalizeToTajik: true)
+                pool = try await repository.savedPracticeCandidates(inputs.favorites, mode: mode)
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 selected = WordGameEngine.buildRoundQueue(
                     candidates: pool,

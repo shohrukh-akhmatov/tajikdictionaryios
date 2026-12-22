@@ -125,6 +125,15 @@ struct PlacementResult: Sendable {
     let focusEntryIds: [Int64]
 }
 
+/// The original selection can be on either side of a dictionary pair.
+/// Only the repository supplies the matching base-language review card.
+struct SavedPracticeSource: Hashable, Sendable {
+    let entryID: Int64
+    let lang: String
+    let headword: String
+    let preview: String
+}
+
 /// Candidate Tajik vocabulary item drawn from the bundled dictionary for a learning round.
 struct WordCardCandidate: Identifiable, Hashable, Sendable {
     var id: Int64 { entryId }
@@ -156,6 +165,7 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
     let clozeUz: String?
     let clozeHintUz: String?
     let clozeAcceptedUz: [String]
+    let savedSource: SavedPracticeSource?
 
     var hasClozeCard: Bool { clozeEn != nil || clozeRu != nil || clozeUz != nil }
 
@@ -191,7 +201,8 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
         clozeDifficulty: Int? = nil,
         clozeUz: String? = nil,
         clozeHintUz: String? = nil,
-        clozeAcceptedUz: [String] = []
+        clozeAcceptedUz: [String] = [],
+        savedSource: SavedPracticeSource? = nil
     ) {
         self.entryId = entryId
         self.language = language
@@ -217,6 +228,7 @@ struct WordCardCandidate: Identifiable, Hashable, Sendable {
         self.clozeUz = clozeUz
         self.clozeHintUz = clozeHintUz
         self.clozeAcceptedUz = clozeAcceptedUz
+        self.savedSource = savedSource
     }
 }
 
