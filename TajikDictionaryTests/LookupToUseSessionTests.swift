@@ -2,7 +2,6 @@ import Foundation
 import XCTest
 @testable import TajikDictionary
 
-// AUTHORED / UNRUN (Windows source-only session; run on macOS Xcode test target)
 private final class InMemoryLookupToUsePersistence: LookupToUsePersistencePort {
     private var firstAttempts: [String: LookupToUseAttemptRecord] = [:]
     private var schedules: [String: LookupToUseDay7Schedule] = [:]
@@ -305,7 +304,8 @@ final class LookupToUseSessionTests: XCTestCase {
 
         // Confirmed write persists exactly once and reveals model answer afterwards.
         store.forcedFirstAttemptAck = nil
-        _ = controller.revealHint()
+        XCTAssertTrue(controller.start()) // Same retry action as the Today card.
+        XCTAssertNotNil(controller.revealHint())
         XCTAssertEqual(controller.submitAttempt("ahvolaton chi tur ast"), .confirmed)
         XCTAssertEqual(controller.firstAttemptCreditCount, 1)
         XCTAssertTrue(controller.isModelAnswerVisible)

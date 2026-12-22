@@ -128,7 +128,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
     }
 
     func testBrandConfigAndDeepLinkSchemes() {
-        XCTAssertEqual(BrandConfig.appDisplayName, "Zabonomuz")
+        XCTAssertEqual(BrandConfig.appDisplayName, "Jahon")
         XCTAssertEqual(BrandConfig.deepLinkScheme, "zabonomuz")
         XCTAssertEqual(BrandConfig.legacyScheme, "tajikdictionary")
         XCTAssertEqual(BrandConfig.appShareURL, "https://zabonomuz.app")
