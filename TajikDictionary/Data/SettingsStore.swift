@@ -1980,9 +1980,41 @@ final class SettingsStore {
 
 }
 
+/// Verified activity kinds eligible for local milestone credit via durable receipts.
+enum QualifiedPracticeActivity: String, Codable, Equatable {
+    case wordGame = "word_game"
+    case lookupToUse = "lookup_to_use"
+    case grammar = "grammar"
+    case fluency = "fluency"
+}
+
+/// Durable receipt emitted only after a committed learning transaction or verified save.
+/// Non-WordGame activities never count from unconfirmed UI callbacks or imported totals.
+struct QualifiedPracticeReceipt: Codable, Equatable {
+    let receiptID: String
+    let activityKind: QualifiedPracticeActivity
+    let ownerID: String
+    let itemID: Int64
+    let unaided: Bool
+    let completedAtEpochMs: Int64
+    let localDayKey: String
+    let isoWeekKey: String
+    var verifiedDurable: Bool = true
+
+    func isValid(for expectedOwnerID: String) -> Bool {
+        verifiedDurable && !receiptID.isEmpty && receiptID.count <= 128 &&
+            ownerID == expectedOwnerID && !ownerID.isEmpty &&
+            itemID > 0 && completedAtEpochMs > 0 &&
+            localDayKey.count == 10 && isoWeekKey.contains("-W")
+    }
+}
+
 /// Local receipts only. A repeat of an already completed card cannot add another item.
 /// The calendar day and ISO week use the device time zone, including DST changes.
 struct PracticeMilestones: Codable, Equatable {
+    static let goalLadder = [5, 10, 15, 25, 35, 50]
+    static let maxAppliedReceipts = 256
+
     struct Counts: Codable, Equatable {
         var completed = 0
         var independent = 0
@@ -1995,6 +2027,11 @@ struct PracticeMilestones: Codable, Equatable {
     var independent = 0
     var goal: Int
     var previous: [Counts] = []
+    var lastObservedEpochMs: Int64 = 0
+    var missedSessions: Int = 0
+    var missedDays: Int = 0
+    var appliedReceiptIDs: Set<String> = []
+    var pendingReceipts: [QualifiedPracticeReceipt] = []
 
     static var calendar: Calendar {
         var calendar = Calendar(identifier: .iso8601)
@@ -2015,6 +2052,18 @@ struct PracticeMilestones: Codable, Equatable {
         return civilCalendar.startOfDay(for: shifted)
     }
 
+    static func localDayKey(_ now: Date) -> String {
+        let d = localDay(now)
+        let comps = civilCalendar.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+    }
+
+    static func isoWeekKey(_ now: Date) -> String {
+        let d = localDay(now)
+        let comps = civilCalendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: d)
+        return String(format: "%04d-W%02d", comps.yearForWeekOfYear ?? 0, comps.weekOfYear ?? 0)
+    }
+
     var valid: Bool {
         (1...7).contains(weekDays) && Self.civilCalendar.startOfDay(for: day) == day &&
             weekDays <= (Self.civilCalendar.component(.weekday, from: day) + 5) % 7 + 1 && goal > 0 && (1...50).contains(items.count) &&
@@ -2027,14 +2076,19 @@ struct PracticeMilestones: Codable, Equatable {
     mutating func record(now: Date, id: Int64, unaided: Bool, target: Int) {
         let cal = Self.civilCalendar
         let today = Self.localDay(now)
-        guard id > 0, target > 0, today >= day, now.timeIntervalSince1970 > 0 else { return }
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded(.down))
+        guard id > 0, target > 0, today >= day, nowMs > 0 else { return }
+        // Monotonic floor prevents backward clock skew from re-granting or extending expiry.
+        if lastObservedEpochMs > 0 && nowMs < lastObservedEpochMs { return }
         let fresh = today > day
         guard fresh || (items.count < 50 && !items.contains(id)) else { return }
-        if target != goal || today.timeIntervalSince(day) > 86_400 {
+        let dayGap = Int((today.timeIntervalSince(day) / 86_400).rounded())
+        if target != goal || dayGap > 1 {
             previous = []
         } else if fresh && !items.isEmpty {
             previous = Array((previous + [Counts(completed: items.count, independent: independent)]).suffix(2))
         }
+        if dayGap > 1 { missedDays += dayGap - 1 }
         if !cal.isDate(day, equalTo: today, toGranularity: .weekOfYear) { weekDays = 0 }
         let thirdDay = (fresh || items.isEmpty) && weekDays == 2
         if fresh || items.isEmpty { weekDays += 1 }
@@ -2044,6 +2098,81 @@ struct PracticeMilestones: Codable, Equatable {
         items.insert(id)
         if unaided { independent += 1 }
         if thirdDay || items.count == 50 { until = max(until, now.addingTimeInterval(86_400)) }
+        lastObservedEpochMs = max(lastObservedEpochMs, nowMs)
+    }
+
+    /// Enqueues a durable receipt before milestone projection so crashes can replay safely.
+    mutating func enqueuePendingReceipt(_ receipt: QualifiedPracticeReceipt, expectedOwnerID: String) {
+        guard receipt.isValid(for: expectedOwnerID),
+              !appliedReceiptIDs.contains(receipt.receiptID),
+              !pendingReceipts.contains(where: { $0.receiptID == receipt.receiptID }) else { return }
+        pendingReceipts.append(receipt)
+        if pendingReceipts.count > 64 { pendingReceipts.removeFirst(pendingReceipts.count - 64) }
+    }
+
+    /// Replays all pending receipts idempotently by receiptID.
+    mutating func replayPendingReceipts(expectedOwnerID: String, target: Int) {
+        let queue = pendingReceipts
+        pendingReceipts = []
+        for receipt in queue {
+            _ = applyQualifiedReceipt(receipt, expectedOwnerID: expectedOwnerID, target: target)
+        }
+    }
+
+    @discardableResult
+    mutating func applyQualifiedReceipt(_ receipt: QualifiedPracticeReceipt, expectedOwnerID: String, target: Int) -> Bool {
+        guard receipt.isValid(for: expectedOwnerID),
+              !appliedReceiptIDs.contains(receipt.receiptID) else { return false }
+        if lastObservedEpochMs > 0 && receipt.completedAtEpochMs < lastObservedEpochMs { return false }
+        let date = Date(timeIntervalSince1970: Double(receipt.completedAtEpochMs) / 1000.0)
+        guard receipt.localDayKey == Self.localDayKey(date),
+              receipt.isoWeekKey == Self.isoWeekKey(date) else { return false }
+        record(now: date, id: receipt.itemID, unaided: receipt.unaided, target: target)
+        appliedReceiptIDs.insert(receipt.receiptID)
+        if appliedReceiptIDs.count > Self.maxAppliedReceipts {
+            appliedReceiptIDs = Set(appliedReceiptIDs.sorted().suffix(Self.maxAppliedReceipts))
+        }
+        missedSessions = 0
+        lastObservedEpochMs = max(lastObservedEpochMs, receipt.completedAtEpochMs)
+        return true
+    }
+
+    mutating func recordMissedPlannedSession(nowEpochMs: Int64) {
+        guard nowEpochMs > 0, lastObservedEpochMs == 0 || nowEpochMs >= lastObservedEpochMs else { return }
+        lastObservedEpochMs = max(lastObservedEpochMs, nowEpochMs)
+        missedSessions = min(missedSessions + 1, 99)
+    }
+
+    mutating func observeCalendarDays(now: Date) {
+        let today = Self.localDay(now)
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded(.down))
+        guard today > day, nowMs > 0, lastObservedEpochMs == 0 || nowMs >= lastObservedEpochMs else { return }
+        let gap = Int((today.timeIntervalSince(day) / 86_400).rounded())
+        if gap > 0 { missedDays = min(missedDays + gap, 3650) }
+        lastObservedEpochMs = max(lastObservedEpochMs, nowMs)
+    }
+
+    func missedSessionsSuggestion() -> Int? {
+        guard missedSessions >= 3 else { return nil }
+        return Self.goalLadder.last { $0 < goal }
+    }
+
+    mutating func applyConsentedGoalChange(_ requestedGoal: Int, userConsented: Bool) -> Bool {
+        guard userConsented, Self.goalLadder.contains(requestedGoal) else { return false }
+        goal = requestedGoal
+        missedSessions = 0
+        previous = []
+        return true
+    }
+
+    func isGrantActive(nowEpochMs: Int64) -> Bool {
+        let effectiveNow = max(nowEpochMs, lastObservedEpochMs)
+        let untilMs = Int64((until.timeIntervalSince1970 * 1000.0).rounded(.down))
+        return untilMs > 0 && effectiveNow < untilMs
+    }
+
+    func isEffectiveAdFree(nowEpochMs: Int64, isChild: Bool, hasPaidAdFree: Bool) -> Bool {
+        isChild || hasPaidAdFree || isGrantActive(nowEpochMs: nowEpochMs)
     }
 
     func suggestion(now: Date, target: Int) -> Int? {
@@ -2052,12 +2181,11 @@ struct PracticeMilestones: Codable, Equatable {
         let days = previous + [Counts(completed: items.count, independent: independent)]
         let count = days.reduce(0) { $0 + $1.completed }
         let correct = days.reduce(0) { $0 + $1.independent }
-        let ladder = [5, 10, 15, 25, 35, 50]
         if days.allSatisfy({ $0.completed >= goal }) && correct * 100 >= count * 80 {
-            return ladder.first { $0 > goal }
+            return Self.goalLadder.first { $0 > goal }
         }
         if days.allSatisfy({ $0.completed < goal }) || correct * 100 < count * 65 {
-            return ladder.last { $0 < goal }
+            return Self.goalLadder.last { $0 < goal }
         }
         return nil
     }

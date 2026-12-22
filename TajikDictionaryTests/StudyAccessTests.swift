@@ -274,4 +274,77 @@ extension StudyAccessTests {
         XCTAssertEqual(state.goal, 15)
         XCTAssertNil(state.suggestion(now: first, target: 15))
     }
+
+    func testPendingReceiptJournalReplaysIdempotentlyAndGatesCrossActivity() throws {
+        let cal = PracticeMilestones.calendar
+        let monday = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 12)))
+        let nowMs = Int64((monday.timeIntervalSince1970 * 1000.0).rounded(.down))
+        let dayKey = PracticeMilestones.localDayKey(monday)
+        let weekKey = PracticeMilestones.isoWeekKey(monday)
+
+        var state = PracticeMilestones(day: PracticeMilestones.localDay(monday), goal: 5)
+        let wg = QualifiedPracticeReceipt(receiptID: "wg-1", activityKind: .wordGame, ownerID: "guest",
+                                          itemID: 10, unaided: true, completedAtEpochMs: nowMs,
+                                          localDayKey: dayKey, isoWeekKey: weekKey)
+        let lu = QualifiedPracticeReceipt(receiptID: "lu-2", activityKind: .lookupToUse, ownerID: "guest",
+                                          itemID: 11, unaided: true, completedAtEpochMs: nowMs + 1000,
+                                          localDayKey: dayKey, isoWeekKey: weekKey)
+        let unverified = QualifiedPracticeReceipt(receiptID: "g-bad", activityKind: .grammar, ownerID: "guest",
+                                                  itemID: 12, unaided: true, completedAtEpochMs: nowMs + 2000,
+                                                  localDayKey: dayKey, isoWeekKey: weekKey, verifiedDurable: false)
+        let wrongOwner = QualifiedPracticeReceipt(receiptID: "f-wrong", activityKind: .fluency, ownerID: "other",
+                                                  itemID: 13, unaided: true, completedAtEpochMs: nowMs + 2000,
+                                                  localDayKey: dayKey, isoWeekKey: weekKey)
+        state.enqueuePendingReceipt(wg, expectedOwnerID: "guest")
+        state.enqueuePendingReceipt(wg, expectedOwnerID: "guest")
+        state.enqueuePendingReceipt(lu, expectedOwnerID: "guest")
+        state.enqueuePendingReceipt(unverified, expectedOwnerID: "guest")
+        state.enqueuePendingReceipt(wrongOwner, expectedOwnerID: "guest")
+        XCTAssertEqual(state.pendingReceipts.count, 2)
+
+        state = try JSONDecoder().decode(PracticeMilestones.self, from: JSONEncoder().encode(state))
+        state.replayPendingReceipts(expectedOwnerID: "guest", target: 5)
+        XCTAssertTrue(state.pendingReceipts.isEmpty)
+        XCTAssertEqual(state.items, Set([10, 11]))
+        XCTAssertFalse(state.applyQualifiedReceipt(wg, expectedOwnerID: "guest", target: 5))
+    }
+
+    func testBackwardClockSkewAndMissedSessionsVsDaysAndChildInvariance() throws {
+        let cal = PracticeMilestones.calendar
+        let monday = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 12)))
+        var state = PracticeMilestones(day: PracticeMilestones.localDay(monday), goal: 15)
+        for offset in [0, 2, 4] {
+            let date = try XCTUnwrap(cal.date(byAdding: .day, value: offset, to: monday))
+            state.record(now: date, id: Int64(offset + 1), unaided: true, target: 15)
+        }
+        let expiryMs = Int64((state.until.timeIntervalSince1970 * 1000.0).rounded(.down))
+        XCTAssertTrue(state.isGrantActive(nowEpochMs: expiryMs - 1))
+        XCTAssertFalse(state.isGrantActive(nowEpochMs: expiryMs))
+
+        // Rolled-back clock cannot re-grant or extend expiry.
+        let rolledBack = Date(timeIntervalSince1970: Double(expiryMs - 86_400_000) / 1000.0)
+        let before = state
+        state.record(now: rolledBack, id: 99, unaided: true, target: 15)
+        XCTAssertEqual(state, before)
+        XCTAssertFalse(state.isGrantActive(nowEpochMs: expiryMs - 86_400_000))
+
+        // Missed calendar days vs missed planned sessions.
+        let later = try XCTUnwrap(cal.date(byAdding: .day, value: 8, to: monday))
+        state.observeCalendarDays(now: later)
+        XCTAssertGreaterThanOrEqual(state.missedDays, 3)
+        XCTAssertEqual(state.missedSessions, 0)
+        XCTAssertNil(state.missedSessionsSuggestion())
+
+        let laterMs = Int64((later.timeIntervalSince1970 * 1000.0).rounded(.down))
+        for i in 1...3 { state.recordMissedPlannedSession(nowEpochMs: laterMs + Int64(i * 1000)) }
+        XCTAssertEqual(state.missedSessionsSuggestion(), 10)
+        XCTAssertFalse(state.applyConsentedGoalChange(10, userConsented: false))
+        XCTAssertFalse(state.applyConsentedGoalChange(12, userConsented: true))
+        XCTAssertTrue(state.applyConsentedGoalChange(10, userConsented: true))
+        XCTAssertEqual(state.goal, 10)
+
+        let fresh = PracticeMilestones(day: PracticeMilestones.localDay(monday), goal: 5)
+        XCTAssertTrue(fresh.isEffectiveAdFree(nowEpochMs: 1000, isChild: true, hasPaidAdFree: false))
+        XCTAssertFalse(fresh.isEffectiveAdFree(nowEpochMs: 1000, isChild: false, hasPaidAdFree: false))
+    }
 }
