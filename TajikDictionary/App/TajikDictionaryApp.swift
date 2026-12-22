@@ -62,7 +62,7 @@ struct RootView: View {
         let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext,
                                                                            mountedOrigin: savedWordOrigin)
         let privateCopy = PrivateCallIngressCopy.forLanguage(settings.appLanguage)
-        TabView(selection: Binding(get: { selectedTab }, set: { tab in
+        return TabView(selection: Binding(get: { selectedTab }, set: { tab in
             if tab != selectedTab {
                 privateCallIngress.revokeRoute()
                 selectedTab = tab
@@ -207,7 +207,7 @@ struct RootView: View {
 
     private var observedTabs: some View {
         let registeredPrivateOwner = privateRegisteredOwner
-        tabs
+        return tabs
         .onAppear {
             privateCallIngress.appear(privateRegisteredOwner)
             attemptBindColdOffer()
@@ -324,7 +324,7 @@ struct RootView: View {
     private var linkedContent: some View {
         let renderedPrivateVisit = privateCallIngress.rootVisit
         let renderedPrivateEpoch = privateCallIngress.routeEpoch
-        profileContent
+        return profileContent
         .task {
             if let top = try? await repository?.spotlightEntries(mode: settings.mode, limit: 250) {
                 await SpotlightIndexer.indexEntries(top)
