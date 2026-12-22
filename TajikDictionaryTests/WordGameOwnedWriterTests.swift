@@ -279,4 +279,95 @@ final class WordGameOwnedWriterTests: XCTestCase {
         XCTAssertTrue(errors.contains { $0.sessionId == "fixture-round" })
         XCTAssertFalse(errors.contains { $0.sessionId == "old-0" })
     }
+
+    /// AUTHORED / UNRUN on Windows (no xcodebuild/swiftc). Run via Xcode on macOS.
+    func testAllThreeProgressiveHintsAreFreeAssistedMapsToHardAndReceptiveIsDistinctFromRecall() throws {
+        XCTAssertEqual(ProgressiveHintTier.category.coinCost, 0)
+        XCTAssertEqual(ProgressiveHintTier.collocation.coinCost, 0)
+        XCTAssertEqual(ProgressiveHintTier.form.coinCost, 0)
+
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+
+        // Assisted correct recall maps to .hard and withholds independent credit.
+        var hints = WordGameProgressiveHintProgress()
+        XCTAssertTrue(hints.recordReveal(.category))
+        XCTAssertTrue(hints.recordReveal(.collocation))
+        XCTAssertTrue(hints.recordReveal(.form))
+        let assistedReq = WordGameGradeRequest(
+            card: card(60), isCorrect: true,
+            usedHintOrNearMiss: hints.assistanceForGrade(isCorrect: true, existingAssistance: false),
+            responseMs: 2000, wasRetriedInRound: false, skill: .production,
+            confidence: nil, isCollocation: false, isFormPrompt: true, ratingOverride: nil,
+            sessionID: "hint-free-check", actualText: "", requireExistingCard: false,
+            requireMatchingFavorite: false, now: now
+        )
+        let assistedAck = try WordGameOwnedWriter.grade(assistedReq, container: container, authorize: { true })
+        XCTAssertFalse(assistedAck.independentCorrect)
+        XCTAssertFalse(assistedAck.newlyLearned)
+
+        // Receptive (.recognition) vs independent recall (.production) update distinct counters.
+        let receptiveReq = WordGameGradeRequest(
+            card: card(61), isCorrect: true, usedHintOrNearMiss: false, responseMs: 2000,
+            wasRetriedInRound: false, skill: .recognition, confidence: nil,
+            isCollocation: false, isFormPrompt: false, ratingOverride: nil,
+            sessionID: "receptive-check", actualText: "", requireExistingCard: false,
+            requireMatchingFavorite: false, now: now
+        )
+        let recallReq = WordGameGradeRequest(
+            card: card(62), isCorrect: true, usedHintOrNearMiss: false, responseMs: 2000,
+            wasRetriedInRound: false, skill: .production, confidence: nil,
+            isCollocation: false, isFormPrompt: true, ratingOverride: nil,
+            sessionID: "recall-check", actualText: "", requireExistingCard: false,
+            requireMatchingFavorite: false, now: now
+        )
+        _ = try WordGameOwnedWriter.grade(receptiveReq, container: container, authorize: { true })
+        _ = try WordGameOwnedWriter.grade(recallReq, container: container, authorize: { true })
+
+        let fresh = reader(container)
+        let rows = try fresh.fetch(FetchDescriptor<FlashcardProgress>()).sorted { $0.entryId < $1.entryId }
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows[0].productionReps, 0) // assisted
+        XCTAssertEqual(rows[1].recognitionReps, 1) // receptive only
+        XCTAssertEqual(rows[1].productionReps, 0)
+        XCTAssertEqual(rows[2].recognitionReps, 0)
+        XCTAssertEqual(rows[2].productionReps, 1) // independent recall
+    }
+
+    /// AUTHORED / UNRUN on Windows (no xcodebuild/swiftc). Run via Xcode on macOS.
+    func testMissedDaysApplyZeroPenaltyToScheduleAndCardMastery() {
+        let initial = FsrsState(
+            stabilityDays: 10.0, difficulty: 5.0, reps: 3, lapses: 0,
+            vocabState: .review, recognitionReps: 2, productionReps: 1
+        )
+        let onTime = FsrsScheduler.review(
+            current: initial, rating: .good, elapsedDays: 10.0, now: now,
+            context: ReviewContext(skill: .production)
+        )
+        let afterMissedDays = FsrsScheduler.review(
+            current: initial, rating: .good, elapsedDays: 45.0, now: now,
+            context: ReviewContext(skill: .production)
+        )
+        // Missing days must never add a lapse or penalize stability/reps on successful recall.
+        XCTAssertEqual(afterMissedDays.state.lapses, 0)
+        XCTAssertEqual(afterMissedDays.state.reps, initial.reps + 1)
+        XCTAssertGreaterThanOrEqual(afterMissedDays.state.stabilityDays, onTime.state.stabilityDays)
+
+        let cardSnap = WordProgressSnapshot(
+            entryId: 77, masteryStage: 4, stabilityDays: 30.0, repetitions: 6,
+            lapses: 0, lastReviewedAt: now.addingTimeInterval(-30 * FsrsScheduler.daySeconds),
+            nextReviewAt: now.addingTimeInterval(-20 * FsrsScheduler.daySeconds),
+            isKnownSkipped: false
+        )
+        let oldLog = DailyStudySnapshot(
+            dateKey: WordGameEngine.dateKey(for: now.addingTimeInterval(-30 * FsrsScheduler.daySeconds)),
+            wordsReviewed: 5, wordsLearned: 2, xpEarned: 50, roundsCompleted: 1
+        )
+        let summary = WordGameEngine.computeSummary(
+            progress: [cardSnap], logs: [oldLog], dailyGoal: 10, now: now
+        )
+        XCTAssertEqual(summary.masteredCount, 1)
+        XCTAssertEqual(summary.totalXp, 50)
+    }
 }

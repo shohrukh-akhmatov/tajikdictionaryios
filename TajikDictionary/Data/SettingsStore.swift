@@ -67,6 +67,7 @@ enum ImmersionMode: String, CaseIterable, Identifiable {
 @Observable
 final class SettingsStore {
     private let defaults: UserDefaults
+    let preOpenInventory: PreOpenStorageInventory
     private var containersByProfile: [String: ModelContainer] = [:]
     private var isReloadingProfileSettings = false
 
@@ -1074,8 +1075,9 @@ final class SettingsStore {
         slowSpeech ? 0.38 : 0.5
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, preOpenInventory: PreOpenStorageInventory? = nil) {
         self.defaults = defaults
+        self.preOpenInventory = preOpenInventory ?? PreOpenLegacyInventory.scanDefault()
         self.dailyUsage = defaults.dictionary(forKey: "study_daily_usage_v1") as? [String: Int] ?? [:]
         let loadedProfiles: [LearnerProfile] = {
             if let data = defaults.data(forKey: Keys.profilesData),

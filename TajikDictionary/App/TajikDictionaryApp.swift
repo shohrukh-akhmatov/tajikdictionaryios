@@ -690,8 +690,13 @@ private struct MediaSheetTarget: Identifiable {
 
 @main
 struct TajikDictionaryApp: App {
-    @State private var settings = SettingsStore()
+    @State private var settings: SettingsStore
     private let repository = try? DictionaryRepository()
+
+    init() {
+        let inventory = PreOpenLegacyInventory.scanDefault()
+        _settings = State(initialValue: SettingsStore(preOpenInventory: inventory))
+    }
 
     var body: some Scene {
         WindowGroup {

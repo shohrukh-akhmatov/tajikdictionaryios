@@ -6,12 +6,436 @@ private struct ExplainSentenceTarget: Identifiable {
     let text: String
 }
 
+enum EntryDetailWriteError: Error, Equatable, Sendable {
+    case notAttempted
+    case saveUnconfirmed
+}
+
+enum EntryDetailFavoriteResult: Equatable, Sendable {
+    case saved
+    case removed
+}
+
+enum EntryDetailQueueResult: Equatable, Sendable {
+    case queued(WordProgressSnapshot)
+    case alreadyQueuedPreserved(WordProgressSnapshot)
+}
+
+enum EntryDetailMarkKnownResult: Equatable, Sendable {
+    case markedKnown(WordProgressSnapshot)
+    case alreadyKnown(WordProgressSnapshot)
+}
+
+/// Immutable owner/store/mode/route receipt captured at action time.
+/// Uses registered container identity only; never opens a store or reads bindings.
+struct EntryDetailActionReceipt: Equatable, Sendable {
+    let settingsID: ObjectIdentifier
+    let profileIDBytes: Data
+    let profileCreatedAtMs: Int64
+    let role: ProfileKind
+    let activation: UUID
+    let contextID: ObjectIdentifier
+    let containerID: ObjectIdentifier
+    let dictionaryMode: DictionaryMode
+    let dictionaryModeActivation: UUID
+    let studyMode: DictionaryMode
+    let practiceSessionID: UUID
+    let routeEntryID: Int64
+    let routeVisitID: UUID
+
+    var profileID: String { String(decoding: profileIDBytes, as: UTF8.self) }
+
+    @MainActor
+    static func capture(
+        settings: SettingsStore,
+        context: ModelContext,
+        mountedOrigin: SavedWordProfileOrigin?,
+        routeEntryID: Int64,
+        routeVisitID: UUID
+    ) -> Self? {
+        let matches = settings.profiles.filter { $0.id.utf8.elementsEqual(settings.activeProfileId.utf8) }
+        guard matches.count == 1,
+              let profile = matches.first,
+              let mountedOrigin,
+              mountedOrigin.profileID.utf8.elementsEqual(profile.id.utf8),
+              mountedOrigin.activation == settings.savedWordActivation,
+              mountedOrigin.containerID == ObjectIdentifier(context.container),
+              settings.registeredModelContainerID(for: profile.id) == mountedOrigin.containerID
+        else { return nil }
+        return .init(
+            settingsID: ObjectIdentifier(settings),
+            profileIDBytes: Data(profile.id.utf8),
+            profileCreatedAtMs: profile.createdAtMs,
+            role: profile.kind,
+            activation: mountedOrigin.activation,
+            contextID: ObjectIdentifier(context),
+            containerID: mountedOrigin.containerID,
+            dictionaryMode: settings.mode,
+            dictionaryModeActivation: settings.dictionaryModeActivation,
+            studyMode: settings.studyMode,
+            practiceSessionID: settings.practiceSessionID,
+            routeEntryID: routeEntryID,
+            routeVisitID: routeVisitID
+        )
+    }
+
+    @MainActor
+    func isCurrent(
+        settings: SettingsStore,
+        context: ModelContext,
+        mountedOrigin: SavedWordProfileOrigin?,
+        routeEntryID: Int64,
+        routeVisitID: UUID
+    ) -> Bool {
+        self == Self.capture(
+            settings: settings,
+            context: context,
+            mountedOrigin: mountedOrigin,
+            routeEntryID: routeEntryID,
+            routeVisitID: routeVisitID
+        )
+    }
+}
+
+struct EntryDetailWriteUIOutcome: Equatable, Sendable {
+    let showsGreenSavedState: Bool
+    let allowsNavigation: Bool
+    let error: EntryDetailWriteError?
+
+    static let confirmed = Self(showsGreenSavedState: true, allowsNavigation: true, error: nil)
+
+    static func failed(_ error: EntryDetailWriteError) -> Self {
+        Self(showsGreenSavedState: false, allowsNavigation: false, error: error)
+    }
+}
+
+/// Isolated throwing writer + fresh readback boundary for `EntryDetailView`.
+/// Never mutates or saves unrelated dirty changes on the mounted `ModelContext`,
+/// never resets an existing card's schedule, and never remaps numeric entry IDs.
+@MainActor
+enum EntryDetailOwnedWriter {
+    private static func transaction<Value>(
+        container: ModelContainer,
+        authorize: () -> Bool,
+        beforeSave: () throws -> Void = {},
+        stage: (ModelContext) throws -> (value: Value, needsSave: Bool)
+    ) throws -> Value {
+        guard authorize() else { throw EntryDetailWriteError.notAttempted }
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        let staged: (value: Value, needsSave: Bool)
+        do {
+            staged = try stage(context)
+            if staged.needsSave {
+                try beforeSave()
+                guard authorize() else { throw EntryDetailWriteError.notAttempted }
+            }
+        } catch {
+            context.rollback()
+            throw EntryDetailWriteError.notAttempted
+        }
+        guard staged.needsSave else {
+            guard authorize() else { throw EntryDetailWriteError.notAttempted }
+            return staged.value
+        }
+        do {
+            try context.save()
+            return staged.value
+        } catch {
+            context.rollback()
+            throw EntryDetailWriteError.saveUnconfirmed
+        }
+    }
+
+    private static func freshReader(container: ModelContainer) -> ModelContext {
+        let reader = ModelContext(container)
+        reader.autosaveEnabled = false
+        return reader
+    }
+
+    static func toggleFavorite(
+        entryId: Int64,
+        lang: String,
+        headword: String,
+        preview: String,
+        container: ModelContainer,
+        authorize: () -> Bool,
+        beforeSave: () throws -> Void = {}
+    ) throws -> EntryDetailFavoriteResult {
+        guard entryId > 0, !lang.isEmpty,
+              !headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EntryDetailWriteError.notAttempted
+        }
+        let result = try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
+            let id = entryId
+            var descriptor = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+            descriptor.fetchLimit = 2
+            let rows = try context.fetch(descriptor)
+            guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
+            if let existing = rows.first {
+                guard existing.lang == lang, existing.headword == headword else {
+                    throw EntryDetailWriteError.notAttempted
+                }
+                context.delete(existing)
+                return (EntryDetailFavoriteResult.removed, true)
+            } else {
+                context.insert(FavoriteItem(entryId: entryId, lang: lang, headword: headword, preview: preview))
+                return (EntryDetailFavoriteResult.saved, true)
+            }
+        }
+        let reader = freshReader(container: container)
+        let id = entryId
+        do {
+            var descriptor = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+            descriptor.fetchLimit = 2
+            let rows = try reader.fetch(descriptor)
+            guard authorize() else { throw EntryDetailWriteError.saveUnconfirmed }
+            switch result {
+            case .saved:
+                guard rows.count == 1, let saved = rows.first,
+                      saved.lang == lang, saved.headword == headword, saved.preview == preview
+                else { throw EntryDetailWriteError.saveUnconfirmed }
+            case .removed:
+                guard rows.isEmpty else { throw EntryDetailWriteError.saveUnconfirmed }
+            }
+            guard authorize() else { throw EntryDetailWriteError.saveUnconfirmed }
+            return result
+        } catch {
+            throw EntryDetailWriteError.saveUnconfirmed
+        }
+    }
+
+    static func queueForPractice(
+        entryId: Int64,
+        lang: String,
+        headword: String,
+        preview: String,
+        now: Date = .now,
+        container: ModelContainer,
+        authorize: () -> Bool,
+        beforeSave: () throws -> Void = {}
+    ) throws -> EntryDetailQueueResult {
+        guard entryId > 0, !lang.isEmpty,
+              !headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EntryDetailWriteError.notAttempted
+        }
+        let result = try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
+            let id = entryId
+            var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
+            descriptor.fetchLimit = 2
+            let rows = try context.fetch(descriptor)
+            guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
+            if let existing = rows.first {
+                guard existing.lang == lang, existing.headword == headword else {
+                    throw EntryDetailWriteError.notAttempted
+                }
+                // Never reset an existing card's schedule, mastery, stability, or reps.
+                return (EntryDetailQueueResult.alreadyQueuedPreserved(existing.snapshot), false)
+            }
+            let created = FlashcardProgress(
+                entryId: entryId,
+                lang: lang,
+                headword: headword,
+                preview: preview,
+                repetitions: 0,
+                intervalDays: 0,
+                easeFactor: 2.5,
+                nextReviewAt: now,
+                masteryStage: 0,
+                stabilityDays: 0.25,
+                lapses: 0,
+                lastReviewedAt: nil,
+                isKnownSkipped: false
+            )
+            context.insert(created)
+            return (EntryDetailQueueResult.queued(created.snapshot), true)
+        }
+        guard case .queued(let expected) = result else {
+            return result
+        }
+        let reader = freshReader(container: container)
+        let id = entryId
+        do {
+            var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
+            descriptor.fetchLimit = 2
+            let rows = try reader.fetch(descriptor)
+            guard authorize(),
+                  rows.count == 1,
+                  let saved = rows.first,
+                  saved.lang == lang,
+                  saved.headword == headword,
+                  saved.preview == preview,
+                  saved.snapshot == expected,
+                  authorize()
+            else { throw EntryDetailWriteError.saveUnconfirmed }
+            return result
+        } catch {
+            throw EntryDetailWriteError.saveUnconfirmed
+        }
+    }
+
+    static func markKnown(
+        entryId: Int64,
+        lang: String,
+        headword: String,
+        preview: String,
+        now: Date = .now,
+        container: ModelContainer,
+        authorize: () -> Bool,
+        beforeSave: () throws -> Void = {}
+    ) throws -> EntryDetailMarkKnownResult {
+        guard entryId > 0, !lang.isEmpty,
+              !headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EntryDetailWriteError.notAttempted
+        }
+        let future = now.addingTimeInterval(180 * WordGameEngine.daySeconds)
+        let result = try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
+            let id = entryId
+            var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
+            descriptor.fetchLimit = 2
+            let rows = try context.fetch(descriptor)
+            guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
+            if let existing = rows.first {
+                guard existing.lang == lang, existing.headword == headword else {
+                    throw EntryDetailWriteError.notAttempted
+                }
+                if existing.isKnownSkipped && existing.masteryStage == 4 {
+                    return (EntryDetailMarkKnownResult.alreadyKnown(existing.snapshot), false)
+                }
+                existing.isKnownSkipped = true
+                existing.masteryStage = 4
+                existing.stabilityDays = max(existing.stabilityDays, 180)
+                existing.nextReviewAt = max(existing.nextReviewAt, future)
+                existing.lastReviewedAt = now
+                existing.preview = preview
+                return (EntryDetailMarkKnownResult.markedKnown(existing.snapshot), true)
+            }
+            let created = FlashcardProgress(
+                entryId: entryId,
+                lang: lang,
+                headword: headword,
+                preview: preview,
+                repetitions: 0,
+                intervalDays: 180,
+                easeFactor: 2.5,
+                nextReviewAt: future,
+                masteryStage: 4,
+                stabilityDays: 180,
+                lapses: 0,
+                lastReviewedAt: now,
+                isKnownSkipped: true
+            )
+            context.insert(created)
+            return (EntryDetailMarkKnownResult.markedKnown(created.snapshot), true)
+        }
+        guard case .markedKnown(let expected) = result else {
+            return result
+        }
+        let reader = freshReader(container: container)
+        let id = entryId
+        do {
+            var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
+            descriptor.fetchLimit = 2
+            let rows = try reader.fetch(descriptor)
+            guard authorize(),
+                  rows.count == 1,
+                  let saved = rows.first,
+                  saved.lang == lang,
+                  saved.headword == headword,
+                  saved.preview == preview,
+                  saved.snapshot == expected,
+                  authorize()
+            else { throw EntryDetailWriteError.saveUnconfirmed }
+            return result
+        } catch {
+            throw EntryDetailWriteError.saveUnconfirmed
+        }
+    }
+
+    static func recordHistory(
+        entryId: Int64,
+        lang: String,
+        headword: String,
+        preview: String,
+        now: Date = .now,
+        container: ModelContainer,
+        authorize: () -> Bool,
+        beforeSave: () throws -> Void = {}
+    ) throws {
+        guard entryId > 0, !lang.isEmpty,
+              !headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw EntryDetailWriteError.notAttempted
+        }
+        let expectedCount = try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
+            let id = entryId
+            var descriptor = FetchDescriptor<HistoryItem>(predicate: #Predicate { $0.entryId == id })
+            descriptor.fetchLimit = 2
+            let rows = try context.fetch(descriptor)
+            guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
+            let count: Int
+            if let existing = rows.first {
+                guard existing.lang == lang, existing.headword == headword else {
+                    throw EntryDetailWriteError.notAttempted
+                }
+                existing.viewedAt = now
+                existing.preview = preview
+                existing.lookupCount += 1
+                count = existing.lookupCount
+            } else {
+                context.insert(HistoryItem(
+                    entryId: entryId,
+                    lang: lang,
+                    headword: headword,
+                    preview: preview,
+                    viewedAt: now,
+                    lookupCount: 1
+                ))
+                count = 1
+            }
+            let allDesc = FetchDescriptor<HistoryItem>(sortBy: [SortDescriptor(\.viewedAt, order: .reverse)])
+            let all = try context.fetch(allDesc)
+            if all.count > HistoryItem.maxItems {
+                for extra in all.dropFirst(HistoryItem.maxItems) {
+                    context.delete(extra)
+                }
+            }
+            return (count, true)
+        }
+        let reader = freshReader(container: container)
+        let id = entryId
+        do {
+            var descriptor = FetchDescriptor<HistoryItem>(predicate: #Predicate { $0.entryId == id })
+            descriptor.fetchLimit = 2
+            let rows = try reader.fetch(descriptor)
+            guard authorize(),
+                  rows.count == 1,
+                  let saved = rows.first,
+                  saved.lang == lang,
+                  saved.headword == headword,
+                  saved.lookupCount == expectedCount,
+                  authorize()
+            else { throw EntryDetailWriteError.saveUnconfirmed }
+        } catch {
+            throw EntryDetailWriteError.saveUnconfirmed
+        }
+    }
+}
+
+private struct EntryDetailLoadKey: Equatable {
+    let entryId: Int64
+    let activeProfileId: String
+    let savedWordActivation: UUID
+    let dictionaryMode: DictionaryMode
+    let dictionaryModeActivation: UUID
+}
+
 struct EntryDetailView: View {
     @ScaledMetric(relativeTo: .title) private var textSize34: CGFloat = 34
     let entryId: Int64
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
     @Environment(SettingsStore.self) private var settings
 
     @Query private var favorites: [FavoriteItem]
@@ -26,6 +450,9 @@ struct EntryDetailView: View {
     @State private var exampleSubmitted = false
     @State private var revealedL1 = false
     @State private var sentenceToExplain: ExplainSentenceTarget?
+    @State private var routeVisitID = UUID()
+    @State private var saveError: EntryDetailWriteError?
+    @State private var queuedNotice: String?
 
     init(entryId: Int64) {
         self.entryId = entryId
@@ -72,19 +499,52 @@ struct EntryDetailView: View {
                             ? AppLanguage.localized("Remove from saved words")
                             : AppLanguage.localized("Save word")
                     )
+                    .disabled(saveError == .saveUnconfirmed)
                 }
             }
         }
-        .task(id: entryId) {
+        .task(id: EntryDetailLoadKey(
+            entryId: entryId,
+            activeProfileId: settings.activeProfileId,
+            savedWordActivation: settings.savedWordActivation,
+            dictionaryMode: settings.mode,
+            dictionaryModeActivation: settings.dictionaryModeActivation
+        )) {
+            let visitID = UUID()
+            routeVisitID = visitID
+            saveError = nil
+            queuedNotice = nil
+            recordedEntryID = nil
+            detail = nil
+            learnerDetail = nil
             isLoading = true
             revealedL1 = false
-            let loaded = try? await repository?.detail(id: entryId, mode: settings.mode)
-            let learner = try? await repository?.fetchLearnerDetail(entryId: entryId, baseLang: settings.mode.base)
+            let capturedReceipt = EntryDetailActionReceipt.capture(
+                settings: settings,
+                context: modelContext,
+                mountedOrigin: savedWordOrigin,
+                routeEntryID: entryId,
+                routeVisitID: visitID
+            )
+            let loadMode = settings.mode
+            let loaded = try? await repository?.detail(id: entryId, mode: loadMode)
+            let learner = try? await repository?.fetchLearnerDetail(entryId: entryId, baseLang: loadMode.base)
+            guard !Task.isCancelled, routeVisitID == visitID, settings.mode == loadMode else { return }
+            if let capturedReceipt,
+               !capturedReceipt.isCurrent(
+                   settings: settings,
+                   context: modelContext,
+                   mountedOrigin: savedWordOrigin,
+                   routeEntryID: entryId,
+                   routeVisitID: visitID
+               ) {
+                return
+            }
             detail = loaded
             learnerDetail = learner
             isLoading = false
-            if let loaded {
-                recordHistory(loaded)
+            if let loaded, let capturedReceipt {
+                recordHistory(loaded, receipt: capturedReceipt)
             }
         }
         .sheet(isPresented: $showAiSheet) {
@@ -120,6 +580,25 @@ struct EntryDetailView: View {
             if let detail {
                 VStack(spacing: 0) {
                     Divider()
+                    if let saveError {
+                        Text(AppLanguage.localized(
+                            saveError == .saveUnconfirmed
+                                ? "Could not confirm saved change. Please reopen this word."
+                                : "Could not save this change."
+                        ))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.error)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                    } else if let queuedNotice {
+                        Text(queuedNotice)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 8)
+                    }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 8)], spacing: 8) {
                         Button {
                             if SpeechSpeaker.shared.canSpeak(detail.entry.language) {
@@ -144,6 +623,7 @@ struct EntryDetailView: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.adaptiveBordered)
+                        .disabled(saveError == .saveUnconfirmed)
                         .accessibilityLabel(
                             isFavorite
                                 ? AppLanguage.localized("Remove from saved words")
@@ -158,6 +638,7 @@ struct EntryDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.adaptiveBorderedProminent)
+                        .disabled(saveError == .saveUnconfirmed)
 
                         ShareLink(item: shareText(for: detail)) {
                             Image(systemName: "square.and.arrow.up")
@@ -782,6 +1263,7 @@ struct EntryDetailView: View {
                                     .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
+                                .disabled(saveError == .saveUnconfirmed)
 
                                 if !isMastered {
                                     Button {
@@ -792,6 +1274,7 @@ struct EntryDetailView: View {
                                             .frame(maxWidth: .infinity)
                                     }
                                     .buttonStyle(.adaptiveBordered)
+                                    .disabled(saveError == .saveUnconfirmed)
                                 }
                             }
                         }
@@ -857,48 +1340,96 @@ struct EntryDetailView: View {
             .joined(separator: ", ")
     }
 
+    private func currentReceipt() -> EntryDetailActionReceipt? {
+        EntryDetailActionReceipt.capture(
+            settings: settings,
+            context: modelContext,
+            mountedOrigin: savedWordOrigin,
+            routeEntryID: entryId,
+            routeVisitID: routeVisitID
+        )
+    }
+
     private func toggleFavorite(_ detail: EntryDetail) {
-        if let existing = favorites.first {
-            let deletedId = existing.entryId
-            modelContext.delete(existing)
-            settings.recordDeletedFavoriteId(deletedId)
-        } else {
-            let item = FavoriteItem(
+        guard saveError != .saveUnconfirmed,
+              let receipt = currentReceipt(),
+              detail.entry.id == receipt.routeEntryID else {
+            saveError = saveError == .saveUnconfirmed ? .saveUnconfirmed : .notAttempted
+            queuedNotice = nil
+            return
+        }
+        let preview = previewString(for: detail, mode: receipt.dictionaryMode)
+        do {
+            let result = try EntryDetailOwnedWriter.toggleFavorite(
                 entryId: detail.entry.id,
                 lang: detail.entry.language.rawValue,
                 headword: detail.entry.headword,
-                preview: previewString(for: detail)
+                preview: preview,
+                container: modelContext.container,
+                authorize: {
+                    receipt.isCurrent(
+                        settings: settings,
+                        context: modelContext,
+                        mountedOrigin: savedWordOrigin,
+                        routeEntryID: entryId,
+                        routeVisitID: routeVisitID
+                    ) && !modelContext.hasChanges
+                }
             )
-            modelContext.insert(item)
-            settings.clearDeletedFavoriteId(detail.entry.id)
+            saveError = nil
+            queuedNotice = nil
+            guard receipt.isCurrent(
+                settings: settings,
+                context: modelContext,
+                mountedOrigin: savedWordOrigin,
+                routeEntryID: entryId,
+                routeVisitID: routeVisitID
+            ) else { return }
+            switch result {
+            case .removed:
+                settings.recordDeletedFavoriteId(detail.entry.id, profileId: receipt.profileID)
+            case .saved:
+                settings.clearDeletedFavoriteId(detail.entry.id, profileId: receipt.profileID)
+            }
+        } catch {
+            saveError = (error as? EntryDetailWriteError) ?? .notAttempted
+            queuedNotice = nil
         }
     }
 
     @State private var recordedEntryID: Int64?
 
-    private func recordHistory(_ detail: EntryDetail) {
-        guard recordedEntryID != detail.entry.id else { return }
-        recordedEntryID = detail.entry.id
-        let id = detail.entry.id
-        let descriptor = FetchDescriptor<HistoryItem>(predicate: #Predicate { $0.entryId == id })
-        if let existing = try? modelContext.fetch(descriptor).first {
-            existing.viewedAt = .now
-            existing.preview = previewString(for: detail)
-            existing.lookupCount += 1
-        } else {
-            modelContext.insert(HistoryItem(
-                entryId: id,
+    private func recordHistory(_ detail: EntryDetail, receipt: EntryDetailActionReceipt) {
+        guard recordedEntryID != detail.entry.id,
+              detail.entry.id == receipt.routeEntryID,
+              receipt.isCurrent(
+                  settings: settings,
+                  context: modelContext,
+                  mountedOrigin: savedWordOrigin,
+                  routeEntryID: entryId,
+                  routeVisitID: routeVisitID
+              ) else { return }
+        let preview = previewString(for: detail, mode: receipt.dictionaryMode)
+        do {
+            try EntryDetailOwnedWriter.recordHistory(
+                entryId: detail.entry.id,
                 lang: detail.entry.language.rawValue,
                 headword: detail.entry.headword,
-                preview: previewString(for: detail)
-            ))
-        }
-
-        let allDesc = FetchDescriptor<HistoryItem>(sortBy: [SortDescriptor(\.viewedAt, order: .reverse)])
-        if let all = try? modelContext.fetch(allDesc), all.count > HistoryItem.maxItems {
-            for extra in all.dropFirst(HistoryItem.maxItems) {
-                modelContext.delete(extra)
-            }
+                preview: preview,
+                container: modelContext.container,
+                authorize: {
+                    receipt.isCurrent(
+                        settings: settings,
+                        context: modelContext,
+                        mountedOrigin: savedWordOrigin,
+                        routeEntryID: entryId,
+                        routeVisitID: routeVisitID
+                    ) && !modelContext.hasChanges
+                }
+            )
+            recordedEntryID = detail.entry.id
+        } catch {
+            // History write failure never fakes success or mutates the mounted context.
         }
     }
 
@@ -928,65 +1459,82 @@ struct EntryDetailView: View {
     }
 
     private func queueForPractice(_ detail: EntryDetail) {
-        let now = Date.now
-        let studyPreview = previewString(for: detail, mode: settings.studyMode)
-        let preview = studyPreview.isEmpty ? previewString(for: detail) : studyPreview
-        if let existing = cardProgress {
-            existing.isKnownSkipped = false
-            existing.masteryStage = 0
-            existing.stabilityDays = 0.25
-            existing.nextReviewAt = now
-            existing.lastReviewedAt = existing.lastReviewedAt ?? now
-            existing.preview = preview
-        } else {
-            modelContext.insert(FlashcardProgress(
+        guard saveError != .saveUnconfirmed,
+              let receipt = currentReceipt(),
+              detail.entry.id == receipt.routeEntryID else {
+            saveError = saveError == .saveUnconfirmed ? .saveUnconfirmed : .notAttempted
+            queuedNotice = nil
+            return
+        }
+        let studyPreview = previewString(for: detail, mode: receipt.studyMode)
+        let preview = studyPreview.isEmpty ? previewString(for: detail, mode: receipt.dictionaryMode) : studyPreview
+        do {
+            let result = try EntryDetailOwnedWriter.queueForPractice(
                 entryId: detail.entry.id,
                 lang: detail.entry.language.rawValue,
                 headword: detail.entry.headword,
                 preview: preview,
-                repetitions: 0,
-                intervalDays: 0,
-                easeFactor: 2.5,
-                nextReviewAt: now,
-                masteryStage: 0,
-                stabilityDays: 0.25,
-                lapses: 0,
-                lastReviewedAt: now,
-                isKnownSkipped: false
-            ))
+                now: .now,
+                container: modelContext.container,
+                authorize: {
+                    receipt.isCurrent(
+                        settings: settings,
+                        context: modelContext,
+                        mountedOrigin: savedWordOrigin,
+                        routeEntryID: entryId,
+                        routeVisitID: routeVisitID
+                    ) && !modelContext.hasChanges
+                }
+            )
+            saveError = nil
+            switch result {
+            case .queued:
+                queuedNotice = AppLanguage.localized("Added to learning queue.")
+            case .alreadyQueuedPreserved:
+                queuedNotice = AppLanguage.localized("Already in your learning queue.")
+            }
+        } catch {
+            saveError = (error as? EntryDetailWriteError) ?? .notAttempted
+            queuedNotice = nil
         }
-        try? modelContext.save()
     }
 
     private func markKnown(_ detail: EntryDetail) {
-        let now = Date.now
-        let future = now.addingTimeInterval(180 * WordGameEngine.daySeconds)
-        let studyPreview = previewString(for: detail, mode: settings.studyMode)
-        let preview = studyPreview.isEmpty ? previewString(for: detail) : studyPreview
-        if let existing = cardProgress {
-            existing.isKnownSkipped = true
-            existing.masteryStage = 4
-            existing.stabilityDays = 180
-            existing.nextReviewAt = future
-            existing.lastReviewedAt = now
-            existing.preview = preview
-        } else {
-            modelContext.insert(FlashcardProgress(
+        guard saveError != .saveUnconfirmed,
+              let receipt = currentReceipt(),
+              detail.entry.id == receipt.routeEntryID else {
+            saveError = saveError == .saveUnconfirmed ? .saveUnconfirmed : .notAttempted
+            queuedNotice = nil
+            return
+        }
+        let studyPreview = previewString(for: detail, mode: receipt.studyMode)
+        let preview = studyPreview.isEmpty ? previewString(for: detail, mode: receipt.dictionaryMode) : studyPreview
+        do {
+            let result = try EntryDetailOwnedWriter.markKnown(
                 entryId: detail.entry.id,
                 lang: detail.entry.language.rawValue,
                 headword: detail.entry.headword,
                 preview: preview,
-                repetitions: 1,
-                intervalDays: 180,
-                easeFactor: 2.5,
-                nextReviewAt: future,
-                masteryStage: 4,
-                stabilityDays: 180,
-                lapses: 0,
-                lastReviewedAt: now,
-                isKnownSkipped: true
-            ))
+                now: .now,
+                container: modelContext.container,
+                authorize: {
+                    receipt.isCurrent(
+                        settings: settings,
+                        context: modelContext,
+                        mountedOrigin: savedWordOrigin,
+                        routeEntryID: entryId,
+                        routeVisitID: routeVisitID
+                    ) && !modelContext.hasChanges
+                }
+            )
+            saveError = nil
+            switch result {
+            case .markedKnown, .alreadyKnown:
+                queuedNotice = AppLanguage.localized("Marked as known.")
+            }
+        } catch {
+            saveError = (error as? EntryDetailWriteError) ?? .notAttempted
+            queuedNotice = nil
         }
-        try? modelContext.save()
     }
 }

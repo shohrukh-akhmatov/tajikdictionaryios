@@ -40,7 +40,7 @@ enum ProgressiveHintTier: Int, Sendable {
     case form = 3
 
     var coinCost: Int {
-        self == .category ? 0 : 5
+        0
     }
 }
 
