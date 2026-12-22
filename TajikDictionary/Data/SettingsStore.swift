@@ -130,9 +130,6 @@ final class SettingsStore {
         static let aiMemoryEnabled = "ai_memory_enabled_v2"
         static let learnerGoalTag = "learner_goal_tag_v2"
         static let adFreeUntilEpoch = "ad_free_until_epoch_v2"
-        static let referralCode = "referral_code_v2"
-        static let referredByCode = "referred_by_code_v2"
-        static let referralPromptCount = "referral_prompt_count_v2"
         static let syncCode = "sync_code_v2"
         static let sprinterExamTag = "sprinter_exam_tag_v2"
         static let sprinterTargetEpochDay = "sprinter_target_epoch_day_v2"
@@ -141,8 +138,6 @@ final class SettingsStore {
         static let ifThenPlan = "if_then_plan_v2"
         static let recurringMistakes = "recurring_mistakes_v2"
         static let duelSessionSecret = "duel_session_secret_v1"
-        static let remoteConfigCacheJson = "remote_config_cache_json_v1"
-        static let remoteConfigFetchedAtEpoch = "remote_config_fetched_at_epoch_v1"
         static let lastSyncedBuddySig = "last_synced_buddy_sig_v1"
         static let duelLeagueOptOut = "duel_league_opt_out_v1"
         static func deletedFavoriteIds(for profileId: String) -> String { "deleted_fav_ids_\(profileId)" }
@@ -553,21 +548,6 @@ final class SettingsStore {
         shared.set(max(1, goalDays), forKey: "widget_weekly_goal")
     }
 
-    var referralCode: String {
-        get { defaults.string(forKey: Keys.referralCode) ?? "" }
-        set { defaults.set(newValue, forKey: Keys.referralCode) }
-    }
-
-    var referredByCode: String {
-        get { defaults.string(forKey: Keys.referredByCode) ?? "" }
-        set { defaults.set(newValue, forKey: Keys.referredByCode) }
-    }
-
-    var referralPromptCount: Int {
-        get { defaults.integer(forKey: Keys.referralPromptCount) }
-        set { defaults.set(max(0, newValue), forKey: Keys.referralPromptCount) }
-    }
-
     var syncCode: String {
         get { defaults.string(forKey: Keys.syncCode) ?? "" }
         set { defaults.set(newValue, forKey: Keys.syncCode) }
@@ -582,16 +562,6 @@ final class SettingsStore {
         return fresh
     }
 
-    var remoteConfigCacheJson: String {
-        get { defaults.string(forKey: Keys.remoteConfigCacheJson) ?? "" }
-        set { defaults.set(newValue, forKey: Keys.remoteConfigCacheJson) }
-    }
-
-    var remoteConfigFetchedAtEpoch: TimeInterval {
-        get { defaults.double(forKey: Keys.remoteConfigFetchedAtEpoch) }
-        set { defaults.set(newValue, forKey: Keys.remoteConfigFetchedAtEpoch) }
-    }
-
     var lastSyncedBuddySignature: String {
         get { defaults.string(forKey: Keys.lastSyncedBuddySig) ?? "" }
         set { defaults.set(newValue, forKey: Keys.lastSyncedBuddySig) }
@@ -600,76 +570,6 @@ final class SettingsStore {
     var duelLeagueOptOut: Bool {
         get { defaults.bool(forKey: Keys.duelLeagueOptOut) }
         set { defaults.set(newValue, forKey: Keys.duelLeagueOptOut) }
-    }
-
-    @discardableResult
-    func grantLearningCoins(
-        amount: Int,
-        kind: String,
-        reason: String,
-        idempotencyKey: String,
-        context: ModelContext
-    ) -> Bool {
-        guard amount > 0 else { return false }
-        let existing = (try? context.fetch(FetchDescriptor<CoinTransactionRecord>(predicate: #Predicate { $0.id == idempotencyKey })))?.first
-        if existing != nil { return false }
-        context.insert(CoinTransactionRecord(id: idempotencyKey, amount: amount, kind: kind, reason: reason, status: "pending", synced: false))
-        try? context.save()
-        return true
-    }
-
-    @MainActor
-    @discardableResult
-    func syncPendingCoinTransactions(context: ModelContext) async -> Int {
-        let descriptor = FetchDescriptor<CoinTransactionRecord>(
-            predicate: #Predicate { $0.synced == false },
-            sortBy: [SortDescriptor(\.createdAt, order: .forward)]
-        )
-        let pending = (try? context.fetch(descriptor)) ?? []
-        guard !pending.isEmpty else { return 0 }
-        let inst = installId
-        let batch = pending.map {
-            SupabaseSyncClient.BatchCoinItem(idempotencyKey: $0.id, amount: $0.amount, kind: $0.kind, reason: $0.reason)
-        }
-        if let batchMap = await SupabaseSyncClient.shared.recordCoinTransactionsBatch(installId: inst, items: batch) {
-            var settled = 0
-            for tx in pending {
-                guard let ok = batchMap[tx.id] else { continue }
-                tx.status = ok ? "credited" : "rejected"
-                tx.synced = true
-                settled += 1
-            }
-            try? context.save()
-            return settled
-        }
-        var settled = 0
-        for tx in pending {
-            let res = await SupabaseSyncClient.shared.recordCoinTransactionDetailed(
-                installId: inst,
-                amount: tx.amount,
-                kind: tx.kind,
-                reason: tx.reason,
-                idempotencyKey: tx.id
-            )
-            if !res.reachable { break }
-            tx.status = res.ok ? "credited" : "rejected"
-            tx.synced = true
-            settled += 1
-        }
-        try? context.save()
-        return settled
-    }
-
-    @discardableResult
-    func spendCoins(amount: Int, kind: String, reason: String, context: ModelContext) -> Bool {
-        guard amount > 0 else { return false }
-        let all = (try? context.fetch(FetchDescriptor<CoinTransactionRecord>())) ?? []
-        let balance = all.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
-        guard balance >= amount else { return false }
-        let id = "spend_\(Int(Date().timeIntervalSince1970 * 1000))_\(kind)"
-        context.insert(CoinTransactionRecord(id: id, amount: -amount, kind: kind, reason: reason, status: "pending", synced: false))
-        try? context.save()
-        return true
     }
 
     func recordAmbientReview(

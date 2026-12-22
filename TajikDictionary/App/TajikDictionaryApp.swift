@@ -255,18 +255,15 @@ struct RootView: View {
             AmbientNotificationManager.shared.registerCategoryAndDelegate()
             StoreKitManager.shared.startTransactionUpdatesListener(settings: settings)
             await StoreKitManager.shared.recomputeEntitlements(settings: settings)
+            guard !Task.isCancelled else { return }
             AdsManager.shared.isChildProfileActive = settings.activeProfile.isChild
             AdsManager.shared.isAdsSuppressed = settings.adsRemovedEffective || settings.plusActive
             AdsManager.shared.installTimestampEpoch = settings.installTimestampEpoch
             // Preserve saved data until a dictionary upgrade can prove sense identity.
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
-            settings.replayPendingPracticeReceipts {
-                settings.activeProfile.kind == .adult &&
-                    settings.profiles.contains { $0.id == settings.activeProfileId && $0.kind == .adult }
-            }
+            replayAdultPractice()
             checkOnboarding()
             applyAdaptiveDefaultTab()
-            _ = await SupabaseSyncClient.shared.fetchRemoteConfigCached(settings: settings)
             // On first launch the consent form waits until onboarding (and the optional test) is done.
             if !showOnboarding { await AdsManager.shared.start() }
         }
@@ -288,10 +285,7 @@ struct RootView: View {
             if oldPhase == .active && phase != .active { privateCallIngress.revokeRoute() }
             if phase == .active {
                 attemptBindColdOffer()
-                settings.replayPendingPracticeReceipts {
-                    settings.activeProfile.kind == .adult &&
-                        settings.profiles.contains { $0.id == settings.activeProfileId && $0.kind == .adult }
-                }
+                replayAdultPractice()
                 Task { await StoreKitManager.shared.recomputeEntitlements(settings: settings) }
             }
         }
@@ -481,6 +475,14 @@ struct RootView: View {
     }
 
     @MainActor
+    private func replayAdultPractice() {
+        let activation = settings.savedWordActivation
+        // SettingsStore also requires a unique adult profile for the journal key.
+        settings.replayPendingPracticeReceipts {
+            settings.savedWordActivation == activation && settings.activeProfile.kind == .adult
+        }
+    }
+
     private func attemptBindColdOffer() {
         privateCallIngress.bindColdOffer(
             defaultTabApplied: defaultTabApplied,
