@@ -319,6 +319,7 @@ final class LookupToUseSessionController {
     let lesson: LookupToUseAdmittedLesson
     let receipt: LookupToUseSaveReceipt
 
+    private var committing = false
     private let persistence: any LookupToUsePersistencePort
     private let currentOwnerProvider: () -> LookupToUseOwnerScope?
     private let nowProvider: () -> Date
@@ -381,6 +382,7 @@ final class LookupToUseSessionController {
     /// Re-verifies exact `(ownerID, storeIncarnation)` and loads durable records without mutating credit.
     func refresh() {
         guard let owner = verifiedOwnerScope() else {
+            lastFeedback = nil
             firstAttemptRecord = nil
             day7Schedule = nil
             day7TransferRecord = nil
@@ -394,6 +396,7 @@ final class LookupToUseSessionController {
               persistedFirst.scope.exactMatches(owner),
               persistedFirst.lessonKey.exactEquals(key),
               !persistedFirst.isDay7Transfer else {
+            lastFeedback = nil
             firstAttemptRecord = nil
             day7Schedule = nil
             day7TransferRecord = nil
@@ -415,7 +418,7 @@ final class LookupToUseSessionController {
         if let persistedSchedule,
            persistedSchedule.matches(owner: owner, lessonKey: key),
            !persistedSchedule.preAttemptHints,
-           persistedSchedule.dueAt >= persistedFirst.submittedAt.addingTimeInterval(LookupToUseLoader.day7DelaySeconds) {
+           persistedSchedule == .make(from: persistedFirst) {
             validSchedule = persistedSchedule
         } else {
             validSchedule = LookupToUseDay7Schedule.make(from: persistedFirst)
@@ -425,7 +428,7 @@ final class LookupToUseSessionController {
         if let persistedDay7 = persistence.loadDay7TransferAttempt(owner: owner, lessonKey: key),
            persistedDay7.scope.exactMatches(owner),
            persistedDay7.lessonKey.exactEquals(key),
-           persistedDay7.isDay7Transfer,
+           persistedDay7.isDay7Transfer, persistedDay7.submittedAt >= validSchedule.dueAt,
            !persistedDay7.hintsShownBeforeAttempt {
             day7TransferRecord = persistedDay7
             let eval = evaluate(persistedDay7.responseText)
@@ -440,6 +443,7 @@ final class LookupToUseSessionController {
         let eval = evaluate(persistedFirst.responseText)
         lastFeedback = eval.feedback
         if nowProvider() >= validSchedule.dueAt {
+            lastFeedback = nil
             phase = .activeDay7Transfer(schedule: validSchedule, firstAttempt: persistedFirst)
         } else {
             phase = .awaitingDay7(schedule: validSchedule, firstAttempt: persistedFirst, feedback: eval.feedback)
@@ -460,7 +464,7 @@ final class LookupToUseSessionController {
         }
         switch phase {
         case .offered, .deferredLater, .persistUnconfirmed:
-            hintsShownBeforeCurrentAttempt = false
+            // A retry after a failed save is still the same attempt.
             phase = .activeFirstAttempt
             return true
         case .activeFirstAttempt, .activeDay7Transfer, .awaitingDay7, .completed, .skipped, .blocked:
@@ -476,7 +480,6 @@ final class LookupToUseSessionController {
         }
         switch phase {
         case .offered, .activeFirstAttempt, .persistUnconfirmed:
-            hintsShownBeforeCurrentAttempt = false
             phase = .deferredLater
             return true
         case .awaitingDay7, .activeDay7Transfer, .completed, .deferredLater, .skipped, .blocked:
@@ -522,7 +525,11 @@ final class LookupToUseSessionController {
 
     @discardableResult
     func submitAttempt(_ rawResponse: String) -> LookupToUsePersistAck {
+        guard !committing else { return .failed("commit_in_progress") }
+        committing = true
+        defer { committing = false }
         guard let owner = verifiedOwnerScope() else {
+            lastFeedback = nil
             firstAttemptRecord = nil
             day7Schedule = nil
             day7TransferRecord = nil
@@ -544,6 +551,10 @@ final class LookupToUseSessionController {
                 firstAttempt: firstAttempt
             )
 
+        case .persistUnconfirmed where day7Schedule != nil:
+            refresh()
+            guard case .activeDay7Transfer(let schedule, let first) = phase else { return .unconfirmed }
+            return submitDay7Transfer(trimmed: trimmed, owner: owner, schedule: schedule, firstAttempt: first)
         case .activeFirstAttempt, .persistUnconfirmed:
             return submitFirstAttempt(trimmed: trimmed, owner: owner)
 
@@ -585,6 +596,10 @@ final class LookupToUseSessionController {
         let schedule = LookupToUseDay7Schedule.make(from: record)
         let ack = persistence.persistFirstAttempt(record, day7Schedule: schedule)
 
+        guard verifiedOwnerScope()?.exactMatches(owner) == true else {
+            refresh()
+            return .unconfirmed
+        }
         switch ack {
         case .confirmed:
             firstAttemptRecord = record
@@ -620,7 +635,8 @@ final class LookupToUseSessionController {
             phase = .blocked(reason: "day7_scope_mismatch")
             return .failed("day7_scope_mismatch")
         }
-        guard nowProvider() >= schedule.dueAt else {
+        let submittedAt = nowProvider()
+        guard submittedAt >= schedule.dueAt else {
             return .failed("day7_not_due")
         }
         if let existingDay7 = persistence.loadDay7TransferAttempt(owner: owner, lessonKey: key),
@@ -637,13 +653,17 @@ final class LookupToUseSessionController {
             storeIncarnation: owner.storeIncarnation,
             lessonKey: key,
             responseText: trimmed,
-            submittedAt: nowProvider(),
+            submittedAt: submittedAt,
             isDay7Transfer: true,
             hintsShownBeforeAttempt: false,
             matchedVariant: evaluation.matchedVariant
         )
         let ack = persistence.persistDay7TransferAttempt(record)
 
+        guard verifiedOwnerScope()?.exactMatches(owner) == true else {
+            refresh()
+            return .unconfirmed
+        }
         switch ack {
         case .confirmed:
             day7TransferRecord = record

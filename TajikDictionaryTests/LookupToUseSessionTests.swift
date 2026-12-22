@@ -9,6 +9,7 @@ private final class InMemoryLookupToUsePersistence: LookupToUsePersistencePort {
 
     var forcedFirstAttemptAck: LookupToUsePersistAck?
     var forcedDay7Ack: LookupToUsePersistAck?
+    var afterFirstWrite: (() -> Void)?
     var firstPersistCallCount = 0
     var day7PersistCallCount = 0
 
@@ -42,6 +43,7 @@ private final class InMemoryLookupToUsePersistence: LookupToUsePersistencePort {
         }
         firstAttempts[key] = record
         schedules[key] = day7Schedule
+        afterFirstWrite?()
         return .confirmed
     }
 
@@ -392,5 +394,58 @@ final class LookupToUseSessionTests: XCTestCase {
         XCTAssertTrue(day7.isDay7Transfer)
         XCTAssertFalse(day7.hintsShownBeforeAttempt)
         XCTAssertNotEqual(first.submittedAt, day7.submittedAt)
+    }
+
+    func testDurableFirstAndTransferRecordsSurviveReopenAndCorruptionCannotOverwrite() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let lesson = try LookupToUseLoader.admitForProduction(makeManifest(), content: makeContent()).get()
+        let owner = LookupToUseOwnerScope(ownerID: "a", storeIncarnation: "1")
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let receipt = LookupToUseSaveReceipt(ownerID: "a", storeIncarnation: "1", lessonKey: sampleKey,
+                                             confirmed: true, confirmedAt: now)
+        func reopen() -> LookupToUseSessionController {
+            LookupToUseSessionController(lesson: lesson, receipt: receipt,
+                persistence: LookupToUseAttemptStore(directory: folder), currentOwnerProvider: { owner }, nowProvider: { now })
+        }
+        let first = reopen()
+        XCTAssertTrue(first.start())
+        XCTAssertNotNil(first.revealHint())
+        XCTAssertTrue(first.deferLater())
+        XCTAssertTrue(first.start())
+        XCTAssertEqual(first.submitAttempt("original"), .confirmed)
+        XCTAssertTrue(try XCTUnwrap(reopen().firstAttemptRecord).hintsShownBeforeAttempt)
+        now.addTimeInterval(7 * 86_400)
+        let transfer = reopen()
+        XCTAssertFalse(transfer.canRevealHint)
+        XCTAssertEqual(transfer.submitAttempt("transfer"), .confirmed)
+        XCTAssertEqual(reopen().day7TransferRecord?.responseText, "transfer")
+        XCTAssertEqual(reopen().firstAttemptRecord?.responseText, "original")
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        let file = try XCTUnwrap(files.first { $0.pathExtension == "first" })
+        let corrupt = Data([0xff])
+        try corrupt.write(to: file)
+        let retry = reopen()
+        _ = retry.start()
+        XCTAssertEqual(retry.submitAttempt("replacement"), .unconfirmed)
+        XCTAssertEqual(try Data(contentsOf: file), corrupt)
+        XCTAssertFalse(retry.isModelAnswerVisible)
+    }
+
+    func testNoCreditOrFeedbackIfOwnerChangesDuringSave() throws {
+        let lesson = try LookupToUseLoader.admitForProduction(makeManifest(), content: makeContent()).get()
+        let store = InMemoryLookupToUsePersistence()
+        var owner: LookupToUseOwnerScope? = .init(ownerID: "a", storeIncarnation: "1")
+        let receipt = LookupToUseSaveReceipt(ownerID: "a", storeIncarnation: "1", lessonKey: sampleKey,
+                                             confirmed: true, confirmedAt: .now)
+        let controller = LookupToUseSessionController(lesson: lesson, receipt: receipt,
+            persistence: store, currentOwnerProvider: { owner })
+        store.afterFirstWrite = { owner = nil }
+        XCTAssertTrue(controller.start())
+        XCTAssertEqual(controller.submitAttempt("original"), .unconfirmed)
+        XCTAssertEqual(controller.firstAttemptCreditCount, 0)
+        XCTAssertNil(controller.firstAttemptRecord)
+        XCTAssertNil(controller.lastFeedback)
+        XCTAssertFalse(controller.isModelAnswerVisible)
     }
 }

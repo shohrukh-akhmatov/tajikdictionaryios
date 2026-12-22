@@ -200,8 +200,15 @@ struct LookupToUseCard: View {
             }
             .padding(16)
         }
-        .onAppear {
-            controller.refresh()
+        .onAppear { controller.refresh() }
+        .onChange(of: controller.phase) { _, phase in
+            // Never prefill a transfer exercise with the original response.
+            switch phase {
+            case .activeFirstAttempt, .persistUnconfirmed: break
+            default:
+                responseText = ""
+                revealedHint = nil
+            }
         }
     }
 
