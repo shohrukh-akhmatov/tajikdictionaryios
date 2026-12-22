@@ -87,15 +87,80 @@ struct SkillBreakdown: Equatable, Sendable {
     let knownCount: Int
 }
 
+struct HonestLearnerWordRow: Equatable, Sendable {
+    let entryId: Int64
+    let lang: String
+    let headword: String
+    let isSuspended: Bool
+    let isKnownSkipped: Bool
+    let masteryStage: Int
+    let repetitions: Int
+    let lastReviewedAt: Date?
+}
+
+struct HonestLearnerCounts: Equatable, Sendable {
+    let known: Int
+    let mastered: Int
+    let appLearned: Int
+}
+
 /// Pure domain logic matching Android `ZeroWillpowerEngine.kt`.
 enum ZeroWillpowerEngine {
     static let defaultWeeklyGoalDays = 3
     static let defaultDailyDueCap = 25
+    static let maxVisibleDueCap = 50
+    static let post50RestThreshold = 50
     static let comebackThresholdDays = 3
     static let defaultDailyCoinCap = 50
     static let restWeeksPerQuarter = 2
     static let quietStartHour = 22
     static let quietEndHour = 8
+
+    static func shouldShowPost50RestCue(todayReviewed: Int) -> Bool {
+        todayReviewed >= post50RestThreshold
+    }
+
+    static func honestWeeklyDenominator(goalDays: Int) -> Int {
+        max(1, min(7, goalDays))
+    }
+
+    static func cappedDueCount(rawDueCount: Int, dailyGoal: Int, isComebackMode: Bool) -> Int {
+        let cap = effectiveDueCap(dailyGoal: dailyGoal, isComebackMode: isComebackMode)
+        return min(max(0, rawDueCount), cap)
+    }
+
+    static func todayReviewedCount(logs: [DailyStudySnapshot], now: Date = .now) -> Int {
+        let key = WordGameEngine.dateKey(for: now)
+        return max(0, logs.first(where: { $0.dateKey == key })?.wordsReviewed ?? 0)
+    }
+
+    /// Profile-local app states only. Deduplicates by `entryId`, excludes invalid/suspended rows,
+    /// and never invents CEFR levels or percentage baselines.
+    static func honestLearnerCounts(rows: [HonestLearnerWordRow]) -> HonestLearnerCounts {
+        let eligible = rows.filter {
+            $0.entryId > 0
+                && Language(rawValue: $0.lang) != nil
+                && !$0.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !$0.isSuspended
+        }
+        let byID = Dictionary(grouping: eligible, by: \.entryId)
+        var known = 0
+        var mastered = 0
+        var appLearned = 0
+        for group in byID.values {
+            if group.contains(where: { $0.isKnownSkipped }) {
+                known += 1
+            } else {
+                if group.contains(where: { $0.masteryStage >= 4 && $0.lastReviewedAt != nil }) {
+                    mastered += 1
+                }
+                if group.contains(where: { $0.lastReviewedAt != nil && ($0.repetitions > 0 || $0.masteryStage >= 1) }) {
+                    appLearned += 1
+                }
+            }
+        }
+        return HonestLearnerCounts(known: known, mastered: mastered, appLearned: appLearned)
+    }
 
     static func isoWeekKey(for date: Date = .now) -> String {
         let cal = Calendar(identifier: .iso8601)
@@ -212,7 +277,7 @@ enum ZeroWillpowerEngine {
 
     /// Cap the suggested due queue without preventing a learner from choosing extra practice.
     static func effectiveDueCap(dailyGoal: Int, isComebackMode: Bool) -> Int {
-        isComebackMode ? 7 : min(50, max(defaultDailyDueCap, dailyGoal))
+        isComebackMode ? 7 : min(maxVisibleDueCap, max(defaultDailyDueCap, dailyGoal))
     }
 
     /// Today suggestions use the current learner's cards, study log and target.

@@ -22,6 +22,8 @@ struct TodayView: View {
     var onOpenFluencySprint: () -> Void = {}
     var onOpenGrammarTopic: (String) -> Void = { _ in }
     var embeddedInDictionary: Bool = false
+    /// Optional LU-01–05 controller; stays `nil` in production while editorial HOLD is active.
+    var lookupToUseController: LookupToUseSessionController? = nil
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -85,13 +87,33 @@ struct TodayView: View {
         )
     }
 
-    private var knownCount: Int {
-        flashcards.filter { $0.isKnownSkipped || $0.vocabState == VocabState.known.rawValue || $0.masteryStage >= 4 }.count
+    private var honestCounts: HonestLearnerCounts {
+        ZeroWillpowerEngine.honestLearnerCounts(
+            rows: flashcards.map {
+                HonestLearnerWordRow(
+                    entryId: $0.entryId,
+                    lang: $0.lang,
+                    headword: $0.headword,
+                    isSuspended: $0.isSuspended || $0.vocabState == VocabState.suspended.rawValue,
+                    isKnownSkipped: $0.isKnownSkipped,
+                    masteryStage: $0.masteryStage,
+                    repetitions: $0.repetitions,
+                    lastReviewedAt: $0.lastReviewedAt
+                )
+            }
+        )
     }
 
-    private var nextMilestone: RealWorldMilestone {
-        let list = ZeroWillpowerEngine.realWorldMilestones(estimatedKnownWords: knownCount)
-        return list.first(where: { !$0.unlocked }) ?? list.last!
+    private var todayReviewedCount: Int {
+        ZeroWillpowerEngine.todayReviewedCount(logs: dailyLogs.map(\.snapshot))
+    }
+
+    private var shouldShowPost50RestCue: Bool {
+        ZeroWillpowerEngine.shouldShowPost50RestCue(todayReviewed: todayReviewedCount)
+    }
+
+    private var weeklyDenominatorDays: Int {
+        ZeroWillpowerEngine.honestWeeklyDenominator(goalDays: habit.goalDays)
     }
 
     private var approxMinutes: Int {
@@ -159,6 +181,24 @@ struct TodayView: View {
                 }
                 .buttonStyle(.adaptivePlain)
             }
+
+                    if let lookupToUseController {
+                        LookupToUseCard(controller: lookupToUseController)
+                    }
+
+                    if shouldShowPost50RestCue {
+                        AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.6), borderColor: AppTheme.accent.opacity(0.3)) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "moon.zzz.fill")
+                                    .foregroundStyle(AppTheme.accent)
+                                Text(AppLanguage.localized("50 items today. Sleep helps memory. Rest or keep practising."))
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
 
                     // 4-Strand Fluency Recipe Card
                     AppCard(cornerRadius: 20) {
@@ -372,7 +412,7 @@ struct TodayView: View {
                                 Text(AppLanguage.localized("Welcome back! Nothing was lost."))
                                     .font(.headline)
                                     .foregroundStyle(AppTheme.textPrimary)
-                                Text("You still know ~\(comeback.retainedPercentEstimate)% of your words. Let's start with 5 easy wins.")
+                                Text(AppLanguage.localized("Start with 5 easy reviews to pick up where you left off."))
                                     .font(.subheadline)
                                     .foregroundStyle(AppTheme.textSecondary)
                                 Button(AppLanguage.localized("Continue")) {
@@ -445,11 +485,14 @@ struct TodayView: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(AppTheme.accent)
                             }
-                            Text("\(habit.completedDaysThisWeek) of \(habit.goalDays) learning days this week")
+                            Text(String(format: AppLanguage.localized("%d of %d learning days this week"), habit.completedDaysThisWeek, weeklyDenominatorDays))
                                 .font(.subheadline)
                                 .foregroundStyle(AppTheme.textSecondary)
-                            ProgressView(value: habit.fraction)
-                                .tint(AppTheme.accent)
+                            ProgressView(
+                                value: Double(min(habit.completedDaysThisWeek, weeklyDenominatorDays)),
+                                total: Double(weeklyDenominatorDays)
+                            )
+                            .tint(AppTheme.accent)
                             if habit.isPausedThisWeek {
                                 Text(AppLanguage.localized("Paused safely — pick up anytime"))
                                     .font(.caption)
@@ -539,17 +582,40 @@ struct TodayView: View {
                     }
 
                     AppCard {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(AppLanguage.localized("Real-world progress"))
+                        let counts = honestCounts
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(AppLanguage.localized("Recorded word counts"))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(AppTheme.accent)
-                            Text(milestoneLabel(nextMilestone.id))
-                                .font(.subheadline.weight(.semibold))
-                            ProgressView(value: nextMilestone.progress)
-                                .tint(AppTheme.accent)
-                            Text("\(min(nextMilestone.currentKnownWords, nextMilestone.targetKnownWords)) / \(nextMilestone.targetKnownWords)")
-                                .font(.caption2)
-                                .foregroundStyle(AppTheme.textSecondary)
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(counts.known)")
+                                        .font(.headline.monospacedDigit())
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Text(AppLanguage.localized("Known"))
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(counts.mastered)")
+                                        .font(.headline.monospacedDigit())
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Text(AppLanguage.localized("Mastered"))
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(counts.appLearned)")
+                                        .font(.headline.monospacedDigit())
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Text(AppLanguage.localized("App-learned"))
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                         .padding(16)
                     }
@@ -562,16 +628,6 @@ struct TodayView: View {
         case .commute: return AppLanguage.localized("On the commute")
         case .lunch: return AppLanguage.localized("Lunch break")
         case .evening: return AppLanguage.localized("Before sleep")
-        }
-    }
-
-    private func milestoneLabel(_ id: String) -> String {
-        switch id {
-        case "greetings": return AppLanguage.localized("Everyday greetings & signs")
-        case "cafe": return AppLanguage.localized("Café, menu & shopping")
-        case "travel": return AppLanguage.localized("Travel & city directions")
-        case "work": return AppLanguage.localized("Workplace & daily tasks")
-        default: return AppLanguage.localized("News, articles & films")
         }
     }
 }

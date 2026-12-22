@@ -48,7 +48,118 @@ struct FluencySprintAcceptedAttempts {
     }
 }
 
+/** Pure owner-scoped durable checkpoint for Fluency Sprint resume gating.
+ *  Byte-exact UTF-8 matching ensures A->B->A profile replacement or canonically
+ *  equivalent raw IDs can never resume another learner's or store incarnation's sprint. */
+struct FluencySprintCheckpoint: Equatable, Codable, Sendable {
+    let ownerID: String
+    let storeIncarnation: String
+    let stageIndex: Int
+    let completedIDs: [Int64]
+    let updatedAt: Date
+    let isConfirmed: Bool
+
+    init(
+        ownerID: String,
+        storeIncarnation: String,
+        stageIndex: Int,
+        completedIDs: [Int64],
+        updatedAt: Date,
+        isConfirmed: Bool = true
+    ) {
+        self.ownerID = ownerID
+        self.storeIncarnation = storeIncarnation
+        self.stageIndex = stageIndex
+        self.completedIDs = completedIDs
+        self.updatedAt = updatedAt
+        self.isConfirmed = isConfirmed
+    }
+
+    var isStructurallyValid: Bool {
+        guard isConfirmed,
+              Self.isValidToken(ownerID),
+              Self.isValidToken(storeIncarnation),
+              stageIndex >= 0,
+              updatedAt.timeIntervalSince1970.isFinite,
+              updatedAt.timeIntervalSince1970 > 0,
+              completedIDs.allSatisfy({ $0 > 0 }),
+              Set(completedIDs).count == completedIDs.count else {
+            return false
+        }
+        return true
+    }
+
+    func matchesOwner(ownerID: String, storeIncarnation: String) -> Bool {
+        guard isStructurallyValid,
+              Self.isValidToken(ownerID),
+              Self.isValidToken(storeIncarnation) else {
+            return false
+        }
+        return self.ownerID.utf8.elementsEqual(ownerID.utf8)
+            && self.storeIncarnation.utf8.elementsEqual(storeIncarnation.utf8)
+    }
+
+    func encodedConfirmed() -> Data? {
+        guard isStructurallyValid else { return nil }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        return try? encoder.encode(self)
+    }
+
+    static func decodeConfirmed(
+        from data: Data?,
+        expectedOwnerID: String,
+        expectedStoreIncarnation: String
+    ) -> FluencySprintCheckpoint? {
+        guard let data, !data.isEmpty, data.count <= 65_536 else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        guard let decoded = try? decoder.decode(FluencySprintCheckpoint.self, from: data),
+              decoded.matchesOwner(ownerID: expectedOwnerID, storeIncarnation: expectedStoreIncarnation) else {
+            return nil
+        }
+        return decoded
+    }
+
+    private static func isValidToken(_ value: String) -> Bool {
+        guard !value.utf8.isEmpty, value.utf8.count <= 256, !value.utf8.contains(0) else {
+            return false
+        }
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+enum FluencySprintLaunchAction: Equatable, Sendable {
+    case start
+    case resume(FluencySprintCheckpoint)
+
+    var buttonTitleKey: String {
+        switch self {
+        case .start: return "Start"
+        case .resume: return "Continue"
+        }
+    }
+
+    static func resolve(
+        checkpointData: Data?,
+        expectedOwnerID: String,
+        expectedStoreIncarnation: String
+    ) -> FluencySprintLaunchAction {
+        if let valid = FluencySprintCheckpoint.decodeConfirmed(
+            from: checkpointData,
+            expectedOwnerID: expectedOwnerID,
+            expectedStoreIncarnation: expectedStoreIncarnation
+        ) {
+            return .resume(valid)
+        }
+        return .start
+    }
+}
+
 struct FluencySprintView: View {
+    var initialCheckpointData: Data? = nil
+    var expectedStoreIncarnation: String? = nil
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
@@ -72,8 +183,21 @@ struct FluencySprintView: View {
     @State private var isRunning = false
     @State private var isFinished = false
     @State private var isLoading = true
+    @State private var awaitingLaunch = false
     @State private var lastChoiceFeedback: (choice: String, isCorrect: Bool)?
     @State private var timerTask: Task<Void, Never>?
+
+    private var currentStoreIncarnation: String {
+        expectedStoreIncarnation ?? settings.savedWordActivation.uuidString
+    }
+
+    private var launchAction: FluencySprintLaunchAction {
+        FluencySprintLaunchAction.resolve(
+            checkpointData: initialCheckpointData,
+            expectedOwnerID: settings.activeProfileId,
+            expectedStoreIncarnation: currentStoreIncarnation
+        )
+    }
 
     private var currentItem: SprintItem? {
         guard !items.isEmpty else { return nil }
@@ -90,6 +214,8 @@ struct FluencySprintView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if isFinished, let renderedRound, let result = acceptedAttempts.result {
                     sprintSummaryView(round: renderedRound, result: result)
+                } else if awaitingLaunch, !items.isEmpty {
+                    sprintLaunchGateView
                 } else if let renderedRound, let item = currentItem {
                     HStack {
                         Label("\(timeRemaining)s", systemImage: "timer")
@@ -271,8 +397,54 @@ struct FluencySprintView: View {
         guard !Task.isCancelled else { return }
         items = built
         if !built.isEmpty {
-            startTimer()
+            awaitingLaunch = true
         }
+    }
+
+    private var sprintLaunchGateView: some View {
+        let action = launchAction
+        return VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: "hare.fill")
+                .font(.system(size: 52))
+                .foregroundStyle(AppTheme.accent)
+            Text("45s Fluency Sprint")
+                .font(.title2.bold())
+            if case .resume = action {
+                Text(AppLanguage.localized("Checkpoint ready"))
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            Button(
+                action == .start
+                    ? AppLanguage.localized("Start")
+                    : AppLanguage.localized("Continue")
+            ) {
+                beginFromLaunchAction(action)
+            }
+            .buttonStyle(.adaptiveBorderedProminent)
+            .controlSize(.large)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func beginFromLaunchAction(_ action: FluencySprintLaunchAction) {
+        awaitingLaunch = false
+        correctCount = 0
+        lastChoiceFeedback = nil
+        if case .resume(let checkpoint) = action,
+           checkpoint.matchesOwner(ownerID: settings.activeProfileId, storeIncarnation: currentStoreIncarnation) {
+            let completed = Set(checkpoint.completedIDs)
+            let remainingItems = items.filter { !completed.contains($0.id) }
+            if !remainingItems.isEmpty {
+                items = remainingItems
+            }
+            currentIndex = min(max(0, checkpoint.stageIndex), max(0, items.count - 1))
+        } else {
+            currentIndex = 0
+        }
+        startTimer()
     }
 
     private func retireRound() {

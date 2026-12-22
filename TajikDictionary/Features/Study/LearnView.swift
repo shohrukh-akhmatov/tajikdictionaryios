@@ -499,25 +499,42 @@ private struct LearnContent: View {
         }
     }
 
+    private var isComebackMode: Bool {
+        ZeroWillpowerEngine.buildComebackPlan(
+            cards: progress.map(\.snapshot),
+            logs: dailyLogs.map(\.snapshot)
+        ) != nil
+    }
+
+    private var cappedDueCount: Int {
+        ZeroWillpowerEngine.cappedDueCount(
+            rawDueCount: summary.dueNowCount,
+            dailyGoal: settings.dailyGoal,
+            isComebackMode: isComebackMode
+        )
+    }
+
+    private var shouldShowPost50RestCue: Bool {
+        ZeroWillpowerEngine.shouldShowPost50RestCue(todayReviewed: summary.todayReviewed)
+    }
+
     // Profile-local app states only. Duplicate IDs are not additional words;
-    // known flags take precedence over mastered cards. This is not CEFR proficiency.
-    private var recordedWordCounts: (known: Int, mastered: Int) {
-        let eligible = progress.filter {
-            $0.entryId > 0 && Language(rawValue: $0.lang) != nil
-                && !$0.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && !$0.isSuspended && $0.vocabState != VocabState.suspended.rawValue
-        }
-        let byID = Dictionary(grouping: eligible, by: \.entryId)
-        var known = 0
-        var mastered = 0
-        for rows in byID.values {
-            if rows.contains(where: { $0.isKnownSkipped }) {
-                known += 1
-            } else if rows.contains(where: { $0.masteryStage >= 4 && $0.lastReviewedAt != nil }) {
-                mastered += 1
+    // known flags take precedence over mastered/app-learned cards. This is not CEFR proficiency.
+    private var recordedWordCounts: HonestLearnerCounts {
+        ZeroWillpowerEngine.honestLearnerCounts(
+            rows: progress.map {
+                HonestLearnerWordRow(
+                    entryId: $0.entryId,
+                    lang: $0.lang,
+                    headword: $0.headword,
+                    isSuspended: $0.isSuspended || $0.vocabState == VocabState.suspended.rawValue,
+                    isKnownSkipped: $0.isKnownSkipped,
+                    masteryStage: $0.masteryStage,
+                    repetitions: $0.repetitions,
+                    lastReviewedAt: $0.lastReviewedAt
+                )
             }
-        }
-        return (known, mastered)
+        )
     }
 
     private var renderedProgressReceipt: ProgressSummaryReceipt? {
@@ -558,6 +575,13 @@ private struct LearnContent: View {
                         Label(AppLanguage.localized("Mastered"), systemImage: "star.circle")
                         Spacer()
                         Text("\(counts.mastered)").monospacedDigit()
+                    }
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    HStack {
+                        Label(AppLanguage.localized("App-learned"), systemImage: "book.circle")
+                        Spacer()
+                        Text("\(counts.appLearned)").monospacedDigit()
                     }
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
@@ -657,6 +681,19 @@ private struct LearnContent: View {
         let offerPlacement = receipt.map { shouldOfferPlacement($0) } ?? false
         return AppCard(cornerRadius: 20, borderColor: AppTheme.accent.opacity(0.25)) {
             VStack(alignment: .leading, spacing: 14) {
+                if shouldShowPost50RestCue {
+                    HStack(spacing: 8) {
+                        Image(systemName: "moon.zzz.fill")
+                            .foregroundStyle(AppTheme.accent)
+                        Text(AppLanguage.localized("50 items today. Sleep helps memory. Rest or keep practising."))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textPrimary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppTheme.accentSoft.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                }
+
                 if showLearningOptions {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -664,16 +701,16 @@ private struct LearnContent: View {
                                 .font(.title3.bold())
                                 .foregroundStyle(AppTheme.textPrimary)
                             Text(
-                                summary.dueNowCount > 0
-                                    ? "\(summary.dueNowCount) \(AppLanguage.localized( "words due for periodic review"))"
+                                cappedDueCount > 0
+                                    ? "\(cappedDueCount) \(AppLanguage.localized( "words due for periodic review"))"
                                     : AppLanguage.localized( "Complete sentences · Type the missing word")
                             )
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                         }
                         Spacer()
-                        if summary.dueNowCount > 0 {
-                            Text("\(summary.dueNowCount)")
+                        if cappedDueCount > 0 {
+                            Text("\(cappedDueCount)")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10)
@@ -687,8 +724,8 @@ private struct LearnContent: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             deckChip(title: AppLanguage.localized( "Smart Mix"), source: .smartMix)
-                            if summary.dueNowCount > 0 {
-                                deckChip(title: "\(AppLanguage.localized( "Due Reviews")) (\(summary.dueNowCount))", source: .dueReviews)
+                            if cappedDueCount > 0 {
+                                deckChip(title: "\(AppLanguage.localized( "Due Reviews")) (\(cappedDueCount))", source: .dueReviews)
                             }
                             if weakWordsCount > 0 {
                                 deckChip(title: "\(AppLanguage.localized( "Weak Words")) (\(weakWordsCount))", source: .weakWords)
@@ -818,7 +855,7 @@ private struct LearnContent: View {
                         Text(AppLanguage.localized( "Progress & achievements"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.textPrimary)
-                        Text(verbatim: "\(counts.known) \(AppLanguage.localized("Known")) · \(counts.mastered) \(AppLanguage.localized("Mastered"))")
+                        Text(verbatim: "\(counts.known) \(AppLanguage.localized("Known")) · \(counts.mastered) \(AppLanguage.localized("Mastered")) · \(counts.appLearned) \(AppLanguage.localized("App-learned"))")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(AppTheme.textSecondary)
                     }
