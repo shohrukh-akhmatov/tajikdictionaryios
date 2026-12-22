@@ -24,6 +24,7 @@ struct DuelLaunchConfig: Identifiable {
     var botDifficulty: BotDifficulty = .medium
     var initialMatch: SupabaseSyncClient.RemoteDuelMatch? = nil
     var friendInviteCode: String = ""
+    var searchForOpponent = false
 }
 
 struct DuelMatchView: View {
@@ -61,6 +62,7 @@ struct DuelMatchView: View {
     @State private var botTurnDeadlineEpoch: TimeInterval = 0
     @State private var verifiedPeerTurns: Set<Int> = []
     @State private var botRestartNonce = 0
+    @State private var startedBotRound: Int?
     @State private var selectedEntryId: Int64?
 
     private var favIds: Set<Int64> { Set(favorites.map(\.entryId)) }
@@ -207,7 +209,9 @@ struct DuelMatchView: View {
                 .padding(.vertical, 10)
                 .background(AppTheme.card)
             }
-            .navigationTitle(config.isOnline ? "1v1 (\(duelLanguage.uppercased()))" : "Bot (\(duelLanguage.uppercased()))")
+            .navigationTitle(config.isOnline
+                ? (config.initialMatch?.mode == "ranked_classic" ? AppLanguage.localized("Live opponent") : "1v1 (\(duelLanguage.uppercased()))")
+                : config.botDifficulty.opponentLabel)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -256,7 +260,7 @@ struct DuelMatchView: View {
                     moves: chainMoves,
                     favIds: favIds,
                     glossCache: glossCache,
-                    isOnline: config.isOnline,
+                    practiceBot: config.isOnline ? nil : config.botDifficulty,
                     opponentId: activeMatch.flatMap { $0.player1Id == settings.installId ? $0.player2Id : $0.player1Id },
                     onToggleSave: toggleSaveWord,
                     onReportMissingWord: { word in
@@ -311,9 +315,14 @@ struct DuelMatchView: View {
                 )
             }
             .task(id: botRestartNonce) {
-                if !config.isOnline {
+                if !config.isOnline, startedBotRound != botRestartNonce {
+                    startedBotRound = botRestartNonce
                     startOfflineBotMatch()
                 }
+            }
+            .task(id: isBotThinking ? turnSeq : nil) {
+                guard !config.isOnline, isBotThinking else { return }
+                await playBotTurn()
             }
             .task(id: activeMatch?.id ?? config.initialMatch?.id) {
                 if config.isOnline, let match = activeMatch ?? config.initialMatch {
@@ -426,6 +435,11 @@ struct DuelMatchView: View {
     }
 
     private func startOfflineBotMatch() {
+        isBotThinking = false
+        isMyTurn = false
+        typedWord = ""
+        turnSeq = 0
+        botTurnDeadlineEpoch = 0
         chainMoves.removeAll()
         verifiedPeerTurns.removeAll()
         matchEndedReason = nil
@@ -443,7 +457,7 @@ struct DuelMatchView: View {
                 BoardChainMove(
                     turnSeq: 1,
                     isMine: false,
-                    playerLabel: "Practice Bot (\(config.botDifficulty.label))",
+                    playerLabel: "\(config.botDifficulty.opponentLabel) · \(config.botDifficulty.label)",
                     displayWord: opener.display,
                     normWord: opener.norm,
                     startLetter: opener.start,
@@ -456,6 +470,55 @@ struct DuelMatchView: View {
             minWordLength = 2
             isMyTurn = true
             botTurnDeadlineEpoch = matchFormat == "three_lives" ? Date().timeIntervalSince1970 + 35 : (timerPolicy == "untimed" ? 0 : Date().timeIntervalSince1970 + 30)
+        } else {
+            matchEndedReason = "empty_topic"
+            showPostMatchSheet = true
+        }
+    }
+
+    private func playBotTurn() async {
+        let bot = OfflinePracticeBotEngine(engine: engine)
+        while !Task.isCancelled && isBotThinking && matchEndedReason == nil {
+            let plan = bot.planTurn(
+                lang: duelLanguage, requiredLetter: requiredLetter, usedLemmaIds: usedLemmaIds,
+                difficulty: config.botDifficulty, minLength: minWordLength, topicFilter: topicFilter,
+                turn: turnSeq / 2
+            )
+            do { try await Task.sleep(for: .seconds(plan.delay)) } catch { return }
+            guard !Task.isCancelled, isBotThinking, matchEndedReason == nil else { return }
+            guard let reply = plan.word else {
+                if matchFormat == "three_lives", !plan.exhausted {
+                    oppLives -= 1
+                    if oppLives > 0 {
+                        localError = "The bot missed a word. Bot lives left: \(oppLives)."
+                        continue
+                    }
+                }
+                isBotThinking = false
+                matchEndedReason = "bot_out_of_words"
+                matchWon = true
+                showPostMatchSheet = true
+                return
+            }
+            localError = nil
+            let next = engine.pickFallbackNextLetter(
+                lang: duelLanguage, preferred: reply.next, usedLemmaIds: usedLemmaIds.union([reply.id]),
+                minLength: minWordLength, topicFilter: topicFilter
+            ).0
+            turnSeq += 1
+            chainMoves.append(BoardChainMove(
+                turnSeq: turnSeq, isMine: false, playerLabel: config.botDifficulty.opponentLabel,
+                displayWord: reply.display, normWord: reply.norm, startLetter: reply.start,
+                nextLetter: next, lemmaEntryId: reply.id
+            ))
+            requiredLetter = next
+            isBotThinking = false
+            isMyTurn = true
+            let duration: TimeInterval = (matchFormat == "escalating" && turnSeq >= 24) ? 15
+                : (matchFormat == "escalating" && turnSeq >= 12) ? 20
+                : matchFormat == "three_lives" ? 35 : (timerPolicy == "untimed" ? 0 : 30)
+            nowEpoch = Date().timeIntervalSince1970
+            botTurnDeadlineEpoch = duration > 0 ? nowEpoch + duration : 0
         }
     }
 
@@ -504,58 +567,9 @@ struct DuelMatchView: View {
                     minWordLength = newSeq >= 24 ? 5 : (newSeq >= 12 ? 4 : 2)
                 }
                 isMyTurn = false
+                // The player's clock stops as soon as a valid word is submitted.
+                botTurnDeadlineEpoch = 0
                 isBotThinking = true
-
-                Task {
-                    let think = Double.random(in: config.botDifficulty.thinkRangeSeconds)
-                    try? await Task.sleep(for: .seconds(think))
-                    let bot = OfflinePracticeBotEngine(engine: engine)
-                    let reply = bot.pickReply(
-                        lang: duelLanguage,
-                        requiredLetter: requiredLetter,
-                        usedLemmaIds: usedLemmaIds.union([lemmaEntryId]),
-                        difficulty: config.botDifficulty,
-                        minLength: minWordLength,
-                        topicFilter: topicFilter
-                    )
-                    await MainActor.run {
-                        isBotThinking = false
-                        guard let reply else {
-                            matchEndedReason = "bot_out_of_words"
-                            matchWon = true
-                            showPostMatchSheet = true
-                            return
-                        }
-                        let botSeq = turnSeq + 1
-                        let (botNext, _) = engine.pickFallbackNextLetter(
-                            lang: duelLanguage,
-                            preferred: reply.next,
-                            usedLemmaIds: usedLemmaIds.union([lemmaEntryId, reply.id]),
-                            minLength: minWordLength,
-                            topicFilter: topicFilter
-                        )
-                        chainMoves.append(
-                            BoardChainMove(
-                                turnSeq: botSeq,
-                                isMine: false,
-                                playerLabel: "Practice Bot",
-                                displayWord: reply.display,
-                                normWord: reply.norm,
-                                startLetter: reply.start,
-                                nextLetter: botNext,
-                                lemmaEntryId: reply.id
-                            )
-                        )
-                        turnSeq = botSeq
-                        requiredLetter = botNext
-                        isMyTurn = true
-                        let dur: TimeInterval = (matchFormat == "escalating" && botSeq >= 24) ? 15
-                            : (matchFormat == "escalating" && botSeq >= 12) ? 20
-                            : matchFormat == "three_lives" ? 35
-                            : (timerPolicy == "untimed" ? 0 : 30)
-                        botTurnDeadlineEpoch = dur > 0 ? Date().timeIntervalSince1970 + dur : 0
-                    }
-                }
             } else if let match = activeMatch {
                 isSubmitting = true
                 Task {
@@ -677,6 +691,7 @@ struct DuelMatchView: View {
             if deadline > 0 && nowEpoch > deadline + 0.85 {
                 if !config.isOnline {
                     await MainActor.run {
+                        guard !Task.isCancelled, isMyTurn, !isBotThinking, matchEndedReason == nil else { return }
                         if matchFormat == "three_lives" {
                             myLives -= 1
                             if myLives <= 0 {
@@ -798,7 +813,7 @@ private struct UsedWordsSheetView: View {
                     let gloss = mv.lemmaEntryId.flatMap { glossCache[$0] } ?? ""
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(mv.displayWord) · #\(mv.turnSeq) \(mv.isMine ? "You" : "Opp")")
+                            Text("\(mv.displayWord) · #\(mv.turnSeq) \(mv.playerLabel)")
                                 .font(.subheadline.weight(.bold))
                             if !gloss.isEmpty {
                                 Text(gloss)
@@ -834,7 +849,7 @@ private struct DuelPostMatchSheetView: View {
     let moves: [BoardChainMove]
     let favIds: Set<Int64>
     let glossCache: [Int64: String]
-    let isOnline: Bool
+    let practiceBot: BotDifficulty?
     let opponentId: String?
     let onToggleSave: (BoardChainMove) -> Void
     let onReportMissingWord: (String) -> Void
@@ -849,15 +864,27 @@ private struct DuelPostMatchSheetView: View {
             List {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
+                        if let practiceBot {
+                            Label(practiceBot.opponentLabel, systemImage: "cpu")
+                                .font(.headline)
+                                .foregroundStyle(AppTheme.accent)
+                        }
                         Text(won == true ? "Victory!" : (won == false ? "Defeat" : (endReason == "peer_dispute" ? "Match Voided (Dispute)" : "Match Draw")))
                             .font(.title2.bold())
+                        if endReason == "bot_out_of_words" {
+                            Text("The bot couldn’t find another word.")
+                        } else if endReason == "empty_topic" {
+                            Text("No opening words are available. Try another topic.")
+                        }
                         let longest = moves.max(by: { $0.displayWord.count < $1.displayWord.count })?.displayWord ?? ""
                         Text("Chain length: \(moves.count) words" + (longest.isEmpty ? "" : " · Longest: \(longest)"))
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                         HStack(spacing: 12) {
-                            Button("Rematch", action: onRematch).buttonStyle(.adaptiveBorderedProminent)
-                            ShareLink(item: "Zabonomuz Word-Chain: \(moves.count) words! Longest: \(longest)") {
+                            Button(practiceBot == nil ? "Rematch" : AppLanguage.localized("Replay with bot"), action: onRematch)
+                                .buttonStyle(.adaptiveBorderedProminent)
+                            let mode = practiceBot?.opponentLabel ?? "1v1"
+                            ShareLink(item: "Jahon Word Chain · \(mode) · \(moves.count) words · Longest word: \(longest)") {
                                 Label("Share", systemImage: "square.and.arrow.up")
                             }
                             .buttonStyle(.bordered)
@@ -872,7 +899,7 @@ private struct DuelPostMatchSheetView: View {
                         let gloss = mv.lemmaEntryId.flatMap { glossCache[$0] } ?? ""
                         HStack {
                             VStack(alignment: .leading) {
-                                Text("\(mv.displayWord) (\(mv.isMine ? "You" : "Opponent"))").font(.subheadline.weight(.semibold))
+                                Text("\(mv.displayWord) (\(mv.playerLabel))").font(.subheadline.weight(.semibold))
                                 if !gloss.isEmpty { Text(gloss).font(.caption).foregroundStyle(AppTheme.textSecondary) }
                             }
                             Spacer()
@@ -884,7 +911,7 @@ private struct DuelPostMatchSheetView: View {
                     }
                 }
 
-                if isOnline {
+                if practiceBot == nil {
                     Section("Feedback & Safety") {
                         HStack {
                             TextField("Report missing valid word…", text: $reportWord)
@@ -900,7 +927,7 @@ private struct DuelPostMatchSheetView: View {
                     }
                 }
             }
-            .navigationTitle("Match Summary")
+            .navigationTitle(practiceBot == nil ? "Match Summary" : AppLanguage.localized("Bot practice"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

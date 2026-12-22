@@ -121,3 +121,70 @@ final class DuelWordEngineTests: XCTestCase {
         }
     }
 }
+
+extension DuelWordEngineTests {
+    func testBotCanMissWithoutFabricatingAnInvalidWord() throws {
+        let bot = OfflinePracticeBotEngine(engine: try loadEngine())
+        for difficulty in BotDifficulty.allCases {
+            func plan(_ turn: Int, roll: Double, letter: String = "s") -> BotTurn {
+                bot.planTurn(lang: "en", requiredLetter: letter, usedLemmaIds: [],
+                             difficulty: difficulty, minLength: 3, topicFilter: "",
+                             turn: turn, recallRoll: roll, hesitation: 0.5)
+            }
+            XCTAssertNotNil(plan(1, roll: 0).word)
+            XCTAssertNotNil(plan(2, roll: 0).word)
+            let miss = plan(3, roll: 0)
+            XCTAssertNil(miss.word)
+            XCTAssertFalse(miss.exhausted)
+            XCTAssertEqual(miss.delay, 9)
+            XCTAssertNotNil(plan(3, roll: 0.99).word)
+            let exhausted = plan(1, roll: 0.99, letter: "!")
+            XCTAssertTrue(exhausted.exhausted)
+            XCTAssertNil(exhausted.word)
+        }
+        let probabilities = BotDifficulty.allCases.map { $0.missChance(turn: 5, choices: 50) }
+        XCTAssertGreaterThan(probabilities[0], probabilities[1])
+        XCTAssertGreaterThan(probabilities[1], probabilities[2])
+        XCTAssertGreaterThan(probabilities[2], probabilities[3])
+    }
+
+    func testLongerWordsAndScarceLettersTakeMoreTime() {
+        for difficulty in BotDifficulty.allCases {
+            let quick = difficulty.delay(letters: 4, choices: 100, hesitation: 0)
+            let longer = difficulty.delay(letters: 9, choices: 100, hesitation: 0)
+            let scarce = difficulty.delay(letters: 9, choices: 3, hesitation: 0)
+            let slow = difficulty.delay(letters: 9, choices: 3, hesitation: 1)
+            XCTAssertGreaterThan(quick, 2)
+            XCTAssertGreaterThan(longer, quick)
+            XCTAssertGreaterThan(scarce, longer)
+            XCTAssertGreaterThan(slow, scarce)
+            XCTAssertLessThan(difficulty.delay(letters: 30, choices: 1, hesitation: 1), 15)
+        }
+    }
+
+    func testRandomBotResponsesRespectPracticeRules() throws {
+        let engine = try loadEngine()
+        let bot = OfflinePracticeBotEngine(engine: engine)
+        for (lang, topic) in [("en","food"), ("en","ielts"), ("ru","torfl"), ("ru","travel")] {
+            let opener = try XCTUnwrap(bot.pickOpeningWord(lang: lang, topicFilter: topic))
+            guard case .accepted = engine.validateLocalMove(
+                lang: lang, rawInput: opener.norm, requiredLetter: opener.start,
+                usedLemmaIds: [], minLength: 3, topicFilter: topic
+            ) else { return XCTFail("Opening outside selected rules") }
+        }
+        XCTAssertNil(bot.pickOpeningWord(lang: "en", topicFilter: "missing_topic"))
+        for difficulty in BotDifficulty.allCases {
+            var used = Set<Int64>()
+            for _ in 0..<30 {
+                let plan = bot.planTurn(lang: "en", requiredLetter: "s", usedLemmaIds: used,
+                                        difficulty: difficulty, minLength: 5, topicFilter: "",
+                                        turn: 5, recallRoll: 0.99)
+                let entry = try XCTUnwrap(plan.word)
+                XCTAssertGreaterThanOrEqual(entry.norm.count, 5)
+                XCTAssertLessThanOrEqual(entry.norm.count, difficulty.preferredLength.upperBound + 1)
+                XCTAssertEqual(entry.start, "s")
+                XCTAssertTrue(used.insert(entry.id).inserted)
+            }
+        }
+    }
+}

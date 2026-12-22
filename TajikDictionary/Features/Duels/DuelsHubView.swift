@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension BotDifficulty {
+    var opponentLabel: String { "\(AppLanguage.localized("Bot")) · \(name)" }
+    var practiceTitle: String { AppLanguage.localized("Practice with bot \(name)") }
+}
+
 enum DuelsSegment: String, CaseIterable, Identifiable {
     case chain, leagues, sprint
     var id: String { rawValue }
@@ -27,11 +32,9 @@ struct DuelsHubView: View {
     @State private var selectedTopic = ""
 
     @State private var activeDuelConfig: DuelLaunchConfig?
-    @State private var isQueueing = false
     @State private var isStartingOnlineMatch = false
     @State private var isCheckingMatches = false
     @State private var didCheckMatches = false
-    @State private var queueWaitSeconds = 0
     @State private var joinCodeInput = ""
     @State private var statusMessage: String?
     @State private var activeMatches: [SupabaseSyncClient.RemoteDuelMatch] = []
@@ -123,11 +126,22 @@ struct DuelsHubView: View {
             }
             .fullScreenCover(item: $activeDuelConfig) { cfg in
                 if let engine = DuelWordEngine.shared {
-                    DuelMatchView(config: cfg, engine: engine) {
-                        activeDuelConfig = nil
-                        if cfg.isOnline {
-                            leagueSnapshot = nil
-                            Task { await refreshActiveMatches() }
+                    if cfg.searchForOpponent {
+                        LiveDuelSearchView(practice: cfg, engine: engine) { playedOnline in
+                            activeDuelConfig = nil
+                            if playedOnline {
+                                leagueSnapshot = nil
+                                Task { await refreshActiveMatches() }
+                            }
+                        }
+                        .interactiveDismissDisabled()
+                    } else {
+                        DuelMatchView(config: cfg, engine: engine) {
+                            activeDuelConfig = nil
+                            if cfg.isOnline {
+                                leagueSnapshot = nil
+                                Task { await refreshActiveMatches() }
+                            }
                         }
                     }
                 } else {
@@ -142,7 +156,7 @@ struct DuelsHubView: View {
             .onChange(of: settings.activeProfile.isChild) { _, isChild in
                 guard isChild else { return }
                 segment = .chain
-                isQueueing = false
+                if activeDuelConfig?.searchForOpponent == true { activeDuelConfig = nil }
                 activeMatches = []
                 didCheckMatches = false
                 leagueSnapshot = nil
@@ -155,32 +169,6 @@ struct DuelsHubView: View {
                     await joinFriendInvite(code: code)
                     if pendingInviteCode.trimmingCharacters(in: .whitespacesAndNewlines) == code {
                         pendingInviteCode = ""
-                    }
-                }
-            }
-            .task(id: isQueueing) {
-                guard isQueueing, !settings.activeProfile.isChild else { return }
-                queueWaitSeconds = 0
-                while isQueueing && !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                    guard isQueueing, !Task.isCancelled else { return }
-                    queueWaitSeconds += 2
-                    let active = await SupabaseSyncClient.shared.duelGetActiveMatches(
-                        installId: settings.installId,
-                        secretToken: settings.duelSessionSecret
-                    )
-                    guard isQueueing, !Task.isCancelled else { return }
-                    if let matched = active.first(where: { $0.status == "active" && $0.mode == "ranked_classic" && $0.language == selectedLang }) {
-                        isQueueing = false
-                        activeDuelConfig = DuelLaunchConfig(
-                            isOnline: true,
-                            language: matched.language,
-                            matchFormat: matched.matchFormat,
-                            timerPolicy: matched.timerPolicy,
-                            topicFilter: matched.topicFilter,
-                            initialMatch: matched
-                        )
-                        break
                     }
                 }
             }
@@ -226,18 +214,19 @@ struct DuelsHubView: View {
     private var practiceBotCard: some View {
         AppCard {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Offline Practice Bot", systemImage: "cpu")
+                Label(AppLanguage.localized("Bot practice"), systemImage: "cpu")
                     .font(.headline)
-                Text("Zero server load — runs locally against \(selectedLang == "ru" ? "19,500+ Russian" : "13,000+ English") words with inline glosses & Used Words board.")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                HStack(spacing: 8) {
+                Picker(AppLanguage.localized("Bot"), selection: $botDifficulty) {
                     ForEach(BotDifficulty.allCases) { diff in
-                        choicePill(diff.label, selected: botDifficulty == diff) { botDifficulty = diff }
+                        Text("\(diff.opponentLabel) · \(diff.label)").tag(diff)
                     }
                 }
-                Button(action: startPractice) {
-                    Text("Start Practice Bot Duel")
+                .pickerStyle(.menu)
+                Text("Practice on this device. Wins and losses do not affect your ranking.")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                Button(action: { startPractice() }) {
+                    Label(botDifficulty.practiceTitle, systemImage: "cpu")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
@@ -247,29 +236,18 @@ struct DuelsHubView: View {
         }
     }
 
-    private func startPractice() {
-        // Leaving an existing human queue is the only online cleanup. Never enqueue a bot.
-        if isQueueing { cancelQueue() }
+    private func startPractice(searchForOpponent: Bool = false) {
+        guard activeDuelConfig == nil, !isStartingOnlineMatch else { return }
+        guard !searchForOpponent || !settings.activeProfile.isChild else { return }
         activeDuelConfig = DuelLaunchConfig(
             isOnline: false,
             language: selectedLang,
             matchFormat: selectedFormat,
             timerPolicy: "per_turn_30s",
             topicFilter: selectedTopic,
-            botDifficulty: botDifficulty
+            botDifficulty: botDifficulty,
+            searchForOpponent: searchForOpponent
         )
-    }
-
-    private func cancelQueue() {
-        isQueueing = false
-        Task { [selectedLang] in
-            _ = await SupabaseSyncClient.shared.duelMatchmake(
-                installId: settings.installId,
-                secretToken: settings.duelSessionSecret,
-                action: "cancel",
-                language: selectedLang
-            )
-        }
     }
 
     private var onlineDuelsCard: some View {
@@ -277,36 +255,18 @@ struct DuelsHubView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label("1v1 Ranked & Async Duels", systemImage: "globe")
                     .font(.headline)
-                Text("Both apps verify every word locally. Only valid words touch Supabase.")
+                Text("After 10 seconds you can practice with a local bot while the search continues.")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
-                if isQueueing {
-                    Text("Searching opponent (\(queueWaitSeconds)s)…")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.accent)
-                    HStack(spacing: 8) {
-                        Button("Cancel", action: cancelQueue)
-                            .buttonStyle(.adaptiveBordered)
-                        if queueWaitSeconds >= 16 {
-                            Button("Play Bot Instead", action: startPractice)
-                                .buttonStyle(.adaptiveBorderedProminent)
-                        }
-                    }
-                } else {
-                    HStack(spacing: 8) {
-                        Button("Live 1v1") {
-                            Task { await enqueue(timerPolicy: "per_turn_30s", format: selectedFormat) }
-                        }
+                HStack(spacing: 8) {
+                    Button("Live 1v1") { startPractice(searchForOpponent: true) }
                         .buttonStyle(.adaptiveBorderedProminent)
                         .frame(maxWidth: .infinity)
-
-                        Button("Async 24h") {
-                            Task { await enqueue(timerPolicy: "async_24h", format: "async_24h") }
-                        }
+                    Button("Async 24h") { Task { await enqueueAsync() } }
                         .buttonStyle(.adaptiveBordered)
                         .frame(maxWidth: .infinity)
-                    }
                 }
+                .disabled(isStartingOnlineMatch)
             }
             .padding(16)
         }
@@ -377,7 +337,7 @@ struct DuelsHubView: View {
                     Label("Check online matches", systemImage: "arrow.clockwise")
                 }
             }
-            .disabled(isCheckingMatches || isQueueing)
+            .disabled(isCheckingMatches)
             if didCheckMatches && !isCheckingMatches {
                 Text("No online matches to show.")
                     .font(.caption)
@@ -508,7 +468,7 @@ struct DuelsHubView: View {
         .buttonStyle(.adaptivePlain)
     }
 
-    private func enqueue(timerPolicy: String, format: String) async {
+    private func enqueueAsync() async {
         guard !isStartingOnlineMatch, activeDuelConfig == nil else { return }
         isStartingOnlineMatch = true
         defer { isStartingOnlineMatch = false }
@@ -517,8 +477,8 @@ struct DuelsHubView: View {
             secretToken: settings.duelSessionSecret,
             action: "enqueue",
             language: selectedLang,
-            timerPolicy: timerPolicy,
-            matchFormat: format,
+            timerPolicy: "async_24h",
+            matchFormat: "async_24h",
             topicFilter: selectedTopic
         )
         if let m = res.match {
@@ -531,12 +491,8 @@ struct DuelsHubView: View {
                 initialMatch: m
             )
         } else if res.status == "queued" {
-            if timerPolicy.hasPrefix("async_") {
-                statusMessage = "Async match queued — check back anytime!"
-                await refreshActiveMatches()
-            } else {
-                isQueueing = true
-            }
+            statusMessage = "Async match queued — check back anytime!"
+            await refreshActiveMatches()
         } else {
             statusMessage = res.error ?? "Offline"
         }
@@ -568,7 +524,7 @@ struct DuelsHubView: View {
 
     private func refreshActiveMatches() async {
         guard !settings.activeProfile.isChild, !Task.isCancelled else { return }
-        guard activeDuelConfig == nil, !isCheckingMatches, !isQueueing else { return }
+        guard activeDuelConfig == nil, !isCheckingMatches else { return }
         isCheckingMatches = true
         defer { isCheckingMatches = false }
         let profile = settings.activeProfileId
@@ -596,5 +552,130 @@ struct DuelsHubView: View {
         let expiry = now.addingTimeInterval(600)
         let weekEnd = calendar.dateInterval(of: .weekOfYear, for: now)?.end ?? expiry
         leagueSnapshot = (key, min(expiry, weekEnd), cohort)
+    }
+}
+
+// Keep the live request and its clock mounted when the local practice board opens.
+private struct LiveDuelSearchView: View {
+    let practice: DuelLaunchConfig
+    let engine: DuelWordEngine
+    let close: (Bool) -> Void
+    @Environment(SettingsStore.self) private var settings
+    @State private var live: DuelLaunchConfig?
+    @State private var practicing = false
+    @State private var offerPractice = false
+    @State private var searchEnded: String?
+    @State private var leaving = false
+    @State private var queued = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let live {
+                DuelMatchView(config: live, engine: engine) { close(true) }
+                    .id(live.id)
+            } else if practicing {
+                Text(searchEnded ?? "Bot practice · A live match starts when a player joins")
+                    .font(.caption.weight(.medium))
+                    .padding(8)
+                DuelMatchView(config: practice, engine: engine) { leave() }
+            } else {
+                Spacer()
+                VStack(spacing: 18) {
+                    if let searchEnded {
+                        Text(searchEnded).font(.headline)
+                    } else {
+                        ProgressView()
+                        Text("We are looking for opponent.")
+                            .font(.headline)
+                    }
+                    if offerPractice {
+                        Text(searchEnded == nil
+                            ? "Play an unrated round with the bot. Your live duel will open automatically when a player joins."
+                            : "You can still play an offline round with a bot.")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Button { practicing = true } label: {
+                            Label(practice.botDifficulty.practiceTitle, systemImage: "cpu")
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                    }
+                    Button("Cancel", action: leave).buttonStyle(.adaptiveBordered)
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+                Spacer()
+            }
+        }
+        .task {
+            // Independent of network latency and the active-match polling interval.
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            guard !Task.isCancelled, live == nil else { return }
+            offerPractice = true
+        }
+        .task { await search() }
+    }
+
+    private func leave() {
+        guard !leaving else { return }
+        leaving = true
+        close(false)
+    }
+
+    private func search() async {
+        guard !settings.activeProfile.isChild, live == nil, !leaving, searchEnded == nil else { return }
+        let client = SupabaseSyncClient.shared
+        let install = settings.installId
+        let token = settings.duelSessionSecret
+        let language = practice.language
+        defer {
+            if queued && live == nil && searchEnded == nil {
+                Task {
+                    _ = await client.duelMatchmake(installId: install, secretToken: token,
+                                                   action: "cancel", language: language)
+                }
+            }
+        }
+        let result = await client.duelMatchmake(
+            installId: install, secretToken: token, action: "enqueue", language: language,
+            timerPolicy: practice.timerPolicy, matchFormat: practice.matchFormat, topicFilter: practice.topicFilter
+        )
+        queued = result.status == "queued" && result.match == nil
+        guard !Task.isCancelled, !leaving else { return }
+        if let match = result.match {
+            join(match)
+            return
+        }
+        guard queued else {
+            searchEnded = "Live search is unavailable."
+            return
+        }
+
+        // The current ranked service expires live queue entries after one minute.
+        let expiry = ContinuousClock.now.advanced(by: .seconds(60))
+        while !Task.isCancelled && !leaving {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard !Task.isCancelled, !leaving else { return }
+            let matches = await client.duelGetActiveMatches(installId: install, secretToken: token)
+            guard !Task.isCancelled, !leaving else { return }
+            if let match = matches.first(where: {
+                $0.status == "active" && $0.mode == "ranked_classic" && $0.language == language &&
+                $0.matchFormat == practice.matchFormat && $0.topicFilter == practice.topicFilter &&
+                $0.timerPolicy == practice.timerPolicy
+            }) {
+                join(match)
+                return
+            }
+            if ContinuousClock.now >= expiry {
+                searchEnded = "Live search ended."
+                return
+            }
+        }
+    }
+
+    private func join(_ match: SupabaseSyncClient.RemoteDuelMatch) {
+        live = DuelLaunchConfig(
+            isOnline: true, language: match.language, matchFormat: match.matchFormat,
+            timerPolicy: match.timerPolicy, topicFilter: match.topicFilter, initialMatch: match
+        )
     }
 }
