@@ -1606,6 +1606,34 @@
         }
       }
     },
+    "100% Offline": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "100% Offline"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "100% офлайн"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "100% офлайн"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "100% oflayn"
+          }
+        }
+      }
+    },
     "1v1 Ranked & Async Duels": {},
     "2. Meaning": {
       "localizations": {
@@ -1810,6 +1838,34 @@
       }
     },
     "45s Fluency Sprint": {},
+    "4:5 Post": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4:5 Post"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4:5 Пост"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4:5 Нашр"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4:5 post"
+          }
+        }
+      }
+    },
     "4s Shadowing": {
       "localizations": {
         "en": {
@@ -1895,6 +1951,34 @@
         }
       }
     },
+    "9:16 Story": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "9:16 Story"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "9:16 Сторис"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "9:16 Сторис"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "9:16 storis"
+          }
+        }
+      }
+    },
     "?": {},
     "A 1-minute test lets the game skip words you already know.": {
       "comment": "First-launch onboarding.",
@@ -1958,6 +2042,34 @@
     },
     "A0–C2 Grammar & CEFR Packs": {},
     "A2": {},
+    "ACHIEVEMENT": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACHIEVEMENT"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ДОСТИЖЕНИЕ"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ДАСТОВАРД"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "YUTUQ"
+          }
+        }
+      }
+    },
     "AI Assistant": {
       "extractionState": "manual",
       "localizations": {
@@ -3682,7 +3794,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eng uzoq seriya"
+            "value": "Eng yaxshi seriya"
           }
         }
       }
@@ -4140,7 +4252,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "So‘z zanjirimdan o‘ta olasizmi? Jahon’da o‘ynang!"
+            "value": "Soʻz zanjirimdan oʻta olasizmi? Jahon’da oʻynang!"
           }
         }
       }
@@ -7797,6 +7909,34 @@
         }
       }
     },
+    "Download Jahon — free offline dictionary, grammar & word duels": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download Jahon — free offline dictionary, grammar & word duels"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скачайте Jahon — бесплатный офлайн-словарь, грамматика и дуэли"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jahon-ро боргирӣ кунед — луғати ройгони офлайн, грамматика ва дуэлҳо"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jahon ilovasini yuklab oling — bepul oflayn lugʻat, grammatika va duellar"
+          }
+        }
+      }
+    },
     "Download Jahon — offline dictionary, grammar & word duels": {
       "localizations": {
         "en": {
@@ -8223,6 +8363,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "Boshlangʻich"
+          }
+        }
+      }
+    },
+    "Emerald": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Emerald"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изумруд"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зумуррад"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zumrad"
           }
         }
       }
@@ -11880,12 +12048,40 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Biladigan soʻzlar"
+            "value": "Maʼlum soʻzlar"
           }
         }
       }
     },
     "L1 Support Level": {},
+    "LEVEL CHECK": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LEVEL CHECK"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ПРОВЕРКА УРОВНЯ"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "САНҶИШИ САТҲ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DARAJA TESTI"
+          }
+        }
+      }
+    },
     "Language": {
       "localizations": {
         "en": {
@@ -13974,7 +14170,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tojik tili natijalarim"
+            "value": "Mening tojikcha natijalarim"
           }
         }
       }
@@ -14090,6 +14286,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tabiat"
+          }
+        }
+      }
+    },
+    "Navruz": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Navruz"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Навруз"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Наврӯз"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Navroʻz"
           }
         }
       }
@@ -15771,6 +15995,62 @@
         }
       }
     },
+    "PROGRESS": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PROGRESS"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ПРОГРЕСС"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ПЕШРАФТ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "NATIJALAR"
+          }
+        }
+      }
+    },
+    "Pamir Night": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pamir Night"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ночной Памир"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Шаби Помир"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pomir kechasi"
+          }
+        }
+      }
+    },
     "Parent Check": {
       "extractionState": "manual",
       "localizations": {
@@ -17343,6 +17623,34 @@
         }
       }
     },
+    "ROUND": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ROUND"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "РАУНД"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ДАВР"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DAVR"
+          }
+        }
+      }
+    },
     "Read": {
       "localizations": {
         "en": {
@@ -18516,7 +18824,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Davra tugadi!"
+            "value": "Davr yakunlandi!"
           }
         }
       }
@@ -18621,7 +18929,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "СКАНИРУЙТЕ"
+            "value": "СКАЧАТЬ БЕСПЛАТНО"
           }
         },
         "tg": {
@@ -19099,7 +19407,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ball"
+            "value": "Natija"
           }
         }
       }
@@ -22660,7 +22968,7 @@
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "Matn tushunildi"
+            "value": "Matnni tushunish"
           }
         }
       }
@@ -24526,6 +24834,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ovozli qidiruv"
+          }
+        }
+      }
+    },
+    "WORD-CHAIN DUEL · %dS": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WORD-CHAIN DUEL · %dS"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ДУЭЛЬ СЛОВ · %dС"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ДУЭЛИ КАЛИМАҲО · %dС"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SOʻZ DUELI · %dS"
           }
         }
       }
@@ -26721,6 +27057,34 @@
         }
       }
     },
+    "iOS & Android": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS & Android"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS и Android"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS ва Android"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS va Android"
+          }
+        }
+      }
+    },
     "in queue": {
       "comment": "A text showing the number of remaining rounds in the game queue.",
       "isCommentAutoGenerated": true,
@@ -27142,6 +27506,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "jarangli chuqur gʻ tovushi: ғамгин"
+          }
+        }
+      }
+    },
+    "vs %@ · %ds/turn · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vs %@ · %ds/turn · %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "против %@ · %d с/ход · %@"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "зидди %@ · %d с/навбат · %@"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bilan · %d s/yurish · %@"
           }
         }
       }
