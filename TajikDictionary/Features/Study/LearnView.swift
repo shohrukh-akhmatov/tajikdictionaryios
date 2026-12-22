@@ -429,7 +429,10 @@ private struct LearnContent: View {
                 PronunciationLabView()
             }
             .fullScreenCover(isPresented: $showFluencySprint) {
-                FluencySprintView()
+                FluencySprintView(
+                    initialCheckpointData: settings.fluencyCheckpointData(for: settings.activeProfileId),
+                    expectedStoreIncarnation: origin?.activation.uuidString
+                )
             }
             .alert(AppLanguage.localized("Check my level"), isPresented: $showTrainingPlacementPrompt,
                    presenting: pendingTrainingLaunch) { prompt in

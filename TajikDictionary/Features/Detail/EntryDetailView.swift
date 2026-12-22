@@ -109,6 +109,27 @@ struct EntryDetailWriteUIOutcome: Equatable, Sendable {
     }
 }
 
+extension EntryDetailOwnedWriter {
+    /// Produces a Save & Learn → Today handoff receipt ONLY after a confirmed owned write.
+    static func makeLookupToUseReceipt(
+        from receipt: EntryDetailActionReceipt,
+        outcome: EntryDetailWriteUIOutcome,
+        lessonKey: LookupToUseLessonKey,
+        confirmedAt: Date = Date()
+    ) -> LookupToUseSaveReceipt? {
+        guard outcome.showsGreenSavedState, outcome.allowsNavigation, outcome.error == nil else {
+            return nil
+        }
+        return LookupToUseSaveReceipt(
+            ownerID: receipt.profileID,
+            storeIncarnation: receipt.activation.uuidString,
+            lessonKey: lessonKey,
+            confirmed: true,
+            confirmedAt: confirmedAt
+        )
+    }
+}
+
 /// Isolated throwing writer + fresh readback boundary for `EntryDetailView`.
 /// Never mutates or saves unrelated dirty changes on the mounted `ModelContext`,
 /// never resets an existing card's schedule, and never remaps numeric entry IDs.

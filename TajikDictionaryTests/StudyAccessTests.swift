@@ -347,4 +347,31 @@ extension StudyAccessTests {
         XCTAssertTrue(fresh.isEffectiveAdFree(nowEpochMs: 1000, isChild: true, hasPaidAdFree: false))
         XCTAssertFalse(fresh.isEffectiveAdFree(nowEpochMs: 1000, isChild: false, hasPaidAdFree: false))
     }
+
+    func testDecodesLegacySevenFieldMilestonesJsonAndRoundTripsExtendedFields() throws {
+        let cal = PracticeMilestones.calendar
+        let monday = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 21)))
+        let civilDay = PracticeMilestones.localDay(monday)
+        let encoder = JSONEncoder()
+        let legacyDict: [String: Any] = [
+            "day": civilDay.timeIntervalSinceReferenceDate,
+            "weekDays": 1,
+            "until": Date.distantPast.timeIntervalSinceReferenceDate,
+            "items": [1],
+            "independent": 1,
+            "goal": 5,
+            "previous": []
+        ]
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyDict)
+        let decodedLegacy = try JSONDecoder().decode(PracticeMilestones.self, from: legacyData)
+        XCTAssertEqual(decodedLegacy.goal, 5)
+        XCTAssertEqual(decodedLegacy.lastObservedEpochMs, 0)
+        XCTAssertEqual(decodedLegacy.missedSessions, 0)
+        XCTAssertTrue(decodedLegacy.appliedReceiptIDs.isEmpty)
+
+        var extended = decodedLegacy
+        extended.recordMissedPlannedSession(nowEpochMs: 1_766_300_000_000)
+        let roundTripped = try JSONDecoder().decode(PracticeMilestones.self, from: try encoder.encode(extended))
+        XCTAssertEqual(roundTripped, extended)
+    }
 }

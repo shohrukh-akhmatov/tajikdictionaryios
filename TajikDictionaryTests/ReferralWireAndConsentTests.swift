@@ -27,11 +27,23 @@ final class ReferralWireAndConsentTests: XCTestCase {
         let missData = "{\"status\":\"unknown\"}".data(using: .ascii)!
         XCTAssertEqual(ReferralWire.decode(operation: .lookupAttribution, data: missData), .unknown)
 
-        let statusData = "{\"status\":\"ok\",\"termsVersion\":\"referrals-7plus7-v1\",\"rewardedThisMonth\":0,\"monthlyLimit\":5,\"bonusDaysThisYear\":0,\"annualBonusDayLimit\":60,\"entries\":[]}".data(using: .ascii)!
+        let statusData = "{\"status\":\"ok\",\"termsVersion\":\"referrals-7plus7-v1\",\"rewardedThisMonth\":0,\"monthlyLimit\":5,\"bonusDaysThisYear\":0,\"annualBonusDayLimit\":60,\"entries\":[{\"attributionId\":\"ref-0000000000000001\",\"role\":\"invitee\",\"status\":\"pending\",\"reason\":null,\"qualifiedCount\":0,\"requiredCount\":5,\"bonusDaysGranted\":0,\"updatedAtMs\":1767261600000}]}".data(using: .ascii)!
         XCTAssertEqual(
             ReferralWire.decode(operation: .getOwnerStatus, data: statusData),
-            .ownerStatus(termsVersion: ReferralWire.termsVersion, rewardedThisMonth: 0,
-                         monthlyLimit: 5, bonusDaysThisYear: 0, annualBonusDayLimit: 60)
+            .ownerStatus(
+                termsVersion: ReferralWire.termsVersion,
+                rewardedThisMonth: 0,
+                monthlyLimit: 5,
+                bonusDaysThisYear: 0,
+                annualBonusDayLimit: 60,
+                entries: [
+                    ReferralStatusEntry(
+                        attributionID: "ref-0000000000000001", role: "invitee", status: .pending,
+                        reason: nil, qualifiedCount: 0, requiredCount: 5, bonusDaysGranted: 0,
+                        updatedAtMs: 1_767_261_600_000
+                    )
+                ]
+            )
         )
     }
 

@@ -412,7 +412,10 @@ struct RootView: View {
                 .environment(settings)
         }
         .fullScreenCover(isPresented: $showFluencySprint) {
-            FluencySprintView()
+            FluencySprintView(
+                initialCheckpointData: settings.fluencyCheckpointData(for: settings.activeProfileId),
+                expectedStoreIncarnation: savedWordOrigin?.activation.uuidString
+            )
                 .environment(settings)
         }
         .sheet(isPresented: $showYouSheet) {

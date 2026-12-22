@@ -416,15 +416,36 @@ final class SettingsStore {
 
     var practiceMilestones: PracticeMilestones? {
         _ = milestoneRevision
-        guard let key = milestoneKey, let data = defaults.data(forKey: key), data.count <= 4096,
+        guard let key = milestoneKey, let data = defaults.data(forKey: key), data.count <= 16_384,
               let state = try? JSONDecoder().decode(PracticeMilestones.self, from: data), state.valid
         else { return nil }
         return state
     }
 
-    // One owner-specific value contains both the grant receipt and its expiry.
+    // One owner-specific value contains the grant receipt, expiry, and pending replay journal.
     // Never recover an unknown grant by inspecting imported or legacy totals.
     func recordCompletedItem(id: Int64, unaided: Bool, at now: Date, current: () -> Bool) {
+        guard current(), let key = milestoneKey else { return }
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded(.down))
+        let dayKey = PracticeMilestones.localDayKey(now)
+        let weekKey = PracticeMilestones.isoWeekKey(now)
+        let receipt = QualifiedPracticeReceipt(
+            receiptID: "wg_\(dayKey)_\(id)_\(unaided ? 1 : 0)",
+            activityKind: .wordGame,
+            ownerID: activeProfileId,
+            itemID: id,
+            unaided: unaided,
+            completedAtEpochMs: nowMs,
+            localDayKey: dayKey,
+            isoWeekKey: weekKey,
+            verifiedDurable: true
+        )
+        recordQualifiedPracticeReceipt(receipt, at: now, current: current)
+        _ = key
+    }
+
+    /// Enqueues a verified durable receipt and replays all pending receipts idempotently.
+    func recordQualifiedPracticeReceipt(_ receipt: QualifiedPracticeReceipt, at now: Date = Date(), current: () -> Bool) {
         guard current(), let key = milestoneKey else { return }
         var record: PracticeMilestones
         if defaults.object(forKey: key) == nil {
@@ -433,16 +454,46 @@ final class SettingsStore {
             guard let stored = practiceMilestones else { return }
             record = stored
         }
-        record.record(now: now, id: id, unaided: unaided, target: dailyGoal)
+        record.enqueuePendingReceipt(receipt, expectedOwnerID: activeProfileId)
+        record.replayPendingReceipts(expectedOwnerID: activeProfileId, target: dailyGoal)
         guard record.valid, record != practiceMilestones, let data = try? JSONEncoder().encode(record),
               current(), key == milestoneKey else { return }
         defaults.set(data, forKey: key)
         if defaults.data(forKey: key) == data { milestoneRevision = UUID() }
     }
 
+    /// Replays any persisted pending receipts on launch/resume without double-counting.
+    func replayPendingPracticeReceipts(current: () -> Bool) {
+        guard current(), let key = milestoneKey, var record = practiceMilestones,
+              !record.pendingReceipts.isEmpty else { return }
+        record.replayPendingReceipts(expectedOwnerID: activeProfileId, target: dailyGoal)
+        guard record.valid, let data = try? JSONEncoder().encode(record),
+              current(), key == milestoneKey else { return }
+        defaults.set(data, forKey: key)
+        if defaults.data(forKey: key) == data { milestoneRevision = UUID() }
+    }
+
     var adsRemovedEffective: Bool {
-        activeProfile.isChild || studyPlan >= .adFree || adsRemoved ||
-            Date().timeIntervalSince1970 < adFreeUntilEpoch || (practiceMilestones?.until ?? .distantPast) > Date()
+        let nowMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded(.down))
+        return activeProfile.isChild || studyPlan >= .adFree || adsRemoved ||
+            Date().timeIntervalSince1970 < adFreeUntilEpoch ||
+            (practiceMilestones?.isGrantActive(nowEpochMs: nowMs) == true)
+    }
+
+    /// Owner-scoped durable Fluency Sprint checkpoint storage (never shared across profiles).
+    func fluencyCheckpointData(for ownerID: String) -> Data? {
+        guard !ownerID.isEmpty else { return nil }
+        return defaults.data(forKey: "fluency_checkpoint_v1_\(Data(ownerID.utf8).base64EncodedString())")
+    }
+
+    func saveFluencyCheckpointData(_ data: Data?, for ownerID: String) {
+        guard !ownerID.isEmpty else { return }
+        let key = "fluency_checkpoint_v1_\(Data(ownerID.utf8).base64EncodedString())"
+        if let data, data.count <= 16_384 {
+            defaults.set(data, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     func syncWidgetWeeklyProgress(completedDays: Int, goalDays: Int) {
@@ -2013,7 +2064,13 @@ struct QualifiedPracticeReceipt: Codable, Equatable {
 /// The calendar day and ISO week use the device time zone, including DST changes.
 struct PracticeMilestones: Codable, Equatable {
     static let goalLadder = [5, 10, 15, 25, 35, 50]
-    static let maxAppliedReceipts = 256
+    static let maxAppliedReceipts = 64
+    static let maxPendingReceipts = 32
+
+    enum CodingKeys: String, CodingKey {
+        case day, weekDays, until, items, independent, goal, previous
+        case lastObservedEpochMs, missedSessions, missedDays, appliedReceiptIDs, pendingReceipts
+    }
 
     struct Counts: Codable, Equatable {
         var completed = 0
@@ -2032,6 +2089,41 @@ struct PracticeMilestones: Codable, Equatable {
     var missedDays: Int = 0
     var appliedReceiptIDs: Set<String> = []
     var pendingReceipts: [QualifiedPracticeReceipt] = []
+
+    init(day: Date, weekDays: Int = 0, until: Date = .distantPast, items: Set<Int64> = [],
+         independent: Int = 0, goal: Int, previous: [Counts] = [], lastObservedEpochMs: Int64 = 0,
+         missedSessions: Int = 0, missedDays: Int = 0, appliedReceiptIDs: Set<String> = [],
+         pendingReceipts: [QualifiedPracticeReceipt] = []) {
+        self.day = day
+        self.weekDays = weekDays
+        self.until = until
+        self.items = items
+        self.independent = independent
+        self.goal = goal
+        self.previous = previous
+        self.lastObservedEpochMs = lastObservedEpochMs
+        self.missedSessions = missedSessions
+        self.missedDays = missedDays
+        self.appliedReceiptIDs = appliedReceiptIDs
+        self.pendingReceipts = pendingReceipts
+    }
+
+    /// Backward-compatible decoder supporting legacy 7-field JSON payloads in UserDefaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        day = try c.decode(Date.self, forKey: .day)
+        weekDays = try c.decodeIfPresent(Int.self, forKey: .weekDays) ?? 0
+        until = try c.decodeIfPresent(Date.self, forKey: .until) ?? .distantPast
+        items = try c.decodeIfPresent(Set<Int64>.self, forKey: .items) ?? []
+        independent = try c.decodeIfPresent(Int.self, forKey: .independent) ?? 0
+        goal = try c.decode(Int.self, forKey: .goal)
+        previous = try c.decodeIfPresent([Counts].self, forKey: .previous) ?? []
+        lastObservedEpochMs = try c.decodeIfPresent(Int64.self, forKey: .lastObservedEpochMs) ?? 0
+        missedSessions = try c.decodeIfPresent(Int.self, forKey: .missedSessions) ?? 0
+        missedDays = try c.decodeIfPresent(Int.self, forKey: .missedDays) ?? 0
+        appliedReceiptIDs = try c.decodeIfPresent(Set<String>.self, forKey: .appliedReceiptIDs) ?? []
+        pendingReceipts = try c.decodeIfPresent([QualifiedPracticeReceipt].self, forKey: .pendingReceipts) ?? []
+    }
 
     static var calendar: Calendar {
         var calendar = Calendar(identifier: .iso8601)

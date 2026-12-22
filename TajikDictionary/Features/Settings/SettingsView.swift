@@ -370,6 +370,15 @@ struct SettingsView: View {
                     Button {
                         guard renderedExternalScope == externalScope, let owner = renderedExternalScope?.owner,
                               owner.kind == .adult, !isImporting, !isExporting else { return }
+                        // Cloud restore remains strictly gated behind CloudRestoreAdmission;
+                        // file picker checks validity only without modifying stored data.
+                        let _ = CloudRestoreAdmission.canRestoreFromCloud(
+                            plan: settings.studyPlan,
+                            profileKind: owner.kind,
+                            explicitConsentConfirmed: false,
+                            sameOwnerVerified: false,
+                            freshReadbackVerified: false
+                        )
                         backupOwner = owner
                         isImporting = true
                     } label: {

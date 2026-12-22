@@ -24,11 +24,22 @@ enum ReferralStatusKind: String, Equatable {
     case pending, granted, expired, rejected, reversed, support
 }
 
+struct ReferralStatusEntry: Equatable {
+    let attributionID: String
+    let role: String
+    let status: ReferralStatusKind
+    let reason: String?
+    let qualifiedCount: Int
+    let requiredCount: Int
+    let bonusDaysGranted: Int
+    let updatedAtMs: Int64
+}
+
 enum ReferralReply: Equatable {
     case noRewardVisit
     case attribution(status: ReferralStatusKind, attributionID: String, termsVersion: String, expiresAtMs: Int64)
     case rejected(reason: String)
-    case ownerStatus(termsVersion: String, rewardedThisMonth: Int, monthlyLimit: Int, bonusDaysThisYear: Int, annualBonusDayLimit: Int)
+    case ownerStatus(termsVersion: String, rewardedThisMonth: Int, monthlyLimit: Int, bonusDaysThisYear: Int, annualBonusDayLimit: Int, entries: [ReferralStatusEntry])
     case unknown
     case unavailable
 }
@@ -127,10 +138,36 @@ enum ReferralWire {
                   let monthly = (obj["rewardedThisMonth"] as? NSNumber)?.intValue,
                   let monthlyLimit = (obj["monthlyLimit"] as? NSNumber)?.intValue, monthlyLimit == monthlyInviterCap,
                   let annual = (obj["bonusDaysThisYear"] as? NSNumber)?.intValue,
-                  let annualLimit = (obj["annualBonusDayLimit"] as? NSNumber)?.intValue, annualLimit == annualBonusDayCap
+                  let annualLimit = (obj["annualBonusDayLimit"] as? NSNumber)?.intValue, annualLimit == annualBonusDayCap,
+                  let rawEntries = obj["entries"] as? [[String: Any]], rawEntries.count <= 64
             else { return .unknown }
+            var entries: [ReferralStatusEntry] = []
+            entries.reserveCapacity(rawEntries.count)
+            for item in rawEntries {
+                guard let attrID = item["attributionId"] as? String, validID(attrID),
+                      let role = item["role"] as? String, role == "inviter" || role == "invitee",
+                      let statusStr = item["status"] as? String, let kind = ReferralStatusKind(rawValue: statusStr),
+                      let qualified = (item["qualifiedCount"] as? NSNumber)?.intValue, qualified >= 0,
+                      let required = (item["requiredCount"] as? NSNumber)?.intValue, required == requiredQualifiedPrompts,
+                      let bonusDays = (item["bonusDaysGranted"] as? NSNumber)?.intValue, bonusDays >= 0,
+                      let updatedAt = (item["updatedAtMs"] as? NSNumber)?.int64Value, updatedAt >= 0
+                else { return .unknown }
+                let reasonValue: String?
+                if item["reason"] == nil || item["reason"] is NSNull {
+                    reasonValue = nil
+                } else if let r = item["reason"] as? String, validID(r) {
+                    reasonValue = r
+                } else {
+                    return .unknown
+                }
+                entries.append(ReferralStatusEntry(
+                    attributionID: attrID, role: role, status: kind, reason: reasonValue,
+                    qualifiedCount: qualified, requiredCount: required,
+                    bonusDaysGranted: bonusDays, updatedAtMs: updatedAt
+                ))
+            }
             return .ownerStatus(termsVersion: terms, rewardedThisMonth: monthly, monthlyLimit: monthlyLimit,
-                                bonusDaysThisYear: annual, annualBonusDayLimit: annualLimit)
+                                bonusDaysThisYear: annual, annualBonusDayLimit: annualLimit, entries: entries)
         }
     }
 }
