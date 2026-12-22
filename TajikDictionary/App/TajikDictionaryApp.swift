@@ -57,13 +57,10 @@ struct RootView: View {
 
     private var quickLookupBinding: Binding<String?> { $quickLookupQuery }
 
-    var body: some View {
+    private var tabs: some View {
         let renderedPractice = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: savedWordOrigin)
         let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext,
                                                                            mountedOrigin: savedWordOrigin)
-        let registeredPrivateOwner = privateRegisteredOwner
-        let renderedPrivateVisit = privateCallIngress.rootVisit
-        let renderedPrivateEpoch = privateCallIngress.routeEpoch
         let privateCopy = PrivateCallIngressCopy.forLanguage(settings.appLanguage)
         TabView(selection: Binding(get: { selectedTab }, set: { tab in
             if tab != selectedTab {
@@ -206,6 +203,11 @@ struct RootView: View {
                 .background(AppTheme.card)
             }
         }
+    }
+
+    private var observedTabs: some View {
+        let registeredPrivateOwner = privateRegisteredOwner
+        tabs
         .onAppear {
             privateCallIngress.appear(privateRegisteredOwner)
             attemptBindColdOffer()
@@ -251,6 +253,10 @@ struct RootView: View {
         .preferredColorScheme(settings.theme.colorScheme)
         .environment(\.locale, settings.appLanguage.locale)
         .id(settings.appLanguage)
+    }
+
+    private var profileContent: some View {
+        observedTabs
         .task(id: settings.activeProfileId) {
             AmbientNotificationManager.shared.registerCategoryAndDelegate()
             StoreKitManager.shared.startTransactionUpdatesListener(settings: settings)
@@ -313,6 +319,12 @@ struct RootView: View {
                 .id(receipt.id)
                 .environment(settings)
         }
+    }
+
+    private var linkedContent: some View {
+        let renderedPrivateVisit = privateCallIngress.rootVisit
+        let renderedPrivateEpoch = privateCallIngress.routeEpoch
+        profileContent
         .task {
             if let top = try? await repository?.spotlightEntries(mode: settings.mode, limit: 250) {
                 await SpotlightIndexer.indexEntries(top)
@@ -333,6 +345,10 @@ struct RootView: View {
                 handleIncomingURL(url, renderedPrivateVisit: renderedPrivateVisit, renderedPrivateEpoch: renderedPrivateEpoch)
             }
         }
+    }
+
+    var body: some View {
+        linkedContent
         .sheet(isPresented: Binding(
             get: { quickLookupQuery != nil },
             set: { if !$0 { quickLookupQuery = nil } }
