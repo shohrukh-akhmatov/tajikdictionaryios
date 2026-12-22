@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import SwiftUI
 
@@ -99,7 +100,7 @@ enum ReferralWire {
 
     static func encodeAttributeRequest(_ request: ReferralAttributeRequest) -> Data? {
         guard validID(request.requestID), validID(request.inviterUID), validID(request.inviterBindingEpoch),
-              request.termsVersion == termsVersion else { return nil }
+              request.inviteeConsentConfirmed, request.termsVersion == termsVersion else { return nil }
         let json = "{\"requestId\":\"\(request.requestID)\",\"inviterUid\":\"\(request.inviterUID)\",\"inviterBindingEpoch\":\"\(request.inviterBindingEpoch)\",\"termsVersion\":\"\(request.termsVersion)\",\"inviteeConsentConfirmed\":\(request.inviteeConsentConfirmed ? "true" : "false")}"
         return json.data(using: .ascii)
     }
@@ -107,6 +108,14 @@ enum ReferralWire {
     static func encodeLookupRequest(requestID: String) -> Data? {
         guard validID(requestID) else { return nil }
         return "{\"requestId\":\"\(requestID)\"}".data(using: .ascii)
+    }
+
+    // JSONSerialization bridges booleans and fractional values through NSNumber.
+    // Never round a malformed benefit, counter or timestamp into a valid receipt.
+    private static func integer(_ raw: Any?) -> Int? {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let value = Int(number.stringValue), value >= 0 else { return nil }
+        return value
     }
 
     static func decode(operation: ReferralOperation, data: Data) -> ReferralReply {
@@ -117,7 +126,7 @@ enum ReferralWire {
         case .recordLinkVisit:
             guard status == "no_reward",
                   let reason = obj["reason"] as? String, reason == "visit_only_no_benefit",
-                  let bonus = (obj["bonusDays"] as? NSNumber)?.int64Value, bonus == 0 else { return .unknown }
+                  let bonus = integer(obj["bonusDays"]), bonus == 0 else { return .unknown }
             return .noRewardVisit
         case .attributeReferral, .lookupAttribution:
             if status == "unknown" { return .unknown }
@@ -129,28 +138,31 @@ enum ReferralWire {
             guard let kind = ReferralStatusKind(rawValue: status),
                   let attrID = obj["attributionId"] as? String, validID(attrID),
                   let terms = obj["termsVersion"] as? String, terms == termsVersion,
-                  let expires = (obj["expiresAtMs"] as? NSNumber)?.int64Value else { return .unknown }
-            return .attribution(status: kind, attributionID: attrID, termsVersion: terms, expiresAtMs: expires)
+                  let expires = integer(obj["expiresAtMs"]), expires > 0 else { return .unknown }
+            return .attribution(status: kind, attributionID: attrID, termsVersion: terms, expiresAtMs: Int64(expires))
         case .getOwnerStatus:
-            if status == "unknown" { return .unknown }
+            if status == "unavailable" { return .unavailable }
             guard status == "ok",
                   let terms = obj["termsVersion"] as? String, terms == termsVersion,
-                  let monthly = (obj["rewardedThisMonth"] as? NSNumber)?.intValue,
-                  let monthlyLimit = (obj["monthlyLimit"] as? NSNumber)?.intValue, monthlyLimit == monthlyInviterCap,
-                  let annual = (obj["bonusDaysThisYear"] as? NSNumber)?.intValue,
-                  let annualLimit = (obj["annualBonusDayLimit"] as? NSNumber)?.intValue, annualLimit == annualBonusDayCap,
+                  let monthly = integer(obj["rewardedThisMonth"]),
+                  let monthlyLimit = integer(obj["monthlyLimit"]), monthlyLimit == monthlyInviterCap, monthly <= monthlyLimit,
+                  let annual = integer(obj["bonusDaysThisYear"]),
+                  let annualLimit = integer(obj["annualBonusDayLimit"]), annualLimit == annualBonusDayCap, annual <= annualLimit,
                   let rawEntries = obj["entries"] as? [[String: Any]], rawEntries.count <= 64
             else { return .unknown }
             var entries: [ReferralStatusEntry] = []
+            var seen = Set<String>()
             entries.reserveCapacity(rawEntries.count)
             for item in rawEntries {
-                guard let attrID = item["attributionId"] as? String, validID(attrID),
+                guard let attrID = item["attributionId"] as? String, validID(attrID), seen.insert(attrID).inserted,
                       let role = item["role"] as? String, role == "inviter" || role == "invitee",
                       let statusStr = item["status"] as? String, let kind = ReferralStatusKind(rawValue: statusStr),
-                      let qualified = (item["qualifiedCount"] as? NSNumber)?.intValue, qualified >= 0,
-                      let required = (item["requiredCount"] as? NSNumber)?.intValue, required == requiredQualifiedPrompts,
-                      let bonusDays = (item["bonusDaysGranted"] as? NSNumber)?.intValue, bonusDays >= 0,
-                      let updatedAt = (item["updatedAtMs"] as? NSNumber)?.int64Value, updatedAt >= 0
+                      let qualified = integer(item["qualifiedCount"]),
+                      let required = integer(item["requiredCount"]), required == requiredQualifiedPrompts,
+                      let bonusDays = integer(item["bonusDaysGranted"]),
+                      bonusDays == (kind == .granted ? grantDays : 0),
+                      kind != .granted || qualified >= required,
+                      let updatedAt = integer(item["updatedAtMs"])
                 else { return .unknown }
                 let reasonValue: String?
                 if item["reason"] == nil || item["reason"] is NSNull {
@@ -163,7 +175,7 @@ enum ReferralWire {
                 entries.append(ReferralStatusEntry(
                     attributionID: attrID, role: role, status: kind, reason: reasonValue,
                     qualifiedCount: qualified, requiredCount: required,
-                    bonusDaysGranted: bonusDays, updatedAtMs: updatedAt
+                    bonusDaysGranted: bonusDays, updatedAtMs: Int64(updatedAt)
                 ))
             }
             return .ownerStatus(termsVersion: terms, rewardedThisMonth: monthly, monthlyLimit: monthlyLimit,
