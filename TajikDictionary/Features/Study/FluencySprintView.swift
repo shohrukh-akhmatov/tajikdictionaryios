@@ -184,11 +184,12 @@ struct FluencySprintView: View {
     @State private var isFinished = false
     @State private var isLoading = true
     @State private var awaitingLaunch = false
+    @State private var completedItemIDs: [Int64] = []
     @State private var lastChoiceFeedback: (choice: String, isCorrect: Bool)?
     @State private var timerTask: Task<Void, Never>?
 
     private var currentStoreIncarnation: String {
-        expectedStoreIncarnation ?? settings.savedWordActivation.uuidString
+        expectedStoreIncarnation ?? settings.fluencyStoreIncarnation(for: settings.activeProfileId)
     }
 
     private var launchAction: FluencySprintLaunchAction {
@@ -435,6 +436,7 @@ struct FluencySprintView: View {
         lastChoiceFeedback = nil
         if case .resume(let checkpoint) = action,
            checkpoint.matchesOwner(ownerID: settings.activeProfileId, storeIncarnation: currentStoreIncarnation) {
+            completedItemIDs = checkpoint.completedIDs
             let completed = Set(checkpoint.completedIDs)
             let remainingItems = items.filter { !completed.contains($0.id) }
             if !remainingItems.isEmpty {
@@ -442,6 +444,7 @@ struct FluencySprintView: View {
             }
             currentIndex = min(max(0, checkpoint.stageIndex), max(0, items.count - 1))
         } else {
+            completedItemIDs = []
             currentIndex = 0
         }
         startTimer()
@@ -487,6 +490,18 @@ struct FluencySprintView: View {
                   currentIndex == question else { return }
             lastChoiceFeedback = nil
             currentIndex += 1
+            if item.id > 0 && !completedItemIDs.contains(item.id) {
+                completedItemIDs.append(item.id)
+            }
+            let checkpoint = FluencySprintCheckpoint(
+                ownerID: settings.activeProfileId,
+                storeIncarnation: currentStoreIncarnation,
+                stageIndex: currentIndex,
+                completedIDs: completedItemIDs,
+                updatedAt: .now,
+                isConfirmed: true
+            )
+            settings.saveFluencyCheckpointData(checkpoint.encodedConfirmed(), for: settings.activeProfileId)
         }
     }
 
@@ -495,6 +510,7 @@ struct FluencySprintView: View {
         isRunning = false
         isFinished = true
         timerTask?.cancel()
+        settings.saveFluencyCheckpointData(nil, for: settings.activeProfileId)
         guard result == .answered else { return }
 
         let now = Date.now
@@ -515,6 +531,7 @@ struct FluencySprintView: View {
         guard isFinished, acceptedAttempts.roundID == round, acceptedAttempts.result != nil else { return }
         correctCount = 0
         currentIndex = 0
+        completedItemIDs = []
         lastChoiceFeedback = nil
         items.shuffle()
         startTimer()

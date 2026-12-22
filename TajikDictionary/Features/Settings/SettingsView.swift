@@ -221,7 +221,7 @@ struct SettingsView: View {
                     HStack {
                         VStack(alignment: .leading) {
                             Text(settings.studyPlan == .free ? "Jahon plans" : settings.studyPlan.title).font(.body.weight(.medium))
-                            Text("Online backup, unlimited grammar checks and translations, and extra profiles").font(.caption).foregroundStyle(.secondary)
+                            Text("Unlimited grammar checks and translations, Writing Studio, tests, and extra profiles").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button(settings.studyPlan != .free ? "View" : "Upgrade") {
@@ -395,7 +395,7 @@ struct SettingsView: View {
                 .disabled(externalScope?.owner.kind != .adult)
 
                 Section(AppLanguage.localized( "About")) {
-                    LabeledContent(AppLanguage.localized( "App"), value: "\(BrandConfig.appDisplayName) 0.3.0")
+                    LabeledContent(AppLanguage.localized( "App"), value: "\(BrandConfig.appDisplayName) \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")")
                     LabeledContent(AppLanguage.localized( "Dictionary version"), value: info?.dataVersion ?? "…")
                     if let formatted = DictionaryStatsFormatter.formatLines(from: info?.stats) {
                         VStack(alignment: .leading, spacing: 4) {

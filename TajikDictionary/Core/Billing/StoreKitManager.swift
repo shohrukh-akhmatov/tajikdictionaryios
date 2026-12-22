@@ -66,8 +66,23 @@ final class StoreKitManager {
     static let shared = StoreKitManager()
 
     private(set) var products: [Product] = []
+    private(set) var activeProducts: Set<PlusProductId> = []
     private(set) var isPurchasing = false
     private(set) var statusMessage: String?
+
+    func canPurchase(_ productId: PlusProductId, in plan: StudyPlan, adsRemoved: Bool) -> Bool {
+        if !productId.isUnlocked(in: plan, adsRemoved: adsRemoved) { return true }
+        switch productId {
+        case .adFreeYearly:
+            return plan == .adFree && activeProducts.contains(.adFreeMonthly) && !activeProducts.contains(.adFreeYearly)
+        case .yearly:
+            return plan == .plus && activeProducts.contains(.monthly) && !activeProducts.contains(.yearly)
+        case .proYearly:
+            return plan == .pro && activeProducts.contains(.proMonthly) && !activeProducts.contains(.proYearly)
+        default:
+            return false
+        }
+    }
     private var catalogReceipt: PaywallAdultReceipt?
     private var statusReceipt: PaywallAdultReceipt?
     private var catalogRequestID = UUID()
@@ -164,7 +179,7 @@ final class StoreKitManager {
         }
         guard ownsUI(), !Task.isCancelled, productId.isSubscription, productId != .family,
               productId.plan != .adFree || AdConfig.isEnabled,
-              !isPurchasing, !isLoadingCatalog, !productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
+              !isPurchasing, !isLoadingCatalog, canPurchase(productId, in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
         guard let product = visibleProducts(for: receipt).first(where: { $0.id == productId.rawValue }) else {
             report("Store catalog is loading — try again online.")
             return
@@ -251,6 +266,7 @@ final class StoreKitManager {
     }
 
     func apply(_ active: Set<PlusProductId>, settings: SettingsStore) {
+        activeProducts = active
         let plan = active.map(\.plan).max() ?? .free
         let removed = active.contains(.removeAds)
         settings.studyPlan = plan

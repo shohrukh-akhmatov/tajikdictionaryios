@@ -444,33 +444,64 @@ final class SettingsStore {
         _ = key
     }
 
-    /// Enqueues a verified durable receipt and replays all pending receipts idempotently.
+    private var pendingMilestoneKey: String? {
+        milestoneKey.map { "pending_\($0)" }
+    }
+
+    /// Two-phase crash-safe persistence: persist pending receipt BEFORE projecting onto milestones.
     func recordQualifiedPracticeReceipt(_ receipt: QualifiedPracticeReceipt, at now: Date = Date(), current: () -> Bool) {
-        guard current(), let key = milestoneKey else { return }
+        guard current(), let key = milestoneKey, let pendingKey = pendingMilestoneKey,
+              receipt.isValid(for: activeProfileId) else { return }
+        var pendingQueue = loadPendingReceipts(forKey: pendingKey)
+        if !pendingQueue.contains(where: { $0.receiptID == receipt.receiptID }),
+           practiceMilestones?.appliedReceiptIDs.contains(receipt.receiptID) != true {
+            pendingQueue.append(receipt)
+            if pendingQueue.count > PracticeMilestones.maxPendingReceipts {
+                pendingQueue.removeFirst(pendingQueue.count - PracticeMilestones.maxPendingReceipts)
+            }
+            guard let pendingData = try? JSONEncoder().encode(pendingQueue),
+                  current(), pendingKey == pendingMilestoneKey else { return }
+            defaults.set(pendingData, forKey: pendingKey)
+        }
+        replayPendingPracticeReceipts(at: now, current: current)
+        _ = key
+    }
+
+    private func loadPendingReceipts(forKey pendingKey: String) -> [QualifiedPracticeReceipt] {
+        guard let data = defaults.data(forKey: pendingKey), data.count <= 32_768,
+              let list = try? JSONDecoder().decode([QualifiedPracticeReceipt].self, from: data)
+        else { return [] }
+        return list
+    }
+
+    /// Replays any persisted pending receipts on launch/resume without double-counting.
+    func replayPendingPracticeReceipts(at now: Date = Date(), current: () -> Bool) {
+        guard current(), let key = milestoneKey, let pendingKey = pendingMilestoneKey else { return }
+        var pendingQueue = loadPendingReceipts(forKey: pendingKey)
+        let legacyPending = practiceMilestones?.pendingReceipts ?? []
+        if pendingQueue.isEmpty && legacyPending.isEmpty { return }
+        for item in legacyPending where !pendingQueue.contains(where: { $0.receiptID == item.receiptID }) {
+            pendingQueue.append(item)
+        }
         var record: PracticeMilestones
         if defaults.object(forKey: key) == nil {
-            record = PracticeMilestones(day: PracticeMilestones.localDay(now), goal: dailyGoal)
+            let seedDay = pendingQueue.first.map {
+                PracticeMilestones.localDay(Date(timeIntervalSince1970: Double($0.completedAtEpochMs) / 1000.0))
+            } ?? PracticeMilestones.localDay(now)
+            record = PracticeMilestones(day: seedDay, goal: dailyGoal)
         } else {
             guard let stored = practiceMilestones else { return }
             record = stored
         }
-        record.enqueuePendingReceipt(receipt, expectedOwnerID: activeProfileId)
-        record.replayPendingReceipts(expectedOwnerID: activeProfileId, target: dailyGoal)
-        guard record.valid, record != practiceMilestones, let data = try? JSONEncoder().encode(record),
-              current(), key == milestoneKey else { return }
-        defaults.set(data, forKey: key)
-        if defaults.data(forKey: key) == data { milestoneRevision = UUID() }
-    }
-
-    /// Replays any persisted pending receipts on launch/resume without double-counting.
-    func replayPendingPracticeReceipts(current: () -> Bool) {
-        guard current(), let key = milestoneKey, var record = practiceMilestones,
-              !record.pendingReceipts.isEmpty else { return }
+        record.pendingReceipts = pendingQueue
         record.replayPendingReceipts(expectedOwnerID: activeProfileId, target: dailyGoal)
         guard record.valid, let data = try? JSONEncoder().encode(record),
               current(), key == milestoneKey else { return }
         defaults.set(data, forKey: key)
-        if defaults.data(forKey: key) == data { milestoneRevision = UUID() }
+        if defaults.data(forKey: key) == data {
+            defaults.removeObject(forKey: pendingKey)
+            milestoneRevision = UUID()
+        }
     }
 
     var adsRemovedEffective: Bool {
@@ -480,15 +511,35 @@ final class SettingsStore {
             (practiceMilestones?.isGrantActive(nowEpochMs: nowMs) == true)
     }
 
+    private func fluencyCheckpointKey(for ownerID: String) -> String {
+        "fluency_checkpoint_v1_\(Data(ownerID.utf8).base64EncodedString())"
+    }
+
+    private func fluencyIncarnationKey(for ownerID: String) -> String {
+        "fluency_incarnation_v1_\(Data(ownerID.utf8).base64EncodedString())"
+    }
+
+    /// Persistent per-profile store incarnation surviving process restarts (reset on profile deletion).
+    func fluencyStoreIncarnation(for ownerID: String) -> String {
+        guard !ownerID.isEmpty else { return "" }
+        let key = fluencyIncarnationKey(for: ownerID)
+        if let existing = defaults.string(forKey: key), !existing.isEmpty {
+            return existing
+        }
+        let created = UUID().uuidString
+        defaults.set(created, forKey: key)
+        return created
+    }
+
     /// Owner-scoped durable Fluency Sprint checkpoint storage (never shared across profiles).
     func fluencyCheckpointData(for ownerID: String) -> Data? {
         guard !ownerID.isEmpty else { return nil }
-        return defaults.data(forKey: "fluency_checkpoint_v1_\(Data(ownerID.utf8).base64EncodedString())")
+        return defaults.data(forKey: fluencyCheckpointKey(for: ownerID))
     }
 
     func saveFluencyCheckpointData(_ data: Data?, for ownerID: String) {
         guard !ownerID.isEmpty else { return }
-        let key = "fluency_checkpoint_v1_\(Data(ownerID.utf8).base64EncodedString())"
+        let key = fluencyCheckpointKey(for: ownerID)
         if let data, data.count <= 16_384 {
             defaults.set(data, forKey: key)
         } else {
@@ -1417,8 +1468,8 @@ final class SettingsStore {
     }
 
     func switchProfile(to id: String, now: Date = .now) {
-        guard id == activeProfile.id || studyPlan == .pro else { return }
-        guard profiles.contains(where: { $0.id == id }) else { return }
+        guard let target = profiles.first(where: { $0.id == id }) else { return }
+        guard id == activeProfile.id || studyPlan == .pro || (activeProfile.isChild && target.kind == .adult) else { return }
         activeProfileId = id
         lastProfileSwitchEpoch = now.timeIntervalSince1970
         reloadActiveProfileSettings()
@@ -1552,6 +1603,8 @@ final class SettingsStore {
         defaults.removeObject(forKey: Keys.streakShieldsAvailable(for: profileId))
         defaults.removeObject(forKey: Keys.deletedFavoriteIds(for: profileId))
         defaults.removeObject(forKey: Keys.recentGrammarFsrsItemIds(for: profileId))
+        defaults.removeObject(forKey: fluencyCheckpointKey(for: profileId))
+        defaults.removeObject(forKey: fluencyIncarnationKey(for: profileId))
     }
 
     // MARK: - Per-Profile SwiftData ModelContainer & Cloud/File Backup
@@ -2069,7 +2122,7 @@ struct PracticeMilestones: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case day, weekDays, until, items, independent, goal, previous
-        case lastObservedEpochMs, missedSessions, missedDays, appliedReceiptIDs, pendingReceipts
+        case lastObservedEpochMs, missedSessions, missedDays, appliedReceiptIDs, appliedReceiptOrder, pendingReceipts
     }
 
     struct Counts: Codable, Equatable {
@@ -2088,12 +2141,13 @@ struct PracticeMilestones: Codable, Equatable {
     var missedSessions: Int = 0
     var missedDays: Int = 0
     var appliedReceiptIDs: Set<String> = []
+    var appliedReceiptOrder: [String] = []
     var pendingReceipts: [QualifiedPracticeReceipt] = []
 
     init(day: Date, weekDays: Int = 0, until: Date = .distantPast, items: Set<Int64> = [],
          independent: Int = 0, goal: Int, previous: [Counts] = [], lastObservedEpochMs: Int64 = 0,
          missedSessions: Int = 0, missedDays: Int = 0, appliedReceiptIDs: Set<String> = [],
-         pendingReceipts: [QualifiedPracticeReceipt] = []) {
+         appliedReceiptOrder: [String] = [], pendingReceipts: [QualifiedPracticeReceipt] = []) {
         self.day = day
         self.weekDays = weekDays
         self.until = until
@@ -2105,6 +2159,7 @@ struct PracticeMilestones: Codable, Equatable {
         self.missedSessions = missedSessions
         self.missedDays = missedDays
         self.appliedReceiptIDs = appliedReceiptIDs
+        self.appliedReceiptOrder = appliedReceiptOrder.isEmpty ? appliedReceiptIDs.sorted() : appliedReceiptOrder.filter { appliedReceiptIDs.contains($0) }
         self.pendingReceipts = pendingReceipts
     }
 
@@ -2122,6 +2177,8 @@ struct PracticeMilestones: Codable, Equatable {
         missedSessions = try c.decodeIfPresent(Int.self, forKey: .missedSessions) ?? 0
         missedDays = try c.decodeIfPresent(Int.self, forKey: .missedDays) ?? 0
         appliedReceiptIDs = try c.decodeIfPresent(Set<String>.self, forKey: .appliedReceiptIDs) ?? []
+        let decodedOrder = try c.decodeIfPresent([String].self, forKey: .appliedReceiptOrder) ?? []
+        appliedReceiptOrder = decodedOrder.isEmpty ? appliedReceiptIDs.sorted() : decodedOrder.filter { appliedReceiptIDs.contains($0) }
         pendingReceipts = try c.decodeIfPresent([QualifiedPracticeReceipt].self, forKey: .pendingReceipts) ?? []
     }
 
@@ -2199,7 +2256,9 @@ struct PracticeMilestones: Codable, Equatable {
               !appliedReceiptIDs.contains(receipt.receiptID),
               !pendingReceipts.contains(where: { $0.receiptID == receipt.receiptID }) else { return }
         pendingReceipts.append(receipt)
-        if pendingReceipts.count > 64 { pendingReceipts.removeFirst(pendingReceipts.count - 64) }
+        if pendingReceipts.count > Self.maxPendingReceipts {
+            pendingReceipts.removeFirst(pendingReceipts.count - Self.maxPendingReceipts)
+        }
     }
 
     /// Replays all pending receipts idempotently by receiptID.
@@ -2217,16 +2276,24 @@ struct PracticeMilestones: Codable, Equatable {
               !appliedReceiptIDs.contains(receipt.receiptID) else { return false }
         if lastObservedEpochMs > 0 && receipt.completedAtEpochMs < lastObservedEpochMs { return false }
         let date = Date(timeIntervalSince1970: Double(receipt.completedAtEpochMs) / 1000.0)
-        guard receipt.localDayKey == Self.localDayKey(date),
+        guard Self.localDay(date) >= day,
+              receipt.localDayKey == Self.localDayKey(date),
               receipt.isoWeekKey == Self.isoWeekKey(date) else { return false }
         record(now: date, id: receipt.itemID, unaided: receipt.unaided, target: target)
         appliedReceiptIDs.insert(receipt.receiptID)
-        if appliedReceiptIDs.count > Self.maxAppliedReceipts {
-            appliedReceiptIDs = Set(appliedReceiptIDs.sorted().suffix(Self.maxAppliedReceipts))
+        appliedReceiptOrder.append(receipt.receiptID)
+        while appliedReceiptOrder.count > Self.maxAppliedReceipts {
+            let evicted = appliedReceiptOrder.removeFirst()
+            appliedReceiptIDs.remove(evicted)
         }
         missedSessions = 0
         lastObservedEpochMs = max(lastObservedEpochMs, receipt.completedAtEpochMs)
         return true
+    }
+
+    mutating func observeClock(nowEpochMs: Int64) {
+        guard nowEpochMs > 0 else { return }
+        lastObservedEpochMs = max(lastObservedEpochMs, nowEpochMs)
     }
 
     mutating func recordMissedPlannedSession(nowEpochMs: Int64) {
@@ -2239,7 +2306,11 @@ struct PracticeMilestones: Codable, Equatable {
         let today = Self.localDay(now)
         let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded(.down))
         guard today > day, nowMs > 0, lastObservedEpochMs == 0 || nowMs >= lastObservedEpochMs else { return }
-        let gap = Int((today.timeIntervalSince(day) / 86_400).rounded())
+        let lastObsDay = lastObservedEpochMs > 0
+            ? Self.localDay(Date(timeIntervalSince1970: Double(lastObservedEpochMs) / 1000.0))
+            : day
+        let baseDay = (lastObsDay > day && lastObsDay <= today) ? lastObsDay : day
+        let gap = Int((today.timeIntervalSince(baseDay) / 86_400).rounded())
         if gap > 0 { missedDays = min(missedDays + gap, 3650) }
         lastObservedEpochMs = max(lastObservedEpochMs, nowMs)
     }

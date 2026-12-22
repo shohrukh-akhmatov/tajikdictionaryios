@@ -40,7 +40,6 @@ struct RootView: View {
     private var showPlacementTest: Bool { placementLaunch != nil }
     @State private var defaultTabApplied = false
     @State private var quickLookupQuery: String? = nil
-    @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
     @State private var quickPractice: WordGameLaunchReceipt?
     @State private var showListening = false
     @State private var showReader = false
@@ -59,9 +58,9 @@ struct RootView: View {
     private var quickLookupBinding: Binding<String?> { $quickLookupQuery }
 
     var body: some View {
-        let renderedPractice = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+        let renderedPractice = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: savedWordOrigin)
         let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext,
-                                                                           mountedOrigin: wordGameOrigin)
+                                                                           mountedOrigin: savedWordOrigin)
         let registeredPrivateOwner = privateRegisteredOwner
         let renderedPrivateVisit = privateCallIngress.rootVisit
         let renderedPrivateEpoch = privateCallIngress.routeEpoch
@@ -81,13 +80,13 @@ struct RootView: View {
                         TodayView(
                             onContinuePractice: { count, starter in
                                 guard quickPractice == nil, let renderedPractice,
-                                      renderedPractice.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
+                                      renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
                                 privateCallIngress.revokeRoute()
                                 quickPractice = renderedPractice.receipt(source: .smartMix, roundSize: count, isStarterRound: starter)
                             },
                             onStartComeback: { ids in
                                 guard quickPractice == nil, let renderedPractice, !ids.isEmpty,
-                                      renderedPractice.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
+                                      renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
                                 privateCallIngress.revokeRoute()
                                 quickPractice = renderedPractice.receipt(source: .smartMix, roundSize: ids.count, priorityCardIds: ids)
                             },
@@ -99,7 +98,7 @@ struct RootView: View {
                             onOpenGrammarUnit: { unitId in
                                 guard !settings.activeProfile.isChild else { return }
                                 let receipt = renderedPlacement.flatMap {
-                                    settings.isCurrentPracticeCheckLaunch($0, owningContext: modelContext, mountedOrigin: wordGameOrigin) ? $0 : nil
+                                    settings.isCurrentPracticeCheckLaunch($0, owningContext: modelContext, mountedOrigin: savedWordOrigin) ? $0 : nil
                                 }
                                 privateCallIngress.revokeRoute()
                                 requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId, placementReceipt: receipt)
@@ -134,7 +133,7 @@ struct RootView: View {
                     GrammarRoadmapView(onOpenPlacement: {
                         guard placementLaunch == nil, !settings.activeProfile.isChild, let renderedPlacement,
                               settings.isCurrentPracticeCheckLaunch(renderedPlacement, owningContext: modelContext,
-                                                                    mountedOrigin: wordGameOrigin) else { return }
+                                                                    mountedOrigin: savedWordOrigin) else { return }
                         privateCallIngress.revokeRoute()
                         placementLaunch = renderedPlacement
                     })
@@ -232,7 +231,15 @@ struct RootView: View {
             if !code.isEmpty { privateCallIngress.revokeRoute() }
         }
         .onChange(of: privateCompetingModal) { _, shown in
-            if shown { privateCallIngress.revokeRoute() } else { attemptBindColdOffer() }
+            if shown {
+                if showOnboarding && privateCallIngress.pending == nil && privateCallIngress.handoff == nil {
+                    privateCallIngress.revokeActiveRouteOnly()
+                } else {
+                    privateCallIngress.revokeRoute()
+                }
+            } else {
+                attemptBindColdOffer()
+            }
         }
         .onChange(of: selectedTab) { _, tab in
             if tab != .duels { privateCallIngress.revokeRoute() }
@@ -253,6 +260,10 @@ struct RootView: View {
             AdsManager.shared.installTimestampEpoch = settings.installTimestampEpoch
             // Preserve saved data until a dictionary upgrade can prove sense identity.
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
+            settings.replayPendingPracticeReceipts {
+                settings.activeProfile.kind == .adult &&
+                    settings.profiles.contains { $0.id == settings.activeProfileId && $0.kind == .adult }
+            }
             checkOnboarding()
             applyAdaptiveDefaultTab()
             _ = await SupabaseSyncClient.shared.fetchRemoteConfigCached(settings: settings)
@@ -277,6 +288,10 @@ struct RootView: View {
             if oldPhase == .active && phase != .active { privateCallIngress.revokeRoute() }
             if phase == .active {
                 attemptBindColdOffer()
+                settings.replayPendingPracticeReceipts {
+                    settings.activeProfile.kind == .adult &&
+                        settings.profiles.contains { $0.id == settings.activeProfileId && $0.kind == .adult }
+                }
                 Task { await StoreKitManager.shared.recomputeEntitlements(settings: settings) }
             }
         }
@@ -354,7 +369,7 @@ struct RootView: View {
             pendingGrammarPlacement = nil
             guard placementLaunch == nil, !settings.activeProfile.isChild,
                   settings.isCurrentPracticeCheckLaunch(receipt, owningContext: modelContext,
-                                                        mountedOrigin: wordGameOrigin) else { return }
+                                                        mountedOrigin: savedWordOrigin) else { return }
             privateCallIngress.revokeRoute()
             placementLaunch = receipt
         }) { unitTarget in
@@ -363,7 +378,7 @@ struct RootView: View {
                     guard requestedGrammarUnit?.generation == unitTarget.generation, placementLaunch == nil,
                           !settings.activeProfile.isChild, let receipt = unitTarget.placementReceipt,
                           settings.isCurrentPracticeCheckLaunch(receipt, owningContext: modelContext,
-                                                                mountedOrigin: wordGameOrigin) else { return }
+                                                                mountedOrigin: savedWordOrigin) else { return }
                     pendingGrammarPlacement = receipt
                     requestedGrammarUnit = nil
                 }
@@ -414,7 +429,7 @@ struct RootView: View {
         .fullScreenCover(isPresented: $showFluencySprint) {
             FluencySprintView(
                 initialCheckpointData: settings.fluencyCheckpointData(for: settings.activeProfileId),
-                expectedStoreIncarnation: savedWordOrigin?.activation.uuidString
+                expectedStoreIncarnation: settings.fluencyStoreIncarnation(for: settings.activeProfileId)
             )
                 .environment(settings)
         }
@@ -510,7 +525,7 @@ struct RootView: View {
         case .practice:
             // This explicit incoming action may capture the actual current mounted owner.
             guard quickPractice == nil,
-                  let origin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
+                  let origin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
             quickPractice = origin.receipt(source: .smartMix, roundSize: 5)
         case .duelsBoard:
             guard canOpenAdultLinkRoute else { return }

@@ -319,10 +319,8 @@ struct ReaderView: View {
                     defer { importing = false }
                     do {
                         let content = try await Task.detached(priority: .userInitiated) {
-                            guard url.startAccessingSecurityScopedResource() else {
-                                throw ReaderDocumentError.cannotReadFile
-                            }
-                            defer { url.stopAccessingSecurityScopedResource() }
+                            let accessed = url.startAccessingSecurityScopedResource()
+                            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                             return try DocumentTextExtractor.extractText(from: url)
                         }.value
                         try Task.checkCancellation()

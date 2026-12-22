@@ -157,10 +157,10 @@ enum FreshLocalCommitResult: Equatable {
 /// pending/orphan/committed file, no cleanup, overwrite, or destructive retry.
 @MainActor
 enum FreshLocalRegistration {
-    static let pendingName = "JahonFreshRegistration-v1.pending"
-    static let committedName = "JahonFreshRegistration-v1.committed"
-    static let publicationName = "JahonFreshRegistration-v1.published"
-    static let privateDirectoryPrefix = "JahonFreshLocal-v1-"
+    nonisolated static let pendingName = "JahonFreshRegistration-v1.pending"
+    nonisolated static let committedName = "JahonFreshRegistration-v1.committed"
+    nonisolated static let publicationName = "JahonFreshRegistration-v1.published"
+    nonisolated static let privateDirectoryPrefix = "JahonFreshLocal-v1-"
     private static let maxRecordBytes = 65_536
 
     private struct Root {

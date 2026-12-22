@@ -320,6 +320,7 @@ extension StudyAccessTests {
         let expiryMs = Int64((state.until.timeIntervalSince1970 * 1000.0).rounded(.down))
         XCTAssertTrue(state.isGrantActive(nowEpochMs: expiryMs - 1))
         XCTAssertFalse(state.isGrantActive(nowEpochMs: expiryMs))
+        state.observeClock(nowEpochMs: expiryMs)
 
         // Rolled-back clock cannot re-grant or extend expiry.
         let rolledBack = Date(timeIntervalSince1970: Double(expiryMs - 86_400_000) / 1000.0)
@@ -328,10 +329,13 @@ extension StudyAccessTests {
         XCTAssertEqual(state, before)
         XCTAssertFalse(state.isGrantActive(nowEpochMs: expiryMs - 86_400_000))
 
-        // Missed calendar days vs missed planned sessions.
+        // Missed calendar days vs missed planned sessions (observeCalendarDays is idempotent).
         let later = try XCTUnwrap(cal.date(byAdding: .day, value: 8, to: monday))
         state.observeCalendarDays(now: later)
         XCTAssertGreaterThanOrEqual(state.missedDays, 3)
+        let missedAfterFirst = state.missedDays
+        state.observeCalendarDays(now: later)
+        XCTAssertEqual(state.missedDays, missedAfterFirst)
         XCTAssertEqual(state.missedSessions, 0)
         XCTAssertNil(state.missedSessionsSuggestion())
 

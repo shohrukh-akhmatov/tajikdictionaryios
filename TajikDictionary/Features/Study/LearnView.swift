@@ -431,7 +431,7 @@ private struct LearnContent: View {
             .fullScreenCover(isPresented: $showFluencySprint) {
                 FluencySprintView(
                     initialCheckpointData: settings.fluencyCheckpointData(for: settings.activeProfileId),
-                    expectedStoreIncarnation: origin?.activation.uuidString
+                    expectedStoreIncarnation: settings.fluencyStoreIncarnation(for: settings.activeProfileId)
                 )
             }
             .alert(AppLanguage.localized("Check my level"), isPresented: $showTrainingPlacementPrompt,

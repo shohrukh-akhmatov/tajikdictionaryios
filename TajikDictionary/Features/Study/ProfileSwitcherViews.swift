@@ -320,7 +320,14 @@ struct ProfileSwitcherSheet: View {
                             .background(AppTheme.accentSoft, in: Capsule())
                     }
 
-                    ForEach(settings.studyPlan == .pro ? settings.profiles : [settings.activeProfile]) { profile in
+                    let visibleProfiles: [LearnerProfile] = {
+                        if settings.studyPlan == .pro { return settings.profiles }
+                        if settings.activeProfile.isChild {
+                            return settings.profiles.filter { $0.id == settings.activeProfile.id || !$0.isChild }
+                        }
+                        return [settings.activeProfile]
+                    }()
+                    ForEach(visibleProfiles) { profile in
                         let isSelected = profile.id == settings.activeProfile.id
                         let accent = Color.fromProfileHex(profile.colorHex)
                         let stat = settings.profileStats[profile.id]
@@ -422,7 +429,7 @@ struct ProfileSwitcherSheet: View {
                     HStack(spacing: 10) {
                         Image(systemName: "icloud.and.arrow.up")
                             .foregroundStyle(AppTheme.accent)
-                        Text(AppLanguage.localized( "Export your profiles anytime from Settings. Online backup is available with Plus."))
+                        Text(AppLanguage.localized("Export your profiles anytime from Settings."))
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                     }

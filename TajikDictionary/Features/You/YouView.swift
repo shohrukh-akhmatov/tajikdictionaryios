@@ -281,23 +281,25 @@ struct YouView: View {
                 }
 
                 Section {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle(AppLanguage.localized("Anonymous Progress Metrics"), isOn: $settings.analyticsOptIn)
-                            .onChange(of: settings.analyticsOptIn) { _, enabled in
-                                if enabled {
-                                    let inst = settings.installId
-                                    Task {
-                                        _ = await SupabaseSyncClient.shared.logAnonymousFunnelEvent(
-                                            installId: inst,
-                                            eventName: "analytics_opt_in_enabled",
-                                            props: ["platform": "ios"]
-                                        )
+                    if !settings.activeProfile.isChild {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Toggle(AppLanguage.localized("Anonymous Progress Metrics"), isOn: $settings.analyticsOptIn)
+                                .onChange(of: settings.analyticsOptIn) { _, enabled in
+                                    if enabled {
+                                        let inst = settings.installId
+                                        Task {
+                                            _ = await SupabaseSyncClient.shared.logAnonymousFunnelEvent(
+                                                installId: inst,
+                                                eventName: "analytics_opt_in_enabled",
+                                                props: ["platform": "ios"]
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                        Text(AppLanguage.localized("Optional zero-PII study funnel telemetry"))
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
+                            Text(AppLanguage.localized("Optional zero-PII study funnel telemetry"))
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
                     }
                     if let receipt = renderedProgressReceipt {
                         NavigationLink {

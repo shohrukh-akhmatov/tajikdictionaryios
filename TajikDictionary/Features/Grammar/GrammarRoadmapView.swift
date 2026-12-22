@@ -328,7 +328,7 @@ struct GrammarRoadmapView: View {
             .frame(maxWidth: .infinity, minHeight: 200)
     }
 
-    private func indexRetry(message: String, request: GrammarRoadmapIndexRequest) -> some View {
+    private func indexRetry(message: String.LocalizationValue, request: GrammarRoadmapIndexRequest) -> some View {
         VStack(spacing: 12) {
             Text(AppLanguage.localized(message))
                 .fixedSize(horizontal: false, vertical: true)

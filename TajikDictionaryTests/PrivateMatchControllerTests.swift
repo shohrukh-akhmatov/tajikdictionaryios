@@ -175,6 +175,16 @@ final class PrivateMatchControllerTests: XCTestCase {
             makeSnapshotData(deadlineMs: 42_000, observedAtMs: 12_000),
             request: req, slot: "acceptor", lexiconVersion: "synthetic-en-v1"
         ))
+        // Settled timeout before deadlineMs + 750ms grace is rejected; at grace passes.
+        let settledExtra = #","winnerSlot":"creator","timedOutSlot":"acceptor","reason":"timeout""#
+        XCTAssertNil(PrivateMatchWire.decodeCurrentMatch(
+            makeSnapshotData(deadlineMs: 42_000, observedAtMs: 42_749, status: "settled", extra: settledExtra),
+            request: req, slot: "acceptor", lexiconVersion: "synthetic-en-v1"
+        ))
+        XCTAssertNotNil(PrivateMatchWire.decodeCurrentMatch(
+            makeSnapshotData(deadlineMs: 42_000, observedAtMs: 42_750, status: "settled", extra: settledExtra),
+            request: req, slot: "acceptor", lexiconVersion: "synthetic-en-v1"
+        ))
         // Stale cursor (fromTurn mismatch and nextCursor > turn).
         XCTAssertNil(PrivateMatchWire.decodeCurrentMatch(
             makeSnapshotData(turn: 1, fromTurn: 1, nextCursor: 1),

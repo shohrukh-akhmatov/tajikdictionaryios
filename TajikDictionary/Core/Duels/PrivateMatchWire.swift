@@ -384,7 +384,9 @@ enum PrivateMatchWire {
                   let timedOutSlot = f["timedOutSlot"]?.string, validSlot(timedOutSlot),
                   winnerSlot != timedOutSlot,
                   timedOutSlot == currentSlot,
-                  let reason = f["reason"]?.string, reason == "timeout"
+                  let reason = f["reason"]?.string, reason == "timeout",
+                  deadlineMs <= maxSafe - timeoutGraceMs,
+                  observedAtMs >= deadlineMs + timeoutGraceMs
             else { return nil }
             settlement = .init(matchId: request.matchId, generation: request.generation,
                                expectedTurn: turn, winnerSlot: winnerSlot,

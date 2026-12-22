@@ -209,6 +209,11 @@ final class PrivateCallIngressState {
     /// the cold offer, open offer and any transferred receipt. No cleanup/persistence.
     func revokeRoute() {
         revokeColdOffer()
+        revokeActiveRouteOnly()
+    }
+
+    /// Retires any bound/warm offer without discarding an unbound coldOffer waiting for onboarding.
+    func revokeActiveRouteOnly() {
         offerExpiryTask?.cancel()
         offerExpiryTask = nil
         pending?.invitation.retire()

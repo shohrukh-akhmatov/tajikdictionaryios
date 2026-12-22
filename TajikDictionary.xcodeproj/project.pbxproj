@@ -12,7 +12,6 @@
 		73401227E27046883F0B315D /* TajikDictionaryWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 45CA23676F3AE0E127342AEB /* TajikDictionaryWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		7D0A00000000000000000113 /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
 		7D0A00000000000000000114 /* grammar_course.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9B /* grammar_course.json */; };
-		7D0A00000000000000000115 /* duel_lexicon_v1.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9C /* duel_lexicon_v1.json */; };
 		7D0A00000000000000000116 /* media_catalog_seed.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9D /* media_catalog_seed.json */; };
 		7D0A00000000000000000117 /* placement_diagnostic.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9E /* placement_diagnostic.json */; };
 		7D0A00000000000000000118 /* duel_lexicon_v2.json in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9F /* duel_lexicon_v2.json */; };
@@ -61,10 +60,9 @@
 /* Begin PBXFileReference section */
 		02BDECB6D5C3E2340E9EB311 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		45CA23676F3AE0E127342AEB /* TajikDictionaryWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TajikDictionaryWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		4A915EEBB020937E52581F0D /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		4A915EEBB020937E52581F0D /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; name = dictionary.sqlite; path = shared/dist/dictionary.sqlite; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEB9B /* grammar_course.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = grammar_course.json; path = shared/dist/grammar_course.json; sourceTree = "<group>"; };
-		73A84AF8D44DA766AF5DEB9C /* duel_lexicon_v1.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = duel_lexicon_v1.json; path = shared/dist/duel_lexicon_v1.json; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEB9D /* media_catalog_seed.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = media_catalog_seed.json; path = shared/dist/media_catalog_seed.json; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEB9E /* placement_diagnostic.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = placement_diagnostic.json; path = shared/dist/placement_diagnostic.json; sourceTree = "<group>"; };
 		73A84AF8D44DA766AF5DEB9F /* duel_lexicon_v2.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = duel_lexicon_v2.json; path = shared/dist/duel_lexicon_v2.json; sourceTree = "<group>"; };
@@ -72,8 +70,8 @@
 		73A84AF8D44DA766AF5DEBA1 /* listening_sentences_en.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = listening_sentences_en.json; path = shared/dist/listening_sentences_en.json; sourceTree = "<group>"; };
 		7D0A00000000000000000011 /* TajikDictionary.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TajikDictionary.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7D0A00000000000000000012 /* TajikDictionaryTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TajikDictionaryTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/SwiftUI.framework; sourceTree = DEVELOPER_DIR; };
-		C12BC18415C6F211F2B34A03 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/WidgetKit.framework; sourceTree = DEVELOPER_DIR; };
+		8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		C12BC18415C6F211F2B34A03 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		C90E3B5329609D0FD448B5CA /* WordOfTheDayWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WordOfTheDayWidget.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -149,7 +147,6 @@
 				0DC95AAEAF4DB926A70F310F /* TajikDictionaryWidget */,
 				73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */,
 				73A84AF8D44DA766AF5DEB9B /* grammar_course.json */,
-				73A84AF8D44DA766AF5DEB9C /* duel_lexicon_v1.json */,
 				73A84AF8D44DA766AF5DEB9F /* duel_lexicon_v2.json */,
 				73A84AF8D44DA766AF5DEB9D /* media_catalog_seed.json */,
 				73A84AF8D44DA766AF5DEB9E /* placement_diagnostic.json */,
@@ -303,7 +300,6 @@
 			files = (
 				7D0A00000000000000000113 /* dictionary.sqlite in Resources */,
 				7D0A00000000000000000114 /* grammar_course.json in Resources */,
-				7D0A00000000000000000115 /* duel_lexicon_v1.json in Resources */,
 				7D0A00000000000000000118 /* duel_lexicon_v2.json in Resources */,
 				7D0A00000000000000000116 /* media_catalog_seed.json in Resources */,
 				7D0A00000000000000000117 /* placement_diagnostic.json in Resources */,

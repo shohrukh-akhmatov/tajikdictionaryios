@@ -66,7 +66,6 @@ struct PlusPaywallSheetView: View {
                         }
                     }
                     Section("Jahon Plus") {
-                        Label("Online backup and restore", systemImage: "icloud")
                         Label("Unlimited English grammar checks and tap-to-translate", systemImage: "text.book.closed")
                         Label("Writing Studio, written role-play and dictation", systemImage: "pencil")
                         Label("Unit and level tests, exam packs and ad-free study", systemImage: "graduationcap")
@@ -125,6 +124,18 @@ struct PlusPaywallSheetView: View {
                             }
                         }
                         .disabled(store.isPurchasing || store.catalogRequestInFlight)
+                    }
+
+                    Section {
+                        Text("Payment is charged to your Apple ID account at confirmation of purchase. Subscriptions automatically renew unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in your App Store Account Settings.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Link(AppLanguage.localized("Privacy Policy"),
+                             destination: SettingsExternalDestination.privacyPolicy.url(language: settings.appLanguage))
+                        Link(AppLanguage.localized("Terms of Use"),
+                             destination: SettingsExternalDestination.termsOfUse.url(language: settings.appLanguage))
+                    } header: {
+                        Text("Subscription Terms")
                     }
                 }
                 .navigationTitle("Jahon plans")
@@ -212,6 +223,7 @@ struct PlusPaywallSheetView: View {
     private func purchaseRows(_ plans: [PlusProductId], receipt: PaywallAdultReceipt) -> some View {
         ForEach(plans) { item in
             if let product = store.visibleProducts(for: receipt).first(where: { $0.id == item.rawValue }) {
+                let isYearly = item == .yearly || item == .proYearly || item == .adFreeYearly
                 Button {
                     guard currentReceipt() == receipt else { return }
                     Task {
@@ -220,12 +232,15 @@ struct PlusPaywallSheetView: View {
                     }
                 } label: {
                     HStack {
-                        Text(item == .yearly || item == .proYearly || item == .adFreeYearly ? "Yearly" : "Monthly")
+                        Text(isYearly ? "Yearly" : "Monthly")
                         Spacer()
                         Text(product.displayPrice).bold()
+                        Text(isYearly ? "/year" : "/month")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .disabled(store.isPurchasing || store.catalogRequestInFlight || item.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved))
+                .disabled(store.isPurchasing || store.catalogRequestInFlight || !store.canPurchase(item, in: settings.studyPlan, adsRemoved: settings.adsRemoved))
             }
         }
     }

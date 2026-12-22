@@ -143,8 +143,9 @@ final class PreOpenLegacyInventoryTests: XCTestCase {
         try makeFixture { appSupport, documents, backups in
             let row = FavoritesBackup.Record(entryId: 42, lang: "tg", headword: "китоб", preview: "book", addedAt: 100)
             let v1Bytes = try FavoritesBackup.encodeRecords([row], exportedAtMs: 100)
+            let favoriteItem = FavoriteItem(entryId: 42, lang: "tg", headword: "китоб", preview: "book", addedAt: Date(timeIntervalSince1970: 0.1))
             let v2Bytes = try FavoritesBackup.encodeFull(
-                favorites: [row],
+                favorites: [favoriteItem],
                 flashcards: [],
                 dailyLogs: [],
                 placement: nil,
