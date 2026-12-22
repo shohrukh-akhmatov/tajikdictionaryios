@@ -10,8 +10,16 @@ struct QuickLookupSheetView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.savedWordProfileOrigin) private var origin
 
-    @State private var readerSummary: String?
+    @State private var owner: WordGameMountedOwner?
+    @State private var saveError: EntryDetailWriteError?
+    private var currentOwner: WordGameMountedOwner? {
+        WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: origin)
+    }
+
+    @State private var summary = ""
+    @State private var loadedQuery: String?
     @State private var blocked = false
     @State private var isLoading = true
     @State private var detail: EntryDetail?
@@ -44,7 +52,6 @@ struct QuickLookupSheetView: View {
                             }
                         }
 
-                        let summary = readerSummary ?? detail.translations.values.flatMap { $0 }.map(\.headword).prefix(4).joined(separator: ", ")
                         Text(summary)
                             .font(.headline)
                             .foregroundStyle(AppTheme.textSecondary)
@@ -68,7 +75,14 @@ struct QuickLookupSheetView: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.adaptiveBorderedProminent)
-                            .disabled(saved)
+                            .disabled(saved || owner == nil || owner != currentOwner || saveError == .saveUnconfirmed)
+                            if let saveError {
+                                Text(saveError == .saveUnconfirmed
+                                     ? AppLanguage.localized("Could not confirm saved change. Please reopen this word.")
+                                     : AppLanguage.localized("Could not save this change."))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.error)
+                            }
 
                             if readerMode == nil {
                                 Button {
@@ -97,52 +111,63 @@ struct QuickLookupSheetView: View {
         }
         .presentationDetents([.medium, .large])
         .task(id: query) {
-            if let readerMode {
-                guard isLoading else { return }
-                let result = try? await repository?.readingTranslation(query, mode: readerMode)
-                guard !Task.isCancelled else { return }
-                if let (loaded, summary) = result {
-                    blocked = !settings.consume(.translations)
-                    readerSummary = summary
-                    detail = loaded
-                    let id = loaded.entry.id
-                    let request = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
-                    saved = (try? modelContext.fetch(request).first) != nil
-                }
-                isLoading = false
-                return
-            }
-            isLoading = true
+            guard isLoading || loadedQuery != query else { return }
+            let captured = currentOwner
+            owner = captured
             saved = false
-            let mode = settings.mode
-            let outcome = try? await repository?.search(query: query, mode: mode, limit: 5)
-            guard !Task.isCancelled else { return }
-            if let first = outcome?.results.first {
-                let id = first.id
-                let loaded = try? await repository?.detail(id: id, mode: mode)
-                guard !Task.isCancelled else { return }
-                detail = loaded
-                let request = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
-                saved = (try? modelContext.fetch(request).first) != nil
+            saveError = nil
+            detail = nil
+            isLoading = true
+            blocked = false
+            let mode = readerMode ?? settings.mode
+            if let readerMode {
+                let result = try? await repository?.readingTranslation(query, mode: readerMode)
+                guard !Task.isCancelled, captured == currentOwner else { return }
+                if let (loaded, translation) = result {
+                    blocked = !settings.consume(.translations)
+                    summary = translation
+                    detail = loaded
+                }
             } else {
-                detail = nil
+                let outcome = try? await repository?.search(query: query, mode: mode, limit: 5)
+                guard !Task.isCancelled, captured == currentOwner else { return }
+                if let first = outcome?.results.first {
+                    let loaded = try? await repository?.detail(id: first.id, mode: mode)
+                    guard !Task.isCancelled, captured == currentOwner else { return }
+                    summary = first.preview
+                    detail = loaded
+                }
             }
+            if let detail {
+                let id = detail.entry.id
+                let favorite = try? modelContext.fetch(FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })).first
+                let card = try? modelContext.fetch(FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })).first
+                saved = favorite?.lang == detail.entry.language.rawValue && favorite?.headword == detail.entry.headword &&
+                    favorite?.preview == summary && card?.lang == favorite?.lang &&
+                    card?.headword == favorite?.headword && card?.preview == summary
+            }
+            loadedQuery = query
             isLoading = false
+        }
+        .onChange(of: currentOwner) { _, observed in
+            if owner != observed { dismiss() }
         }
     }
 
     private func saveAndLearn(detail: EntryDetail, preview: String) {
+        guard let owner, owner == currentOwner, !saved, saveError != .saveUnconfirmed else { return }
         let id = detail.entry.id
-        let favDesc = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
-        if (try? modelContext.fetch(favDesc).first) == nil {
-            modelContext.insert(FavoriteItem(entryId: id, lang: detail.entry.language.rawValue, headword: detail.entry.headword, preview: preview))
-            settings.clearDeletedFavoriteId(id)
+        do {
+            _ = try EntryDetailOwnedWriter.queueForPractice(
+                entryId: id, lang: detail.entry.language.rawValue, headword: detail.entry.headword,
+                preview: preview, saveFavorite: true, container: modelContext.container,
+                authorize: { owner == currentOwner && self.detail?.entry.id == id && !modelContext.hasChanges }
+            )
+            settings.clearDeletedFavoriteId(id, profileId: owner.profileID)
+            saved = true
+            saveError = nil
+        } catch {
+            saveError = (error as? EntryDetailWriteError) ?? .notAttempted
         }
-        let cardDesc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
-        if (try? modelContext.fetch(cardDesc).first) == nil {
-            modelContext.insert(FlashcardProgress(entryId: id, lang: detail.entry.language.rawValue, headword: detail.entry.headword, preview: preview))
-        }
-        try? modelContext.save()
-        saved = true
     }
 }

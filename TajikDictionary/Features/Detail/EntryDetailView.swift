@@ -179,6 +179,7 @@ enum EntryDetailOwnedWriter {
         lang: String,
         headword: String,
         preview: String,
+        expectedSaved: Bool? = nil,
         container: ModelContainer,
         authorize: () -> Bool,
         beforeSave: () throws -> Void = {}
@@ -192,9 +193,11 @@ enum EntryDetailOwnedWriter {
             var descriptor = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
             descriptor.fetchLimit = 2
             let rows = try context.fetch(descriptor)
-            guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
+            guard rows.count <= 1, expectedSaved == nil || expectedSaved == !rows.isEmpty else {
+                throw EntryDetailWriteError.notAttempted
+            }
             if let existing = rows.first {
-                guard existing.lang == lang, existing.headword == headword else {
+                guard existing.lang == lang, existing.headword == headword, existing.preview == preview else {
                     throw EntryDetailWriteError.notAttempted
                 }
                 context.delete(existing)
@@ -231,6 +234,7 @@ enum EntryDetailOwnedWriter {
         lang: String,
         headword: String,
         preview: String,
+        saveFavorite: Bool = false,
         now: Date = .now,
         container: ModelContainer,
         authorize: () -> Bool,
@@ -242,16 +246,30 @@ enum EntryDetailOwnedWriter {
         }
         let result = try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
             let id = entryId
+            var insertedFavorite = false
+            if saveFavorite {
+                guard !preview.isEmpty else { throw EntryDetailWriteError.notAttempted }
+                var favorites = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+                favorites.fetchLimit = 2
+                let saved = try context.fetch(favorites)
+                if let item = saved.first {
+                    guard saved.count == 1, item.lang == lang, item.headword == headword, item.preview == preview
+                    else { throw EntryDetailWriteError.notAttempted }
+                } else {
+                    context.insert(FavoriteItem(entryId: id, lang: lang, headword: headword, preview: preview))
+                    insertedFavorite = true
+                }
+            }
             var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
             descriptor.fetchLimit = 2
             let rows = try context.fetch(descriptor)
             guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
             if let existing = rows.first {
-                guard existing.lang == lang, existing.headword == headword else {
+                guard existing.lang == lang, existing.headword == headword, existing.preview == preview else {
                     throw EntryDetailWriteError.notAttempted
                 }
                 // Never reset an existing card's schedule, mastery, stability, or reps.
-                return (EntryDetailQueueResult.alreadyQueuedPreserved(existing.snapshot), false)
+                return (EntryDetailQueueResult.alreadyQueuedPreserved(existing.snapshot), insertedFavorite)
             }
             let created = FlashcardProgress(
                 entryId: entryId,
@@ -271,12 +289,20 @@ enum EntryDetailOwnedWriter {
             context.insert(created)
             return (EntryDetailQueueResult.queued(created.snapshot), true)
         }
-        guard case .queued(let expected) = result else {
-            return result
+        let expected: WordProgressSnapshot
+        switch result {
+        case .queued(let snapshot), .alreadyQueuedPreserved(let snapshot): expected = snapshot
         }
         let reader = freshReader(container: container)
         let id = entryId
         do {
+            if saveFavorite {
+                let favorites = try reader.fetch(FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id }))
+                guard favorites.count == 1, let favorite = favorites.first, favorite.lang == lang,
+                      favorite.headword == headword, favorite.preview == preview else {
+                    throw EntryDetailWriteError.saveUnconfirmed
+                }
+            }
             var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
             descriptor.fetchLimit = 2
             let rows = try reader.fetch(descriptor)
@@ -317,7 +343,7 @@ enum EntryDetailOwnedWriter {
             let rows = try context.fetch(descriptor)
             guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
             if let existing = rows.first {
-                guard existing.lang == lang, existing.headword == headword else {
+                guard existing.lang == lang, existing.headword == headword, existing.preview == preview else {
                     throw EntryDetailWriteError.notAttempted
                 }
                 if existing.isKnownSkipped && existing.masteryStage == 4 {
@@ -327,8 +353,6 @@ enum EntryDetailOwnedWriter {
                 existing.masteryStage = 4
                 existing.stabilityDays = max(existing.stabilityDays, 180)
                 existing.nextReviewAt = max(existing.nextReviewAt, future)
-                existing.lastReviewedAt = now
-                existing.preview = preview
                 return (EntryDetailMarkKnownResult.markedKnown(existing.snapshot), true)
             }
             let created = FlashcardProgress(
@@ -343,7 +367,7 @@ enum EntryDetailOwnedWriter {
                 masteryStage: 4,
                 stabilityDays: 180,
                 lapses: 0,
-                lastReviewedAt: now,
+                lastReviewedAt: nil,
                 isKnownSkipped: true
             )
             context.insert(created)
@@ -481,7 +505,11 @@ struct EntryDetailView: View {
         _progressItems = Query(filter: #Predicate<FlashcardProgress> { $0.entryId == entryId })
     }
 
-    private var isFavorite: Bool { !favorites.isEmpty }
+    private var isFavorite: Bool {
+        guard let detail, favorites.count == 1, let favorite = favorites.first else { return false }
+        return favorite.lang == detail.entry.language.rawValue && favorite.headword == detail.entry.headword
+            && favorite.preview == previewString(for: detail)
+    }
     private var cardProgress: FlashcardProgress? { progressItems.first }
 
     var body: some View {
@@ -1386,6 +1414,7 @@ struct EntryDetailView: View {
                 lang: detail.entry.language.rawValue,
                 headword: detail.entry.headword,
                 preview: preview,
+                expectedSaved: isFavorite,
                 container: modelContext.container,
                 authorize: {
                     receipt.isCurrent(

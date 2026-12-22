@@ -3,7 +3,6 @@ import SwiftData
 import XCTest
 @testable import TajikDictionary
 
-/// AUTHORED / UNRUN on Windows (no xcodebuild/swiftc). Run via Xcode on macOS.
 /// Exercises EntryDetail's real receipt and isolated throwing writer + readback boundary.
 @MainActor
 final class EntryDetailSaveBoundaryTests: XCTestCase {
@@ -398,5 +397,32 @@ final class EntryDetailSaveBoundaryTests: XCTestCase {
         )).first)
         XCTAssertEqual(saved.lookupCount, 2)
         XCTAssertEqual(saved.headword, "кишвар")
+    }
+
+    func testSaveAndLearnCommitsBothOrNeitherAndProtectsAnExistingMeaning() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        func save(_ preview: String, fail: Bool = false) throws -> EntryDetailQueueResult {
+            try EntryDetailOwnedWriter.queueForPractice(
+                entryId: 42, lang: "en", headword: "bank", preview: preview, saveFavorite: true,
+                now: now, container: container, authorize: { true },
+                beforeSave: { if fail { throw Abort.beforeSave } })
+        }
+        XCTAssertThrowsError(try save("river shore", fail: true))
+        let empty = reader(container)
+        XCTAssertEqual(try empty.fetchCount(FetchDescriptor<FavoriteItem>()), 0)
+        XCTAssertEqual(try empty.fetchCount(FetchDescriptor<FlashcardProgress>()), 0)
+        guard case .queued(let snapshot) = try save("river shore") else { return XCTFail("Expected new card") }
+        XCTAssertEqual(try save("river shore"), .alreadyQueuedPreserved(snapshot))
+        XCTAssertThrowsError(try save("financial institution"))
+        for (preview, expected) in [("financial institution", true), ("river shore", false)] {
+            XCTAssertThrowsError(try EntryDetailOwnedWriter.toggleFavorite(
+                entryId: 42, lang: "en", headword: "bank", preview: preview, expectedSaved: expected,
+                container: container, authorize: { true }))
+        }
+        let fresh = reader(container)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<FavoriteItem>()).map(\.preview), ["river shore"])
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<FlashcardProgress>()).map(\.snapshot), [snapshot])
     }
 }
