@@ -22,8 +22,6 @@
 		7D0A00000000000000000513 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000523 /* GoogleMobileAds */; };
 		7D0A00000000000000000514 /* HarperBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000524 /* HarperBridge */; };
 		82F80C292519FA42292433CC /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */; };
-		A5F0F45CB08DEE6C835726ED /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A915EEBB020937E52581F0D /* Foundation.framework */; };
-		B69CAAF597AA3D21770C58EE /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
 		A50390000000000000002000 /* normalization_vectors.json in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001000 /* normalization_vectors.json */; };
 		A50390000000000000002001 /* search_golden.json in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001001 /* search_golden.json */; };
 		A50390000000000000002002 /* duel_letter_vectors.json in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001002 /* duel_letter_vectors.json */; };
@@ -32,6 +30,8 @@
 		A50390000000000000002005 /* fsrs_vectors.json in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001005 /* fsrs_vectors.json */; };
 		A50390000000000000002006 /* learn_order_en.txt in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001006 /* learn_order_en.txt */; };
 		A50390000000000000002007 /* learn_order_ru.txt in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001007 /* learn_order_ru.txt */; };
+		A5F0F45CB08DEE6C835726ED /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A915EEBB020937E52581F0D /* Foundation.framework */; };
+		B69CAAF597AA3D21770C58EE /* dictionary.sqlite in Resources */ = {isa = PBXBuildFile; fileRef = 73A84AF8D44DA766AF5DEB9A /* dictionary.sqlite */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -79,8 +79,6 @@
 		7D0A00000000000000000011 /* TajikDictionary.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TajikDictionary.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7D0A00000000000000000012 /* TajikDictionaryTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TajikDictionaryTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
-		C12BC18415C6F211F2B34A03 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
-		C90E3B5329609D0FD448B5CA /* WordOfTheDayWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WordOfTheDayWidget.swift; sourceTree = "<group>"; };
 		A50390000000000000001000 /* normalization_vectors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = normalization_vectors.json; path = shared/spec/normalization_vectors.json; sourceTree = SOURCE_ROOT; };
 		A50390000000000000001001 /* search_golden.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = search_golden.json; path = shared/spec/search_golden.json; sourceTree = SOURCE_ROOT; };
 		A50390000000000000001002 /* duel_letter_vectors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = duel_letter_vectors.json; path = shared/spec/duel_letter_vectors.json; sourceTree = SOURCE_ROOT; };
@@ -89,6 +87,8 @@
 		A50390000000000000001005 /* fsrs_vectors.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = fsrs_vectors.json; path = shared/spec/fsrs_vectors.json; sourceTree = SOURCE_ROOT; };
 		A50390000000000000001006 /* learn_order_en.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = learn_order_en.txt; path = shared/spec/learn_order_en.txt; sourceTree = SOURCE_ROOT; };
 		A50390000000000000001007 /* learn_order_ru.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = learn_order_ru.txt; path = shared/spec/learn_order_ru.txt; sourceTree = SOURCE_ROOT; };
+		C12BC18415C6F211F2B34A03 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		C90E3B5329609D0FD448B5CA /* WordOfTheDayWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WordOfTheDayWidget.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -136,6 +136,21 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		00AECD3F30DACD59008F7110 /* Shared Test Vectors */ = {
+			isa = PBXGroup;
+			children = (
+				A50390000000000000001000 /* normalization_vectors.json */,
+				A50390000000000000001001 /* search_golden.json */,
+				A50390000000000000001002 /* duel_letter_vectors.json */,
+				A50390000000000000001003 /* grammar_grader_vectors.json */,
+				A50390000000000000001004 /* weekly_challenge_vectors.json */,
+				A50390000000000000001005 /* fsrs_vectors.json */,
+				A50390000000000000001006 /* learn_order_en.txt */,
+				A50390000000000000001007 /* learn_order_ru.txt */,
+			);
+			name = "Shared Test Vectors";
+			sourceTree = "<group>";
+		};
 		0DC95AAEAF4DB926A70F310F /* TajikDictionaryWidget */ = {
 			isa = PBXGroup;
 			children = (
@@ -168,6 +183,7 @@
 				73A84AF8D44DA766AF5DEB9E /* placement_diagnostic.json */,
 				73A84AF8D44DA766AF5DEBA0 /* graded_readers.json */,
 				73A84AF8D44DA766AF5DEBA1 /* listening_sentences_en.json */,
+				00AECD3F30DACD59008F7110 /* Shared Test Vectors */,
 			);
 			sourceTree = "<group>";
 		};
