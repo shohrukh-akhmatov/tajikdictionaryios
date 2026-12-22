@@ -173,17 +173,24 @@ final class DictionaryTests: XCTestCase {
             let first: [String]
             let previewContains: String?
             let phrasesContain: String?
+            let matchKind: String?
         }
         let url = try PortableXCTestResources.vector("search_golden", ext: "json")
         let cases = try JSONDecoder().decode([GoldenCase].self, from: try Data(contentsOf: url))
         XCTAssertGreaterThanOrEqual(cases.count, 10)
         let repo = try DictionaryRepository()
-        for c in cases {
-            let mode: DictionaryMode = c.mode == "tjEn" ? .tjEn : .tjRu
+        let queries = try cases.map { (item: $0, mode: try XCTUnwrap(DictionaryMode(rawValue: $0.mode))) }
+        for (c, mode) in queries {
             let outcome = try await repo.search(query: c.query, mode: mode)
             let hit = try XCTUnwrap(outcome.results.first, "No results for \(c.query) (\(c.mode))")
             let actual = "\(hit.language.rawValue):\(hit.headword)"
             XCTAssertTrue(c.first.contains(actual), "Golden mismatch for \(c.query): got \(actual), expected \(c.first)")
+            if let kind = c.matchKind {
+                XCTAssertEqual(kind, "allTokens", "Unrecognized golden match kind")
+                XCTAssertEqual(outcome.matchType, .direct, "Expected a whole phrase, not a fallback")
+                let tokens = Set(hit.headword.split(separator: " "))
+                XCTAssertTrue(tokens.isSuperset(of: c.query.split(separator: " ")))
+            }
             if let expectedPreview = c.previewContains {
                 XCTAssertTrue(hit.preview.contains(expectedPreview), "Preview mismatch for \(c.query): got \(hit.preview)")
             }
@@ -194,6 +201,21 @@ final class DictionaryTests: XCTestCase {
                 )
             }
         }
+        // Report warm repository time separately from assertions. Only a device
+        // run can establish the product's latency target on low-memory hardware.
+        guard !queries.isEmpty else { return }
+        var times: [Duration] = []
+        let clock = ContinuousClock()
+        for _ in 0..<10 {
+            for (c, mode) in queries {
+                let start = clock.now
+                _ = try await repo.search(query: c.query, mode: mode)
+                times.append(start.duration(to: clock.now))
+            }
+        }
+        times.sort()
+        let p95 = times[(times.count * 95 - 1) / 100]
+        print("Warm dictionary search p95 (\(times.count) samples): \(p95)")
     }
 
     func testLanguageDetection() {
