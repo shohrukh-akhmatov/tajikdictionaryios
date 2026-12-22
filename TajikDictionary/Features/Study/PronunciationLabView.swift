@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftData
 import SwiftUI
 
 struct MinimalPairItem: Identifiable {

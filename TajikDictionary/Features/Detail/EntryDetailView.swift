@@ -574,9 +574,9 @@ struct EntryDetailView: View {
             }
         }
         .sheet(item: $sentenceToExplain) { target in
-            SentenceExplainerSheet(sentenceText: target.text) {
-                sentenceToExplain = nil
-            }
+            SentenceExplainerSheet(sentenceText: target.text, onClose: {
+                if sentenceToExplain?.id == target.id { sentenceToExplain = nil }
+            })
         }
         .alert(AppLanguage.localized("Suggest an example"), isPresented: $showSuggestAlert) {
             TextField(AppLanguage.localized("Write a short natural sentence using this word"), text: $suggestedExample)

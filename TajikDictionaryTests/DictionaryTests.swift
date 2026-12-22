@@ -154,15 +154,9 @@ final class DictionaryTests: XCTestCase {
     }
 
 
-    private static var repoRootURL: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     func testNormalizationVectors() throws {
         struct Vector: Decodable { let input: String; let expected: String }
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/normalization_vectors.json")
+        let url = try PortableXCTestResources.vector("normalization_vectors", ext: "json")
         let data = try Data(contentsOf: url)
         let vectors = try JSONDecoder().decode([Vector].self, from: data)
         XCTAssertGreaterThanOrEqual(vectors.count, 14)
@@ -179,7 +173,7 @@ final class DictionaryTests: XCTestCase {
             let previewContains: String?
             let phrasesContain: String?
         }
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/search_golden.json")
+        let url = try PortableXCTestResources.vector("search_golden", ext: "json")
         let cases = try JSONDecoder().decode([GoldenCase].self, from: try Data(contentsOf: url))
         XCTAssertGreaterThanOrEqual(cases.count, 10)
         let repo = try DictionaryRepository()
@@ -926,8 +920,8 @@ final class DictionaryTests: XCTestCase {
 
     func testCurriculumMatchesSharedGoldenOrderAndCollocationGating() async throws {
         let repo = try DictionaryRepository()
-        for (mode, file) in [(DictionaryMode.tjEn, "shared/spec/learn_order_en.txt"), (DictionaryMode.tjRu, "shared/spec/learn_order_ru.txt")] {
-            let text = try String(contentsOf: Self.repoRootURL.appendingPathComponent(file), encoding: .utf8)
+        for (mode, file) in [(DictionaryMode.tjEn, "learn_order_en"), (DictionaryMode.tjRu, "learn_order_ru")] {
+            let text = try String(contentsOf: PortableXCTestResources.vector(file, ext: "txt"), encoding: .utf8)
             let expectedIds = text.split(separator: "\n").compactMap { Int64($0.split(separator: "\t").first ?? "") }
             XCTAssertEqual(expectedIds.count, 500)
             let actual = try await repo.learningCandidates(topic: nil, mode: mode, limit: 500)
@@ -1151,8 +1145,8 @@ final class DictionaryTests: XCTestCase {
     }
 
     func testWordImageCatalogAndIllustratedWordOfTheDay() async throws {
-        let dir = Self.repoRootURL.appendingPathComponent("TajikDictionary/Resources/word_images")
-        let manifestData = try Data(contentsOf: dir.appendingPathComponent("word_images.json"))
+        let manifestURL = try PortableXCTestResources.app("word_images", ext: "json", subdirectory: "word_images")
+        let manifestData = try Data(contentsOf: manifestURL)
         let catalog = try WordImageCatalog(data: manifestData)
 
         XCTAssertGreaterThanOrEqual(catalog.dailyPool.count, 365)
@@ -1165,7 +1159,7 @@ final class DictionaryTests: XCTestCase {
         for lang in Language.allCases {
             for hw in catalog.headwords(for: lang) {
                 if let key = catalog.imageKey(for: lang, headword: hw) {
-                    let fileURL = dir.appendingPathComponent("\(key).webp")
+                    let fileURL = try PortableXCTestResources.app(key, ext: "webp", subdirectory: "word_images")
                     XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path), "Missing \(key).webp")
                 }
             }

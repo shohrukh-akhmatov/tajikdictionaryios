@@ -8,14 +8,8 @@ final class WeeklyChallengeTests: XCTestCase {
 
     // MARK: - Vector loading
 
-    private static var repoRootURL: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     private func loadVectors() throws -> [String: Any] {
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/weekly_challenge_vectors.json")
+        let url = try PortableXCTestResources.vector("weekly_challenge_vectors", ext: "json")
         let data = try Data(contentsOf: url)
         let root = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -188,7 +182,7 @@ final class WeeklyChallengeTests: XCTestCase {
         let root = try loadVectors()
         let decks = try rows(root, "realDecks")
         XCTAssertEqual(decks.count, 10)
-        let databaseURL = Self.repoRootURL.appendingPathComponent("shared/dist/dictionary.sqlite")
+        let databaseURL = try PortableXCTestResources.app("dictionary", ext: "sqlite")
         let repository = try DictionaryRepository(databaseURL: databaseURL)
 
         for deck in decks {
