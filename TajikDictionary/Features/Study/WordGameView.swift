@@ -2435,10 +2435,18 @@ struct WordGameView: View {
             writeFailure = .notAttempted
             return nil
         }
+        let retried = wasRetriedOverride ?? item.hadMistakeInRound
+        let assisted = progressiveHintProgress.assistanceForGrade(isCorrect: isCorrect, existingAssistance: usedHintOrNearMiss)
+        let mode: RecallAttemptMode = switch item.challengeKind {
+        case .typing: .typedFirstAttemptUnaided
+        case .wordBuilder: .wordBuilder
+        case .multipleChoice: .multipleChoice
+        }
+        let evidence = RecallEvidenceClassifier.classify(mode: mode, usedHint: assisted, isRetry: retried)
         let request = WordGameGradeRequest(
             card: item.card, isCorrect: isCorrect,
-            usedHintOrNearMiss: progressiveHintProgress.assistanceForGrade(isCorrect: isCorrect, existingAssistance: usedHintOrNearMiss),
-            responseMs: elapsedMs(), wasRetriedInRound: wasRetriedOverride ?? item.hadMistakeInRound,
+            usedHintOrNearMiss: assisted || evidence?.kind == .assistedProduction,
+            responseMs: elapsedMs(), wasRetriedInRound: retried,
             skill: skillForItem(item), confidence: selectedConfidence,
             isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
             isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder,
