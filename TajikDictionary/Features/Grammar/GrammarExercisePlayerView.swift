@@ -46,7 +46,6 @@ struct GrammarExercisePlayerView: View {
     @State private var coachLoading = false
     @State private var hintTier = 0
     @State private var lastGrade: GrammarGradeResult?
-    @State private var appealed = false
     @State private var gradedItems: [Int: Bool] = [:]
     @State private var missedByIndex: [Int: String] = [:]
     @State private var appealedIndices: Set<Int> = []
@@ -233,30 +232,10 @@ struct GrammarExercisePlayerView: View {
                                     Text(AppLanguage.localized("Marked as guessed — scheduled earlier for spaced review."))
                                         .font(.caption2)
                                         .foregroundStyle(AppTheme.accent)
-                                } else if !res.isCorrect && !appealed && currentConf == "certain" {
+                                } else if !res.isCorrect && currentConf == "certain" {
                                     Text(AppLanguage.localized("High-confidence miss — logged for targeted review."))
                                         .font(.caption2)
                                         .foregroundStyle(AppTheme.error)
-                                }
-                                if !res.isCorrect && !res.isSelfCheck && !appealed {
-                                    let submitted = buildSubmittedAnswer(for: item)
-                                    Button("Report answer") {
-                                        appealed = true
-                                        Task {
-                                            _ = await SupabaseSyncClient.shared.submitContentFeedback(
-                                                installId: settings.installId,
-                                                entryId: nil,
-                                                headword: item.id,
-                                                feedbackType: "grammar_i_was_right",
-                                                payload: ["item_id": item.id, "input": submitted]
-                                            )
-                                        }
-                                    }
-                                    .font(.caption.weight(.semibold))
-                                } else if appealed {
-                                    Text("Reported for review. Your score is unchanged.")
-                                        .font(.caption2)
-                                        .foregroundStyle(AppTheme.textSecondary)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -697,7 +676,6 @@ struct GrammarExercisePlayerView: View {
         coachLoading = false
         hintTier = 0
         lastGrade = nil
-        appealed = false
     }
 
     private func loadSession() {

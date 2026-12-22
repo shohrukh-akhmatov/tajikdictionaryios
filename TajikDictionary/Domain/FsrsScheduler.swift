@@ -35,12 +35,15 @@ struct ReviewContext: Sendable {
     let confidence: ConfidenceLevel?
     let isCollocation: Bool
     let isFormPrompt: Bool
+    let grantsIndependentSkillEvidence: Bool
 
-    init(skill: LearningSkill = .recognition, confidence: ConfidenceLevel? = nil, isCollocation: Bool = false, isFormPrompt: Bool = false) {
+    init(skill: LearningSkill = .recognition, confidence: ConfidenceLevel? = nil, isCollocation: Bool = false, isFormPrompt: Bool = false,
+         grantsIndependentSkillEvidence: Bool = true) {
         self.skill = skill
         self.confidence = confidence
         self.isCollocation = isCollocation
         self.isFormPrompt = isFormPrompt
+        self.grantsIndependentSkillEvidence = grantsIndependentSkillEvidence
     }
 }
 
@@ -215,13 +218,15 @@ enum FsrsScheduler {
         }
 
         let skill = context.skill
-        let recReps = current.recognitionReps + (adjustedRating != .again && (skill == .recognition || skill == .meaningRecall) ? 1 : 0)
-        let prodReps = current.productionReps + (adjustedRating != .again && skill == .production ? 1 : 0)
-        let ctxReps = current.contextReps + (adjustedRating != .again && skill == .context ? 1 : 0)
-        let lstReps = current.listeningReps + (adjustedRating != .again && skill == .listening ? 1 : 0)
+        // Scheduling an assisted correct answer is not independent skill evidence.
+        let earnsSkillEvidence = adjustedRating != .again && context.grantsIndependentSkillEvidence
+        let recReps = current.recognitionReps + (earnsSkillEvidence && (skill == .recognition || skill == .meaningRecall) ? 1 : 0)
+        let prodReps = current.productionReps + (earnsSkillEvidence && skill == .production ? 1 : 0)
+        let ctxReps = current.contextReps + (earnsSkillEvidence && skill == .context ? 1 : 0)
+        let lstReps = current.listeningReps + (earnsSkillEvidence && skill == .listening ? 1 : 0)
 
-        let frmReps = current.formReps + (adjustedRating != .again && (context.isFormPrompt || skill == .production) ? 1 : 0)
-        let colReps = current.collocationReps + (adjustedRating != .again && (context.isCollocation || skill == .context) ? 1 : 0)
+        let frmReps = current.formReps + (earnsSkillEvidence && (context.isFormPrompt || skill == .production) ? 1 : 0)
+        let colReps = current.collocationReps + (earnsSkillEvidence && (context.isCollocation || skill == .context) ? 1 : 0)
         let calGuesses = current.calibratedGuesses + (guessedCorrectly ? 1 : 0)
         let ocErrors = current.overconfidentErrors + (overconfident ? 1 : 0)
 
@@ -230,7 +235,8 @@ enum FsrsScheduler {
             nextVocabState = .suspended
         } else if adjustedRating == .again {
             nextVocabState = current.reps > 0 ? .relearning : .learning
-        } else if s >= 21.0 && (prodReps >= 1 || ctxReps >= 1) {
+        } else if s >= 21.0 && (prodReps >= 1 || ctxReps >= 1)
+                    && (context.grantsIndependentSkillEvidence || current.vocabState == .known) {
             nextVocabState = .known
         } else if s >= 4.0 && reps >= 2 {
             nextVocabState = .review

@@ -4,6 +4,42 @@ import HarperBridge
 
 final class StudyAccessTests: XCTestCase {
     @MainActor
+    func testDailyGoalOptionsPreserveStoredLegacyAndCustomGoals() throws {
+        let ladder = [5, 10, 15, 25, 35, 50]
+        for goal in ladder {
+            XCTAssertEqual(SettingsStore.dailyGoalOptions(current: goal), ladder)
+        }
+        XCTAssertEqual(SettingsStore.dailyGoalOptions(current: 20), [5, 10, 15, 20, 25, 35, 50])
+        XCTAssertEqual(SettingsStore.dailyGoalOptions(current: 17), [5, 10, 15, 17, 25, 35, 50])
+        XCTAssertEqual(SettingsStore.dailyGoalOptions(current: 0), ladder)
+
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.dailyGoal = 20
+        let restored = SettingsStore(defaults: defaults)
+        XCTAssertEqual(restored.dailyGoal, 20)
+        XCTAssertTrue(SettingsStore.dailyGoalOptions(current: restored.dailyGoal).contains(20))
+        restored.dailyGoal = 17
+        XCTAssertEqual(SettingsStore(defaults: defaults).dailyGoal, 17)
+        restored.dailyGoal = 50
+        XCTAssertEqual(SettingsStore(defaults: defaults).dailyGoal, 50)
+        XCTAssertEqual(SettingsStore.dailyGoalOptions(current: restored.dailyGoal), ladder)
+    }
+
+    @MainActor
+    func testSprinterPaceCapsAtFiftyAndKeepsRoundingAndFloor() {
+        let expectations = [
+            (0, 50), (1, 50), (2, 50), (3, 40), (4, 30), (8, 15),
+            (14, 9), (30, 5), (-10, 50), (Int.max, 5)
+        ]
+        for (days, expected) in expectations {
+            XCTAssertEqual(SettingsStore.sprinterDailyPace(daysLeft: days), expected)
+        }
+    }
+
+    @MainActor
     func testSentenceQuotaIsAtomicAndPersistsUntilLocalMidnight() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

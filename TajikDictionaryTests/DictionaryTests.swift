@@ -697,7 +697,7 @@ final class DictionaryTests: XCTestCase {
     }
 
     @MainActor
-    func testMultiLearnerProfilesLimitAndSettingsIsolation() {
+    func testMultiLearnerProfilesLimitAndSettingsIsolation() throws {
         let suiteName = "tj.tajikdictionary.tests.profiles.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -710,7 +710,8 @@ final class DictionaryTests: XCTestCase {
         // Configure Profile #1
         store.studyMode = .tjRu
         store.dailyGoal = 15
-        XCTAssertFalse(store.savePractice(PracticeState(report: DiagnosticReport()), sessionID: store.practiceSessionID))
+        XCTAssertNil(store.practiceState.report)
+        XCTAssertNil(defaults.object(forKey: "english_practice_v1_\(store.activeProfileId)_\(store.studyMode.rawValue)"))
 
         // Add Child Profile #2 (defaults to 5 dailyGoal, 6-word round)
         let p2 = store.addProfile(name: "Zarina", avatar: "🦁", colorHex: "#1E6F9F", kind: .child)
@@ -721,6 +722,29 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(store.activeProfile.kind.roundSize, 6)
         XCTAssertFalse(store.hasCompletedPlacement)
         XCTAssertNil(store.placementLevel)
+
+        // Exercise the non-English denial on the same registered, disposable learner context.
+        let childID = try XCTUnwrap(p2?.id)
+        defer {
+            if store.profiles.contains(where: { $0.id == childID }) { _ = store.deleteProfile(id: childID) }
+        }
+        let childContext = try store.modelContainer(for: childID).mainContext
+        let childMount = SavedWordProfileOrigin(profileID: childID, activation: store.savedWordActivation,
+                                                containerID: ObjectIdentifier(childContext.container))
+        XCTAssertEqual(store.studyMode, .tjEn)
+        let englishOrigin = try XCTUnwrap(store.capturePracticeCheckOrigin(owningContext: childContext, mountedOrigin: childMount))
+        let englishAttempt = try XCTUnwrap(store.beginPracticeCheck(owningContext: childContext, mountedOrigin: childMount, origin: englishOrigin))
+        XCTAssertTrue(store.ownsPracticeCheck(owningContext: childContext, mountedOrigin: childMount, origin: englishOrigin, attempt: englishAttempt))
+        store.studyMode = .tjRu
+        XCTAssertNil(store.capturePracticeCheckOrigin(owningContext: childContext, mountedOrigin: childMount))
+        XCTAssertNil(store.beginPracticeCheck(owningContext: childContext, mountedOrigin: childMount, origin: englishOrigin))
+        XCTAssertFalse(store.savePractice(PracticeState(report: DiagnosticReport()),
+                                          owningContext: childContext, mountedOrigin: childMount, origin: englishOrigin, attempt: englishAttempt))
+        XCTAssertNil(store.practiceState.report)
+        XCTAssertNil(defaults.object(forKey: "english_practice_v1_\(childID)_\(DictionaryMode.tjRu.rawValue)"))
+        store.studyMode = .tjEn
+        XCTAssertNil(store.practiceState.report)
+        XCTAssertNil(defaults.object(forKey: "english_practice_v1_\(childID)_\(DictionaryMode.tjEn.rawValue)"))
 
         // Add Adult Profile #3 (defaults to 10 dailyGoal, 10-word round)
         let p3 = store.addProfile(name: "Amir", avatar: "🚀", colorHex: "#7B1FA2", kind: .adult)

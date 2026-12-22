@@ -57,7 +57,11 @@ struct TodayView: View {
     }
 
     private var cappedDue: [WordProgressSnapshot] {
-        ZeroWillpowerEngine.capVisibleDueQueue(cards: flashcards.map(\.snapshot))
+        ZeroWillpowerEngine.capVisibleDueQueue(
+            cards: flashcards.map(\.snapshot),
+            logs: dailyLogs.map(\.snapshot),
+            dailyGoal: settings.dailyGoal
+        )
     }
 
     private var dueGrammarTopics: [GrammarTopicProgressRecord] {
@@ -237,20 +241,14 @@ struct TodayView: View {
                                 Divider()
 
                                 Button(action: onOpenFluencySprint) {
-                                    HStack {
-                                        Image(systemName: "hare.fill")
-                                            .foregroundStyle(.green)
-                                        Text("4. Fluency: 45s Recall Sprint")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
+                                    Label(AppLanguage.localized("Quick Fluency Recall"), systemImage: "hare.fill")
+                                        .font(.headline)
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                        .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.adaptivePlain)
+                                .buttonStyle(.adaptiveBorderedProminent)
+                                .controlSize(.large)
 
                                 Divider()
 

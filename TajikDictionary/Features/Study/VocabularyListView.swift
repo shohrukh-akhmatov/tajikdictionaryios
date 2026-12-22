@@ -22,6 +22,24 @@ private enum VocabFilter: String, CaseIterable, Identifiable {
 }
 
 struct VocabularyListView: View {
+    private let qualifiedAdmission: QualifiedSavedPresentationAdmission?
+
+    // Existing unactivated route remains intact. Only an explicit trusted
+    // migrated mount may enter the preserved read-only snapshot path.
+    init(qualifiedAdmission: QualifiedSavedPresentationAdmission? = nil) {
+        self.qualifiedAdmission = qualifiedAdmission
+    }
+
+    var body: some View {
+        if let qualifiedAdmission {
+            QualifiedSavedSnapshotsView(page: .vocabulary, admission: qualifiedAdmission)
+        } else {
+            LegacyVocabularyListContent()
+        }
+    }
+}
+
+private struct LegacyVocabularyListContent: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
@@ -29,7 +47,8 @@ struct VocabularyListView: View {
 
     @State private var filter: VocabFilter = .all
     @State private var searchText: String = ""
-    @State private var practiceSource: GameDeckSource?
+    @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
+    @State private var practiceSource: WordGameLaunchReceipt?
     @State private var resolvedById: [Int64: WordCardCandidate] = [:]
 
     private var now: Date { .now }
@@ -64,6 +83,7 @@ struct VocabularyListView: View {
     }
 
     var body: some View {
+        let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
         List {
             Section {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -151,13 +171,15 @@ struct VocabularyListView: View {
             if hasWeakWords {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(AppLanguage.localized( "Drill Weak")) {
-                        practiceSource = .weakWords
+                        guard practiceSource == nil, let renderedOrigin,
+                              renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
+                        practiceSource = renderedOrigin.receipt(source: .weakWords)
                     }
                 }
             }
         }
-        .fullScreenCover(item: $practiceSource) { source in
-            WordGameView(source: source)
+        .fullScreenCover(item: $practiceSource) { receipt in
+            WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
         }
         .task(id: "\(settings.studyMode.rawValue)_\(progress.count)") {
             let ids = progress.map(\.entryId)

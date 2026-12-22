@@ -1,5 +1,52 @@
+import Foundation
 import SwiftData
 import SwiftUI
+
+/** Exact local round and question admission; does not establish learner/store ownership. */
+struct FluencySprintAcceptedAttempts {
+    enum End: Equatable {
+        case noAnswers
+        case answered
+    }
+
+    private(set) var roundID: UUID?
+    private(set) var result: End?
+    private(set) var count = 0
+
+    mutating func begin() -> UUID {
+        let next = UUID()
+        roundID = next
+        result = nil
+        count = 0
+        return next
+    }
+
+    func isActive(_ round: UUID) -> Bool {
+        roundID == round && result == nil
+    }
+
+    mutating func retire() {
+        roundID = nil
+        result = nil
+    }
+
+    mutating func accept(
+        round: UUID, renderedQuestion: Int, currentQuestion: Int,
+        remaining: Int, feedbackPending: Bool, validChoice: Bool
+    ) -> Bool {
+        guard isActive(round), renderedQuestion == currentQuestion,
+              remaining > 0, !feedbackPending, validChoice else { return false }
+        count += 1
+        return true
+    }
+
+    mutating func finish(round: UUID, remaining: Int) -> End? {
+        guard isActive(round), remaining == 0 else { return nil }
+        let end: End = count == 0 ? .noAnswers : .answered
+        result = end
+        return end
+    }
+}
 
 struct FluencySprintView: View {
     @Environment(\.dismiss) private var dismiss
@@ -20,7 +67,8 @@ struct FluencySprintView: View {
     @State private var currentIndex = 0
     @State private var timeRemaining = 45
     @State private var correctCount = 0
-    @State private var attemptCount = 0
+    @State private var acceptedAttempts = FluencySprintAcceptedAttempts()
+    private var attemptCount: Int { acceptedAttempts.count }
     @State private var isRunning = false
     @State private var isFinished = false
     @State private var isLoading = true
@@ -33,14 +81,16 @@ struct FluencySprintView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let renderedRound = acceptedAttempts.roundID
+        let renderedQuestion = currentIndex
+        return NavigationStack {
             VStack(spacing: 18) {
                 if isLoading {
                     ProgressView("Preparing 45s Fluency Sprint…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if isFinished {
-                    sprintSummaryView
-                } else if let item = currentItem {
+                } else if isFinished, let renderedRound, let result = acceptedAttempts.result {
+                    sprintSummaryView(round: renderedRound, result: result)
+                } else if let renderedRound, let item = currentItem {
                     HStack {
                         Label("\(timeRemaining)s", systemImage: "timer")
                             .font(.title2.monospacedDigit().bold())
@@ -80,7 +130,7 @@ struct FluencySprintView: View {
                                 return fb.isCorrect ? Color.green.opacity(0.2) : Color.red.opacity(0.2)
                                 }()
                             Button {
-                                submitChoice(option, item: item)
+                                submitChoice(option, item: item, round: renderedRound, question: renderedQuestion)
                             } label: {
                                 Text(option)
                                     .font(.body.weight(.semibold))
@@ -113,7 +163,7 @@ struct FluencySprintView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") {
-                        timerTask?.cancel()
+                        retireRound()
                         dismiss()
                     }
                 }
@@ -122,36 +172,45 @@ struct FluencySprintView: View {
                 await loadSprintItems()
             }
             .onDisappear {
-                timerTask?.cancel()
+                retireRound()
             }
         }
     }
 
-    private var sprintSummaryView: some View {
+    private func sprintSummaryView(round: UUID, result: FluencySprintAcceptedAttempts.End) -> some View {
         let wpm = Int((Double(correctCount) / 0.75).rounded())
         let accuracy = attemptCount > 0 ? Int((Double(correctCount) / Double(attemptCount) * 100.0).rounded()) : 0
         return VStack(spacing: 20) {
             Spacer()
-            Image(systemName: "hare.fill")
-                .font(.system(size: 56))
-                .foregroundStyle(.green)
+            if result == .noAnswers {
+                Image(systemName: "timer")
+                    .font(.system(size: 56))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .accessibilityHidden(true)
+                Text(AppLanguage.localized("fluency_sprint_no_answers"))
+                    .font(.title.bold())
+            } else {
+                Image(systemName: "hare.fill")
+                    .font(.system(size: 56))
+                    .foregroundStyle(.green)
 
-            Text("Sprint Complete!")
-                .font(.title.bold())
+                Text("Sprint Complete!")
+                    .font(.title.bold())
 
-            AppCard {
-                HStack(spacing: 16) {
-                    statColumn(title: "Correct", value: "\(correctCount)")
-                    Divider().frame(height: 40)
-                    statColumn(title: "Words/Min", value: "\(wpm)")
-                    Divider().frame(height: 40)
-                    statColumn(title: "Accuracy", value: "\(accuracy)%")
+                AppCard {
+                    HStack(spacing: 16) {
+                        statColumn(title: "Correct", value: "\(correctCount)")
+                        Divider().frame(height: 40)
+                        statColumn(title: "Words/Min", value: "\(wpm)")
+                        Divider().frame(height: 40)
+                        statColumn(title: "Accuracy", value: "\(accuracy)%")
+                    }
+                    .padding()
                 }
-                .padding()
             }
 
             Button {
-                restartSprint()
+                restartSprint(round: round)
             } label: {
                 Text("Run Another 45s Sprint")
                     .font(.headline)
@@ -161,6 +220,8 @@ struct FluencySprintView: View {
             .controlSize(.large)
 
             Button("Done") {
+                guard acceptedAttempts.roundID == round, acceptedAttempts.result != nil else { return }
+                retireRound()
                 dismiss()
             }
             .buttonStyle(.adaptiveBordered)
@@ -207,45 +268,62 @@ struct FluencySprintView: View {
             let opts = (Array(distractors) + [entry.meaning]).shuffled()
             return SprintItem(id: entry.id, prompt: entry.word, correctAnswer: entry.meaning, options: opts)
         }
+        guard !Task.isCancelled else { return }
         items = built
         if !built.isEmpty {
             startTimer()
         }
     }
 
+    private func retireRound() {
+        acceptedAttempts.retire()
+        isRunning = false
+        timerTask?.cancel()
+    }
+
     private func startTimer() {
         timerTask?.cancel()
+        let round = acceptedAttempts.begin()
         timeRemaining = 45
         isRunning = true
         isFinished = false
         timerTask = Task { @MainActor in
             while isRunning && timeRemaining > 0 && !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled && isRunning else { break }
+                guard !Task.isCancelled, isRunning, acceptedAttempts.isActive(round) else { break }
                 timeRemaining = max(0, timeRemaining - 1)
                 if timeRemaining == 0 {
-                    finishSprint()
+                    finishSprint(round: round)
                 }
             }
         }
     }
 
-    private func submitChoice(_ choice: String, item: SprintItem) {
+    private func submitChoice(_ choice: String, item: SprintItem, round: UUID, question: Int) {
+        guard isRunning, currentItem?.id == item.id,
+              acceptedAttempts.accept(
+                round: round, renderedQuestion: question, currentQuestion: currentIndex,
+                remaining: timeRemaining, feedbackPending: lastChoiceFeedback != nil,
+                validChoice: currentItem?.options.contains(choice) == true
+              ) else { return }
         let ok = choice == item.correctAnswer
-        attemptCount += 1
         if ok { correctCount += 1 }
         lastChoiceFeedback = (choice, ok)
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(220))
+            guard !Task.isCancelled, isRunning, acceptedAttempts.isActive(round),
+                  currentIndex == question else { return }
             lastChoiceFeedback = nil
             currentIndex += 1
         }
     }
 
-    private func finishSprint() {
+    private func finishSprint(round: UUID) {
+        guard isRunning, let result = acceptedAttempts.finish(round: round, remaining: timeRemaining) else { return }
         isRunning = false
         isFinished = true
         timerTask?.cancel()
+        guard result == .answered else { return }
 
         let now = Date.now
         let dk = WordGameEngine.dateKey(for: now)
@@ -261,10 +339,11 @@ struct FluencySprintView: View {
         settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
     }
 
-    private func restartSprint() {
+    private func restartSprint(round: UUID) {
+        guard isFinished, acceptedAttempts.roundID == round, acceptedAttempts.result != nil else { return }
         correctCount = 0
-        attemptCount = 0
         currentIndex = 0
+        lastChoiceFeedback = nil
         items.shuffle()
         startTimer()
     }

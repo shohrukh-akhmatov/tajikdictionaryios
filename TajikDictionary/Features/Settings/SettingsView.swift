@@ -2,9 +2,75 @@ import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct SettingsExternalLinkScope: Equatable {
+    let owner: WordGameMountedOwner
+    let visit: UUID
+    let localeRevision: UUID
+}
+
+struct SettingsExternalLinkRequest: Identifiable, Equatable {
+    let id: UUID
+    let scope: SettingsExternalLinkScope
+    let target: SettingsExternalDestination
+    let language: AppLanguage
+    let url: URL
+
+    func isCurrent(_ current: SettingsExternalLinkScope?, language: AppLanguage) -> Bool {
+        current == scope && self.language == language &&
+            url.absoluteString == target.url(language: language).absoluteString
+    }
+}
+
+/// The existing parental challenge authorizes exactly one captured link, never
+/// a general permission or a later action for another learner.
+struct SettingsExternalLinkGate {
+    private(set) var pending: SettingsExternalLinkRequest?
+    // Remains occupied until this presentation actually dismisses, even after
+    // success or invalidation. A successor cannot begin during old dismissal.
+    private(set) var presentedID: UUID?
+
+    static func adultURL(_ request: SettingsExternalLinkRequest, current: SettingsExternalLinkScope?,
+                         language: AppLanguage) -> URL? {
+        guard request.scope.owner.kind == .adult, request.isCurrent(current, language: language) else { return nil }
+        return request.url
+    }
+
+    static func permitsAdsPrivacy(_ rendered: SettingsExternalLinkScope?, current: SettingsExternalLinkScope?,
+                                   sdkChild: Bool, required: Bool) -> Bool {
+        guard let rendered, rendered == current, rendered.owner.kind == .adult else { return false }
+        return !sdkChild && required
+    }
+
+    mutating func beginChild(_ request: SettingsExternalLinkRequest, current: SettingsExternalLinkScope?,
+                             language: AppLanguage) -> Bool {
+        guard pending == nil, presentedID == nil, request.scope.owner.kind == .child,
+              request.isCurrent(current, language: language) else { return false }
+        pending = request
+        presentedID = request.id
+        return true
+    }
+
+    mutating func consumeChild(_ request: SettingsExternalLinkRequest, current: SettingsExternalLinkScope?,
+                               language: AppLanguage) -> URL? {
+        guard pending == request else { return nil }
+        pending = nil
+        guard request.scope.owner.kind == .child, request.isCurrent(current, language: language) else { return nil }
+        return request.url
+    }
+
+    mutating func retire() { pending = nil }
+
+    mutating func finishDismissal(_ id: UUID) {
+        guard presentedID == id else { return }
+        if pending?.id == id { pending = nil }
+        presentedID = nil
+    }
+}
+
 struct SettingsView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.openURL) private var openURL
     @Environment(SettingsStore.self) private var settings
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
     @Query private var flashcards: [FlashcardProgress]
@@ -14,13 +80,111 @@ struct SettingsView: View {
     @State private var isExporting = false
     @State private var isImporting = false
     @State private var backupMessage: String?
-    @State private var showPlacementTest = false
+    @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
+    @State private var placementLaunch: SettingsStore.PracticeCheckLaunchReceipt?
     @State private var showProfileSwitcher = false
     @State private var showPlusSheet = false
     @State private var supportPayload: SupportEmailPayload?
+    @State private var externalMountedOwner: WordGameMountedOwner?
+    @State private var externalOwnerCaptured = false
+    @State private var externalVisit: UUID?
+    @State private var externalLocaleRevision = UUID()
+    @State private var externalLinkGate = SettingsExternalLinkGate()
+    @State private var parentLinkRequest: SettingsExternalLinkRequest?
+    @State private var privacyActionID: UUID?
+    @State private var privacyTask: Task<Void, Never>?
+
+    private var currentExternalOwner: WordGameMountedOwner? {
+        guard let origin = wordGameOrigin,
+              let owner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: origin),
+              owner.profileID.utf8.elementsEqual(settings.activeProfileId.utf8),
+              owner.profileID.utf8.elementsEqual(origin.profileID.utf8) else { return nil }
+        return owner
+    }
+
+    private var externalScope: SettingsExternalLinkScope? {
+        guard let owner = externalMountedOwner, owner == currentExternalOwner,
+              settings.appLanguage == AppLanguage.current, let visit = externalVisit else { return nil }
+        return .init(owner: owner, visit: visit, localeRevision: externalLocaleRevision)
+    }
+
+    private func invalidateExternalLocale() {
+        externalLocaleRevision = UUID()
+        retireExternalPendingActions()
+    }
+
+    private var externalLanguageBinding: Binding<AppLanguage> {
+        Binding(get: { settings.appLanguage }, set: { proposed in
+            guard proposed != settings.appLanguage else { return }
+            // The mounted Settings picker invalidates synchronously, including
+            // A -> B -> A before a coalesced SwiftUI observation.
+            invalidateExternalLocale()
+            settings.appLanguage = proposed
+        })
+    }
+
+    private func retireExternalActions() {
+        externalVisit = nil
+        retireExternalPendingActions()
+    }
+
+    private func retireExternalPendingActions() {
+        externalLinkGate.retire()
+        parentLinkRequest = nil
+        privacyTask?.cancel()
+        privacyTask = nil
+        privacyActionID = nil
+    }
+
+    private func externalLinkButton(_ target: SettingsExternalDestination, title: String, symbol: String,
+                                    scope: SettingsExternalLinkScope?) -> some View {
+        let renderedLanguage = AppLanguage.current
+        let url = target.url(language: renderedLanguage)
+        return Button {
+            guard let scope, scope == externalScope else { return }
+            let request = SettingsExternalLinkRequest(id: UUID(), scope: scope, target: target,
+                                                      language: renderedLanguage, url: url)
+            let language = AppLanguage.current
+            if let approved = SettingsExternalLinkGate.adultURL(request, current: externalScope, language: language) {
+                openURL(approved)
+            } else if externalLinkGate.beginChild(request, current: externalScope, language: language) {
+                parentLinkRequest = request
+            }
+        } label: {
+            Label(title, systemImage: symbol)
+        }
+        .disabled(scope == nil)
+    }
+
+    private func presentAdsPrivacy(_ rendered: SettingsExternalLinkScope?) {
+        guard let rendered, privacyActionID == nil,
+              SettingsExternalLinkGate.permitsAdsPrivacy(rendered, current: externalScope,
+                  sdkChild: AdsManager.shared.isChildProfileActive,
+                  required: AdsManager.shared.isPrivacyOptionsRequired) else { return }
+        let action = UUID()
+        privacyActionID = action
+        privacyTask = Task { @MainActor in
+            guard privacyActionID == action else { return }
+            defer {
+                if privacyActionID == action {
+                    privacyActionID = nil
+                    privacyTask = nil
+                }
+            }
+            guard !Task.isCancelled,
+                  SettingsExternalLinkGate.permitsAdsPrivacy(rendered, current: externalScope,
+                      sdkChild: AdsManager.shared.isChildProfileActive,
+                      required: AdsManager.shared.isPrivacyOptionsRequired) else { return }
+            // The SDK owns its subsequent asynchronous presentation; this
+            // admission is not a guarantee of its internal dispatch timing.
+            await AdsManager.shared.presentPrivacyOptions()
+        }
+    }
 
     var body: some View {
         @Bindable var settings = settings
+        let renderedExternalScope = externalScope
+        let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext, mountedOrigin: wordGameOrigin)
         NavigationStack {
             Form {
                 Section("Immersion Mode") {
@@ -68,7 +232,7 @@ struct SettingsView: View {
                 }
 
                 Section(AppLanguage.localized("App language")) {
-                    Picker(AppLanguage.localized("App language"), selection: $settings.appLanguage) {
+                    Picker(AppLanguage.localized("App language"), selection: externalLanguageBinding) {
                         ForEach(AppLanguage.allCases) { item in
                             Text(item.displayName).tag(item)
                         }
@@ -127,11 +291,11 @@ struct SettingsView: View {
                     }
 
                     Picker(AppLanguage.localized( "Daily word goal"), selection: $settings.dailyGoal) {
-                        ForEach([5, 10, 15, 20], id: \.self) { goal in
+                        ForEach(SettingsStore.dailyGoalOptions(current: settings.dailyGoal), id: \.self) { goal in
                             Text("\(goal)").tag(goal)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
 
                     Picker(AppLanguage.localized("Weekly goal (days/week)"), selection: $settings.weeklyGoalDays) {
                         ForEach([2, 3, 5, 7], id: \.self) { days in
@@ -152,13 +316,17 @@ struct SettingsView: View {
                     }
 
                     Button {
-                        showPlacementTest = true
+                        guard placementLaunch == nil, let renderedPlacement,
+                              settings.isCurrentPracticeCheckLaunch(renderedPlacement, owningContext: modelContext,
+                                                                    mountedOrigin: wordGameOrigin) else { return }
+                        placementLaunch = renderedPlacement
                     } label: {
                         LabeledContent(
                             AppLanguage.localized( "Level Test"),
                             value: settings.placementLevel.map { "\($0.rawValue) · \($0.title)" } ?? AppLanguage.localized( "Not taken")
                         )
                     }
+                    .disabled(renderedPlacement == nil)
 
                     NavigationLink {
                         StudyView()
@@ -238,27 +406,26 @@ struct SettingsView: View {
                     } label: {
                         Label(AppLanguage.localized("Report a mistake / Suggest a word"), systemImage: "envelope")
                     }
-                    Link(destination: AppWebLinks.website) {
-                        Label(AppLanguage.localized( "Website"), systemImage: "globe")
-                    }
-                    Link(destination: AppWebLinks.support) {
-                        Label(AppLanguage.localized( "Support"), systemImage: "questionmark.circle")
-                    }
-                    Link(destination: AppWebLinks.privacyPolicy) {
-                        Label(AppLanguage.localized( "Privacy Policy"), systemImage: "hand.raised.square")
-                    }
-                    Link(destination: AppWebLinks.termsOfUse) {
-                        Label(AppLanguage.localized( "Terms of Use"), systemImage: "doc.text")
-                    }
+                    externalLinkButton(.website, title: AppLanguage.localized( "Website"),
+                                       symbol: "globe", scope: renderedExternalScope)
+                    externalLinkButton(.support, title: AppLanguage.localized( "Support"),
+                                       symbol: "questionmark.circle", scope: renderedExternalScope)
+                    externalLinkButton(.privacyPolicy, title: AppLanguage.localized( "Privacy Policy"),
+                                       symbol: "hand.raised.square", scope: renderedExternalScope)
+                    externalLinkButton(.termsOfUse, title: AppLanguage.localized( "Terms of Use"),
+                                       symbol: "doc.text", scope: renderedExternalScope)
                     Text(AppLanguage.localized("Frequency data: Leipzig Corpora Collection (CC BY 4.0) & OpenSubtitles 2018"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    if AdsManager.shared.isPrivacyOptionsRequired {
+                    if SettingsExternalLinkGate.permitsAdsPrivacy(renderedExternalScope, current: externalScope,
+                        sdkChild: AdsManager.shared.isChildProfileActive,
+                        required: AdsManager.shared.isPrivacyOptionsRequired) {
                         Button {
-                            Task { await AdsManager.shared.presentPrivacyOptions() }
+                            presentAdsPrivacy(renderedExternalScope)
                         } label: {
                             Label(AppLanguage.localized( "Privacy settings"), systemImage: "hand.raised")
                         }
+                        .disabled(privacyActionID != nil)
                     }
                 }
             }
@@ -268,8 +435,39 @@ struct SettingsView: View {
             .task {
                 info = try? await repository?.info()
             }
-            .fullScreenCover(isPresented: $showPlacementTest) {
-                PlacementTestView()
+            .onAppear {
+                if !externalOwnerCaptured {
+                    externalOwnerCaptured = true
+                    externalMountedOwner = currentExternalOwner
+                }
+                if externalVisit == nil, externalMountedOwner != nil,
+                   externalMountedOwner == currentExternalOwner { externalVisit = UUID() }
+            }
+            .onChange(of: currentExternalOwner) { _, _ in
+                if externalMountedOwner != currentExternalOwner { retireExternalActions() }
+            }
+            .onChange(of: settings.appLanguage) { _, _ in invalidateExternalLocale() }
+            .onDisappear { retireExternalActions() }
+            .sheet(item: $parentLinkRequest, onDismiss: {
+                // beginChild refuses any successor until this dismissal returns.
+                // The held presentation ID belongs only to the dismissed sheet.
+                if let dismissedID = externalLinkGate.presentedID {
+                    externalLinkGate.finishDismissal(dismissedID)
+                }
+            }) { request in
+                ParentGateSheet {
+                    // Consume before opening; cancellation or a stale/double
+                    // callback can never remint a new request.
+                    if let approved = externalLinkGate.consumeChild(request, current: externalScope,
+                                                                    language: AppLanguage.current) {
+                        openURL(approved)
+                    }
+                    if parentLinkRequest?.id == request.id { parentLinkRequest = nil }
+                }
+                .id(request.id)
+            }
+            .fullScreenCover(item: $placementLaunch) { receipt in
+                PracticeCheckLaunchPresentation(receipt: receipt).id(receipt.id)
             }
             .sheet(isPresented: $showProfileSwitcher) {
                 ProfileSwitcherSheet()
@@ -330,33 +528,29 @@ struct FormattedDictionaryStats: Equatable {
     let extrasLine: String?
 }
 
-private enum AppWebLinks {
-    private static var isRussian: Bool {
-        AppLanguage.current != .english
-    }
+enum SettingsExternalDestination: CaseIterable, Equatable {
+    case website, support, privacyPolicy, termsOfUse
 
-    static var website: URL {
-        URL(string: isRussian
-            ? "https://shohrukh-akhmatov.github.io/tajikdictionary/?lang=ru"
-            : "https://shohrukh-akhmatov.github.io/tajikdictionary/")!
-    }
-
-    static var support: URL {
-        URL(string: isRussian
-            ? "https://shohrukh-akhmatov.github.io/support/?lang=ru"
-            : "https://shohrukh-akhmatov.github.io/support/")!
-    }
-
-    static var privacyPolicy: URL {
-        URL(string: isRussian
-            ? "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/privacy.html"
-            : "https://shohrukh-akhmatov.github.io/tajikdictionary/en/privacy.html")!
-    }
-
-    static var termsOfUse: URL {
-        URL(string: isRussian
-            ? "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/terms.html"
-            : "https://shohrukh-akhmatov.github.io/tajikdictionary/en/terms.html")!
+    func url(language: AppLanguage) -> URL {
+        let isRussian = language != .english
+        switch self {
+        case .website:
+            return URL(string: isRussian
+                ? "https://shohrukh-akhmatov.github.io/tajikdictionary/?lang=ru"
+                : "https://shohrukh-akhmatov.github.io/tajikdictionary/")!
+        case .support:
+            return URL(string: isRussian
+                ? "https://shohrukh-akhmatov.github.io/support/?lang=ru"
+                : "https://shohrukh-akhmatov.github.io/support/")!
+        case .privacyPolicy:
+            return URL(string: isRussian
+                ? "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/privacy.html"
+                : "https://shohrukh-akhmatov.github.io/tajikdictionary/en/privacy.html")!
+        case .termsOfUse:
+            return URL(string: isRussian
+                ? "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/terms.html"
+                : "https://shohrukh-akhmatov.github.io/tajikdictionary/en/terms.html")!
+        }
     }
 }
 

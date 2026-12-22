@@ -34,14 +34,6 @@ enum WidgetCardState {
         set { sharedDefaults.set(newValue, forKey: offsetKey) }
     }
 
-    static var weeklyCompleted: Int {
-        sharedDefaults.integer(forKey: "widget_weekly_completed")
-    }
-
-    static var weeklyGoal: Int {
-        let g = sharedDefaults.integer(forKey: "widget_weekly_goal")
-        return g > 0 ? g : 3
-    }
 }
 
 struct FlipWidgetCardIntent: AppIntent {
@@ -238,17 +230,34 @@ struct InteractiveWordCardWidgetView: View {
     @Environment(\.widgetFamily) private var family
     var entry: WordOfTheDayWidgetEntry
 
+    private var practiceLabel: String {
+        let code = Locale.preferredLanguages.first?.prefix(2).lowercased() ?? "en"
+        switch code {
+        case "ru": return "Практика"
+        case "tg": return "Машқ"
+        case "uz": return "Mashq"
+        default: return "Practice"
+        }
+    }
+
     var body: some View {
         switch family {
         case .accessoryCircular:
-            let completed = min(WidgetCardState.weeklyGoal, WidgetCardState.weeklyCompleted)
-            let goal = WidgetCardState.weeklyGoal
-            Gauge(value: Double(completed), in: 0...Double(goal)) {
-                Text("WK")
-            } currentValueLabel: {
-                Text("\(completed)/\(goal)").font(.caption2.bold())
+            // The extension has no current learner/privacy authority. Keep
+            // the lock-screen affordance neutral, never read shared progress.
+            ZStack {
+                AccessoryWidgetBackground()
+                VStack(spacing: 2) {
+                    Image(systemName: "book.closed")
+                        .font(.title3)
+                    Text(practiceLabel)
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                }
             }
-            .gaugeStyle(.accessoryCircular)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(practiceLabel))
             .widgetURL(URL(string: "zabonomuz://practice"))
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
@@ -320,8 +329,8 @@ struct InteractiveWordCardWidget: Widget {
         StaticConfiguration(kind: kind, provider: InteractiveCardProvider()) { entry in
             InteractiveWordCardWidgetView(entry: entry)
         }
-        .configurationDisplayName("Quick Practice & Goal Ring")
-        .description("Weekly goal ring and 1-tap 1-minute practice.")
+        .configurationDisplayName("Quick Practice")
+        .description("Flip or browse words and open practice.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular])
     }
 }

@@ -1,8 +1,140 @@
+import Observation
+import SwiftData
 import SwiftUI
+import UIKit
+
+/// Swift String equality is canonical-equivalent; the explicit paywall route
+/// also requires the original raw learner ID on both actual owner and mount.
+enum StudyUpgradeOwnerBytes {
+    static func matches(_ expected: WordGameMountedOwner, _ observed: WordGameMountedOwner?) -> Bool {
+        guard let observed else { return false }
+        return expected == observed && expected.profileID.utf8.elementsEqual(observed.profileID.utf8)
+    }
+
+    static func profileMatches(_ owner: WordGameMountedOwner, active: String?, mounted: String?) -> Bool {
+        guard let active, let mounted else { return false }
+        return owner.profileID.utf8.elementsEqual(active.utf8) &&
+            owner.profileID.utf8.elementsEqual(mounted.utf8)
+    }
+}
+
+/// The generic upgrade card may expose only its original live adult owner.
+/// Each explicit presentation receives a frozen receipt, never a destination
+/// that samples whichever learner happens to be current on appearance.
+@Observable
+final class StudyUpgradeVisit {
+    private(set) var owner: WordGameMountedOwner?
+    private(set) var token: UUID?
+    private var started = false
+    private var retired = false
+    private var activeReceipt: PaywallAdultReceipt?
+
+    func begin(_ observed: WordGameMountedOwner?) {
+        guard !retired else { return }
+        if !started {
+            started = true
+            if let observed, observed.kind == .adult { owner = observed }
+        }
+        // A genuine new appearance may re-arm only the original exact owner.
+        // A child, unknown, changed owner or old action can never mint this.
+        guard let owner, StudyUpgradeOwnerBytes.matches(owner, observed), token == nil else { return }
+        token = UUID()
+    }
+
+    func permitsButton(renderedOwner: WordGameMountedOwner?, renderedToken: UUID?,
+                       observedOwner: WordGameMountedOwner?) -> Bool {
+        guard !retired, let owner, let token, owner.kind == .adult else { return false }
+        return StudyUpgradeOwnerBytes.matches(owner, renderedOwner) && StudyUpgradeOwnerBytes.matches(owner, observedOwner) &&
+            renderedToken == token && activeReceipt == nil
+    }
+
+    func open(renderedOwner: WordGameMountedOwner?, renderedToken: UUID?,
+              observedOwner: WordGameMountedOwner?) -> StudyUpgradePaywallRequest? {
+        guard permitsButton(renderedOwner: renderedOwner, renderedToken: renderedToken, observedOwner: observedOwner),
+              let owner, let token else { return nil }
+        let receipt = PaywallAdultReceipt(id: UUID(), owner: owner)
+        activeReceipt = receipt
+        return .init(receipt: receipt, visit: token)
+    }
+
+    func permits(_ request: StudyUpgradePaywallRequest, observedOwner: WordGameMountedOwner?) -> Bool {
+        !retired && token == request.visit && StudyUpgradeOwnerBytes.matches(request.receipt.owner, owner) &&
+            StudyUpgradeOwnerBytes.matches(request.receipt.owner, observedOwner) &&
+            request.receipt.matches(observedOwner: observedOwner, activeReceipt: activeReceipt)
+    }
+
+    func close(_ request: StudyUpgradePaywallRequest) {
+        guard !retired, token == request.visit, activeReceipt == request.receipt,
+              StudyUpgradeOwnerBytes.matches(request.receipt.owner, activeReceipt?.owner) else { return }
+        activeReceipt = nil
+        // A delayed button from before dismissal cannot open another sheet.
+        token = UUID()
+    }
+
+    func endAppearance() {
+        token = nil
+        activeReceipt = nil
+    }
+
+    func retire() {
+        retired = true
+        endAppearance()
+    }
+}
+
+struct StudyUpgradePaywallRequest: Identifiable, Equatable {
+    let receipt: PaywallAdultReceipt
+    let visit: UUID
+    var id: UUID { receipt.id }
+
+    func matchesDismissal(_ presented: Self?) -> Bool {
+        self == presented && StudyUpgradeOwnerBytes.matches(receipt.owner, presented?.receipt.owner)
+    }
+}
+
+/// Explicit expected-parent route. The existing paywall admits this exact
+/// receipt only; there is no fallback to a newly captured owner on failure.
+struct StudyUpgradePaywallAdmission {
+    let request: StudyUpgradePaywallRequest
+    let parentCurrent: @MainActor () -> Bool
+
+    @MainActor
+    func permits(observedOwner: WordGameMountedOwner?, mountID: UUID?,
+                 activeProfileID: String?, mountedProfileID: String?,
+                 applicationActive: Bool, sceneActive: Bool) -> Bool {
+        applicationActive && sceneActive && mountID == request.receipt.id &&
+            StudyUpgradeOwnerBytes.profileMatches(request.receipt.owner, active: activeProfileID, mounted: mountedProfileID) &&
+            StudyUpgradeOwnerBytes.matches(request.receipt.owner, observedOwner) && parentCurrent() &&
+            request.receipt.matches(observedOwner: observedOwner, activeReceipt: request.receipt)
+    }
+}
+
+/// Own one exact native sheet lifecycle. The local binding cannot clear a
+/// newer request; the parent waits for this exact onDismiss before rearming.
+private struct StudyUpgradePaywallHost: View {
+    let request: StudyUpgradePaywallRequest
+    let parentCurrent: @MainActor () -> Bool
+    let dismissed: @MainActor (StudyUpgradePaywallRequest) -> Void
+    @State private var presented = true
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .sheet(isPresented: $presented, onDismiss: { dismissed(request) }) {
+                PlusPaywallSheetView(upgradeAdmission: .init(request: request,
+                    parentCurrent: { presented && parentCurrent() }))
+                    .id(request.id)
+            }
+    }
+}
 
 struct StudyUpgrade: View {
     @Environment(SettingsStore.self) private var settings
-    @State private var showPlans = false
+    @Environment(\.modelContext) private var context
+    @Environment(\.savedWordProfileOrigin) private var mountedOrigin
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visit = StudyUpgradeVisit()
+    @State private var presentation: StudyUpgradePaywallRequest?
+    @State private var visible = false
     let message: LocalizedStringKey
     let pro: Bool
 
@@ -11,22 +143,90 @@ struct StudyUpgrade: View {
         self.pro = pro
     }
 
+    @MainActor
+    private var observedOwner: WordGameMountedOwner? {
+        guard let owner = WordGameMountedOwner.capture(settings: settings, context: context, origin: mountedOrigin),
+              StudyUpgradeOwnerBytes.profileMatches(owner, active: settings.activeProfileId,
+                                                    mounted: mountedOrigin?.profileID) else { return nil }
+        return owner
+    }
+
+    @MainActor
+    private var interactive: Bool {
+        scenePhase == .active && UIApplication.shared.applicationState == .active
+    }
+
+    @MainActor
+    private func parentCurrent(_ request: StudyUpgradePaywallRequest) -> Bool {
+        visible && interactive && presentation == request && visit.permits(request, observedOwner: observedOwner)
+    }
+
+    @MainActor
+    private func dismissExact(_ request: StudyUpgradePaywallRequest) {
+        guard request.matchesDismissal(presentation) else { return }
+        visit.close(request)
+        presentation = nil
+    }
+
+    private func endAppearance() {
+        visit.endAppearance()
+        presentation = nil
+    }
+
+    private func retire() {
+        visit.retire()
+        presentation = nil
+    }
+
     var body: some View {
+        let renderedOwner = observedOwner
+        let renderedToken = visit.token
         VStack(alignment: .leading, spacing: 10) {
             Label(pro ? "Jahon Pro" : "Jahon Plus", systemImage: "lock.fill")
                 .font(.headline).foregroundStyle(AppTheme.accent)
             Text(message).font(.subheadline)
-            if settings.activeProfile.isChild {
+            if visible, interactive,
+               visit.permitsButton(renderedOwner: renderedOwner, renderedToken: renderedToken, observedOwner: renderedOwner) {
+                Button("View plans") {
+                    guard visible, interactive, presentation == nil,
+                          let request = visit.open(renderedOwner: renderedOwner, renderedToken: renderedToken,
+                                                   observedOwner: observedOwner) else { return }
+                    presentation = request
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
+            } else if renderedOwner?.kind != .adult || (visit.owner.map({ !StudyUpgradeOwnerBytes.matches($0, renderedOwner) }) ?? true) {
                 Text("Ask a parent to manage subscriptions.").font(.caption)
-            } else {
-                Button("View plans") { showPlans = true }
-                    .buttonStyle(.adaptiveBorderedProminent)
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 16))
-        .sheet(isPresented: $showPlans) { PlusPaywallSheetView() }
+        .onAppear {
+            visible = true
+            visit.begin(observedOwner)
+            if !interactive { endAppearance() }
+        }
+        .onDisappear {
+            visible = false
+            endAppearance()
+        }
+        .onChange(of: renderedOwner.map { Data($0.profileID.utf8) }) { _, _ in
+            if let owner = visit.owner, !StudyUpgradeOwnerBytes.matches(owner, observedOwner) { retire() }
+        }
+        .onChange(of: renderedOwner) { _, current in
+            if let owner = visit.owner, !StudyUpgradeOwnerBytes.matches(owner, current) { retire() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { endAppearance() }
+            else if visible, interactive { visit.begin(observedOwner) }
+        }
+        .background {
+            if let request = presentation {
+                StudyUpgradePaywallHost(request: request, parentCurrent: { parentCurrent(request) },
+                                        dismissed: dismissExact)
+                    .id(request.id)
+            }
+        }
     }
 }
 

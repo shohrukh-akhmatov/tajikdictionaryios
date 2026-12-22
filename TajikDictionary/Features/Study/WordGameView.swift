@@ -32,6 +32,25 @@ private enum CardPhase: Equatable {
     }
 }
 
+/// Tracks only progressive clues for the current rendered exercise.
+struct WordGameProgressiveHintProgress {
+    private(set) var revealedTier = 0
+
+    func canReveal(_ tier: ProgressiveHintTier) -> Bool {
+        tier.rawValue == revealedTier + 1
+    }
+
+    mutating func recordReveal(_ tier: ProgressiveHintTier) -> Bool {
+        guard canReveal(tier) else { return false }
+        revealedTier = tier.rawValue
+        return true
+    }
+
+    func assistanceForGrade(isCorrect: Bool, existingAssistance: Bool) -> Bool {
+        existingAssistance || (isCorrect && revealedTier > 0)
+    }
+}
+
 /// Captures one rendered exercise, even when the next exercise uses the same word ID.
 struct BasicCategoryHintScope: Equatable {
     struct Learner: Equatable {
@@ -52,18 +71,594 @@ struct BasicCategoryHintScope: Equatable {
     }
 }
 
+/// Identity of the actual mounted learner/store, never a fallback profile or
+/// a getter that opens a replacement container while validating authority.
+struct WordGameMountedOwner: Equatable {
+    let settingsID: ObjectIdentifier
+    let profileID: String
+    let createdAtMs: Int64
+    let kind: ProfileKind
+    let activation: UUID
+    let contextID: ObjectIdentifier
+    let containerID: ObjectIdentifier
+
+    @MainActor
+    static func capture(settings: SettingsStore, context: ModelContext,
+                        origin: SavedWordProfileOrigin?) -> Self? {
+        let profiles = settings.profiles.filter { $0.id == settings.activeProfileId }
+        guard profiles.count == 1, let profile = profiles.first, let origin,
+              origin.profileID == profile.id, origin.activation == settings.savedWordActivation,
+              origin.containerID == ObjectIdentifier(context.container),
+              settings.registeredModelContainerID(for: profile.id) == origin.containerID else { return nil }
+        return .init(settingsID: ObjectIdentifier(settings), profileID: profile.id,
+                     createdAtMs: profile.createdAtMs, kind: profile.kind,
+                     activation: origin.activation, contextID: ObjectIdentifier(context),
+                     containerID: origin.containerID)
+    }
+}
+
+/// Immutable authority from a rendered launch control, before any presentation or lookup.
+struct WordGameLaunchOrigin: Equatable {
+    let owner: WordGameMountedOwner
+    let practiceSessionID: UUID
+    let mode: DictionaryMode
+
+    @MainActor
+    static func capture(settings: SettingsStore, context: ModelContext,
+                        origin: SavedWordProfileOrigin?) -> Self? {
+        guard let owner = WordGameMountedOwner.capture(settings: settings, context: context, origin: origin) else {
+            return nil
+        }
+        return .init(owner: owner, practiceSessionID: settings.practiceSessionID, mode: settings.studyMode)
+    }
+
+    @MainActor
+    func isCurrent(settings: SettingsStore, context: ModelContext,
+                   origin: SavedWordProfileOrigin?) -> Bool {
+        matches(Self.capture(settings: settings, context: context, origin: origin))
+    }
+
+    func matches(_ observed: Self?) -> Bool { observed == self }
+
+    func receipt(source: GameDeckSource, roundSize: Int? = nil, isStarterRound: Bool = false,
+                 priorityCardIds: [Int64] = []) -> WordGameLaunchReceipt {
+        .init(id: UUID(), origin: self, source: source, roundSize: roundSize,
+              isStarterRound: isStarterRound, priorityCardIds: priorityCardIds, readerBatch: nil)
+    }
+
+    func readerReceipt(_ batch: WordGameReaderBatch) -> WordGameLaunchReceipt? {
+        guard batch.mode == mode else { return nil }
+        return .init(id: UUID(), origin: self, source: .smartMix, roundSize: 10,
+                     isStarterRound: false, priorityCardIds: batch.entries.map(\.entryID), readerBatch: batch)
+    }
+
+    /// Topic/Saved explicitly select the displayed dictionary direction.
+    /// Only a still-current rendered control may make that intentional change.
+    @MainActor
+    func selectingDictionaryMode(_ displayedMode: DictionaryMode, settings: SettingsStore,
+                                 context: ModelContext, origin: SavedWordProfileOrigin?) -> Self? {
+        guard isCurrent(settings: settings, context: context, origin: origin),
+              settings.mode == displayedMode else { return nil }
+        settings.studyMode = displayedMode
+        guard let updated = Self.capture(settings: settings, context: context, origin: origin),
+              updated.owner == owner, updated.mode == displayedMode else { return nil }
+        return updated
+    }
+}
+
+/// Exact base-language dictionary hit, not a numeric-ID-only or partner-to-base mapping.
+struct WordGameReaderLookupIdentity: Equatable {
+    let entryID: Int64
+    let language: Language
+    let headword: String
+    let preview: String
+
+    func isValid(in mode: DictionaryMode) -> Bool {
+        entryID > 0 && language == mode.base
+            && !headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func matches(_ candidate: WordCardCandidate) -> Bool {
+        entryID == candidate.entryId && language == candidate.language
+            && headword == candidate.headword && preview == candidate.preview
+    }
+}
+
+/// Only Reader's exact verified local lookups can authorize a previously absent
+/// priority card. Saved/weak/comeback routes never receive this provenance.
+struct WordGameReaderBatch: Equatable {
+    let mode: DictionaryMode
+    let repositoryID: ObjectIdentifier
+    let entries: [WordGameReaderLookupIdentity]
+
+    init?(mode: DictionaryMode, repositoryID: ObjectIdentifier, entries: [WordGameReaderLookupIdentity]) {
+        guard !entries.isEmpty, entries.allSatisfy({ $0.isValid(in: mode) }),
+              Set(entries.map(\.entryID)).count == entries.count else { return nil }
+        self.mode = mode
+        self.repositoryID = repositoryID
+        self.entries = entries
+    }
+
+    func matches(_ candidate: WordCardCandidate) -> Bool {
+        entries.contains { $0.matches(candidate) }
+    }
+
+    func exactOrderedCandidates(_ pool: [WordCardCandidate]) -> [WordCardCandidate]? {
+        let grouped = Dictionary(grouping: pool, by: \.entryId)
+        guard grouped.count == entries.count else { return nil }
+        var ordered: [WordCardCandidate] = []
+        for entry in entries {
+            guard let matches = grouped[entry.entryID], matches.count == 1, let candidate = matches.first,
+                  entry.matches(candidate) else { return nil }
+            ordered.append(candidate)
+        }
+        return ordered
+    }
+}
+
+struct WordGameStorageRequirements: Equatable {
+    let existing: Bool
+    let favorite: Bool
+}
+
+enum WordGamePriorityStoragePolicy {
+    static func requirements(source: GameDeckSource, priorityIDs: [Int64],
+                             readerBatch: WordGameReaderBatch?, mode: DictionaryMode,
+                             repositoryID: ObjectIdentifier?, card: WordCardCandidate) -> WordGameStorageRequirements? {
+        if !priorityIDs.isEmpty && !priorityIDs.contains(card.entryId) { return nil }
+        if let batch = readerBatch {
+            guard source == .smartMix, mode == batch.mode, repositoryID == batch.repositoryID,
+                  priorityIDs == batch.entries.map(\.entryID), batch.matches(card) else { return nil }
+            // The same writer still rejects any mismatched/suspended existing row.
+            // Only this exact Reader lookup may create a previously absent priority card.
+            return .init(existing: false, favorite: false)
+        }
+        let existing = !priorityIDs.isEmpty || source == .dueReviews || source == .weakWords
+        return .init(existing: existing, favorite: source == .saved)
+    }
+}
+
+struct WordGameLaunchReceipt: Identifiable, Equatable {
+    let id: UUID
+    let origin: WordGameLaunchOrigin
+    let source: GameDeckSource
+    let roundSize: Int?
+    let isStarterRound: Bool
+    let priorityCardIds: [Int64]
+    let readerBatch: WordGameReaderBatch?
+
+    @MainActor
+    func isCurrent(settings: SettingsStore, context: ModelContext,
+                   mountedOrigin: SavedWordProfileOrigin?) -> Bool {
+        origin.isCurrent(settings: settings, context: context, origin: mountedOrigin)
+    }
+}
+
+/// Presentation admission is latched once. WordGame repeats the exact check at
+/// its own first mount; subsequent in-round language changes use its own fence.
+struct WordGameLaunchPresentation: View {
+    let receipt: WordGameLaunchReceipt
+    @Environment(SettingsStore.self) private var settings
+    @Environment(\.modelContext) private var context
+    @Environment(\.savedWordProfileOrigin) private var origin
+    @Environment(\.dismiss) private var dismiss
+    @State private var admitted: Bool?
+
+    var body: some View {
+        Group {
+            if admitted == true {
+                WordGameView(launch: receipt)
+            } else if admitted == false {
+                NavigationStack {
+                    ContentUnavailableView(AppLanguage.localized("Could not load this practice round"),
+                                           systemImage: "exclamationmark.circle")
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(AppLanguage.localized("Close")) { dismiss() }
+                            }
+                        }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .onAppear {
+            guard admitted == nil else { return }
+            admitted = receipt.isCurrent(settings: settings, context: context, mountedOrigin: origin)
+        }
+    }
+}
+
+struct WordGameRoundOwner: Equatable {
+    let mount: WordGameMountedOwner
+    let learner: BasicCategoryHintScope.Learner
+}
+
+private struct WordGameRoundLoadScope: Equatable {
+    let owner: WordGameRoundOwner
+    var learner: BasicCategoryHintScope.Learner { owner.learner }
+    let repository: ObjectIdentifier?
+    let source: GameDeckSource
+    let priorityCardIds: [Int64]
+    let explicitSize: Int?
+    let starter: Bool
+    let readerBatch: WordGameReaderBatch?
+}
+
+private struct WordGameRoundLoadTaskKey: Equatable {
+    let scope: WordGameRoundLoadScope?
+    let visible: Bool
+}
+
+enum WordGameRoundReadError: Error {
+    case duplicateProgress
+    case staleOwner
+}
+
+/// Immutable inputs captured from one fresh, non-writing context before the
+/// first suspension. The legacy global recurring-mistake map has no owner
+/// provenance; it is deliberately not read by this owner-qualified loader.
+struct WordGameRoundReadSnapshot {
+    let progressByID: [Int64: WordProgressSnapshot]
+    let studiedOrSkippedIDs: Set<Int64>
+    let activeIDs: [Int64]
+    let weakIDs: [Int64]
+    let favoriteIDs: [Int64]
+    let completedRounds: Int
+    let startOffset: Int
+
+    init(progress: [WordProgressSnapshot], favoriteIDs: [Int64], completedRounds: Int,
+         startOffset: Int) throws {
+        var byID: [Int64: WordProgressSnapshot] = [:]
+        for row in progress {
+            guard byID.updateValue(row, forKey: row.entryId) == nil else {
+                throw WordGameRoundReadError.duplicateProgress
+            }
+        }
+        self.progressByID = byID
+        self.studiedOrSkippedIDs = Set(progress.filter { $0.isKnownSkipped || $0.lastReviewedAt != nil }.map(\.entryId))
+        self.activeIDs = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
+        self.weakIDs = progress.filter {
+            !$0.isKnownSkipped && ($0.lapses > 0 || ($0.lastReviewedAt != nil && $0.masteryStage <= 1) || $0.stabilityDays < 2.0)
+        }.map(\.entryId)
+        self.favoriteIDs = favoriteIDs
+        self.completedRounds = completedRounds
+        self.startOffset = startOffset
+    }
+}
+
+enum WordGameOwnedWriteError: Error, Equatable {
+    // The isolated context was discarded before a save was attempted.
+    case notAttempted
+    // A throwing SwiftData save has no success acknowledgement.
+    case saveUnconfirmed
+}
+
+struct WordGameGradeRequest {
+    let card: WordCardCandidate
+    let isCorrect: Bool
+    let usedHintOrNearMiss: Bool
+    let responseMs: Int64
+    let wasRetriedInRound: Bool
+    let skill: LearningSkill
+    let confidence: ConfidenceLevel?
+    let isCollocation: Bool
+    let isFormPrompt: Bool
+    let ratingOverride: FsrsRating?
+    let sessionID: String
+    let actualText: String
+    let requireExistingCard: Bool
+    let requireMatchingFavorite: Bool
+    let now: Date
+}
+
+struct WordGameGradeACK {
+    let xpAwarded: Int
+    let newlyLearned: Bool
+}
+
+struct WordGameCommittedRoundSnapshot {
+    let progress: [WordProgressSnapshot]
+    let logs: [DailyStudySnapshot]
+}
+
+/// The mounted context is never written or rolled back here. Every admitted
+/// action gets one fresh, initially clean writer for the same registered store.
+@MainActor
+enum WordGameOwnedWriter {
+    static func transaction<Value>(
+        container: ModelContainer,
+        authorize: () -> Bool,
+        beforeSave: () throws -> Void = {},
+        stage: (ModelContext) throws -> Value
+    ) throws -> Value {
+        guard authorize() else { throw WordGameOwnedWriteError.notAttempted }
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        let value: Value
+        do {
+            value = try stage(context)
+            try beforeSave()
+            guard authorize() else { throw WordGameOwnedWriteError.notAttempted }
+        } catch {
+            context.rollback()
+            throw WordGameOwnedWriteError.notAttempted
+        }
+        do {
+            try context.save()
+            return value
+        } catch {
+            context.rollback()
+            // Do not blindly retry this exercise when commit outcome is unknown.
+            throw WordGameOwnedWriteError.saveUnconfirmed
+        }
+    }
+
+    /// Exact local display identity is necessary, not cross-revision sense proof.
+    /// Never adopt an unresolved numeric ID or overwrite an existing meaning.
+    private static func checkedCard(_ card: WordCardCandidate, context: ModelContext,
+                                    requireExisting: Bool, requireFavorite: Bool) throws -> FlashcardProgress? {
+        let id = card.entryId
+        guard id > 0, !card.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !card.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw WordGameOwnedWriteError.notAttempted
+        }
+        var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
+        descriptor.fetchLimit = 2
+        let rows = try context.fetch(descriptor)
+        guard rows.count <= 1 else { throw WordGameOwnedWriteError.notAttempted }
+        let existing = rows.first
+        if let existing {
+            guard existing.lang == card.language.rawValue, existing.headword == card.headword,
+                  existing.preview == card.preview, !existing.isSuspended,
+                  existing.vocabState != VocabState.suspended.rawValue else {
+                throw WordGameOwnedWriteError.notAttempted
+            }
+        } else if requireExisting {
+            throw WordGameOwnedWriteError.notAttempted
+        }
+        if requireFavorite {
+            var favorites = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+            favorites.fetchLimit = 2
+            let matching = try context.fetch(favorites)
+            guard matching.count == 1, let favorite = matching.first,
+                  favorite.lang == card.language.rawValue, favorite.headword == card.headword,
+                  favorite.preview == card.preview else { throw WordGameOwnedWriteError.notAttempted }
+        }
+        return existing
+    }
+
+    private static func checkedDay(_ key: String, context: ModelContext) throws -> DailyStudyLog {
+        var descriptor = FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == key })
+        descriptor.fetchLimit = 2
+        let rows = try context.fetch(descriptor)
+        guard rows.count <= 1 else { throw WordGameOwnedWriteError.notAttempted }
+        if let existing = rows.first { return existing }
+        let day = DailyStudyLog(dateKey: key)
+        context.insert(day)
+        return day
+    }
+
+    static func grade(_ request: WordGameGradeRequest, container: ModelContainer,
+                      authorize: () -> Bool, beforeSave: () throws -> Void = {}) throws -> WordGameGradeACK {
+        try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
+            let card = request.card
+            let now = request.now
+            let isCorrect = request.isCorrect
+            let usedHintOrNearMiss = request.usedHintOrNearMiss
+            let responseMs = request.responseMs
+            let wasRetriedInRound = request.wasRetriedInRound
+            let skill = request.skill
+            let confidence = request.confidence
+            let isCollocation = request.isCollocation
+            let isFormPrompt = request.isFormPrompt
+            let ratingOverride = request.ratingOverride
+            let existing = try checkedCard(card, context: context,
+                                           requireExisting: request.requireExistingCard,
+                                           requireFavorite: request.requireMatchingFavorite)
+            let (updated, xpAwarded, newlyLearned) = WordGameEngine.evaluateAnswer(
+                existing: existing?.snapshot,
+                entryId: card.entryId,
+                isCorrect: isCorrect,
+                usedHintOrNearMiss: usedHintOrNearMiss,
+                responseMs: responseMs,
+                wasRetriedInRound: wasRetriedInRound,
+                now: now
+            )
+            let currentFsrs = existing.map {
+                FsrsState(
+                    stabilityDays: $0.stabilityDays,
+                    difficulty: $0.difficulty,
+                    reps: $0.repetitions,
+                    lapses: $0.lapses,
+                    vocabState: VocabState(rawValue: $0.vocabState) ?? .learning,
+                    recognitionReps: $0.recognitionReps,
+                    productionReps: $0.productionReps,
+                    contextReps: $0.contextReps,
+                    listeningReps: $0.listeningReps,
+                    formReps: $0.formReps,
+                    collocationReps: $0.collocationReps,
+                    calibratedGuesses: $0.calibratedGuesses,
+                    overconfidentErrors: $0.overconfidentErrors
+                )
+            } ?? FsrsState()
+            let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
+            let fsrsRating = FsrsScheduler.ratingForGameOutcome(
+                isCorrect: isCorrect,
+                usedHintOrNearMiss: usedHintOrNearMiss,
+                wasRetriedInRound: wasRetriedInRound,
+                explicitOverride: ratingOverride
+            )
+            let fsrsRes = FsrsScheduler.review(
+                current: currentFsrs,
+                rating: fsrsRating,
+                elapsedDays: elapsedDays,
+                now: now,
+                context: ReviewContext(
+                    skill: skill,
+                    confidence: confidence,
+                    isCollocation: isCollocation,
+                    isFormPrompt: isFormPrompt,
+                    grantsIndependentSkillEvidence: !usedHintOrNearMiss
+                )
+            )
+
+            if let existing {
+                existing.masteryStage = updated.masteryStage
+                existing.stabilityDays = fsrsRes.state.stabilityDays
+                existing.repetitions = fsrsRes.state.reps
+                existing.lapses = fsrsRes.state.lapses
+                existing.lastReviewedAt = now
+                existing.nextReviewAt = fsrsRes.nextReviewAt
+                existing.intervalDays = max(1, fsrsRes.intervalDays)
+                existing.difficulty = fsrsRes.state.difficulty
+                existing.vocabState = fsrsRes.state.vocabState.rawValue
+                existing.recognitionReps = fsrsRes.state.recognitionReps
+                existing.productionReps = fsrsRes.state.productionReps
+                existing.contextReps = fsrsRes.state.contextReps
+                existing.listeningReps = fsrsRes.state.listeningReps
+                existing.formReps = fsrsRes.state.formReps
+                existing.collocationReps = fsrsRes.state.collocationReps
+                existing.calibratedGuesses = fsrsRes.state.calibratedGuesses
+                existing.overconfidentErrors = fsrsRes.state.overconfidentErrors
+            } else {
+                context.insert(FlashcardProgress(
+                    entryId: card.entryId,
+                    lang: card.language.rawValue,
+                    headword: card.headword,
+                    preview: card.preview,
+                    repetitions: fsrsRes.state.reps,
+                    intervalDays: max(1, fsrsRes.intervalDays),
+                    easeFactor: 2.5,
+                    nextReviewAt: fsrsRes.nextReviewAt,
+                    masteryStage: updated.masteryStage,
+                    stabilityDays: fsrsRes.state.stabilityDays,
+                    lapses: fsrsRes.state.lapses,
+                    lastReviewedAt: now,
+                    isKnownSkipped: false,
+                    difficulty: fsrsRes.state.difficulty,
+                    vocabState: fsrsRes.state.vocabState.rawValue,
+                    recognitionReps: fsrsRes.state.recognitionReps,
+                    productionReps: fsrsRes.state.productionReps,
+                    contextReps: fsrsRes.state.contextReps,
+                    listeningReps: fsrsRes.state.listeningReps,
+                    formReps: fsrsRes.state.formReps,
+                    collocationReps: fsrsRes.state.collocationReps,
+                    calibratedGuesses: fsrsRes.state.calibratedGuesses,
+                    overconfidentErrors: fsrsRes.state.overconfidentErrors
+                ))
+            }
+
+            if !isCorrect {
+                let previous = try context.fetch(FetchDescriptor<ErrorEventRecord>(
+                    sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+                ))
+                // Always preserve the actual error from this acknowledged grade;
+                // discard only older previous records beyond the local cap.
+                for old in previous.dropFirst(499) { context.delete(old) }
+                context.insert(ErrorEventRecord(
+                    category: "vocab:\(card.language.rawValue)", source: "word_game",
+                    itemId: "\(card.entryId)", sessionId: request.sessionID,
+                    expectedText: card.preview, actualText: request.actualText, createdAt: now
+                ))
+            }
+
+            let today = try checkedDay(WordGameEngine.dateKey(for: now), context: context)
+            let activeSecs = Int(min(60, max(1, (responseMs + 500) / 1000)))
+            today.wordsReviewed += 1
+            if newlyLearned { today.wordsLearned += 1 }
+            today.xpEarned += xpAwarded
+            today.studySeconds += activeSecs
+            if isCorrect { today.correctReviews += 1 }
+            return WordGameGradeACK(xpAwarded: xpAwarded, newlyLearned: newlyLearned)
+        }
+    }
+
+    static func markKnown(_ card: WordCardCandidate, now: Date, requireExisting: Bool,
+                          requireFavorite: Bool, container: ModelContainer,
+                          authorize: () -> Bool, beforeSave: () throws -> Void = {}) throws {
+        try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
+            let existing = try checkedCard(card, context: context, requireExisting: requireExisting,
+                                           requireFavorite: requireFavorite)
+            let future = now.addingTimeInterval(180 * WordGameEngine.daySeconds)
+            if let existing {
+                existing.isKnownSkipped = true
+                existing.masteryStage = 4
+                existing.stabilityDays = 180
+                existing.lastReviewedAt = now
+                existing.nextReviewAt = future
+            } else {
+                context.insert(FlashcardProgress(
+                    entryId: card.entryId,
+                    lang: card.language.rawValue,
+                    headword: card.headword,
+                    preview: card.preview,
+                    repetitions: 1,
+                    intervalDays: 180,
+                    easeFactor: 2.5,
+                    nextReviewAt: future,
+                    masteryStage: 4,
+                    stabilityDays: 180,
+                    lapses: 0,
+                    lastReviewedAt: now,
+                    isKnownSkipped: true
+                ))
+            }
+        }
+    }
+
+    static func completeRound(now: Date, container: ModelContainer,
+                              authorize: () -> Bool, beforeSave: () throws -> Void = {}) throws -> WordGameCommittedRoundSnapshot {
+        try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
+            let key = WordGameEngine.dateKey(for: now)
+            let today = try checkedDay(key, context: context)
+            today.roundsCompleted += 1
+            today.xpEarned += 20
+            let progress = try context.fetch(FetchDescriptor<FlashcardProgress>()).map(\.snapshot)
+            let logs = try context.fetch(FetchDescriptor<DailyStudyLog>()).map(\.snapshot)
+                .filter { $0.dateKey != key } + [today.snapshot]
+            return WordGameCommittedRoundSnapshot(progress: progress, logs: logs)
+        }
+    }
+}
+
+private struct WordGameRoundSetup {
+    let scope: WordGameRoundLoadScope
+    let resolvedSize: Int
+    let rotation: Int
+    let preferStarter: Bool
+    let readSnapshotSucceeded: Bool
+}
+
+private struct WordGameRoundLoadFailure {
+    let generation: Int
+    let receipt: UUID
+    let setup: WordGameRoundSetup
+}
+
+private struct WordGameDelayedRoundAuthority: Equatable {
+    let generation: Int
+    let receipt: UUID
+    let scope: WordGameRoundLoadScope
+    let exercise: UUID
+    let rewardID: UUID
+}
+
 struct WordGameView: View {
     @ScaledMetric(relativeTo: .title) private var textSize24: CGFloat = 24
     @ScaledMetric(relativeTo: .title) private var textSize26: CGFloat = 26
     @ScaledMetric(relativeTo: .title) private var textSize21: CGFloat = 21
-    let source: GameDeckSource
-    var roundSize: Int? = nil
-    var isStarterRound: Bool = false
-    var priorityCardIds: [Int64] = []
+    let launch: WordGameLaunchReceipt
+    private var source: GameDeckSource { launch.source }
+    private var roundSize: Int? { launch.roundSize }
+    private var isStarterRound: Bool { launch.isStarterRound }
+    private var priorityCardIds: [Int64] { launch.priorityCardIds }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
     @Environment(SettingsStore.self) private var settings
 
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
@@ -74,7 +669,13 @@ struct WordGameView: View {
     @State private var initialCount: Int = 0
     @State private var graduatedCount: Int = 0
     @State private var isLoading = true
-    @State private var hasStartedInitialRound = false
+    @State private var mountAttempted = false
+    @State private var mountedOwner: WordGameMountedOwner?
+    @State private var acceptedRoundSetups = 0
+    @State private var activeRoundLoadReceipt: UUID?
+    @State private var readyRoundActionReceipt: UUID?
+    @State private var resolvedRoundLoadScope: WordGameRoundLoadScope?
+    @State private var roundLoadFailure: WordGameRoundLoadFailure?
 
     // Active card state
     @State private var cardPresentedAt: Date = .now
@@ -86,8 +687,8 @@ struct WordGameView: View {
     @State private var lastAttempt: String = ""
     @State private var lastAttemptWasNearMiss: Bool = false
     @State private var wrongAttemptCountOnCard: Int = 0
-    @State private var feedbackBanner: (text: String, isPositive: Bool)?
     @State private var progressiveHintText: String? = nil
+    @State private var progressiveHintProgress = WordGameProgressiveHintProgress()
     @State private var categoryHintExercise = UUID()
     @State private var categoryHintViewVisible = false
     @State private var categoryHintRoundLearner: BasicCategoryHintScope.Learner?
@@ -96,6 +697,11 @@ struct WordGameView: View {
     @State private var mistakeExplanation: String? = nil
     @State private var mistakeAiLoading: Bool = false
     @State private var pendingMcGuessWindow: Bool = false
+    @State private var pendingMultipleChoice = false
+    @State private var committedEvaluationExercise: UUID?
+    @State private var writeFailure: WordGameOwnedWriteError?
+    @State private var pendingCompletion: WordGameDelayedRoundAuthority?
+    @State private var committedRoundSnapshot: WordGameCommittedRoundSnapshot?
     @State private var showSentenceTranslation: Bool = false
     @State private var selectedConfidence: ConfidenceLevel? = nil
     @State private var roundSessionId: String = UUID().uuidString
@@ -120,23 +726,108 @@ struct WordGameView: View {
               studyMode: settings.studyMode)
     }
 
+    private var currentMountedOwner: WordGameMountedOwner? {
+        WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: savedWordOrigin)
+    }
+
+    private var roundLoadScope: WordGameRoundLoadScope? {
+        guard let mountedOwner, currentMountedOwner == mountedOwner else { return nil }
+        let learner = BasicCategoryHintScope.Learner(
+            profileID: mountedOwner.profileID, practiceSessionID: settings.practiceSessionID,
+            studyMode: settings.studyMode
+        )
+        let repositoryID = repository.map { ObjectIdentifier($0) }
+        if let batch = launch.readerBatch {
+            guard learner.studyMode == batch.mode, repositoryID == batch.repositoryID,
+                  learner.practiceSessionID == launch.origin.practiceSessionID,
+                  source == .smartMix, priorityCardIds == batch.entries.map(\.entryID) else { return nil }
+        }
+        return .init(
+            owner: WordGameRoundOwner(mount: mountedOwner, learner: learner),
+            repository: repositoryID,
+            source: source,
+            priorityCardIds: priorityCardIds,
+            explicitSize: roundSize,
+            starter: isStarterRound,
+            readerBatch: launch.readerBatch
+        )
+    }
+
+    private func readRoundSnapshot(_ scope: WordGameRoundLoadScope) throws -> WordGameRoundReadSnapshot {
+        guard roundLoadScope == scope else { throw WordGameRoundReadError.staleOwner }
+        let readContext = ModelContext(modelContext.container)
+        readContext.autosaveEnabled = false
+        let cards = try readContext.fetch(FetchDescriptor<FlashcardProgress>()).map(\.snapshot)
+        let savedIDs = try readContext.fetch(FetchDescriptor<FavoriteItem>(
+            sortBy: [SortDescriptor(\FavoriteItem.addedAt, order: .reverse)]
+        )).map(\.entryId)
+        let completed = try readContext.fetch(FetchDescriptor<DailyStudyLog>())
+            .reduce(0) { $0 + $1.roundsCompleted }
+        let offset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
+        guard roundLoadScope == scope else { throw WordGameRoundReadError.staleOwner }
+        return try .init(progress: cards, favoriteIDs: savedIDs, completedRounds: completed,
+                         startOffset: offset)
+    }
+
+    private var delayedRoundAuthority: WordGameDelayedRoundAuthority? {
+        guard categoryHintViewVisible, !isLoading, !roundFinished, roundLoadFailure == nil,
+              writeFailure != .saveUnconfirmed, pendingCompletion == nil,
+              let receipt = readyRoundActionReceipt, receipt == activeRoundLoadReceipt,
+              let scope = resolvedRoundLoadScope, scope == roundLoadScope,
+              let rewardID = roundRewardID else { return nil }
+        return .init(generation: roundGeneration, receipt: receipt, scope: scope,
+                     exercise: categoryHintExercise, rewardID: rewardID)
+    }
+
+    private func canUseRenderedRoundAction(_ authority: WordGameDelayedRoundAuthority?, item: GameRoundItem) -> Bool {
+        guard let authority else { return false }
+        return canDispatchDelayedRoundAction(authority) && currentItem == item
+    }
+
+    private func canDispatchDelayedRoundAction(_ authority: WordGameDelayedRoundAuthority) -> Bool {
+        !Task.isCancelled && delayedRoundAuthority == authority
+    }
+
     private var completedRoundsCount: Int {
         dailyLogs.reduce(0) { $0 + $1.roundsCompleted }
     }
 
     var body: some View {
-        NavigationStack {
+        let displayedScope = roundLoadScope
+        let taskKey = WordGameRoundLoadTaskKey(scope: displayedScope, visible: categoryHintViewVisible)
+        return NavigationStack {
             Group {
-                if isLoading {
+                if writeFailure == .saveUnconfirmed {
+                    ContentUnavailableView(AppLanguage.localized("Could not confirm saved practice. Close and reopen the round."),
+                                           systemImage: "exclamationmark.circle")
+                } else if !mountAttempted {
                     ProgressView()
+                } else if displayedScope == nil {
+                    ContentUnavailableView(AppLanguage.localized("Could not load this practice round"),
+                                           systemImage: "exclamationmark.circle")
+                } else if isLoading || resolvedRoundLoadScope != displayedScope {
+                    ProgressView()
+                } else if let failure = roundLoadFailure, failure.setup.scope == displayedScope {
+                    ContentUnavailableView {
+                        Label(AppLanguage.localized("Could not load this practice round"), systemImage: "exclamationmark.circle")
+                    } description: {
+                        EmptyView()
+                    } actions: {
+                        Button(AppLanguage.localized("Retry practice round")) {
+                            Task { await startNewRound(retry: failure) }
+                        }
+                        .buttonStyle(.adaptiveBordered)
+                    }
                 } else if initialCount == 0 {
                     ContentUnavailableView(
                         AppLanguage.localized( "Nothing to practice yet"),
                         systemImage: "sparkles",
                         description: Text(AppLanguage.localized( "Save a few words or choose Smart Mix to start learning."))
                     )
-                } else if roundFinished || queue.isEmpty {
-                    roundSummaryView
+                } else if roundFinished, let snapshot = committedRoundSnapshot, let displayedScope {
+                    roundSummaryView(snapshot: snapshot, scope: displayedScope)
+                } else if let completion = pendingCompletion {
+                    completionPendingView(completion)
                 } else if let item = currentItem {
                     activeGameView(item: item)
                 }
@@ -148,16 +839,21 @@ struct WordGameView: View {
                     Button {
                         categoryHintViewVisible = false
                         categoryHintExercise = UUID()
+                        readyRoundActionReceipt = nil
+                        activeRoundLoadReceipt = nil
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
                     }
                     .accessibilityLabel(AppLanguage.localized( "Close"))
                 }
-                ToolbarItem(placement: .principal) {
-                    StudyLanguageMenu(title: source.title)
+                if let displayedScope, displayedScope.readerBatch == nil {
+                    ToolbarItem(placement: .principal) {
+                        roundLanguageMenu(scope: displayedScope)
+                    }
                 }
-                if !roundFinished && initialCount > 0 {
+                if displayedScope != nil && !isLoading && resolvedRoundLoadScope == displayedScope
+                    && roundLoadFailure == nil && !roundFinished && initialCount > 0 {
                     ToolbarItem(placement: .topBarTrailing) {
                         HStack(spacing: 8) {
                             if comboCount >= 2 {
@@ -175,27 +871,76 @@ struct WordGameView: View {
                 }
             }
         }
-        .task {
-            await startNewRound()
+        .task(id: taskKey) {
+            guard taskKey.visible, let displayedScope = taskKey.scope else { return }
+            await startNewRound(for: displayedScope)
         }
         .onAppear {
+            if !mountAttempted {
+                if launch.isCurrent(settings: settings, context: modelContext, mountedOrigin: savedWordOrigin) {
+                    mountedOwner = launch.origin.owner
+                }
+                mountAttempted = true
+            }
             categoryHintViewVisible = true
         }
-        .onChange(of: settings.studyMode) { _, _ in
-            categoryHintExercise = UUID()
-            categoryHintRoundLearner = nil
+        .onChange(of: displayedScope) { _, newScope in
+            // The complete scope already revokes delayed actions on the same turn.
+            if resolvedRoundLoadScope != newScope {
+                readyRoundActionReceipt = nil
+                categoryHintExercise = UUID()
+                categoryHintRoundLearner = nil
+            }
             SpeechSpeaker.shared.stop()
-            Task { await startNewRound() }
         }
         .onDisappear {
+            readyRoundActionReceipt = nil
+            activeRoundLoadReceipt = nil
             categoryHintViewVisible = false
             categoryHintExercise = UUID()
             SpeechSpeaker.shared.stop()
         }
     }
 
+    private func roundLanguageMenu(scope: WordGameRoundLoadScope) -> some View {
+        Menu {
+            Picker(AppLanguage.localized("Learning language"),
+                   selection: Binding(get: { scope.learner.studyMode }, set: { mode in
+                guard categoryHintViewVisible, roundLoadScope == scope,
+                      writeFailure != .saveUnconfirmed, pendingCompletion == nil,
+                      scope.readerBatch == nil, mode != scope.learner.studyMode else { return }
+                readyRoundActionReceipt = nil
+                activeRoundLoadReceipt = nil
+                categoryHintExercise = UUID()
+                categoryHintRoundLearner = nil
+                SpeechSpeaker.shared.stop()
+                settings.studyMode = mode
+            })) {
+                ForEach(DictionaryMode.allCases) { mode in
+                    Text(verbatim: "\(mode.base.tag) ⇄ \(mode.partner.displayName)").tag(mode)
+                }
+            }
+        } label: {
+            VStack(spacing: 0) {
+                Text(source.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                HStack(spacing: 3) {
+                    Text(verbatim: "\(scope.learner.studyMode.base.tag) ⇄ \(scope.learner.studyMode.partner.tag)")
+                    Image(systemName: "chevron.down")
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(AppTheme.accent)
+            }
+        }
+        .accessibilityLabel(Text(verbatim: "\(source.title), \(AppLanguage.localized("Learning language")): \(scope.learner.studyMode.base.displayName) ⇄ \(scope.learner.studyMode.partner.displayName)"))
+    }
+
     @ViewBuilder
     private func activeGameView(item: GameRoundItem) -> some View {
+        let renderedAuthority = delayedRoundAuthority
         ScrollView {
             VStack(spacing: 14) {
                 VStack(spacing: 6) {
@@ -239,18 +984,19 @@ struct WordGameView: View {
                         HStack(spacing: 12) {
                             if item.challengeKind != .multipleChoice {
                                 Button(AppLanguage.localized("Multiple choice")) {
+                                    guard canUseRenderedRoundAction(renderedAuthority, item: item), !pendingMultipleChoice else { return }
                                     if !queue.isEmpty {
                                         queue[0].challengeKind = .multipleChoice
+                                        categoryHintExercise = UUID()
                                     }
                                     consecutiveMisses = 0
                                 }
                                 .font(.caption.weight(.semibold))
                             }
                             Button(AppLanguage.localized("End round & save")) {
-                                consecutiveMisses = 0
-                                markRoundCompleted()
-                                settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
-                                roundFinished = true
+                                guard let authority = renderedAuthority,
+                                      canUseRenderedRoundAction(authority, item: item), !pendingMultipleChoice else { return }
+                                requestRoundCompletion(authority)
                             }
                             .font(.caption.weight(.semibold))
                         }
@@ -260,35 +1006,30 @@ struct WordGameView: View {
                     .background(AppTheme.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
-                lingvistPromptCard(item: item)
+                lingvistPromptCard(item: item, renderedAuthority: renderedAuthority)
 
-                if let feedbackBanner {
-                    HStack {
-                        Text(feedbackBanner.text)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(feedbackBanner.isPositive ? .green : .orange)
-                        Spacer()
-                        if pendingMcGuessWindow && !settings.activeProfile.isChild {
-                            Button(AppLanguage.localized("I guessed")) {
-                                pendingMcGuessWindow = false
-                                consecutiveMisses = 0
-                                self.feedbackBanner = nil
-                                completeAnswerImmediate(
-                                    isCorrect: true,
-                                    usedHintOrNearMiss: true,
-                                    ratingOverride: .hard
-                                )
-                            }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.adaptiveBordered)
-                            .controlSize(.small)
-                        }
+                if writeFailure == .notAttempted {
+                    Label(AppLanguage.localized("Could not save this practice"), systemImage: "exclamationmark.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.error)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if pendingMcGuessWindow, renderedAuthority?.scope.owner.mount.kind == .adult {
+                    Button(AppLanguage.localized("I guessed")) {
+                        guard let authority = renderedAuthority,
+                              canUseRenderedRoundAction(authority, item: item),
+                              pendingMultipleChoice, pendingMcGuessWindow else { return }
+                        pendingMcGuessWindow = false
+                        completeAnswerImmediate(item: item, authority: authority,
+                                                isCorrect: true, usedHintOrNearMiss: true,
+                                                ratingOverride: .hard)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.adaptiveBordered)
+                    .controlSize(.small)
                 }
 
-                challengeArea(item: item)
+                challengeArea(item: item, renderedAuthority: renderedAuthority)
             }
             .padding()
         }
@@ -296,7 +1037,7 @@ struct WordGameView: View {
     }
 
     @ViewBuilder
-    private func lingvistPromptCard(item: GameRoundItem) -> some View {
+    private func lingvistPromptCard(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             // Tag chips row + post-answer audio button
             HStack(spacing: 6) {
@@ -340,6 +1081,7 @@ struct WordGameView: View {
                    let locale = settings.studyMode.partner.speechLocaleIdentifier,
                    let speechText = speechSentence(for: item), !speechText.isEmpty {
                     Button {
+                        guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                         SpeechSpeaker.shared.speak(
                             speechText,
                             localeIdentifier: locale,
@@ -386,7 +1128,7 @@ struct WordGameView: View {
                     if settings.studyMode.partner == .english && settings.studyMode.base != .russian {
                         russianTranslationRow(item: item)
                     }
-                    sentenceTranslationSection(item: item)
+                    sentenceTranslationSection(item: item, renderedAuthority: renderedAuthority)
                 }
                 Spacer(minLength: 0)
                 if cardPhase == .revealed || cardPhase.isFinished,
@@ -448,7 +1190,7 @@ struct WordGameView: View {
     }
 
     @ViewBuilder
-    private func sentenceTranslationSection(item: GameRoundItem) -> some View {
+    private func sentenceTranslationSection(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) -> some View {
         let baseSentence: String? = {
             switch settings.studyMode.base {
             case .uzbek: return item.clozePrompt?.translationUz
@@ -466,6 +1208,7 @@ struct WordGameView: View {
             let revealedOrToggled = showSentenceTranslation || cardPhase == .revealed || cardPhase.isFinished
             if !revealedOrToggled && cardPhase == .answering {
                 Button(AppLanguage.localized("Sentence translation")) {
+                    guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                     showSentenceTranslation = true
                 }
                 .font(.caption.weight(.semibold))
@@ -527,13 +1270,13 @@ struct WordGameView: View {
     }
 
     @ViewBuilder
-    private func challengeArea(item: GameRoundItem) -> some View {
+    private func challengeArea(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) -> some View {
         switch item.challengeKind {
         case .multipleChoice:
             VStack(spacing: 10) {
                 ForEach(item.choices, id: \.self) { choice in
                     Button {
-                        handleMultipleChoice(choice, item: item)
+                        handleMultipleChoice(choice, item: item, renderedAuthority: renderedAuthority)
                     } label: {
                         HStack {
                             Text(choice)
@@ -548,14 +1291,15 @@ struct WordGameView: View {
                         )
                     }
                     .buttonStyle(.adaptivePlain)
-                    .disabled(selectedChoice != nil || cardPhase == .revealed)
+                    .disabled(selectedChoice != nil || pendingMultipleChoice || cardPhase == .revealed)
                 }
             }
 
             if cardPhase == .revealed {
-                mistakeDiagnosisSection(item: item, attempt: selectedChoice ?? "")
+                mistakeDiagnosisSection(item: item, attempt: selectedChoice ?? "", renderedAuthority: renderedAuthority)
                 Button {
-                    requeueAfterReveal(item: item)
+                    guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                    requeueAfterReveal(item: item, renderedAuthority: renderedAuthority)
                 } label: {
                     Text(AppLanguage.localized( "Got it, practice again"))
                         .frame(maxWidth: .infinity)
@@ -565,7 +1309,8 @@ struct WordGameView: View {
             } else {
                 HStack {
                     Button(role: .destructive) {
-                        revealAnswer(item: item)
+                        guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                        _ = revealAnswer(item: item, renderedAuthority: renderedAuthority)
                     } label: {
                         Label(AppLanguage.localized( "Show answer"), systemImage: "eye")
                             .font(.subheadline.weight(.medium))
@@ -577,16 +1322,17 @@ struct WordGameView: View {
             }
 
         case .wordBuilder, .typing:
-            typingAnswerArea(item: item)
+            typingAnswerArea(item: item, renderedAuthority: renderedAuthority)
         }
     }
 
     /// Lingvist-style inline recall & spelling verification area.
     @ViewBuilder
-    private func typingAnswerArea(item: GameRoundItem) -> some View {
+    private func typingAnswerArea(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) -> some View {
         if case let .confirmed(word, xp, wasSpellingPractice) = cardPhase {
             Button {
-                advanceAfterConfirmed(item: item, confirmedWord: word, wasSpellingPractice: wasSpellingPractice)
+                guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                advanceAfterConfirmed(item: item, confirmedWord: word, wasSpellingPractice: wasSpellingPractice, renderedAuthority: renderedAuthority)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.circle.fill")
@@ -650,7 +1396,10 @@ struct WordGameView: View {
                                 .minimumScaleFactor(0.7)
                                 .allowsHitTesting(false)
                         }
-                        TextField("", text: $typedAnswer)
+                        TextField("", text: Binding(get: { typedAnswer }, set: { value in
+                            guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                            typedAnswer = value
+                        }))
                             .focused($answerFocused)
                             .textFieldStyle(.plain)
                             .font(.system(size: textSize24 * settings.fontScale.multiplier, weight: .semibold))
@@ -660,9 +1409,9 @@ struct WordGameView: View {
                             .onSubmit {
                                 guard hasInput else { return }
                                 if cardPhase == .revealed {
-                                    submitRevealedSpelling(typedAnswer, item: item)
+                                    submitRevealedSpelling(typedAnswer, item: item, renderedAuthority: renderedAuthority)
                                 } else {
-                                    submitTextAnswer(typedAnswer, item: item)
+                                    submitTextAnswer(typedAnswer, item: item, renderedAuthority: renderedAuthority)
                                 }
                             }
                     }
@@ -674,13 +1423,18 @@ struct WordGameView: View {
                         .animation(.easeInOut(duration: 0.15), value: answerFocused)
 
                     SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) { tok in
+                        guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                         typedAnswer += tok
                     }
                 }
                 .contentShape(Rectangle())
-                .onTapGesture { answerFocused = true }
-                .task(id: item.id) {
+                .onTapGesture {
+                    guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                    answerFocused = true
+                }
+                .task(id: renderedAuthority) {
                     try? await Task.sleep(for: .milliseconds(120))
+                    guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                     answerFocused = true
                 }
 
@@ -698,6 +1452,7 @@ struct WordGameView: View {
                         ForEach(ConfidenceLevel.allCases, id: \.rawValue) { level in
                             let selected = selectedConfidence == level
                             Button {
+                                guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                                 selectedConfidence = selected ? nil : level
                             } label: {
                                 Text(level.rawValue.capitalized)
@@ -718,7 +1473,8 @@ struct WordGameView: View {
                     )
                     HStack(spacing: 6) {
                         Button(AppLanguage.localized("Free hint (Category)")) {
-                            guard let current = currentItem,
+                            guard canUseRenderedRoundAction(renderedAuthority, item: item), let current = currentItem,
+                                  progressiveHintProgress.canReveal(.category),
                                   renderedHint.canPresent(
                                     current: BasicCategoryHintScope(
                                         exerciseID: categoryHintExercise, entryID: current.id, challenge: current.challengeKind,
@@ -728,56 +1484,76 @@ struct WordGameView: View {
                                     loading: isLoading, answering: cardPhase == .answering, roundFinished: roundFinished,
                                     existingHint: progressiveHintText
                                   ) else { return }
-                            progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
+                            let clue = ZeroWillpowerEngine.buildProgressiveHint(
                                 tier: .category,
                                 posLabel: item.card.pos?.label,
                                 topic: item.card.topic,
                                 contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
                                 targetAnswer: item.buildTarget
                             )
+                            guard !clue.isEmpty, progressiveHintProgress.recordReveal(.category) else { return }
+                            usedHint = true
+                            progressiveHintText = clue
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
-                        .disabled(progressiveHintText != nil || !categoryHintViewVisible || isLoading
+                        .disabled(!progressiveHintProgress.canReveal(.category) || !categoryHintViewVisible || isLoading
                                   || categoryHintRoundLearner != renderedHint.learner)
 
                         Button(AppLanguage.localized("Context clue")) {
-                            progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
+                            guard canUseRenderedRoundAction(renderedAuthority, item: item), cardPhase == .answering,
+                                  progressiveHintProgress.canReveal(.collocation) else { return }
+                            let clue = ZeroWillpowerEngine.buildProgressiveHint(
                                 tier: .collocation,
                                 posLabel: item.card.pos?.label,
                                 topic: item.card.topic,
                                 contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
                                 targetAnswer: item.buildTarget
                             )
+                            guard !clue.isEmpty, progressiveHintProgress.recordReveal(.collocation) else { return }
+                            usedHint = true
+                            progressiveHintText = clue
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
+                        .disabled(!progressiveHintProgress.canReveal(.collocation))
 
                         Button(AppLanguage.localized("First letter")) {
-                            progressiveHintText = ZeroWillpowerEngine.buildProgressiveHint(
+                            guard canUseRenderedRoundAction(renderedAuthority, item: item), cardPhase == .answering,
+                                  progressiveHintProgress.canReveal(.form) else { return }
+                            let clue = ZeroWillpowerEngine.buildProgressiveHint(
                                 tier: .form,
                                 posLabel: item.card.pos?.label,
                                 topic: item.card.topic,
                                 contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
                                 targetAnswer: item.buildTarget
                             )
+                            guard !clue.isEmpty, progressiveHintProgress.recordReveal(.form) else { return }
+                            usedHint = true
+                            progressiveHintText = clue
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
+                        .disabled(!progressiveHintProgress.canReveal(.form))
                     }
                 }
 
                 if cardPhase == .revealed {
-                    mistakeDiagnosisSection(item: item, attempt: lastAttempt)
+                    mistakeDiagnosisSection(item: item, attempt: lastAttempt, renderedAuthority: renderedAuthority)
                 }
 
-                if !lastAttempt.isEmpty && cardPhase != .answering && !appealSent {
+                if renderedAuthority?.scope.owner.mount.kind == .adult &&
+                    !lastAttempt.isEmpty && cardPhase != .answering && !appealSent {
                     Button("Report answer") {
+                        guard let authority = renderedAuthority, authority.scope.owner.mount.kind == .adult,
+                              canUseRenderedRoundAction(authority, item: item) else { return }
                         appealSent = true
                         let typed = lastAttempt
+                        let installID = settings.installId
                         Task {
+                            guard canDispatchDelayedRoundAction(authority), currentItem?.id == item.id else { return }
                             _ = await SupabaseSyncClient.shared.submitContentFeedback(
-                                installId: settings.installId,
+                                installId: installID,
                                 entryId: item.card.entryId,
                                 headword: item.card.headword,
                                 feedbackType: "answer_appeal",
@@ -796,7 +1572,7 @@ struct WordGameView: View {
                 )
                 HStack(spacing: 10) {
                     Button {
-                        guard canHint else { return }
+                        guard canUseRenderedRoundAction(renderedAuthority, item: item), canHint else { return }
                         usedHint = true
                         typedAnswer = WordGameEngine.nextHintText(
                             currentInput: typedAnswer,
@@ -814,7 +1590,8 @@ struct WordGameView: View {
 
                     if cardPhase == .answering && !hasInput {
                         Button {
-                            revealAnswer(item: item)
+                            guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                            _ = revealAnswer(item: item, renderedAuthority: renderedAuthority)
                         } label: {
                             Label(AppLanguage.localized( "Learn the word"), systemImage: "eye")
                                 .frame(maxWidth: .infinity)
@@ -824,9 +1601,9 @@ struct WordGameView: View {
                     } else {
                         Button {
                             if cardPhase == .revealed {
-                                submitRevealedSpelling(typedAnswer, item: item)
+                                submitRevealedSpelling(typedAnswer, item: item, renderedAuthority: renderedAuthority)
                             } else {
-                                submitTextAnswer(typedAnswer, item: item)
+                                submitTextAnswer(typedAnswer, item: item, renderedAuthority: renderedAuthority)
                             }
                         } label: {
                             Text(AppLanguage.localized( "Check"))
@@ -841,7 +1618,8 @@ struct WordGameView: View {
                 HStack {
                     if cardPhase == .revealed {
                         Button {
-                            requeueAfterReveal(item: item)
+                            guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                            requeueAfterReveal(item: item, renderedAuthority: renderedAuthority)
                         } label: {
                             Text(AppLanguage.localized( "Skip & practice later"))
                                 .font(.subheadline.weight(.medium))
@@ -849,7 +1627,8 @@ struct WordGameView: View {
                         .buttonStyle(.adaptiveBorderless)
                     } else if hasInput {
                         Button(role: .destructive) {
-                            revealAnswer(item: item)
+                            guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                            _ = revealAnswer(item: item, renderedAuthority: renderedAuthority)
                         } label: {
                             Label(AppLanguage.localized( "Show answer"), systemImage: "eye")
                                 .font(.subheadline.weight(.medium))
@@ -861,7 +1640,8 @@ struct WordGameView: View {
 
                     if item.isNewWord && !settings.activeProfile.isChild && cardPhase == .answering && !usedHint && wrongAttemptCountOnCard == 0 {
                         Button {
-                            markAlreadyKnown(item: item)
+                            guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                            markAlreadyKnown(item: item, renderedAuthority: renderedAuthority)
                         } label: {
                             Text(AppLanguage.localized( "Already know"))
                                 .font(.subheadline)
@@ -884,21 +1664,24 @@ struct WordGameView: View {
         return out
     }
 
-    private var roundSummaryView: some View {
+    private func roundSummaryView(snapshot: WordGameCommittedRoundSnapshot, scope: WordGameRoundLoadScope) -> some View {
+        let shownReceipt = readyRoundActionReceipt
+        let shownScope = resolvedRoundLoadScope
         let accuracy = totalAttempts > 0 ? Int((Double(firstTryCorrectCount) / Double(totalAttempts) * 100).rounded()) : 0
         let summary = WordGameEngine.computeSummary(
-            progress: progress.map(\.snapshot),
-            logs: dailyLogs.map(\.snapshot),
+            progress: snapshot.progress,
+            logs: snapshot.logs,
             dailyGoal: settings.dailyGoal,
             lexiconStats: lexiconStats,
             placementLevel: settings.placementLevel,
             placementBaselineWords: settings.placementBaselineWords
         )
+        let acknowledgedRounds = snapshot.logs.reduce(0) { $0 + $1.roundsCompleted }
         let nextSize = WordGameEngine.recommendedRoundSize(
-            completedRounds: completedRoundsCount,
-            profileKind: settings.activeProfile.kind
+            completedRounds: acknowledgedRounds,
+            profileKind: scope.owner.mount.kind
         )
-        let isStillWarmUp = WordGameEngine.isStarterWarmUp(completedRounds: completedRoundsCount)
+        let isStillWarmUp = WordGameEngine.isStarterWarmUp(completedRounds: acknowledgedRounds)
 
         return ScrollView {
             VStack(spacing: 20) {
@@ -923,16 +1706,14 @@ struct WordGameView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.accent)
 
-                Text(
-                    isStillWarmUp
-                        ? AppLanguage.localized( "Great start! Try \(nextSize) cards next to lock in your habit.")
-                        : AppLanguage.localized( "Every word in this round was practiced until learned.")
-                )
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+                if isStillWarmUp && graduatedCount > 0 {
+                    Text(AppLanguage.localized( "Great start! Try \(nextSize) cards next to lock in your habit."))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
 
-                let weeklyHabit = ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
+                let weeklyHabit = ZeroWillpowerEngine.computeWeeklyHabit(logs: snapshot.logs, goalDays: settings.weeklyGoalDays)
                 Text("\(weeklyHabit.completedDaysThisWeek) of \(weeklyHabit.goalDays) learning days this week")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.success)
@@ -981,7 +1762,14 @@ struct WordGameView: View {
                     )
 
                     Button {
-                        Task { await startNewRound() }
+                        guard let shownReceipt, let shownScope, roundFinished,
+                              readyRoundActionReceipt == shownReceipt, activeRoundLoadReceipt == shownReceipt,
+                              roundLoadScope == shownScope else { return }
+                        readyRoundActionReceipt = nil
+                        Task {
+                            guard categoryHintViewVisible, activeRoundLoadReceipt == shownReceipt else { return }
+                            await startNewRound(for: shownScope)
+                        }
                     } label: {
                         Text(
                             isStillWarmUp
@@ -1023,6 +1811,9 @@ struct WordGameView: View {
     }
 
     private func choiceBackground(choice: String, correct: String) -> Color {
+        if pendingMultipleChoice {
+            return choice == selectedChoice ? AppTheme.accentSoft : Color.secondary.opacity(0.12)
+        }
         if cardPhase == .revealed && choice.caseInsensitiveCompare(correct) == .orderedSame {
             return Color.green.opacity(0.22)
         }
@@ -1047,13 +1838,59 @@ struct WordGameView: View {
 
     // MARK: - Actions & Persistence
 
-    private func startNewRound() async {
+    @MainActor
+    private func startNewRound(
+        for requestedScope: WordGameRoundLoadScope? = nil,
+        retry: WordGameRoundLoadFailure? = nil
+    ) async {
+        guard !Task.isCancelled, categoryHintViewVisible, writeFailure != .saveUnconfirmed,
+              pendingCompletion == nil, let scope = roundLoadScope else { return }
+        if let requestedScope {
+            guard requestedScope == scope else { return }
+        } else if retry == nil {
+            // No delayed caller may mint authority from the current learner.
+            return
+        }
+        if let retry {
+            guard roundLoadFailure?.receipt == retry.receipt,
+                  activeRoundLoadReceipt == retry.receipt,
+                  roundGeneration == retry.generation,
+                  retry.setup.scope == scope else { return }
+        }
+
+        // A fetch failure is a Retry state, never evidence of an empty deck.
+        let inputs = try? readRoundSnapshot(scope)
+        guard !Task.isCancelled, categoryHintViewVisible, roundLoadScope == scope else { return }
+        let recordedRounds = inputs?.completedRounds ?? 0
+        let setup: WordGameRoundSetup
+        if let retry, retry.setup.readSnapshotSucceeded {
+            setup = retry.setup
+        } else {
+            let size = (acceptedRoundSetups == 0 ? scope.explicitSize : nil)
+                ?? WordGameEngine.recommendedRoundSize(
+                    completedRounds: recordedRounds,
+                    profileKind: scope.owner.mount.kind
+                )
+            setup = WordGameRoundSetup(
+                scope: scope,
+                resolvedSize: size,
+                rotation: retry?.setup.rotation ?? acceptedRoundSetups,
+                preferStarter: scope.starter || recordedRounds == 0,
+                readSnapshotSucceeded: inputs != nil
+            )
+        }
+
         roundGeneration += 1
         let generation = roundGeneration
+        let receipt = UUID()
+        activeRoundLoadReceipt = receipt
+        readyRoundActionReceipt = nil
         roundRewardID = UUID()
         isLoading = true
+        roundLoadFailure = nil
         categoryHintRoundLearner = nil
         roundFinished = false
+        committedRoundSnapshot = nil
         graduatedCount = 0
         comboCount = 0
         consecutiveMisses = 0
@@ -1063,202 +1900,251 @@ struct WordGameView: View {
         newlyLearnedInRound = 0
         resetCardInputs()
 
-        lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
-        guard generation == roundGeneration, !Task.isCancelled else { return }
-        let hintRoundLearner = currentCategoryHintLearner
+        guard let repository, let inputs else {
+            publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
+            return
+        }
+        let hintRoundLearner = setup.scope.learner
         let mode = hintRoundLearner.studyMode
-        let resolvedRoundSize: Int
-        if !hasStartedInitialRound, let explicitSize = roundSize {
-            resolvedRoundSize = explicitSize
-        } else {
-            resolvedRoundSize = WordGameEngine.recommendedRoundSize(
-                completedRounds: completedRoundsCount,
-                profileKind: settings.activeProfile.kind
-            )
-        }
-        hasStartedInitialRound = true
-
-        let progressById = Dictionary(uniqueKeysWithValues: progress.map { ($0.entryId, $0.snapshot) })
-        let focusHeadwords: Set<String> = settings.aiMemoryEnabled
-            ? Set(settings.recurringFocusWords.map { $0.lowercased() })
-            : []
-        let pool: [WordCardCandidate]
-        let selected: [WordCardCandidate]
-        let preferStarter = isStarterRound || completedRoundsCount == 0
-        if !priorityCardIds.isEmpty {
-            pool = (try? await repository?.learningCandidates(forEntryIds: priorityCardIds, mode: mode)) ?? []
-            let byId = Dictionary(uniqueKeysWithValues: pool.map { ($0.entryId, $0) })
-            let ordered = priorityCardIds.compactMap { byId[$0] }
-            let offset = ordered.isEmpty ? 0 : ((generation - 1) * resolvedRoundSize) % ordered.count
-            selected = Array((ordered.dropFirst(offset) + ordered.prefix(offset)).prefix(resolvedRoundSize))
-        } else {
-        switch source {
-        case .smartMix:
-            let studiedOrSkippedIds = Set(progress.filter { $0.isKnownSkipped || $0.lastReviewedAt != nil }.map(\.entryId))
-            let startOffset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
-            let frontierPool = (try? await repository?.learningCandidates(
-                topic: nil,
-                mode: mode,
-                startOffset: startOffset,
-                excludingIds: studiedOrSkippedIds,
-                preferCloze: true,
-                limit: 100
-            )) ?? []
-            let activeIds = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
-            let activeCandidates = (try? await repository?.learningCandidates(forEntryIds: activeIds, mode: mode)) ?? []
-            var seen = Set<Int64>()
-            var merged: [WordCardCandidate] = []
-            for item in activeCandidates + frontierPool {
-                if seen.insert(item.entryId).inserted {
-                    merged.append(item)
+        let resolvedRoundSize = setup.resolvedSize
+        do {
+            let loadedStats = try await optionalWordGameRoundRead(or: LexiconStats.fallback) {
+                try await repository.lexiconStats()
+            }
+            guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+            let progressById = inputs.progressByID
+            // Unowned global recurring history is held until the scoped memory
+            // migration is independently accepted; do not infer it belongs here.
+            let focusHeadwords: Set<String> = []
+            let pool: [WordCardCandidate]
+            let selected: [WordCardCandidate]
+            let preferStarter = setup.preferStarter
+            let priorityCardIds = setup.scope.priorityCardIds
+            if !priorityCardIds.isEmpty {
+                pool = try await repository.learningCandidates(forEntryIds: priorityCardIds, mode: mode)
+                guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                let ordered: [WordCardCandidate]
+                if let batch = setup.scope.readerBatch {
+                    guard let verified = batch.exactOrderedCandidates(pool) else {
+                        publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
+                        return
+                    }
+                    ordered = verified
+                } else {
+                    let grouped = Dictionary(grouping: pool, by: \.entryId)
+                    guard grouped.values.allSatisfy({ $0.count == 1 }) else {
+                        publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
+                        return
+                    }
+                    ordered = priorityCardIds.compactMap { grouped[$0]?.first }
                 }
+                let offset = ordered.isEmpty ? 0 : (setup.rotation * resolvedRoundSize) % ordered.count
+                selected = Array((ordered.dropFirst(offset) + ordered.prefix(offset)).prefix(resolvedRoundSize))
+            } else {
+            switch setup.scope.source {
+            case .smartMix:
+                let studiedOrSkippedIds = inputs.studiedOrSkippedIDs
+                let startOffset = inputs.startOffset
+                let frontierPool = try await optionalWordGameRoundRead(or: Optional<[WordCardCandidate]>.none) {
+                    try await repository.learningCandidates(
+                        topic: nil,
+                        mode: mode,
+                        startOffset: startOffset,
+                        excludingIds: studiedOrSkippedIds,
+                        preferCloze: true,
+                        limit: 100
+                    )
+                }
+                guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                let activeIds = inputs.activeIDs
+                let activeCandidates = try await optionalWordGameRoundRead(or: Optional<[WordCardCandidate]>.none) {
+                    try await repository.learningCandidates(forEntryIds: activeIds, mode: mode)
+                }
+                guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                var seen = Set<Int64>()
+                var merged: [WordCardCandidate] = []
+                for item in (activeCandidates ?? []) + (frontierPool ?? []) {
+                    if seen.insert(item.entryId).inserted {
+                        merged.append(item)
+                    }
+                }
+                pool = merged
+                selected = WordGameEngine.buildRoundQueue(
+                    candidates: pool,
+                    progressById: progressById,
+                    now: .now,
+                    roundSize: resolvedRoundSize,
+                    targetMaxFrequency: nil,
+                    preferStarterCloze: preferStarter,
+                    preferClozeCards: true,
+                    priorityHeadwords: focusHeadwords
+                )
+                if selected.isEmpty && (frontierPool == nil || activeCandidates == nil) {
+                    publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
+                    return
+                }
+            case .dueReviews:
+                let activeIds = inputs.activeIDs
+                pool = try await repository.learningCandidates(forEntryIds: activeIds, mode: mode)
+                guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                selected = WordGameEngine.buildDueRoundQueue(
+                    candidates: pool,
+                    progressById: progressById,
+                    now: .now,
+                    roundSize: resolvedRoundSize
+                )
+            case .weakWords:
+                let weakIds = inputs.weakIDs
+                pool = try await repository.learningCandidates(forEntryIds: weakIds, mode: mode)
+                guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                selected = WordGameEngine.buildWeakRoundQueue(
+                    candidates: pool,
+                    progressById: progressById,
+                    roundSize: resolvedRoundSize
+                )
+            case .topic(let topic):
+                pool = try await repository.learningCandidates(topic: topic, mode: mode, preferCloze: true, limit: 250)
+                guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                selected = WordGameEngine.buildRoundQueue(
+                    candidates: pool,
+                    progressById: progressById,
+                    now: .now,
+                    roundSize: resolvedRoundSize,
+                    targetMaxFrequency: nil,
+                    preferStarterCloze: preferStarter,
+                    preferClozeCards: true,
+                    priorityHeadwords: focusHeadwords
+                )
+            case .examPack(let tag, _):
+                pool = try await repository.examPackCandidates(examTag: tag, mode: mode, limit: 150)
+                guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                selected = WordGameEngine.buildRoundQueue(
+                    candidates: pool,
+                    progressById: progressById,
+                    now: .now,
+                    roundSize: resolvedRoundSize,
+                    targetMaxFrequency: nil,
+                    preferStarterCloze: preferStarter,
+                    preferClozeCards: true,
+                    priorityHeadwords: focusHeadwords
+                )
+            case .saved:
+                let ids = inputs.favoriteIDs
+                pool = try await repository.learningCandidates(forEntryIds: ids, mode: mode, canonicalizeToTajik: true)
+                guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                selected = WordGameEngine.buildRoundQueue(
+                    candidates: pool,
+                    progressById: progressById,
+                    now: .now,
+                    roundSize: resolvedRoundSize,
+                    targetMaxFrequency: nil,
+                    preferStarterCloze: preferStarter,
+                    priorityHeadwords: focusHeadwords
+                )
             }
-            pool = merged
-            selected = WordGameEngine.buildRoundQueue(
-                candidates: pool,
-                progressById: progressById,
-                now: .now,
-                roundSize: resolvedRoundSize,
-                targetMaxFrequency: nil,
-                preferStarterCloze: preferStarter,
-                preferClozeCards: true,
-                priorityHeadwords: focusHeadwords
-            )
-        case .dueReviews:
-            let activeIds = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
-            pool = (try? await repository?.learningCandidates(forEntryIds: activeIds, mode: mode)) ?? []
-            selected = WordGameEngine.buildDueRoundQueue(
-                candidates: pool,
-                progressById: progressById,
-                now: .now,
-                roundSize: resolvedRoundSize
-            )
-        case .weakWords:
-            let weakIds = progress.filter {
-                !$0.isKnownSkipped && ($0.lapses > 0 || ($0.lastReviewedAt != nil && $0.masteryStage <= 1) || $0.stabilityDays < 2.0)
-            }.map(\.entryId)
-            pool = (try? await repository?.learningCandidates(forEntryIds: weakIds, mode: mode)) ?? []
-            selected = WordGameEngine.buildWeakRoundQueue(
-                candidates: pool,
-                progressById: progressById,
-                roundSize: resolvedRoundSize
-            )
-        case .topic(let topic):
-            pool = (try? await repository?.learningCandidates(topic: topic, mode: mode, preferCloze: true, limit: 250)) ?? []
-            selected = WordGameEngine.buildRoundQueue(
-                candidates: pool,
-                progressById: progressById,
-                now: .now,
-                roundSize: resolvedRoundSize,
-                targetMaxFrequency: nil,
-                preferStarterCloze: preferStarter,
-                preferClozeCards: true,
-                priorityHeadwords: focusHeadwords
-            )
-        case .examPack(let tag, _):
-            pool = (try? await repository?.examPackCandidates(examTag: tag, mode: mode, limit: 150)) ?? []
-            selected = WordGameEngine.buildRoundQueue(
-                candidates: pool,
-                progressById: progressById,
-                now: .now,
-                roundSize: resolvedRoundSize,
-                targetMaxFrequency: nil,
-                preferStarterCloze: preferStarter,
-                preferClozeCards: true,
-                priorityHeadwords: focusHeadwords
-            )
-        case .saved:
-            let ids = favorites.map(\.entryId)
-            pool = (try? await repository?.learningCandidates(forEntryIds: ids, mode: mode, canonicalizeToTajik: true)) ?? []
-            selected = WordGameEngine.buildRoundQueue(
-                candidates: pool,
-                progressById: progressById,
-                now: .now,
-                roundSize: resolvedRoundSize,
-                targetMaxFrequency: nil,
-                preferStarterCloze: preferStarter,
-                priorityHeadwords: focusHeadwords
-            )
-        }
-        }
-
-        let distractorPool: [WordCardCandidate]
-        if pool.count >= 8 {
-            distractorPool = pool
-        } else {
-            let extra = (try? await repository?.learningCandidates(topic: nil, mode: mode, limit: 150)) ?? []
-            var seenIds = Set<Int64>()
-            distractorPool = (pool + extra).filter { seenIds.insert($0.entryId).inserted }
-        }
-        let fallbackDistractors = distractorPool
-            .map { WordGameEngine.primaryTargetWord($0.preview) }
-            .filter { !$0.isEmpty }
-        let rawItems = WordGameEngine.makeRoundItems(
-            selected: selected,
-            allPool: distractorPool,
-            fallbackDistractors: fallbackDistractors,
-            progressById: progressById,
-            studyMode: mode
-        )
-        let items: [GameRoundItem] = settings.activeProfile.isChild
-            ? rawItems.map { item in
-                var copy = item
-                copy.challengeKind = .multipleChoice
-                return copy
             }
-            : rawItems
 
-        guard generation == roundGeneration, !Task.isCancelled else { return }
-        queue = items
-        initialCount = items.count
-        cardPresentedAt = .now
-        categoryHintRoundLearner = hintRoundLearner
+            guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+            let distractorPool: [WordCardCandidate]
+            if pool.count >= 8 {
+                distractorPool = pool
+            } else {
+                let extra = try await optionalWordGameRoundRead(or: [WordCardCandidate]()) {
+                    try await repository.learningCandidates(topic: nil, mode: mode, limit: 150)
+                }
+                guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                var seenIds = Set<Int64>()
+                distractorPool = (pool + extra).filter { seenIds.insert($0.entryId).inserted }
+            }
+            let fallbackDistractors = distractorPool
+                .map { WordGameEngine.primaryTargetWord($0.preview) }
+                .filter { !$0.isEmpty }
+            let rawItems = WordGameEngine.makeRoundItems(
+                selected: selected,
+                allPool: distractorPool,
+                fallbackDistractors: fallbackDistractors,
+                progressById: progressById,
+                studyMode: mode
+            )
+            let items: [GameRoundItem] = setup.scope.owner.mount.kind == .child
+                ? rawItems.map { item in
+                    var copy = item
+                    copy.challengeKind = .multipleChoice
+                    return copy
+                }
+                : rawItems
+
+
+            guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+            acceptedRoundSetups += 1
+            resolvedRoundLoadScope = setup.scope
+            lexiconStats = loadedStats
+            queue = items
+            initialCount = items.count
+            cardPresentedAt = .now
+            categoryHintRoundLearner = hintRoundLearner
+            readyRoundActionReceipt = receipt
+            isLoading = false
+        } catch is CancellationError {
+            return
+        } catch {
+            publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
+        }
+    }
+
+    private func ownsRoundLoad(_ generation: Int, receipt: UUID, scope: WordGameRoundLoadScope) -> Bool {
+        !Task.isCancelled && categoryHintViewVisible && roundGeneration == generation
+            && activeRoundLoadReceipt == receipt && roundLoadScope == scope
+    }
+
+    private func publishRoundLoadFailure(_ generation: Int, receipt: UUID, setup: WordGameRoundSetup) {
+        guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+        queue = []
+        initialCount = 0
+        resolvedRoundLoadScope = setup.scope
+        roundLoadFailure = WordGameRoundLoadFailure(generation: generation, receipt: receipt, setup: setup)
         isLoading = false
     }
 
-    private func handleMultipleChoice(_ choice: String, item: GameRoundItem) {
+    private func handleMultipleChoice(_ choice: String, item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) {
+        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
+              cardPhase == .answering, selectedChoice == nil, !pendingMultipleChoice else { return }
         selectedChoice = choice
         let isCorrect = choice.caseInsensitiveCompare(item.targetAnswer) == .orderedSame
         if isCorrect {
-            feedbackBanner = (AppLanguage.localized( "Correct!"), true)
-            speakSentence(for: item)
-            let gen = roundGeneration
-            let expectedId = item.id
-            let allowGuessWindow = !settings.activeProfile.isChild
-            if allowGuessWindow { pendingMcGuessWindow = true }
+            // A guess window is an uncommitted selection, not a saved correct answer.
+            pendingMultipleChoice = true
+            let allowGuessWindow = authority.scope.owner.mount.kind != .child
+            pendingMcGuessWindow = allowGuessWindow
             Task {
                 try? await Task.sleep(for: .milliseconds(allowGuessWindow ? 850 : 320))
-                guard roundGeneration == gen,
-                      currentItem?.id == expectedId,
+                guard canDispatchDelayedRoundAction(authority),
+                      currentItem?.id == item.id, pendingMultipleChoice, selectedChoice == choice,
                       (!allowGuessWindow || pendingMcGuessWindow) else { return }
                 pendingMcGuessWindow = false
-                completeAnswerImmediate(isCorrect: true, usedHintOrNearMiss: false)
+                completeAnswerImmediate(item: item, authority: authority, isCorrect: true, usedHintOrNearMiss: false)
             }
         } else {
-            revealAnswer(item: item)
+            if !revealAnswer(item: item, renderedAuthority: authority) {
+                selectedChoice = nil
+            }
         }
     }
 
-    private func submitTextAnswer(_ input: String, item: GameRoundItem) {
+    private func submitTextAnswer(_ input: String, item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) {
+        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
+              cardPhase == .answering else { return }
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         switch WordGameEngine.checkTypedAnswer(input: trimmed, target: item.buildTarget, acceptedAnswers: item.acceptedAnswers) {
         case .exact:
+            guard let ack = persistEvaluation(
+                item: item, authority: authority,
+                isCorrect: true, usedHintOrNearMiss: usedHint || wrongAttemptCountOnCard > 0
+            ) else { return }
             KeyboardDismisser.dismiss()
-            let xp = persistEvaluation(
-                card: item.card,
-                isCorrect: true,
-                usedHintOrNearMiss: usedHint || wrongAttemptCountOnCard > 0,
-                responseMs: elapsedMs(),
-                wasRetriedInRound: item.hadMistakeInRound,
-                skill: skillForItem(item),
-                confidence: selectedConfidence,
-                isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
-                isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder
-            )
-            sessionXp += xp
             totalAttempts += 1
-            if !item.hadMistakeInRound && wrongAttemptCountOnCard == 0 {
+            if !item.hadMistakeInRound && wrongAttemptCountOnCard == 0 && !usedHint {
                 firstTryCorrectCount += 1
             }
             if !usedHint && wrongAttemptCountOnCard == 0 && !item.hadMistakeInRound {
@@ -1267,9 +2153,9 @@ struct WordGameView: View {
             comboCount += 1
             lastAttempt = ""
             lastAttemptWasNearMiss = false
-            cardPhase = .confirmed(word: trimmed, xp: xp, wasSpellingPractice: false)
+            cardPhase = .confirmed(word: trimmed, xp: ack.xpAwarded, wasSpellingPractice: false)
             speakSentence(for: item)
-            scheduleAutoAdvance(for: item, confirmedWord: trimmed, wasSpellingPractice: false)
+            scheduleAutoAdvance(for: item, confirmedWord: trimmed, wasSpellingPractice: false, authority: authority)
         case .tajikLetterNearMiss:
             lastAttempt = trimmed
             lastAttemptWasNearMiss = true
@@ -1279,18 +2165,23 @@ struct WordGameView: View {
         case .wrong:
             lastAttempt = trimmed
             lastAttemptWasNearMiss = false
-            wrongAttemptCountOnCard += 1
-            totalAttempts += 1
-            comboCount = 0
-            if wrongAttemptCountOnCard >= 2 {
-                revealAnswer(item: item, alreadyCountedAttempt: true)
+            let nextMistakeCount = wrongAttemptCountOnCard + 1
+            if nextMistakeCount >= 2 {
+                if revealAnswer(item: item, renderedAuthority: authority) {
+                    wrongAttemptCountOnCard = nextMistakeCount
+                }
             } else {
+                wrongAttemptCountOnCard = nextMistakeCount
+                totalAttempts += 1
+                comboCount = 0
                 answerFocused = true
             }
         }
     }
 
-    private func submitRevealedSpelling(_ input: String, item: GameRoundItem) {
+    private func submitRevealedSpelling(_ input: String, item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) {
+        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
+              cardPhase == .revealed, committedEvaluationExercise == authority.exercise else { return }
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         if WordGameEngine.checkTypedAnswer(input: trimmed, target: item.buildTarget, acceptedAnswers: item.acceptedAnswers) == .exact {
@@ -1299,59 +2190,51 @@ struct WordGameView: View {
             lastAttemptWasNearMiss = false
             cardPhase = .confirmed(word: item.buildTarget, xp: 0, wasSpellingPractice: true)
             speakSentence(for: item)
-            scheduleAutoAdvance(for: item, confirmedWord: item.buildTarget, wasSpellingPractice: true)
+            scheduleAutoAdvance(for: item, confirmedWord: item.buildTarget, wasSpellingPractice: true, authority: authority)
         } else {
             lastAttempt = trimmed
             answerFocused = true
         }
     }
 
-    private func scheduleAutoAdvance(for item: GameRoundItem, confirmedWord: String, wasSpellingPractice: Bool) {
-        let gen = roundGeneration
+    private func scheduleAutoAdvance(for item: GameRoundItem, confirmedWord: String, wasSpellingPractice: Bool, authority: WordGameDelayedRoundAuthority) {
+        guard canUseRenderedRoundAction(authority, item: item), committedEvaluationExercise == authority.exercise else { return }
         let expectedId = item.id
         Task {
             try? await Task.sleep(for: .milliseconds(1000))
-            guard roundGeneration == gen,
-                  currentItem?.id == expectedId,
-                  cardPhase.isFinished else { return }
-            advanceAfterConfirmed(item: item, confirmedWord: confirmedWord, wasSpellingPractice: wasSpellingPractice)
+            guard canDispatchDelayedRoundAction(authority),
+                  currentItem?.id == expectedId, cardPhase.isFinished else { return }
+            advanceAfterConfirmed(item: item, confirmedWord: confirmedWord, wasSpellingPractice: wasSpellingPractice,
+                                  renderedAuthority: authority)
         }
     }
 
-    private func revealAnswer(item: GameRoundItem, alreadyCountedAttempt: Bool = false) {
-        guard cardPhase != .revealed else { return }
-        if !alreadyCountedAttempt {
-            totalAttempts += 1
-            comboCount = 0
-        }
+    @discardableResult
+    private func revealAnswer(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) -> Bool {
+        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
+              cardPhase == .answering,
+              persistEvaluation(item: item, authority: authority, isCorrect: false,
+                                usedHintOrNearMiss: false) != nil else { return false }
+        totalAttempts += 1
+        comboCount = 0
         consecutiveMisses += 1
         cardPhase = .revealed
-        feedbackBanner = nil
+        // The historical global mistake aggregate has no learner provenance.
+        // The actual learner-specific error event was committed with the grade.
         speakSentence(for: item)
-        if settings.aiMemoryEnabled {
-            settings.recordMistakeWord(item.card.headword)
-        }
-        persistEvaluation(
-            card: item.card,
-            isCorrect: false,
-            usedHintOrNearMiss: false,
-            responseMs: elapsedMs(),
-            wasRetriedInRound: item.hadMistakeInRound,
-            skill: skillForItem(item),
-            confidence: selectedConfidence,
-            isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
-            isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder
-        )
         if item.challengeKind == .multipleChoice {
             KeyboardDismisser.dismiss()
         } else {
             typedAnswer = ""
             answerFocused = true
         }
+        return true
     }
 
-    private func advanceAfterConfirmed(item: GameRoundItem, confirmedWord: String, wasSpellingPractice: Bool) {
-        guard !queue.isEmpty else { return }
+    private func advanceAfterConfirmed(item: GameRoundItem, confirmedWord: String, wasSpellingPractice: Bool,
+                                       renderedAuthority: WordGameDelayedRoundAuthority?) {
+        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
+              cardPhase.isFinished, committedEvaluationExercise == authority.exercise, !queue.isEmpty else { return }
         var head = queue.removeFirst()
         if wasSpellingPractice {
             head.hadMistakeInRound = true
@@ -1368,19 +2251,12 @@ struct WordGameView: View {
                 graduatedCount += 1
             }
         }
-
-        resetCardInputs()
-        if queue.isEmpty {
-            markRoundCompleted()
-            settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
-            roundFinished = true
-        } else {
-            cardPresentedAt = .now
-        }
+        advanceCommittedQueue(authority)
     }
 
-    private func requeueAfterReveal(item: GameRoundItem) {
-        guard !queue.isEmpty else { return }
+    private func requeueAfterReveal(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) {
+        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
+              cardPhase == .revealed, committedEvaluationExercise == authority.exercise, !queue.isEmpty else { return }
         var head = queue.removeFirst()
         head.hadMistakeInRound = true
         head.requiredCorrectInRound = 2
@@ -1392,99 +2268,86 @@ struct WordGameView: View {
     }
 
     private func completeAnswerImmediate(
+        item originalItem: GameRoundItem,
+        authority: WordGameDelayedRoundAuthority,
         isCorrect: Bool,
         usedHintOrNearMiss: Bool,
         ratingOverride: FsrsRating? = nil
     ) {
-        guard !queue.isEmpty else { return }
-        var item = queue.removeFirst()
-        totalAttempts += 1
-        if !item.hadMistakeInRound && isCorrect {
-            firstTryCorrectCount += 1
-        }
+        guard canUseRenderedRoundAction(authority, item: originalItem),
+              cardPhase == .answering, pendingMultipleChoice, !queue.isEmpty else { return }
+        var item = originalItem
         if isCorrect {
-            comboCount += 1
-            if !usedHintOrNearMiss {
-                consecutiveMisses = 0
-            }
             if ratingOverride == .hard {
                 item.hadMistakeInRound = true
                 item.requiredCorrectInRound = max(2, item.requiredCorrectInRound)
             } else {
                 item.correctInRound += 1
             }
+        }
+
+        guard persistEvaluation(item: originalItem, authority: authority, isCorrect: isCorrect,
+                                usedHintOrNearMiss: usedHintOrNearMiss, ratingOverride: ratingOverride,
+                                wasRetriedOverride: item.hadMistakeInRound) != nil else {
+            pendingMultipleChoice = false
+            pendingMcGuessWindow = false
+            selectedChoice = nil
+            return
+        }
+        pendingMultipleChoice = false
+        pendingMcGuessWindow = false
+        queue.removeFirst()
+        totalAttempts += 1
+        if !originalItem.hadMistakeInRound && isCorrect &&
+            !progressiveHintProgress.assistanceForGrade(isCorrect: isCorrect, existingAssistance: usedHintOrNearMiss) {
+            firstTryCorrectCount += 1
+        }
+        if isCorrect {
+            comboCount += 1
+            if !usedHintOrNearMiss || ratingOverride == .hard { consecutiveMisses = 0 }
+            speakSentence(for: item)
         } else {
             comboCount = 0
         }
-
-        let xp = persistEvaluation(
-            card: item.card,
-            isCorrect: isCorrect,
-            usedHintOrNearMiss: usedHintOrNearMiss,
-            responseMs: elapsedMs(),
-            wasRetriedInRound: item.hadMistakeInRound,
-            skill: skillForItem(item),
-            confidence: selectedConfidence,
-            isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
-            isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder,
-            ratingOverride: ratingOverride
-        )
-        sessionXp += xp
-
         if item.correctInRound < item.requiredCorrectInRound {
             let insertAt = WordGameEngine.reinsertIndex(remainingCount: queue.count)
             queue.insert(item, at: insertAt)
         } else {
             graduatedCount += 1
         }
-
-        resetCardInputs()
-        if queue.isEmpty {
-            markRoundCompleted()
-            settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
-            roundFinished = true
-        } else {
-            cardPresentedAt = .now
-        }
+        advanceCommittedQueue(authority)
     }
 
-    private func markAlreadyKnown(item: GameRoundItem) {
-        let now = Date.now
-        let future = now.addingTimeInterval(180 * WordGameEngine.daySeconds)
-        if let existing = progress.first(where: { $0.entryId == item.card.entryId }) {
-            existing.isKnownSkipped = true
-            existing.masteryStage = 4
-            existing.stabilityDays = 180
-            existing.lastReviewedAt = now
-            existing.nextReviewAt = future
-        } else {
-            modelContext.insert(FlashcardProgress(
-                entryId: item.card.entryId,
-                lang: item.card.language.rawValue,
-                headword: item.card.headword,
-                preview: item.card.preview,
-                repetitions: 1,
-                intervalDays: 180,
-                easeFactor: 2.5,
-                nextReviewAt: future,
-                masteryStage: 4,
-                stabilityDays: 180,
-                lapses: 0,
-                lastReviewedAt: now,
-                isKnownSkipped: true
-            ))
+    private func markAlreadyKnown(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) {
+        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
+              authority.scope.owner.mount.kind == .adult, cardPhase == .answering,
+              item.isNewWord, !usedHint, wrongAttemptCountOnCard == 0,
+              committedEvaluationExercise != authority.exercise, !queue.isEmpty else { return }
+        guard let requirements = storageRequirements(authority: authority, card: item.card) else {
+            writeFailure = .notAttempted
+            return
         }
-        try? modelContext.save()
+        do {
+            try WordGameOwnedWriter.markKnown(
+                item.card, now: .now, requireExisting: requirements.existing, requireFavorite: requirements.favorite,
+                container: modelContext.container,
+                authorize: { canCommitEvaluation(authority, item: item) }
+            )
+        } catch {
+            writeFailure = (error as? WordGameOwnedWriteError) ?? .notAttempted
+            return
+        }
+        committedEvaluationExercise = authority.exercise
+        writeFailure = nil
+        queue.removeFirst()
+        graduatedCount += 1
+        advanceCommittedQueue(authority)
+    }
 
-        if !queue.isEmpty {
-            queue.removeFirst()
-            graduatedCount += 1
-        }
+    private func advanceCommittedQueue(_ authority: WordGameDelayedRoundAuthority) {
         resetCardInputs()
         if queue.isEmpty {
-            markRoundCompleted()
-            settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
-            roundFinished = true
+            requestRoundCompletion(authority)
         } else {
             cardPresentedAt = .now
         }
@@ -1496,172 +2359,101 @@ struct WordGameView: View {
         return .recognition
     }
 
-    @discardableResult
-    private func persistEvaluation(
-        card: WordCardCandidate,
-        isCorrect: Bool,
-        usedHintOrNearMiss: Bool,
-        responseMs: Int64,
-        wasRetriedInRound: Bool,
-        skill: LearningSkill = .recognition,
-        confidence: ConfidenceLevel? = nil,
-        isCollocation: Bool = false,
-        isFormPrompt: Bool = false,
-        ratingOverride: FsrsRating? = nil
-    ) -> Int {
-        let now = Date.now
-        let existing = progress.first { $0.entryId == card.entryId }
-        let (updated, xpAwarded, newlyLearned) = WordGameEngine.evaluateAnswer(
-            existing: existing?.snapshot,
-            entryId: card.entryId,
-            isCorrect: isCorrect,
-            usedHintOrNearMiss: usedHintOrNearMiss,
-            responseMs: responseMs,
-            wasRetriedInRound: wasRetriedInRound,
-            now: now
-        )
-        let currentFsrs = existing.map {
-            FsrsState(
-                stabilityDays: $0.stabilityDays,
-                difficulty: $0.difficulty,
-                reps: $0.repetitions,
-                lapses: $0.lapses,
-                vocabState: VocabState(rawValue: $0.vocabState) ?? .learning,
-                recognitionReps: $0.recognitionReps,
-                productionReps: $0.productionReps,
-                contextReps: $0.contextReps,
-                listeningReps: $0.listeningReps,
-                formReps: $0.formReps,
-                collocationReps: $0.collocationReps,
-                calibratedGuesses: $0.calibratedGuesses,
-                overconfidentErrors: $0.overconfidentErrors
-            )
-        } ?? FsrsState()
-        let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
-        let fsrsRating = FsrsScheduler.ratingForGameOutcome(
-            isCorrect: isCorrect,
-            usedHintOrNearMiss: usedHintOrNearMiss,
-            wasRetriedInRound: wasRetriedInRound,
-            explicitOverride: ratingOverride
-        )
-        let fsrsRes = FsrsScheduler.review(
-            current: currentFsrs,
-            rating: fsrsRating,
-            elapsedDays: elapsedDays,
-            now: now,
-            context: ReviewContext(
-                skill: skill,
-                confidence: confidence,
-                isCollocation: isCollocation,
-                isFormPrompt: isFormPrompt
-            )
-        )
-
-        if let existing {
-            existing.masteryStage = updated.masteryStage
-            existing.stabilityDays = fsrsRes.state.stabilityDays
-            existing.repetitions = fsrsRes.state.reps
-            existing.lapses = fsrsRes.state.lapses
-            existing.lastReviewedAt = now
-            existing.nextReviewAt = fsrsRes.nextReviewAt
-            existing.intervalDays = max(1, fsrsRes.intervalDays)
-            existing.difficulty = fsrsRes.state.difficulty
-            existing.vocabState = fsrsRes.state.vocabState.rawValue
-            existing.recognitionReps = fsrsRes.state.recognitionReps
-            existing.productionReps = fsrsRes.state.productionReps
-            existing.contextReps = fsrsRes.state.contextReps
-            existing.listeningReps = fsrsRes.state.listeningReps
-            existing.formReps = fsrsRes.state.formReps
-            existing.collocationReps = fsrsRes.state.collocationReps
-            existing.calibratedGuesses = fsrsRes.state.calibratedGuesses
-            existing.overconfidentErrors = fsrsRes.state.overconfidentErrors
-            existing.preview = card.preview
-        } else {
-            modelContext.insert(FlashcardProgress(
-                entryId: card.entryId,
-                lang: card.language.rawValue,
-                headword: card.headword,
-                preview: card.preview,
-                repetitions: fsrsRes.state.reps,
-                intervalDays: max(1, fsrsRes.intervalDays),
-                easeFactor: 2.5,
-                nextReviewAt: fsrsRes.nextReviewAt,
-                masteryStage: updated.masteryStage,
-                stabilityDays: fsrsRes.state.stabilityDays,
-                lapses: fsrsRes.state.lapses,
-                lastReviewedAt: now,
-                isKnownSkipped: false,
-                difficulty: fsrsRes.state.difficulty,
-                vocabState: fsrsRes.state.vocabState.rawValue,
-                recognitionReps: fsrsRes.state.recognitionReps,
-                productionReps: fsrsRes.state.productionReps,
-                contextReps: fsrsRes.state.contextReps,
-                listeningReps: fsrsRes.state.listeningReps,
-                formReps: fsrsRes.state.formReps,
-                collocationReps: fsrsRes.state.collocationReps,
-                calibratedGuesses: fsrsRes.state.calibratedGuesses,
-                overconfidentErrors: fsrsRes.state.overconfidentErrors
-            ))
-        }
-
-        if !isCorrect {
-            settings.recordErrorEvent(
-                context: modelContext,
-                category: "vocab:\(card.language.rawValue)",
-                source: "word_game",
-                itemId: "\(card.entryId)",
-                sessionId: roundSessionId,
-                expectedText: card.preview,
-                actualText: lastAttempt.isEmpty ? (selectedChoice ?? "") : lastAttempt
-            )
-        }
-
-        if newlyLearned {
-            newlyLearnedInRound += 1
-        }
-
-        let key = WordGameEngine.dateKey(for: now)
-        let activeSecs = Int(min(60, max(1, (responseMs + 500) / 1000)))
-        if let today = try? DailyStudyLog.forDay(key, in: modelContext) {
-            today.wordsReviewed += 1
-            if newlyLearned { today.wordsLearned += 1 }
-            today.xpEarned += xpAwarded
-            today.studySeconds += activeSecs
-            if isCorrect { today.correctReviews += 1 }
-        }
-
-        try? modelContext.save()
-        return xpAwarded
+    private func storageRequirements(authority: WordGameDelayedRoundAuthority, card: WordCardCandidate) -> WordGameStorageRequirements? {
+        let scope = authority.scope
+        return WordGamePriorityStoragePolicy.requirements(source: scope.source, priorityIDs: scope.priorityCardIds,
+                                                  readerBatch: scope.readerBatch, mode: scope.learner.studyMode,
+                                                  repositoryID: scope.repository, card: card)
     }
 
-    private func markRoundCompleted() {
-        guard roundRewardID != nil else { return }
-        roundRewardID = nil
-        let key = WordGameEngine.dateKey(for: .now)
-        let bonusXp = 20
-        sessionXp += bonusXp
-        if let today = try? DailyStudyLog.forDay(key, in: modelContext) {
-            today.roundsCompleted += 1
-            today.xpEarned += bonusXp
+    private func canCommitEvaluation(_ authority: WordGameDelayedRoundAuthority, item: GameRoundItem) -> Bool {
+        canUseRenderedRoundAction(authority, item: item) &&
+            committedEvaluationExercise != authority.exercise && !modelContext.hasChanges
+    }
+
+    private func persistEvaluation(
+        item: GameRoundItem,
+        authority: WordGameDelayedRoundAuthority,
+        isCorrect: Bool,
+        usedHintOrNearMiss: Bool,
+        ratingOverride: FsrsRating? = nil,
+        wasRetriedOverride: Bool? = nil
+    ) -> WordGameGradeACK? {
+        guard canUseRenderedRoundAction(authority, item: item), committedEvaluationExercise != authority.exercise else { return nil }
+        guard let requirements = storageRequirements(authority: authority, card: item.card) else {
+            writeFailure = .notAttempted
+            return nil
         }
-        try? modelContext.save()
-        let inst = settings.installId
-        let roundsCards = initialCount
-        let firstTryRight = firstTryCorrectCount
-        let analyticsOn = settings.analyticsOptIn
-        Task {
-            if analyticsOn {
-                _ = await SupabaseSyncClient.shared.logAnonymousFunnelEvent(
-                    installId: inst,
-                    eventName: "round_completed",
-                    props: [
-                        "platform": "ios",
-                        "cards": "\(roundsCards)",
-                        "first_try_correct": "\(firstTryRight)",
-                    ]
-                )
+        let request = WordGameGradeRequest(
+            card: item.card, isCorrect: isCorrect,
+            usedHintOrNearMiss: progressiveHintProgress.assistanceForGrade(isCorrect: isCorrect, existingAssistance: usedHintOrNearMiss),
+            responseMs: elapsedMs(), wasRetriedInRound: wasRetriedOverride ?? item.hadMistakeInRound,
+            skill: skillForItem(item), confidence: selectedConfidence,
+            isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
+            isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder,
+            ratingOverride: ratingOverride, sessionID: roundSessionId,
+            actualText: lastAttempt.isEmpty ? (selectedChoice ?? "") : lastAttempt,
+            requireExistingCard: requirements.existing, requireMatchingFavorite: requirements.favorite, now: .now
+        )
+        do {
+            let ack = try WordGameOwnedWriter.grade(request, container: modelContext.container,
+                                                    authorize: { canCommitEvaluation(authority, item: item) })
+            committedEvaluationExercise = authority.exercise
+            writeFailure = nil
+            sessionXp += ack.xpAwarded
+            if ack.newlyLearned { newlyLearnedInRound += 1 }
+            return ack
+        } catch {
+            writeFailure = (error as? WordGameOwnedWriteError) ?? .notAttempted
+            return nil
+        }
+    }
+
+    private func currentRoundCompletion(_ authority: WordGameDelayedRoundAuthority) -> Bool {
+        !Task.isCancelled && categoryHintViewVisible && !roundFinished && writeFailure != .saveUnconfirmed &&
+            roundGeneration == authority.generation && activeRoundLoadReceipt == authority.receipt &&
+            readyRoundActionReceipt == authority.receipt && roundRewardID == authority.rewardID &&
+            resolvedRoundLoadScope == authority.scope && roundLoadScope == authority.scope
+    }
+
+    private func requestRoundCompletion(_ authority: WordGameDelayedRoundAuthority) {
+        guard currentRoundCompletion(authority), pendingCompletion == nil else { return }
+        pendingCompletion = authority
+        saveRoundCompletion(authority)
+    }
+
+    private func saveRoundCompletion(_ authority: WordGameDelayedRoundAuthority) {
+        guard currentRoundCompletion(authority), pendingCompletion == authority else { return }
+        do {
+            let snapshot = try WordGameOwnedWriter.completeRound(
+                now: .now, container: modelContext.container,
+                authorize: { currentRoundCompletion(authority) && pendingCompletion == authority && !modelContext.hasChanges }
+            )
+            // The previous grade is retained even if this separate bonus fails.
+            // Consume the original round reward receipt only after its own save.
+            roundRewardID = nil
+            pendingCompletion = nil
+            writeFailure = nil
+            sessionXp += 20
+            committedRoundSnapshot = snapshot
+            roundFinished = true
+        } catch {
+            writeFailure = (error as? WordGameOwnedWriteError) ?? .notAttempted
+        }
+    }
+
+    private func completionPendingView(_ authority: WordGameDelayedRoundAuthority) -> some View {
+        VStack(spacing: 12) {
+            Text(AppLanguage.localized("Could not save this practice"))
+                .foregroundStyle(AppTheme.error)
+            if writeFailure == .notAttempted {
+                Button(AppLanguage.localized("Save")) {
+                    saveRoundCompletion(authority)
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
             }
         }
+        .padding()
     }
 
     private func resetCardInputs() {
@@ -1673,21 +2465,25 @@ struct WordGameView: View {
         lastAttempt = ""
         lastAttemptWasNearMiss = false
         wrongAttemptCountOnCard = 0
-        feedbackBanner = nil
         progressiveHintText = nil
+        progressiveHintProgress = WordGameProgressiveHintProgress()
         categoryHintExercise = UUID()
         appealSent = false
         mistakeExplanation = nil
         mistakeAiLoading = false
         pendingMcGuessWindow = false
+        pendingMultipleChoice = false
+        committedEvaluationExercise = nil
+        writeFailure = nil
         showSentenceTranslation = false
         selectedConfidence = nil
     }
 
     @ViewBuilder
-    private func mistakeDiagnosisSection(item: GameRoundItem, attempt: String) -> some View {
+    private func mistakeDiagnosisSection(item: GameRoundItem, attempt: String, renderedAuthority: WordGameDelayedRoundAuthority?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(AppLanguage.localized("Why was this wrong?")) {
+                guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                 mistakeExplanation = WordGameEngine.diagnoseMistake(
                     attempt: attempt,
                     target: item.buildTarget,
@@ -1707,12 +2503,14 @@ struct WordGameView: View {
                         .font(.caption)
                         .foregroundStyle(AppTheme.textPrimary)
                     Button(mistakeAiLoading ? "..." : AppLanguage.localized("Compare my answer offline")) {
+                        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item) else { return }
                         mistakeAiLoading = true
                         let example = item.clozePrompt?.fullSentence ?? item.card.examplePartner
                         let targetLang = settings.studyMode.partner.rawValue
                         let baseLang = settings.appLanguage.rawValue
                         let level = settings.placementLevel?.rawValue ?? "A2"
                         Task {
+                            guard canDispatchDelayedRoundAction(authority), currentItem?.id == item.id else { return }
                             let resp = await SupabaseSyncClient.shared.offlineStudyFeedback(
                                 action: "explain_mistake",
                                 headword: item.card.headword,
@@ -1726,6 +2524,7 @@ struct WordGameView: View {
                                 userInput: attempt,
                                 compareWith: item.buildTarget
                             )
+                            guard canDispatchDelayedRoundAction(authority), currentItem?.id == item.id else { return }
                             self.mistakeExplanation = resp.text
                             self.mistakeAiLoading = false
                         }
@@ -1744,5 +2543,16 @@ struct WordGameView: View {
 
     private func elapsedMs() -> Int64 {
         Int64(max(0, Date.now.timeIntervalSince(cardPresentedAt) * 1000))
+    }
+}
+
+@MainActor
+func optionalWordGameRoundRead<Value>(or fallback: Value, _ read: () async throws -> Value) async throws -> Value {
+    do {
+        return try await read()
+    } catch let cancelled as CancellationError {
+        throw cancelled
+    } catch {
+        return fallback
     }
 }

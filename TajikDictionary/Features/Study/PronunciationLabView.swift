@@ -1,4 +1,5 @@
 import AVFoundation
+import Foundation
 import SwiftUI
 
 struct MinimalPairItem: Identifiable {
@@ -8,6 +9,14 @@ struct MinimalPairItem: Identifiable {
     let wordB: String
     let ipaB: String
     let contrastNote: String
+}
+
+private struct EarQuestionScope: Equatable {
+    let mountedVisit: UUID
+    let question: UUID
+    let pairID: String
+    let profileActivation: UUID
+    let practiceSession: UUID
 }
 
 struct PronunciationLabView: View {
@@ -22,16 +31,21 @@ struct PronunciationLabView: View {
     // Ear trainer state
     @State private var earIndex = 0
     @State private var earTargetIsA = true
+    @State private var earMountedVisit: UUID?
+    @State private var earQuestionReceipt = UUID()
     @State private var earFeedback: (isCorrect: Bool, message: String)?
     @State private var earScore = 0
     @State private var earAttempts = 0
 
     // Shadowing state
     @State private var clipIndex = 0
-    @State private var isRecording = false
+    @State private var labIsMounted = false
+    @State private var shadowVisitID: UUID?
+    @State private var shadowMic = ShadowMicOwnership()
     @State private var recorder: AVAudioRecorder?
+    @State private var recorderTimeout: Task<Void, Never>?
+    @State private var ownedClip: ShadowOwnedClip?
     @State private var playbackPlayer: AVAudioPlayer?
-    @State private var hasRecordedClip = false
     @State private var micStatusMessage: String?
 
     private let minimalPairs: [MinimalPairItem] = [
@@ -51,14 +65,27 @@ struct PronunciationLabView: View {
         return [(text: "practice makes perfect when learning a new language.", asset: "en_sentence_2.mp3")]
     }
 
-    private var recordingURL: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("zabonomuz_shadow_clip.m4a")
+    private var currentShadowScope: ShadowMicScope? {
+        guard labIsMounted, selectedTab == 2, let shadowVisitID else { return nil }
+        return ShadowMicScope(
+            visit: shadowVisitID,
+            profileReceipt: settings.practiceSessionID,
+            savedRoutesReceipt: settings.savedWordActivation,
+            clip: clipIndex
+        )
+    }
+
+    private var isRecording: Bool { recorder != nil && shadowMic.activeTake != nil }
+
+    private var hasRecordedClip: Bool {
+        guard let ownedClip, ownedClip.scope == currentShadowScope else { return false }
+        return !isRecording && FileManager.default.fileExists(atPath: ownedClip.url.path)
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Mode", selection: $selectedTab) {
+                Picker("Mode", selection: Binding(get: { selectedTab }, set: selectLabTab)) {
                     Text("Minimal Pairs").tag(0)
                     Text("Ear Trainer").tag(1)
                     Text("4s Shadowing").tag(2)
@@ -97,6 +124,17 @@ struct PronunciationLabView: View {
                         dismiss()
                     }
                 }
+            }
+            .onAppear {
+                guard !labIsMounted else { return }
+                labIsMounted = true
+                if selectedTab == 2 { shadowVisitID = UUID() }
+            }
+            .onChange(of: settings.practiceSessionID) { _, _ in
+                reconcileShadowScope()
+            }
+            .onChange(of: settings.savedWordActivation) { _, _ in
+                reconcileShadowScope()
             }
             .onDisappear {
                 stopAllAudio()
@@ -153,6 +191,7 @@ struct PronunciationLabView: View {
 
     private var earTrainerView: some View {
         let pair = minimalPairs[earIndex % minimalPairs.count]
+        let renderedQuestion = currentEarQuestion
         return VStack(spacing: 18) {
             AppCard(cornerRadius: 20) {
                 VStack(spacing: 14) {
@@ -180,6 +219,8 @@ struct PronunciationLabView: View {
 
                     HStack(spacing: 12) {
                         Button {
+                            guard let renderedQuestion, renderedQuestion == currentEarQuestion,
+                                  earFeedback == nil else { return }
                             submitEarChoice(choseA: true, pair: pair)
                         } label: {
                             VStack {
@@ -193,6 +234,8 @@ struct PronunciationLabView: View {
                         .disabled(earFeedback != nil)
 
                         Button {
+                            guard let renderedQuestion, renderedQuestion == currentEarQuestion,
+                                  earFeedback == nil else { return }
                             submitEarChoice(choseA: false, pair: pair)
                         } label: {
                             VStack {
@@ -211,22 +254,28 @@ struct PronunciationLabView: View {
                             .font(.subheadline.bold())
                             .foregroundStyle(earFeedback.isCorrect ? .green : .orange)
                         Button("Next Pair") {
-                            earIndex = (earIndex + 1) % minimalPairs.count
-                            earTargetIsA = Bool.random()
-                            self.earFeedback = nil
-                            let nextPair = minimalPairs[earIndex]
-                            playCurrentEarTarget(pair: nextPair)
+                            advanceEarPair(expected: renderedQuestion, afterFeedback: true)
                         }
                         .buttonStyle(.adaptiveBorderedProminent)
+                    } else {
+                        Button(AppLanguage.localized("Skip")) {
+                            advanceEarPair(expected: renderedQuestion, afterFeedback: false)
+                        }
+                        .buttonStyle(.adaptiveBordered)
+                        .disabled(renderedQuestion == nil)
                     }
                 }
                 .padding(18)
             }
         }
+        .onAppear { earMountedVisit = UUID() }
+        .onDisappear { earMountedVisit = nil }
     }
 
     private var shadowingView: some View {
         let clip = shadowingClips[clipIndex % shadowingClips.count]
+        let shownScope = currentShadowScope
+        let shownTakeID = shadowMic.activeTake?.id
         return VStack(spacing: 18) {
             AppCard(cornerRadius: 20) {
                 VStack(spacing: 14) {
@@ -240,7 +289,7 @@ struct PronunciationLabView: View {
 
                     HStack(spacing: 12) {
                         Button {
-                            clipIndex = (clipIndex - 1 + shadowingClips.count) % shadowingClips.count
+                            stepShadowClip(by: -1)
                         } label: {
                             Image(systemName: "chevron.left")
                         }
@@ -256,7 +305,7 @@ struct PronunciationLabView: View {
                         .buttonStyle(.adaptiveBorderedProminent)
 
                         Button {
-                            clipIndex = (clipIndex + 1) % shadowingClips.count
+                            stepShadowClip(by: 1)
                         } label: {
                             Image(systemName: "chevron.right")
                         }
@@ -278,10 +327,11 @@ struct PronunciationLabView: View {
                     .foregroundStyle(AppTheme.textSecondary)
 
                 Button {
-                    if isRecording {
-                        stopRecording()
+                    guard let shownScope, shownScope == currentShadowScope else { return }
+                    if let shownTakeID {
+                        finishRecording(takeID: shownTakeID)
                     } else {
-                        startRecording()
+                        startRecording(expectedScope: shownScope)
                     }
                 } label: {
                     ZStack {
@@ -294,9 +344,9 @@ struct PronunciationLabView: View {
                     }
                 }
 
-                if hasRecordedClip && !isRecording {
+                if hasRecordedClip, let shownURL = ownedClip?.url {
                     Button {
-                        playRecordedShadow()
+                        playRecordedShadow(expectedURL: shownURL)
                     } label: {
                         Label("Play Back Your Voice", systemImage: "waveform")
                             .font(.subheadline.weight(.semibold))
@@ -329,6 +379,27 @@ struct PronunciationLabView: View {
         speakWord(word)
     }
 
+    private var currentEarQuestion: EarQuestionScope? {
+        guard selectedTab == 1, let earMountedVisit else { return nil }
+        return EarQuestionScope(
+            mountedVisit: earMountedVisit, question: earQuestionReceipt,
+            pairID: minimalPairs[earIndex % minimalPairs.count].id,
+            profileActivation: settings.savedWordActivation, practiceSession: settings.practiceSessionID
+        )
+    }
+
+    private func advanceEarPair(expected: EarQuestionScope?, afterFeedback: Bool) {
+        guard let expected, currentEarQuestion == expected,
+              (earFeedback != nil) == afterFeedback else { return }
+        earQuestionReceipt = UUID()
+        earIndex = (earIndex + 1) % minimalPairs.count
+        earTargetIsA = Bool.random()
+        earFeedback = nil
+        if afterFeedback {
+            playCurrentEarTarget(pair: minimalPairs[earIndex])
+        }
+    }
+
     private func submitEarChoice(choseA: Bool, pair: MinimalPairItem) {
         earAttempts += 1
         let expected = earTargetIsA ? pair.wordA : pair.wordB
@@ -351,54 +422,137 @@ struct PronunciationLabView: View {
         }
     }
 
-    private func startRecording() {
+    private func selectLabTab(_ tab: Int) {
+        guard tab != selectedTab else { return }
+        if selectedTab == 2 {
+            shadowVisitID = nil
+            clearShadowRecording()
+        }
+        selectedTab = tab
+        if tab == 2 && labIsMounted { shadowVisitID = UUID() }
+    }
+
+    private func stepShadowClip(by delta: Int) {
+        guard currentShadowScope != nil else { return }
+        let count = shadowingClips.count
+        let next = (clipIndex + delta + count) % count
+        guard next != clipIndex else { return }
+        // Returning to the same clip index is a different recording visit.
+        shadowVisitID = UUID()
+        clearShadowRecording()
+        clipIndex = next
+    }
+
+    private func startRecording(expectedScope: ShadowMicScope) {
+        guard let request = shadowMic.beginPermission(
+            expectedScope: expectedScope, currentScope: currentShadowScope
+        ) else { return }
         micStatusMessage = nil
         AVAudioApplication.requestRecordPermission { granted in
             Task { @MainActor in
-                guard granted else {
-                    micStatusMessage = "Microphone permission is required to record your pronunciation."
-                    return
-                }
-                do {
-                    let session = AVAudioSession.sharedInstance()
-                    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-                    try session.setActive(true)
-                    let settings: [String: Any] = [
-                        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                        AVSampleRateKey: 16000,
-                        AVNumberOfChannelsKey: 1,
-                        AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
-                    ]
-                    let rec = try AVAudioRecorder(url: recordingURL, settings: settings)
-                    rec.record(forDuration: 4.0)
-                    recorder = rec
-                    isRecording = true
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(4.1))
-                        if isRecording {
-                            stopRecording()
-                        }
-                    }
-                } catch {
-                    micStatusMessage = "Could not start recording: \(error.localizedDescription)"
-                    isRecording = false
-                }
+                self.completeShadowPermission(request, granted: granted)
             }
         }
     }
 
-    private func stopRecording() {
-        recorder?.stop()
-        recorder = nil
-        isRecording = false
-        hasRecordedClip = FileManager.default.fileExists(atPath: recordingURL.path)
+    @MainActor
+    private func completeShadowPermission(_ request: ShadowMicRequest, granted: Bool) {
+        switch shadowMic.resolvePermission(request, currentScope: currentShadowScope, granted: granted) {
+        case .ignored:
+            return
+        case .denied:
+            micStatusMessage = "Microphone permission is required to record your pronunciation."
+        case .record(let take):
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("zabonomuz_shadow_clip-\(take.id.uuidString).m4a")
+            do {
+                playbackPlayer?.stop()
+                playbackPlayer = nil
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+                try session.setActive(true)
+                let settings: [String: Any] = [
+                    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                    AVSampleRateKey: 16000,
+                    AVNumberOfChannelsKey: 1,
+                    AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
+                ]
+                let rec = try AVAudioRecorder(url: url, settings: settings)
+                guard rec.record(forDuration: 4.0) else {
+                    rec.stop()
+                    _ = shadowMic.finishTake(take.id)
+                    try? FileManager.default.removeItem(at: url)
+                    micStatusMessage = "Could not start recording."
+                    return
+                }
+                releaseOwnedClip()
+                ownedClip = ShadowOwnedClip(scope: take.scope, url: url)
+                recorder = rec
+                recorderTimeout?.cancel()
+                recorderTimeout = Task { @MainActor in
+                    do {
+                        try await Task.sleep(for: .seconds(4.1))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
+                    finishRecording(takeID: take.id)
+                }
+            } catch {
+                _ = shadowMic.finishTake(take.id)
+                try? FileManager.default.removeItem(at: url)
+                micStatusMessage = "Could not start recording: \(error.localizedDescription)"
+            }
+        }
     }
 
-    private func playRecordedShadow() {
+    private func finishRecording(takeID: UUID) {
+        // A late timeout can only stop the exact recorder generation it originally armed.
+        guard let finished = shadowMic.finishTake(takeID) else { return }
+        recorderTimeout?.cancel()
+        recorderTimeout = nil
+        recorder?.stop()
+        recorder = nil
+        if finished.scope != currentShadowScope {
+            releaseOwnedClip()
+        }
+    }
+
+    private func releaseOwnedClip() {
+        playbackPlayer?.stop()
+        playbackPlayer = nil
+        if let ownedClip {
+            try? FileManager.default.removeItem(at: ownedClip.url)
+        }
+        ownedClip = nil
+    }
+
+    private func reconcileShadowScope() {
+        let current = currentShadowScope
+        if let retained = shadowMic.retainedScope, retained != current {
+            clearShadowRecording()
+        } else if let ownedClip, ownedClip.scope != current {
+            releaseOwnedClip()
+        }
+    }
+
+    private func clearShadowRecording() {
+        shadowMic.invalidate()
+        recorderTimeout?.cancel()
+        recorderTimeout = nil
+        recorder?.stop()
+        recorder = nil
+        releaseOwnedClip()
+        micStatusMessage = nil
+    }
+
+    private func playRecordedShadow(expectedURL: URL) {
+        guard hasRecordedClip, let ownedClip, ownedClip.url == expectedURL,
+              ownedClip.scope == currentShadowScope else { return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
-            let p = try AVAudioPlayer(contentsOf: recordingURL)
+            let p = try AVAudioPlayer(contentsOf: ownedClip.url)
             p.play()
             playbackPlayer = p
         } catch {
@@ -407,11 +561,82 @@ struct PronunciationLabView: View {
     }
 
     private func stopAllAudio() {
+        labIsMounted = false
+        shadowVisitID = nil
+        clearShadowRecording()
         audioPlayer.stop()
-        recorder?.stop()
-        playbackPlayer?.stop()
         SpeechSpeaker.shared.stop()
-        try? FileManager.default.removeItem(at: recordingURL)
-        hasRecordedClip = false
+    }
+}
+
+private struct ShadowOwnedClip {
+    let scope: ShadowMicScope
+    let url: URL
+}
+
+struct ShadowMicScope: Equatable, Sendable {
+    let visit: UUID
+    let profileReceipt: UUID
+    // Same-ID restore invalidates saved routes even when the practice session is unchanged.
+    let savedRoutesReceipt: UUID
+    let clip: Int
+}
+
+struct ShadowMicRequest: Equatable, Sendable {
+    let id = UUID()
+    let scope: ShadowMicScope
+}
+
+struct ShadowMicTake: Equatable, Sendable {
+    let id = UUID()
+    let scope: ShadowMicScope
+}
+
+enum ShadowMicPermissionOutcome: Equatable {
+    case ignored
+    case denied
+    case record(ShadowMicTake)
+}
+
+/// Main-actor UI uses this value for ownership; no AV or filesystem dependency.
+struct ShadowMicOwnership {
+    private var pending: ShadowMicRequest?
+    private(set) var activeTake: ShadowMicTake?
+
+    var retainedScope: ShadowMicScope? { activeTake?.scope ?? pending?.scope }
+
+    mutating func beginPermission(
+        expectedScope: ShadowMicScope,
+        currentScope: ShadowMicScope?
+    ) -> ShadowMicRequest? {
+        guard expectedScope == currentScope, pending == nil, activeTake == nil else { return nil }
+        let request = ShadowMicRequest(scope: expectedScope)
+        pending = request
+        return request
+    }
+
+    mutating func resolvePermission(
+        _ request: ShadowMicRequest,
+        currentScope: ShadowMicScope?,
+        granted: Bool
+    ) -> ShadowMicPermissionOutcome {
+        guard pending == request else { return .ignored }
+        pending = nil
+        guard currentScope == request.scope else { return .ignored }
+        guard granted else { return .denied }
+        let take = ShadowMicTake(scope: request.scope)
+        activeTake = take
+        return .record(take)
+    }
+
+    mutating func finishTake(_ id: UUID) -> ShadowMicTake? {
+        guard let activeTake, activeTake.id == id else { return nil }
+        self.activeTake = nil
+        return activeTake
+    }
+
+    mutating func invalidate() {
+        pending = nil
+        activeTake = nil
     }
 }

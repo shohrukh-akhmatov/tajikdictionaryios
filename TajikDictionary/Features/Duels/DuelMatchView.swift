@@ -524,7 +524,7 @@ struct DuelMatchView: View {
 
     private func submitMove() {
         guard isMyTurn, !isBotThinking, !isSubmitting, matchEndedReason == nil else { return }
-        let raw = typedWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = typedWord
         guard !raw.isEmpty else { return }
 
         switch engine.validateLocalMove(

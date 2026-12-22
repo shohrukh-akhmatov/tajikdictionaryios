@@ -1,6 +1,264 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Sentence breakdown unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sentence breakdown unavailable"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разбор предложения недоступен"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Таҳлили ҷумла дастрас нест"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gap tahlili mavjud emas"
+          }
+        }
+      }
+    },
+    "Dictionary lookup unavailable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictionary lookup unavailable."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск в словаре недоступен."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҷустуҷӯ дар луғат дастрас нест."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lug‘atdan qidirish mavjud emas."
+          }
+        }
+      }
+    },
+    "No dictionary gloss found for '%@'.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No dictionary gloss found for '%@'."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для «%@» значение в словаре не найдено."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои «%@» маъно дар луғат ёфт нашуд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«%@» uchun lug‘atda ma’no topilmadi."
+          }
+        }
+      }
+    },
+    "Could not load the selected image.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not load the selected image."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить выбранное изображение."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тасвири интихобшударо бор карда натавонистем."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tanlangan rasmni yuklab boʻlmadi."
+          }
+        }
+      }
+    },
+    "No readable text found in this photo.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No readable text found in this photo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом фото не найден читаемый текст."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дар ин акс матни хонданбоб ёфт нашуд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu suratda oʻqiladigan matn topilmadi."
+          }
+        }
+      }
+    },
+    "Could not recognize text in the selected image.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not recognize text in the selected image."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось распознать текст на выбранном изображении."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Матни тасвири интихобшударо шинохта натавонистем."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tanlangan rasmdagi matnni aniqlab boʻlmadi."
+          }
+        }
+      }
+    },
+    "Choose a photo or screenshot. Recognition runs on this device; photos not stored locally may need a connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a photo or screenshot. Recognition runs on this device; photos not stored locally may need a connection."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите фото или снимок экрана. Распознавание выполняется на устройстве; для фото, не сохранённых локально, может потребоваться интернет."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Акс ё тасвири экранро интихоб кунед. Шинохти матн дар худи дастгоҳ анҷом меёбад; барои аксҳои дар дастгоҳ захиранашуда интернет лозим шуда метавонад."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Surat yoki ekran rasmini tanlang. Matn qurilmaning o‘zida aniqlanadi; qurilmada saqlanmagan suratlar uchun internet kerak bo‘lishi mumkin."
+          }
+        }
+      }
+    },
+    "Could not load this practice round": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not load this practice round"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить этот раунд практики"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бор кардани ин даври машқ муяссар нашуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu mashq bosqichini yuklab bo‘lmadi"
+          }
+        }
+      }
+    },
+    "Retry practice round": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Попробовать снова"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Боз кӯшиш кунед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qayta urinish"
+          }
+        }
+      }
+    },
     "Bot": {
       "localizations": {
         "en": {
@@ -4761,6 +5019,64 @@
         }
       }
     },
+    "Could not save this practice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save this practice"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось сохранить эту тренировку"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сабти ин машқ муяссар нашуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu mashqni saqlab bo‘lmadi"
+          }
+        }
+      }
+    },
+    "Could not confirm saved practice. Close and reopen the round.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm saved practice. Close and reopen the round."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить сохранение тренировки. Закройте и снова откройте раунд."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тасдиқи сабти машқ муяссар нашуд. Даврро пӯшед ва аз нав кушоед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mashq saqlanganini tasdiqlab bo‘lmadi. Bosqichni yoping va qayta oching."
+          }
+        }
+      }
+    },
     "Could not save backup file": {
       "localizations": {
         "en": {
@@ -7602,6 +7918,35 @@
         }
       }
     },
+    "fluency_sprint_no_answers": {
+      "comment": "Neutral title shown when the learner submitted no answers before a Fluency Sprint ended. No results or rewards are recorded.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No answers submitted"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ни одного ответа не отправлено"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ягон ҷавоб дода нашуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hech qanday javob yuborilmadi"
+          }
+        }
+      }
+    },
     "Get started": {
       "comment": "First-launch onboarding.",
       "localizations": {
@@ -7769,6 +8114,90 @@
           "stringUnit": {
             "state": "translated",
             "value": "Grammatika"
+          }
+        }
+      }
+    },
+    "Could not load the grammar curriculum.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not load the grammar curriculum."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить курс грамматики."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Курси грамматика бор нашуд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grammatika kursini ochib boʻlmadi."
+          }
+        }
+      }
+    },
+    "Grammar curriculum is unavailable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grammar curriculum is unavailable."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Курс грамматики недоступен."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Курси грамматика дастрас нест."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grammatika kursi mavjud emas."
+          }
+        }
+      }
+    },
+    "Retry grammar curriculum": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry grammar curriculum"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повторить загрузку курса"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Курсро дубора бор кардан"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kursni qayta ochish"
           }
         }
       }
@@ -7966,6 +8395,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "Kontekstda kuzatish"
+          }
+        }
+      }
+    },
+    "Listen First": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listen First"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала послушать"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аввал гӯш кунед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avval tinglang"
+          }
+        }
+      }
+    },
+    "Show transcript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show transcript"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать текст диалога"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Матни гуфтугӯро нишон диҳед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suhbat matnini ko‘rsatish"
+          }
+        }
+      }
+    },
+    "Hide transcript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide transcript"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть текст диалога"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Матни гуфтугӯро пинҳон кунед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suhbat matnini yashirish"
+          }
+        }
+      }
+    },
+    "Hall of Champions: archived results, when available": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hall of Champions: archived results, when available"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Зал чемпионов: архив результатов, если он доступен"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Толори қаҳрамонҳо: натиҷаҳои гузашта, агар дастрас бошанд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chempionlar zali: arxiv natijalari, mavjud bo‘lsa"
+          }
+        }
+      }
+    },
+    "Story audio unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Story audio unavailable"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Озвучивание рассказа недоступно"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Шунидани ҳикоя дастрас нест"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hikoya audiosi mavjud emas"
           }
         }
       }
@@ -10996,6 +11569,286 @@
         }
       }
     },
+    "Unresolved backup data is retained.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unresolved backup data is retained."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неразобранные данные резервной копии сохранены."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Маълумоти ҳалнашудаи нусхаи эҳтиётӣ нигоҳ дошта шудааст."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yechilmagan zaxira nusxasi maʼlumotlari saqlandi."
+          }
+        }
+      }
+    },
+    "Unresolved saved entries": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unresolved saved entries"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённые записи без подтверждённой связи"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сабтҳои захирашудаи бе пайванди тасдиқшуда"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bogʻlanishi tasdiqlanmagan saqlangan yozuvlar"
+          }
+        }
+      }
+    },
+    "Saved with dictionary identity": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved with dictionary identity"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранено с идентификатором словаря"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бо шиносаи луғат захирашуда"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lugʻat identifikatori bilan saqlangan"
+          }
+        }
+      }
+    },
+    "Stored vocabulary — unresolved": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stored vocabulary — unresolved"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённая лексика без подтверждённой связи"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вожаҳои захирашудаи бе пайванди тасдиқшуда"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bogʻlanishi tasdiqlanmagan saqlangan lugʻat"
+          }
+        }
+      }
+    },
+    "Stored progress": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stored progress"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённый прогресс"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пешрафти захирашуда"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saqlangan taraqqiyot"
+          }
+        }
+      }
+    },
+    "Saved data unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved data unavailable"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранённые данные недоступны"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Маълумоти захирашуда дастнорас аст"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saqlangan maʼlumotlar mavjud emas"
+          }
+        }
+      }
+    },
+    "Search current dictionary": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search current dictionary"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск в текущем словаре"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҷустуҷӯ дар луғати ҷорӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Joriy lugʻatdan qidirish"
+          }
+        }
+      }
+    },
+    "Current dictionary match verified": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current dictionary match verified"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Совпадение с текущим словарём подтверждено"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мутобиқат бо луғати ҷорӣ тасдиқ шуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Joriy lugʻatdagi moslik tasdiqlandi"
+          }
+        }
+      }
+    },
+    "Current dictionary match unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current dictionary match unavailable"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Совпадение с текущим словарём не подтверждено"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мутобиқат бо луғати ҷорӣ тасдиқ нашуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Joriy lugʻatdagi moslik tasdiqlanmadi"
+          }
+        }
+      }
+    },
+    "Check current dictionary": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check current dictionary"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить текущий словарь"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷиш дар луғати ҷорӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Joriy lugʻatni tekshirish"
+          }
+        }
+      }
+    },
     "No saved meaning": {
       "extractionState": "manual",
       "localizations": {
@@ -13215,6 +14068,34 @@
         }
       }
     },
+    "Couldn't confirm report — try again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't confirm report — try again"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить отправку — попробуйте снова"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фиристодани гузориш тасдиқ нашуд — дубора кӯшиш кунед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xabar yuborilgani tasdiqlanmadi — qayta urinib ko‘ring"
+          }
+        }
+      }
+    },
     "Reported — thank you": {
       "localizations": {
         "en": {
@@ -14872,6 +15753,180 @@
           "stringUnit": {
             "state": "translated",
             "value": "Oʻtkazib yuborish va keyin mashq qilish"
+          }
+        }
+      }
+    },
+    "Previous card": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous card"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предыдущая карточка"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Корти қаблӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oldingi karta"
+          }
+        }
+      }
+    },
+    "Next card": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next card"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Следующая карточка"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Корти навбатӣ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keyingi karta"
+          }
+        }
+      }
+    },
+    "Play audio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play audio"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Воспроизвести аудио"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пахши аудио"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audioni ijro etish"
+          }
+        }
+      }
+    },
+    "Pause review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause review"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приостановить повторение"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Такрорро муваққатан қатъ кунед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Takrorlashni vaqtincha toʻxtatish"
+          }
+        }
+      }
+    },
+    "Resume review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume review"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжить повторение"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Такрорро идома диҳед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Takrorlashni davom ettirish"
+          }
+        }
+      }
+    },
+    "Change playback speed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change playback speed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изменить скорость воспроизведения"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Суръати пахшро тағйир диҳед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ijro tezligini oʻzgartirish"
           }
         }
       }
@@ -19556,25 +20611,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "ZABONOMUZ Plus"
+            "value": "Jahon Plus"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "ZABONOMUZ Plus"
+            "value": "Jahon Plus"
           }
         },
         "tg": {
           "stringUnit": {
             "state": "translated",
-            "value": "ZABONOMUZ Plus"
+            "value": "Jahon Plus"
           }
         },
         "uz": {
           "stringUnit": {
             "state": "translated",
-            "value": "ZABONOMUZ Plus"
+            "value": "Jahon Plus"
           }
         }
       }
@@ -20486,6 +21541,151 @@
           "stringUnit": {
             "state": "translated",
             "value": "рафтан → меравам (men boraman)"
+          }
+        }
+      }
+    },
+    "Writing Studio highlights word matches, not correct usage.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Highlighted words are matches, not proof of correct usage."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подсветка показывает совпадения, а не правильность употребления слов."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Равшанкунии калимаҳо танҳо мувофиқатро нишон медиҳад, на дурустии истифодаи онҳоро."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajratilgan so‘zlar moslikni ko‘rsatadi, to‘g‘ri qo‘llanganini emas."
+          }
+        }
+      }
+    },
+    "Check writing offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check writing offline"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить текст офлайн"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Матнро бе интернет бисанҷед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Matnni oflayn tekshirish"
+          }
+        }
+      }
+    },
+    "Practice notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Practice notes"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заметки к упражнению"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эзоҳҳо барои машқ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mashq uchun izohlar"
+          }
+        }
+      }
+    },
+    "These offline tips check a few patterns. Reread your draft to see whether each highlighted word fits what you meant.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These offline tips check a few patterns. Reread your draft to see whether each highlighted word fits what you meant."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Офлайн-проверка замечает лишь некоторые шаблоны. Перечитайте текст: подходит ли каждое выделенное слово по смыслу?"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ин санҷиши офлайн танҳо чанд қолабро месанҷад. Матнро аз нав хонед: оё ҳар калимаи ҷудошуда ба маънои дилхоҳатон мувофиқ аст?"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oflayn tekshiruv ayrim qoliplarni tekshiradi. Matnni qayta o'qing: ajratilgan har bir so'z fikringizga mosmi?"
+          }
+        }
+      }
+    },
+    "No common patterns were flagged. Your writing has not been graded.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No common patterns were flagged. Your writing has not been graded."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Типичных ошибок не замечено. Оценка за текст не выставлялась."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Хатои маъмуле ёфт нашуд. Ба матн баҳо дода нашуд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odatdagi xatolar topilmadi. Matn baholanmadi."
           }
         }
       }

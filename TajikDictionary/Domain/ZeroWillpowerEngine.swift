@@ -210,6 +210,23 @@ enum ZeroWillpowerEngine {
         return ComebackPlan(daysAway: daysAway, retainedPercentEstimate: clampedPct, cardIds: Array(combined.prefix(7)))
     }
 
+    /// Cap the suggested due queue without preventing a learner from choosing extra practice.
+    static func effectiveDueCap(dailyGoal: Int, isComebackMode: Bool) -> Int {
+        isComebackMode ? 7 : min(50, max(defaultDailyDueCap, dailyGoal))
+    }
+
+    /// Today suggestions use the current learner's cards, study log and target.
+    static func capVisibleDueQueue(
+        cards: [WordProgressSnapshot],
+        logs: [DailyStudySnapshot],
+        dailyGoal: Int,
+        now: Date = .now
+    ) -> [WordProgressSnapshot] {
+        let isComebackMode = buildComebackPlan(cards: cards, logs: logs, now: now) != nil
+        let cap = effectiveDueCap(dailyGoal: dailyGoal, isComebackMode: isComebackMode)
+        return capVisibleDueQueue(cards: cards, now: now, cap: cap)
+    }
+
     static func capVisibleDueQueue(
         cards: [WordProgressSnapshot],
         now: Date = .now,

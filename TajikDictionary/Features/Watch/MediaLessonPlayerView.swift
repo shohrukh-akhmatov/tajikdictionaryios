@@ -2,9 +2,119 @@ import AVFoundation
 import SwiftData
 import SwiftUI
 
+struct WatchTranscriptOrigin: Equatable {
+    let visit: UUID
+    let lesson: MediaLesson
+    let profileID: [UInt8]
+    let profileCreatedAtMs: Int64
+    let profileActivation: UUID
+    let containerID: ObjectIdentifier
+}
+
+struct WatchListenFirstPresentation {
+    private(set) var revision = UUID()
+    private var adoptedOrigin: WatchTranscriptOrigin?
+    private var optedIn = false
+    private var revealed = false
+
+    func hasAdopted(_ current: WatchTranscriptOrigin?) -> Bool {
+        current != nil && adoptedOrigin == current
+    }
+
+    func isEnabled(for current: WatchTranscriptOrigin?) -> Bool {
+        hasAdopted(current) && optedIn
+    }
+
+    func showsTranscript(for current: WatchTranscriptOrigin?) -> Bool {
+        hasAdopted(current) && (!optedIn || revealed)
+    }
+
+    func ownsAction(
+        from rendered: WatchTranscriptOrigin?,
+        revision: UUID,
+        current: WatchTranscriptOrigin?
+    ) -> Bool {
+        hasAdopted(current) && rendered == current && revision == self.revision
+    }
+
+    func ownsLookupDismissal(
+        id: UUID?,
+        selectedID: UUID?,
+        from rendered: WatchTranscriptOrigin?,
+        revision: UUID,
+        current: WatchTranscriptOrigin?
+    ) -> Bool {
+        id != nil && id == selectedID && showsTranscript(for: current)
+            && ownsAction(from: rendered, revision: revision, current: current)
+    }
+
+    // A valid new owner starts in ordinary mode. Unknown and not-yet-adopted owners
+    // render no cues, even if the previous owner was in ordinary mode.
+    @discardableResult
+    mutating func adopt(_ current: WatchTranscriptOrigin?) -> Bool {
+        guard adoptedOrigin != current else { return false }
+        adoptedOrigin = current
+        optedIn = false
+        revealed = false
+        revision = UUID()
+        return true
+    }
+
+    mutating func setEnabled(_ enabled: Bool, from rendered: WatchTranscriptOrigin?,
+                             revision: UUID, current: WatchTranscriptOrigin?) {
+        guard ownsAction(from: rendered, revision: revision, current: current), optedIn != enabled else { return }
+        optedIn = enabled
+        revealed = false
+        self.revision = UUID()
+    }
+
+    mutating func setRevealed(_ visible: Bool, from rendered: WatchTranscriptOrigin?,
+                              revision: UUID, current: WatchTranscriptOrigin?) {
+        guard optedIn, ownsAction(from: rendered, revision: revision, current: current) else { return }
+        revealed = visible
+        self.revision = UUID()
+    }
+}
+
 private struct MediaLookupWord: Identifiable {
     let id = UUID()
     let word: String
+    let origin: WatchTranscriptOrigin
+    let revision: UUID
+}
+
+struct WatchQuizOrigin: Equatable {
+    let transcript: WatchTranscriptOrigin
+    let learner: WordGameLaunchOrigin
+}
+
+enum WatchQuizAdmission {
+    // Answers and SwiftUI row identity are keyed by String. Canonically equivalent
+    // identifiers compare equal, so reject malformed/ambiguous question sets first.
+    static func hasValidQuestionIDs(_ questions: [MediaQuestion]) -> Bool {
+        let ids = questions.map(\.id)
+        return !ids.isEmpty &&
+            ids.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } &&
+            Set(ids).count == ids.count
+    }
+
+    static func canSubmit(questions: [MediaQuestion], answers: [String: String], alreadySubmitted: Bool) -> Bool {
+        guard !alreadySubmitted, hasValidQuestionIDs(questions) else { return false }
+        return questions.allSatisfy { question in
+            guard let answer = answers[question.id] else { return false }
+            return !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    static func ownsAction(
+        from rendered: WatchQuizOrigin?,
+        revision: UUID,
+        adopted: WatchQuizOrigin?,
+        current: WatchQuizOrigin?,
+        currentRevision: UUID
+    ) -> Bool {
+        current != nil && adopted == current && rendered == current && revision == currentRevision
+    }
 }
 
 struct MediaLessonPlayerView: View {
@@ -13,6 +123,7 @@ struct MediaLessonPlayerView: View {
     var onClose: () -> Void = {}
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var savedWordProfileOrigin
     @Environment(SettingsStore.self) private var settings
     @Query private var mediaProgress: [MediaLessonProgressRecord]
 
@@ -23,12 +134,16 @@ struct MediaLessonPlayerView: View {
     @State private var slowSpeed = false
     @State private var dialogueTask: Task<Void, Never>?
     @State private var selectedWordForLookup: MediaLookupWord?
+    @State private var transcriptVisit: UUID?
+    @State private var listenFirst = WatchListenFirstPresentation()
     @State private var audioPlayer = BundledSentenceAudioPlayer()
 
     // Comprehension check state
     @State private var answers: [String: String] = [:]
     @State private var quizSubmitted = false
     @State private var quizScorePct = 0
+    @State private var adoptedQuizOrigin: WatchQuizOrigin?
+    @State private var quizRevision = UUID()
 
     init(lessonId: String, initialAudioOnly: Bool = false, onClose: @escaping () -> Void = {}) {
         self.lessonId = lessonId
@@ -42,72 +157,38 @@ struct MediaLessonPlayerView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let presentedLesson = lesson.flatMap { $0.id.utf8.elementsEqual(lessonId.utf8) ? $0 : nil }
+        let rendered = presentedLesson.flatMap { transcriptOrigin(for: $0) }
+        let renderedQuiz = presentedLesson.flatMap { quizOrigin(for: $0) }
+        let renderedQuizRevision = quizRevision
+        let revision = listenFirst.revision
+        let showsTranscript = listenFirst.showsTranscript(for: rendered)
+        let renderedLookup = permittedLookup
+        return NavigationStack {
             Group {
-                if let lesson {
+                if let lesson = presentedLesson {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            headerPlayerCard(lesson)
+                            headerPlayerCard(lesson, showsTranscript: showsTranscript)
 
                             Toggle("Data-Saver Audio Only", isOn: $isAudioOnly)
                                 .tint(AppTheme.accent)
 
-                            Divider()
+                            listenFirstControls(lesson, rendered: rendered, revision: revision,
+                                                showsTranscript: showsTranscript)
 
-                            Text("Interactive Transcript (Tap any word to look up)")
-                                .font(.headline)
-
-                            ForEach(Array(lesson.cues.enumerated()), id: \.element.id) { idx, cue in
-                                let isCurrent = idx == activeCueIndex && isPlayingDialogue
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack {
-                                        Text(formatTimestamp(ms: cue.startMs))
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                        Spacer()
-                                        Button {
-                                            playSingleCue(idx: idx, lesson: lesson)
-                                        } label: {
-                                            Label("Replay line", systemImage: "speaker.wave.2.fill")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(AppTheme.accent)
-                                        }
-                                        .buttonStyle(.adaptivePlain)
-                                    }
-
-                                    FlowLayout(spacing: 4) {
-                                        let words = cue.text.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-                                        ForEach(words.indices, id: \.self) { wIdx in
-                                            let rawWord = words[wIdx]
-                                            let cleanWord = rawWord
-                                                .lowercased()
-                                                .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                                            Button {
-                                                guard !cleanWord.isEmpty else { return }
-                                                selectedWordForLookup = MediaLookupWord(word: cleanWord)
-                                            } label: {
-                                                Text(rawWord)
-                                                    .font(.body.weight(isCurrent ? .bold : .medium))
-                                                    .foregroundStyle(AppTheme.textPrimary)
-                                            }
-                                            .buttonStyle(.adaptivePlain)
-                                        }
-                                    }
-                                }
-                                .padding(14)
-                                .background(
-                                    isCurrent ? AppTheme.accentSoft.opacity(0.6) : AppTheme.card,
-                                    in: RoundedRectangle(cornerRadius: 12)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .stroke(isCurrent ? AppTheme.accent : AppTheme.border.opacity(0.5), lineWidth: 1)
-                                )
+                            if showsTranscript {
+                                Divider()
+                                transcriptSection(lesson, rendered: rendered, revision: revision)
                             }
 
-                            if !lesson.questions.isEmpty {
+                            if WatchQuizAdmission.hasValidQuestionIDs(lesson.questions),
+                               WatchQuizAdmission.ownsAction(
+                                   from: renderedQuiz, revision: renderedQuizRevision, adopted: adoptedQuizOrigin,
+                                   current: renderedQuiz, currentRevision: quizRevision
+                               ) {
                                 Divider()
-                                comprehensionSection(lesson)
+                                comprehensionSection(lesson, rendered: renderedQuiz, revision: renderedQuizRevision)
                             }
                         }
                         .padding()
@@ -121,29 +202,229 @@ struct MediaLessonPlayerView: View {
                 }
             }
             .background(AppTheme.background)
-            .navigationTitle(lesson?.title ?? "Media Lesson")
+            .navigationTitle(presentedLesson?.title ?? "Media Lesson")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") {
+                        endTranscriptVisit()
                         stopDialogue()
                         onClose()
                     }
                 }
             }
-            .sheet(item: $selectedWordForLookup) { item in
-                QuickLookupSheetView(query: item.word) { _ in }
+            .sheet(item: transcriptLookupBinding(for: renderedLookup)) { item in
+                if permittedLookup?.id == item.id {
+                    QuickLookupSheetView(query: item.word) { _ in }
+                }
             }
-            .onAppear {
-                lesson = MediaCatalogRepository.shared.lesson(id: lessonId)
+            .onAppear { beginTranscriptVisit() }
+            .onChange(of: rendered) { _, _ in reconcileTranscriptOrigin() }
+            .onChange(of: renderedQuiz) { _, _ in reconcileQuizOrigin() }
+            .onChange(of: lessonId) { _, _ in
+                // A reused routed view is a new lesson visit, not permission to display the old cue.
+                stopDialogue()
+                activeCueIndex = 0
+                answers = [:]
+                quizSubmitted = false
+                quizScorePct = 0
+                beginTranscriptVisit()
             }
             .onDisappear {
+                endTranscriptVisit()
                 stopDialogue()
             }
         }
     }
 
-    private func headerPlayerCard(_ lesson: MediaLesson) -> some View {
+    @ViewBuilder
+    private func transcriptSection(_ lesson: MediaLesson, rendered: WatchTranscriptOrigin?, revision: UUID) -> some View {
+        Text("Interactive Transcript (Tap any word to look up)")
+            .font(.headline)
+
+        ForEach(Array(lesson.cues.enumerated()), id: \.element.id) { idx, cue in
+            let isCurrent = idx == activeCueIndex && isPlayingDialogue
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(formatTimestamp(ms: cue.startMs))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Spacer()
+                    Button {
+                        guard ownsTranscriptAction(rendered, revision: revision, lesson: lesson) else { return }
+                        playSingleCue(idx: idx, lesson: lesson)
+                    } label: {
+                        Label("Replay line", systemImage: "speaker.wave.2.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                    }
+                    .buttonStyle(.adaptivePlain)
+                }
+
+                FlowLayout(spacing: 4) {
+                    let words = cue.text.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+                    ForEach(words.indices, id: \.self) { wIdx in
+                        let rawWord = words[wIdx]
+                        let cleanWord = rawWord
+                            .lowercased()
+                            .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+                        Button {
+                            guard !cleanWord.isEmpty, let rendered,
+                                  ownsTranscriptAction(rendered, revision: revision, lesson: lesson) else { return }
+                            selectedWordForLookup = MediaLookupWord(word: cleanWord, origin: rendered, revision: revision)
+                        } label: {
+                            Text(rawWord)
+                                .font(.body.weight(isCurrent ? .bold : .medium))
+                                .foregroundStyle(AppTheme.textPrimary)
+                        }
+                        .buttonStyle(.adaptivePlain)
+                    }
+                }
+            }
+            .padding(14)
+            .background(
+                isCurrent ? AppTheme.accentSoft.opacity(0.6) : AppTheme.card,
+                in: RoundedRectangle(cornerRadius: 12)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(isCurrent ? AppTheme.accent : AppTheme.border.opacity(0.5), lineWidth: 1)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func listenFirstControls(_ lesson: MediaLesson,
+                                     rendered: WatchTranscriptOrigin?,
+                                     revision: UUID,
+                                     showsTranscript: Bool) -> some View {
+        Toggle(AppLanguage.localized("Listen First"), isOn: Binding {
+            listenFirst.isEnabled(for: transcriptOrigin(for: lesson))
+        } set: { enabled in
+            listenFirst.setEnabled(enabled, from: rendered, revision: revision, current: transcriptOrigin(for: lesson))
+            if !listenFirst.showsTranscript(for: transcriptOrigin(for: lesson)) {
+                selectedWordForLookup = nil
+            }
+        })
+        .tint(AppTheme.accent)
+        .disabled(!listenFirst.hasAdopted(rendered))
+
+        if listenFirst.isEnabled(for: rendered) {
+            Button(showsTranscript ? AppLanguage.localized("Hide transcript") : AppLanguage.localized("Show transcript")) {
+                listenFirst.setRevealed(!showsTranscript, from: rendered, revision: revision,
+                                        current: transcriptOrigin(for: lesson))
+                if !listenFirst.showsTranscript(for: transcriptOrigin(for: lesson)) {
+                    selectedWordForLookup = nil
+                }
+            }
+            .buttonStyle(.adaptiveBordered)
+            .disabled(!listenFirst.hasAdopted(rendered))
+
+            if !showsTranscript, lesson.cues.indices.contains(activeCueIndex) {
+                Button {
+                    guard listenFirst.ownsAction(from: rendered, revision: revision,
+                                                 current: transcriptOrigin(for: lesson)),
+                          lesson.cues.indices.contains(activeCueIndex) else { return }
+                    playSingleCue(idx: activeCueIndex, lesson: lesson)
+                } label: {
+                    Label("Replay line", systemImage: "speaker.wave.2.fill")
+                }
+                .buttonStyle(.adaptivePlain)
+                .disabled(!listenFirst.hasAdopted(rendered))
+            }
+        }
+    }
+
+    private func transcriptOrigin(for lesson: MediaLesson) -> WatchTranscriptOrigin? {
+        let profile = settings.activeProfile
+        let activation = settings.savedWordActivation
+        let containerID = ObjectIdentifier(modelContext.container)
+        guard let visit = transcriptVisit, let loaded = self.lesson, loaded == lesson,
+              lesson.id.utf8.elementsEqual(lessonId.utf8),
+              profile.id.utf8.elementsEqual(settings.activeProfileId.utf8),
+              settings.profiles.contains(where: {
+                  $0.id.utf8.elementsEqual(profile.id.utf8) && $0.createdAtMs == profile.createdAtMs
+              }),
+              savedWordProfileOrigin == SavedWordProfileOrigin(profileID: profile.id, activation: activation,
+                                                              containerID: containerID) else { return nil }
+        return WatchTranscriptOrigin(visit: visit, lesson: lesson, profileID: Array(profile.id.utf8),
+                                     profileCreatedAtMs: profile.createdAtMs, profileActivation: activation,
+                                     containerID: containerID)
+    }
+
+    private func ownsTranscriptAction(_ rendered: WatchTranscriptOrigin?, revision: UUID, lesson: MediaLesson) -> Bool {
+        let current = transcriptOrigin(for: lesson)
+        return listenFirst.ownsAction(from: rendered, revision: revision, current: current)
+            && listenFirst.showsTranscript(for: current)
+    }
+
+    private var permittedLookup: MediaLookupWord? {
+        guard let selectedWordForLookup, let lesson,
+              ownsTranscriptAction(selectedWordForLookup.origin, revision: selectedWordForLookup.revision,
+                                   lesson: lesson) else { return nil }
+        return selectedWordForLookup
+    }
+
+    private func transcriptLookupBinding(for rendered: MediaLookupWord?) -> Binding<MediaLookupWord?> {
+        Binding {
+            guard let rendered, let current = permittedLookup, current.id == rendered.id else { return nil }
+            return current
+        } set: { value in
+            guard value == nil, let rendered, let lesson,
+                  listenFirst.ownsLookupDismissal(
+                    id: rendered.id, selectedID: selectedWordForLookup?.id, from: rendered.origin,
+                    revision: rendered.revision, current: transcriptOrigin(for: lesson)
+                  ) else { return }
+            selectedWordForLookup = nil
+        }
+    }
+
+    private func reconcileTranscriptOrigin() {
+        let current = lesson.flatMap { transcriptOrigin(for: $0) }
+        if listenFirst.adopt(current) { selectedWordForLookup = nil }
+        reconcileQuizOrigin()
+    }
+
+    // The same registered local learner/context and study-session authority used
+    // by WordGame launches; capture is read-only, not a new practice receipt.
+    private func quizOrigin(for lesson: MediaLesson) -> WatchQuizOrigin? {
+        guard let transcript = transcriptOrigin(for: lesson),
+              let learner = WordGameLaunchOrigin.capture(
+                  settings: settings, context: modelContext, origin: savedWordProfileOrigin
+              ) else { return nil }
+        return WatchQuizOrigin(transcript: transcript, learner: learner)
+    }
+
+    private func reconcileQuizOrigin() {
+        let current = lesson.flatMap { quizOrigin(for: $0) }
+        guard adoptedQuizOrigin != current else { return }
+        adoptedQuizOrigin = current
+        quizRevision = UUID()
+        answers = [:]
+        quizSubmitted = false
+        quizScorePct = 0
+    }
+
+    private func ownsQuizAction(_ rendered: WatchQuizOrigin?, revision: UUID, lesson: MediaLesson) -> Bool {
+        WatchQuizAdmission.hasValidQuestionIDs(lesson.questions) &&
+        WatchQuizAdmission.ownsAction(
+            from: rendered, revision: revision, adopted: adoptedQuizOrigin,
+            current: quizOrigin(for: lesson), currentRevision: quizRevision
+        )
+    }
+
+    private func beginTranscriptVisit() {
+        transcriptVisit = UUID()
+        lesson = MediaCatalogRepository.shared.lesson(id: lessonId)
+        reconcileTranscriptOrigin()
+    }
+
+    private func endTranscriptVisit() {
+        transcriptVisit = nil
+        reconcileTranscriptOrigin()
+    }
+
+    private func headerPlayerCard(_ lesson: MediaLesson, showsTranscript: Bool) -> some View {
         AppCard(cornerRadius: 18, backgroundColor: isAudioOnly ? AppTheme.cardSubtle : AppTheme.accentSoft.opacity(0.45)) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -153,7 +434,7 @@ struct MediaLessonPlayerView: View {
                         .foregroundStyle(AppTheme.textSecondary)
                 }
 
-                if isPlayingDialogue, lesson.cues.indices.contains(activeCueIndex) {
+                if showsTranscript, isPlayingDialogue, lesson.cues.indices.contains(activeCueIndex) {
                     Text("\"\(lesson.cues[activeCueIndex].text)\"")
                         .font(.headline)
                         .foregroundStyle(AppTheme.textPrimary)
@@ -197,7 +478,7 @@ struct MediaLessonPlayerView: View {
     }
 
     @ViewBuilder
-    private func comprehensionSection(_ lesson: MediaLesson) -> some View {
+    private func comprehensionSection(_ lesson: MediaLesson, rendered: WatchQuizOrigin?, revision: UUID) -> some View {
         Text("Comprehension Check")
             .font(.headline)
 
@@ -212,7 +493,7 @@ struct MediaLessonPlayerView: View {
                         ForEach(opts, id: \.self) { opt in
                             let chosen = answers[q.id] == opt
                             Button {
-                                guard !quizSubmitted else { return }
+                                guard !quizSubmitted, ownsQuizAction(rendered, revision: revision, lesson: lesson) else { return }
                                 answers[q.id] = opt
                             } label: {
                                 HStack {
@@ -229,8 +510,11 @@ struct MediaLessonPlayerView: View {
                         }
                     } else {
                         TextField("Type answer…", text: Binding(
-                            get: { answers[q.id] ?? "" },
-                            set: { answers[q.id] = $0 }
+                            get: { ownsQuizAction(rendered, revision: revision, lesson: lesson) ? (answers[q.id] ?? "") : "" },
+                            set: { value in
+                                guard !quizSubmitted, ownsQuizAction(rendered, revision: revision, lesson: lesson) else { return }
+                                answers[q.id] = value
+                            }
                         ))
                         .textFieldStyle(.roundedBorder)
                         .disabled(quizSubmitted)
@@ -258,14 +542,19 @@ struct MediaLessonPlayerView: View {
                     Text("Lesson Score: \(quizScorePct)%")
                         .font(.headline)
                     Spacer()
-                    Button("Done") { onClose() }
-                        .buttonStyle(.adaptiveBorderedProminent)
+                    Button("Done") {
+                        guard ownsQuizAction(rendered, revision: revision, lesson: lesson) else { return }
+                        endTranscriptVisit()
+                        stopDialogue()
+                        onClose()
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
                 }
                 .padding(14)
             }
         } else {
             Button {
-                submitComprehension(lesson)
+                submitComprehension(lesson, rendered: rendered, revision: revision)
             } label: {
                 Text("Check Comprehension")
                     .font(.headline)
@@ -273,6 +562,7 @@ struct MediaLessonPlayerView: View {
             }
             .buttonStyle(.adaptiveBorderedProminent)
             .controlSize(.large)
+            .disabled(!canSubmitComprehension(lesson, rendered: rendered, revision: revision))
         }
     }
 
@@ -289,7 +579,6 @@ struct MediaLessonPlayerView: View {
                         if !audioPlayer.isPlaying {
                             isPlayingDialogue = false
                             activeCueIndex = 0
-                            persistProgress(lesson: lesson, blindListenDone: true, scorePct: existingRecord?.comprehensionScorePct ?? 0)
                             break
                         }
                         let posMs = audioPlayer.currentTimeMs
@@ -316,7 +605,6 @@ struct MediaLessonPlayerView: View {
             if !Task.isCancelled {
                 isPlayingDialogue = false
                 activeCueIndex = 0
-                persistProgress(lesson: lesson, blindListenDone: true, scorePct: existingRecord?.comprehensionScorePct ?? 0)
             }
         }
     }
@@ -361,15 +649,28 @@ struct MediaLessonPlayerView: View {
         SentenceAudioPlayer.shared.stop()
     }
 
-    private func submitComprehension(_ lesson: MediaLesson) {
-        let total = max(1, lesson.questions.count)
+    private func canSubmitComprehension(_ lesson: MediaLesson, rendered: WatchQuizOrigin?, revision: UUID) -> Bool {
+        ownsQuizAction(rendered, revision: revision, lesson: lesson) &&
+            WatchQuizAdmission.canSubmit(
+                questions: lesson.questions,
+                answers: answers,
+                alreadySubmitted: quizSubmitted
+            )
+    }
+
+    private func submitComprehension(_ lesson: MediaLesson, rendered: WatchQuizOrigin?, revision: UUID) {
+        guard canSubmitComprehension(lesson, rendered: rendered, revision: revision) else { return }
+        let total = lesson.questions.count
         let correct = lesson.questions.filter { q in
             q.answer.matches(answers[q.id] ?? "")
         }.count
         let pct = Int((Double(correct) / Double(total) * 100.0).rounded())
         quizScorePct = pct
         quizSubmitted = true
-        persistProgress(lesson: lesson, blindListenDone: true, scorePct: pct)
+        // A comprehension answer is not evidence that blind listening completed.
+        // Persist only the computed quiz score; the existing 66% completion rule
+        // and any previously stored blind-listening flag are left unchanged.
+        persistProgress(lesson: lesson, blindListenDone: false, scorePct: pct)
     }
 
     private func persistProgress(lesson: MediaLesson, blindListenDone: Bool, scorePct: Int) {

@@ -3,7 +3,18 @@ import SwiftUI
 
 struct LearnView: View {
     var onOpenYou: () -> Void = {}
+    @Environment(\.savedWordProfileOrigin) private var origin
+
+    var body: some View {
+        LearnContent(onOpenYou: onOpenYou, origin: origin).id(origin)
+    }
+}
+
+private struct LearnContent: View {
+    var onOpenYou: () -> Void
+    let origin: SavedWordProfileOrigin?
     @Environment(\.dictionaryRepository) private var repository
+    @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
 
     @Query private var progress: [FlashcardProgress]
@@ -14,11 +25,13 @@ struct LearnView: View {
     @State private var topics: [TopicCount] = []
     @State private var lexiconStats: LexiconStats = .fallback
     @State private var selectedSource: GameDeckSource = .smartMix
-    @State private var activeGameSource: GameDeckSource?
+    @State private var activeGame: WordGameLaunchReceipt?
     @State private var preferredRoundSize: Int? = nil
-    @State private var showPlacementTest = false
+    @State private var placementLaunch: SettingsStore.PracticeCheckLaunchReceipt?
     @State private var showTrainingPlacementPrompt = false
-    @State private var skippedPlacementOffer = false
+    @State private var pendingTrainingLaunch: TrainingPlacementPrompt?
+    @State private var showLearningOptions = false
+    @State private var skippedPlacementSessionID: UUID?
     @State private var showProfileSwitcher = false
     @State private var showAddProfileSheet = false
     @State private var whoIsLearningChecked = false
@@ -35,12 +48,82 @@ struct LearnView: View {
     @State private var pendingAdultAction: (() -> Void)?
 
     private func runGuarded(_ action: @escaping () -> Void) {
+        guard let renderedOwner = currentLaunchOrigin else { return }
         if settings.activeProfile.isChild {
-            pendingAdultAction = action
+            pendingAdultAction = {
+                guard renderedOwner.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
+                action()
+            }
             showParentGate = true
         } else {
             action()
         }
+    }
+
+    private var currentLaunchOrigin: WordGameLaunchOrigin? {
+        WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: origin)
+    }
+
+    private var originIsCurrent: Bool { currentLaunchOrigin != nil }
+
+    private func showWhoIsLearningIfNeeded() -> Bool {
+        guard originIsCurrent, !whoIsLearningChecked, settings.profiles.count >= 2 else { return false }
+        whoIsLearningChecked = true
+        let elapsed = Date().timeIntervalSince1970 - settings.lastProfileSwitchEpoch
+        if settings.studyPlan == .pro && settings.askWhoIsLearning &&
+            elapsed > LearnerProfile.whoIsLearningCooldownSeconds {
+            showProfileSwitcher = true
+            return true
+        }
+        return false
+    }
+
+    private struct TrainingPlacementPrompt: Equatable {
+        let training: WordGameLaunchReceipt
+        let placement: SettingsStore.PracticeCheckLaunchReceipt
+    }
+
+    private var renderedPlacementReceipt: SettingsStore.PracticeCheckLaunchReceipt? {
+        settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext, mountedOrigin: origin)
+    }
+
+    private var renderedTrainingReceipt: WordGameLaunchReceipt? {
+        currentLaunchOrigin?.receipt(source: selectedSource, roundSize: activeRoundSize, isStarterRound: completedRounds == 0)
+    }
+
+    private func currentTrainingReceipt(_ receipt: WordGameLaunchReceipt) -> Bool {
+        receipt.source == selectedSource && receipt.roundSize == activeRoundSize
+            && receipt.isStarterRound == (completedRounds == 0)
+            && receipt.isCurrent(settings: settings, context: modelContext, mountedOrigin: origin)
+    }
+
+    private func shouldOfferPlacement(_ receipt: WordGameLaunchReceipt) -> Bool {
+        receipt.origin.mode.supportsEnglishPractice && settings.placementLevel == nil
+            && receipt.isStarterRound && skippedPlacementSessionID != receipt.origin.practiceSessionID
+    }
+
+    private func startTraining(_ receipt: WordGameLaunchReceipt?, offerPlacement: Bool,
+                               placementReceipt: SettingsStore.PracticeCheckLaunchReceipt?) {
+        guard activeGame == nil, placementLaunch == nil, !showTrainingPlacementPrompt,
+              let receipt, currentTrainingReceipt(receipt), !showProfileSwitcher,
+              offerPlacement == shouldOfferPlacement(receipt) else { return }
+        if showWhoIsLearningIfNeeded() { return }
+        if offerPlacement {
+            guard let placementReceipt,
+                  settings.isCurrentPracticeCheckLaunch(placementReceipt, owningContext: modelContext,
+                                                        mountedOrigin: origin) else { return }
+            pendingTrainingLaunch = TrainingPlacementPrompt(training: receipt, placement: placementReceipt)
+            showTrainingPlacementPrompt = true
+        } else {
+            activeGame = receipt
+        }
+    }
+
+    private func currentTrainingPrompt(_ prompt: TrainingPlacementPrompt) -> Bool {
+        activeGame == nil && placementLaunch == nil && pendingTrainingLaunch == prompt
+            && currentTrainingReceipt(prompt.training) && prompt.training.origin.mode.supportsEnglishPractice
+            && settings.isCurrentPracticeCheckLaunch(prompt.placement, owningContext: modelContext, mountedOrigin: origin)
+            && settings.placementLevel == nil && !showProfileSwitcher
     }
 
     private var weakWordsCount: Int {
@@ -60,15 +143,14 @@ struct LearnView: View {
         )
     }
 
-    var body: some View {
-        NavigationStack {
-            ScrollView {
+    @ViewBuilder
+    private var learningOptions: some View {
+        if originIsCurrent {
+            Group {
                 VStack(alignment: .leading, spacing: 16) {
                     AppCard {
                         streakAndLevelCard.padding(16)
                     }
-
-                    wordTrainerCard
 
                     if settings.plusActive {
                         examPacksCard
@@ -218,18 +300,56 @@ struct LearnView: View {
                         )
                     }
 
-                            if !settings.hasCompletedPlacement {
-                                placementPromptCard
-                            }
+                    if settings.studyMode.supportsEnglishPractice && !settings.hasCompletedPlacement {
+                        placementPromptCard
+                    }
 
                     progressLinkCard
                 }
-                .padding(16)
             }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if originIsCurrent {
+                    VStack(alignment: .leading, spacing: 16) {
+                        wordTrainerCard
+                        if showLearningOptions {
+                            learningOptions
+                        } else {
+                            landingProgressLink
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            .id(showLearningOptions)
             .background(AppTheme.background)
-            .navigationTitle(AppLanguage.localized( "Learn"))
+            .navigationTitle(AppLanguage.localized(showLearningOptions ? "Study" : "Learn"))
             .toolbar {
+                if showLearningOptions {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            selectedSource = .smartMix
+                            showLearningOptions = false
+                        } label: {
+                            Label(AppLanguage.localized("Back"), systemImage: "chevron.left")
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                    }
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !showLearningOptions {
+                        Button {
+                            showLearningOptions = true
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel(AppLanguage.localized("Study"))
+                    }
                     ProfileHeaderChip(
                         activeProfile: settings.activeProfile,
                         profileCount: min(settings.studyPlan.profileLimit, settings.profiles.count)
@@ -239,19 +359,29 @@ struct LearnView: View {
                     HeaderProfileActions(onOpenYou: onOpenYou)
                 }
             }
-            .task(id: settings.studyMode) {
+            .task(id: settings.practiceSessionID) {
+                _ = showWhoIsLearningIfNeeded()
+                guard let captured = currentLaunchOrigin else { return }
+                topics = []
                 sprinterTag = settings.sprinterExamTag
                 sprinterDay = settings.sprinterTargetEpochDay
-                topics = (try? await repository?.topics(mode: settings.studyMode)) ?? []
-                lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
+                let loadedTopics = (try? await repository?.topics(mode: captured.mode)) ?? []
+                guard !Task.isCancelled, captured.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
+                let loadedStats = (try? await repository?.lexiconStats()) ?? .fallback
+                guard !Task.isCancelled, captured.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
+                topics = loadedTopics
+                lexiconStats = loadedStats
                 syncActiveProfileStats()
-                if !whoIsLearningChecked && settings.profiles.count >= 2 {
-                    whoIsLearningChecked = true
-                    let elapsed = Date().timeIntervalSince1970 - settings.lastProfileSwitchEpoch
-                    if settings.studyPlan == .pro && settings.askWhoIsLearning && elapsed > LearnerProfile.whoIsLearningCooldownSeconds {
-                        showProfileSwitcher = true
-                    }
+            }
+            .onChange(of: settings.practiceSessionID) { _, _ in
+                if let receipt = pendingTrainingLaunch, !currentTrainingPrompt(receipt) {
+                    showTrainingPlacementPrompt = false
+                    pendingTrainingLaunch = nil
                 }
+                if skippedPlacementSessionID != settings.practiceSessionID {
+                    skippedPlacementSessionID = nil
+                }
+                selectedSource = .smartMix
             }
             .onChange(of: summary.totalXp) { _, _ in syncActiveProfileStats() }
             .onChange(of: summary.todayReviewed) { _, _ in syncActiveProfileStats() }
@@ -267,15 +397,11 @@ struct LearnView: View {
                     pendingAdultAction = nil
                 }
             }
-            .fullScreenCover(item: $activeGameSource) { source in
-                WordGameView(
-                    source: source,
-                    roundSize: activeRoundSize,
-                    isStarterRound: completedRounds == 0
-                )
+            .fullScreenCover(item: $activeGame) { receipt in
+                WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
             }
-            .fullScreenCover(isPresented: $showPlacementTest) {
-                PlacementTestView()
+            .fullScreenCover(item: $placementLaunch) { receipt in
+                PracticeCheckLaunchPresentation(receipt: receipt).id(receipt.id)
             }
             .fullScreenCover(isPresented: $showListening) {
                 ListeningSessionView()
@@ -305,21 +431,155 @@ struct LearnView: View {
             .fullScreenCover(isPresented: $showFluencySprint) {
                 FluencySprintView()
             }
-            .alert(AppLanguage.localized("Do you already know some Tajik?"), isPresented: $showTrainingPlacementPrompt) {
+            .alert(AppLanguage.localized("Check my level"), isPresented: $showTrainingPlacementPrompt,
+                   presenting: pendingTrainingLaunch) { prompt in
                 Button(AppLanguage.localized("Check my level")) {
-                    showPlacementTest = true
+                    guard currentTrainingPrompt(prompt) else { return }
+                    pendingTrainingLaunch = nil
+                    placementLaunch = prompt.placement
                 }
                 Button(AppLanguage.localized("Start from the beginning")) {
-                    skippedPlacementOffer = true
-                    activeGameSource = selectedSource
+                    guard currentTrainingPrompt(prompt) else { return }
+                    pendingTrainingLaunch = nil
+                    skippedPlacementSessionID = prompt.training.origin.practiceSessionID
+                    activeGame = prompt.training
                 }
-                Button(AppLanguage.localized("Cancel"), role: .cancel) {}
-            } message: {
-                Text(AppLanguage.localized("A 1-minute test lets the game skip words you already know."))
+                Button(AppLanguage.localized("Cancel"), role: .cancel) {
+                    if pendingTrainingLaunch == prompt {
+                        pendingTrainingLaunch = nil
+                    }
+                }
+            } message: { _ in
+                EmptyView()
             }
             .navigationDestination(for: Int64.self) { entryId in
                 EntryDetailView(entryId: entryId)
             }
+        }
+    }
+
+    private var compactLanguagePicker: some View {
+        let menuOrigin = currentLaunchOrigin
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(AppLanguage.localized("Learning language"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.textSecondary)
+            Menu {
+                Picker(AppLanguage.localized("Learning language"),
+                       selection: Binding(get: { settings.studyMode }, set: { mode in
+                    guard let menuOrigin,
+                          menuOrigin.isCurrent(settings: settings, context: modelContext, origin: origin),
+                          mode != menuOrigin.mode else { return }
+                    showTrainingPlacementPrompt = false
+                    pendingTrainingLaunch = nil
+                    skippedPlacementSessionID = nil
+                    selectedSource = .smartMix
+                    settings.studyMode = mode
+                })) {
+                    ForEach(DictionaryMode.allCases) { mode in
+                        Text(verbatim: "\(mode.base.displayName) ⇄ \(mode.partner.displayName)")
+                            .tag(mode)
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(verbatim: "\(settings.studyMode.base.displayName) ⇄ \(settings.studyMode.partner.displayName)")
+                        .font(.headline)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.down")
+                }
+                .foregroundStyle(AppTheme.textPrimary)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .accessibilityLabel(Text(verbatim: "\(AppLanguage.localized("Learning language")): \(settings.studyMode.base.displayName) ⇄ \(settings.studyMode.partner.displayName)"))
+            .disabled(menuOrigin == nil)
+        }
+    }
+
+    // Profile-local app states only. Duplicate IDs are not additional words;
+    // known flags take precedence over mastered cards. This is not CEFR proficiency.
+    private var recordedWordCounts: (known: Int, mastered: Int) {
+        let eligible = progress.filter {
+            $0.entryId > 0 && Language(rawValue: $0.lang) != nil
+                && !$0.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !$0.isSuspended && $0.vocabState != VocabState.suspended.rawValue
+        }
+        let byID = Dictionary(grouping: eligible, by: \.entryId)
+        var known = 0
+        var mastered = 0
+        for rows in byID.values {
+            if rows.contains(where: { $0.isKnownSkipped }) {
+                known += 1
+            } else if rows.contains(where: { $0.masteryStage >= 4 && $0.lastReviewedAt != nil }) {
+                mastered += 1
+            }
+        }
+        return (known, mastered)
+    }
+
+    private var renderedProgressReceipt: ProgressSummaryReceipt? {
+        // LearnContent's fixed mounted origin is its view identity (LearnView.id(origin)).
+        ProgressSummaryReceipt.capture(settings: settings, context: modelContext, mountedOrigin: origin,
+                                       summary: { summary }, vocabularyCount: { progress.count })
+    }
+
+    // A real activity count, not an inferred proficiency percentage.
+    @ViewBuilder
+    private var landingProgressLink: some View {
+        if let receipt = renderedProgressReceipt {
+            let counts = recordedWordCounts
+            let progressSummary = receipt.summary
+            NavigationLink {
+                LearnProgressView(receipt: receipt)
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "chart.bar.fill")
+                            .foregroundStyle(AppTheme.accent)
+                        Text(AppLanguage.localized("Progress & achievements"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    HStack {
+                        Label(AppLanguage.localized("Known"), systemImage: "checkmark.circle")
+                        Spacer()
+                        Text("\(counts.known)").monospacedDigit()
+                    }
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    HStack {
+                        Label(AppLanguage.localized("Mastered"), systemImage: "star.circle")
+                        Spacer()
+                        Text("\(counts.mastered)").monospacedDigit()
+                    }
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    if progressSummary.dailyGoal > 0 && progressSummary.todayReviewed >= 0 {
+                        HStack {
+                            Text(AppLanguage.localized("Today's goal"))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Spacer()
+                            Text("\(progressSummary.todayReviewed) / \(progressSummary.dailyGoal)")
+                                .monospacedDigit()
+                                .foregroundStyle(AppTheme.textPrimary)
+                        }
+                        .font(.caption)
+                        ProgressView(value: Double(min(progressSummary.todayReviewed, progressSummary.dailyGoal)),
+                                     total: Double(progressSummary.dailyGoal))
+                            .tint(AppTheme.accent)
+                    }
+                }
+                .padding(14)
+                .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -344,6 +604,7 @@ struct LearnView: View {
     }
 
     private func syncActiveProfileStats() {
+        guard originIsCurrent else { return }
         let s = summary
         let latestKey = dailyLogs.filter { $0.wordsReviewed > 0 }.map(\.dateKey).max()
         settings.updateProfileStats(
@@ -385,127 +646,122 @@ struct LearnView: View {
         return AppLanguage.localized( "Start \(activeRoundSize)-Word Round")
     }
 
-    private var trainerStartCaption: String? {
-        guard WordGameEngine.isStarterWarmUp(completedRounds: completedRounds) else { return nil }
-        switch completedRounds {
-        case ...0: return AppLanguage.localized( "Takes ~1 min · Fill in the missing word")
-        case 1: return AppLanguage.localized( "Quick 2-min practice to build the habit")
-        default: return AppLanguage.localized( "Almost at full sessions · Keep going!")
-        }
-    }
-
     private var selectedTopicName: String? {
         if case .topic(let name) = selectedSource { return name }
         return nil
     }
 
     private var wordTrainerCard: some View {
-        AppCard(cornerRadius: 20, borderColor: AppTheme.accent.opacity(0.25)) {
+        let receipt = renderedTrainingReceipt
+        let placementReceipt = renderedPlacementReceipt
+        let offerPlacement = receipt.map { shouldOfferPlacement($0) } ?? false
+        return AppCard(cornerRadius: 20, borderColor: AppTheme.accent.opacity(0.25)) {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(AppLanguage.localized( "Word Trainer"))
-                            .font(.title3.bold())
-                            .foregroundStyle(AppTheme.textPrimary)
-                        Text(
-                            summary.dueNowCount > 0
-                                ? "\(summary.dueNowCount) \(AppLanguage.localized( "words due for periodic review"))"
-                                : AppLanguage.localized( "Complete sentences · Type the missing word")
-                        )
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.textSecondary)
-                    }
-                    Spacer()
-                    if summary.dueNowCount > 0 {
-                        Text("\(summary.dueNowCount)")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.orange, in: Capsule())
-                    }
-                }
-
-                StudyLanguagePicker()
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        deckChip(title: AppLanguage.localized( "Smart Mix"), source: .smartMix)
-                        if summary.dueNowCount > 0 {
-                            deckChip(title: "\(AppLanguage.localized( "Due Reviews")) (\(summary.dueNowCount))", source: .dueReviews)
-                        }
-                        if weakWordsCount > 0 {
-                            deckChip(title: "\(AppLanguage.localized( "Weak Words")) (\(weakWordsCount))", source: .weakWords)
-                        }
-                        if !favorites.isEmpty {
-                            deckChip(title: AppLanguage.localized( "Saved"), source: .saved)
-                        }
-                        ForEach(topics) { item in
-                            deckChip(title: TopicLocalization.displayName(for: item.topic), source: .topic(item.topic))
-                        }
-                    }
-                }
-
-                if !settings.activeProfile.isChild && completedRounds >= 3 {
-                    HStack(spacing: 8) {
-                        Text(AppLanguage.localized( "Session"))
-                            .font(.caption.weight(.medium))
+                if showLearningOptions {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(AppLanguage.localized( "Word Trainer"))
+                                .font(.title3.bold())
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Text(
+                                summary.dueNowCount > 0
+                                    ? "\(summary.dueNowCount) \(AppLanguage.localized( "words due for periodic review"))"
+                                    : AppLanguage.localized( "Complete sentences · Type the missing word")
+                            )
+                            .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
+                        }
                         Spacer()
-                        ForEach([5, 10, 15], id: \.self) { size in
-                            let selected = activeRoundSize == size
-                            Button {
-                                preferredRoundSize = size
-                            } label: {
-                                Text("\(size)")
-                                    .font(.caption.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(selected ? AppTheme.onAccentSoft : AppTheme.textPrimary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        selected ? AppTheme.accentSoft : AppTheme.cardSubtle,
-                                        in: Capsule()
-                                    )
-                            }
-                            .buttonStyle(.adaptivePlain)
+                        if summary.dueNowCount > 0 {
+                            Text("\(summary.dueNowCount)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.orange, in: Capsule())
                         }
                     }
+
+                    compactLanguagePicker
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            deckChip(title: AppLanguage.localized( "Smart Mix"), source: .smartMix)
+                            if summary.dueNowCount > 0 {
+                                deckChip(title: "\(AppLanguage.localized( "Due Reviews")) (\(summary.dueNowCount))", source: .dueReviews)
+                            }
+                            if weakWordsCount > 0 {
+                                deckChip(title: "\(AppLanguage.localized( "Weak Words")) (\(weakWordsCount))", source: .weakWords)
+                            }
+                            if !favorites.isEmpty {
+                                deckChip(title: AppLanguage.localized( "Saved"), source: .saved)
+                            }
+                            ForEach(topics) { item in
+                                deckChip(title: TopicLocalization.displayName(for: item.topic), source: .topic(item.topic))
+                            }
+                        }
+                    }
+
+                    if !settings.activeProfile.isChild && completedRounds >= 3 {
+                        HStack(spacing: 8) {
+                            Text(AppLanguage.localized( "Session"))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Spacer()
+                            ForEach([5, 10, 15], id: \.self) { size in
+                                let selected = activeRoundSize == size
+                                Button {
+                                    guard let receipt, receipt.isCurrent(settings: settings, context: modelContext, mountedOrigin: origin) else { return }
+                                    pendingTrainingLaunch = nil
+                                    showTrainingPlacementPrompt = false
+                                    preferredRoundSize = size
+                                } label: {
+                                    Text("\(size)")
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .foregroundStyle(selected ? AppTheme.onAccentSoft : AppTheme.textPrimary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            selected ? AppTheme.accentSoft : AppTheme.cardSubtle,
+                                            in: Capsule()
+                                        )
+                                }
+                                .buttonStyle(.adaptivePlain)
+                            }
+                        }
+                    }
+
+                } else {
+                    compactLanguagePicker
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Button {
-                        if settings.placementLevel == nil && completedRounds == 0 && !skippedPlacementOffer {
-                            showTrainingPlacementPrompt = true
-                        } else {
-                            activeGameSource = selectedSource
-                        }
+                        startTraining(receipt, offerPlacement: offerPlacement, placementReceipt: placementReceipt)
                     } label: {
                         Label(trainerStartTitle, systemImage: "play.fill")
                             .font(.headline)
-                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: 48)
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
+                    .disabled(receipt == nil)
+                }
 
-                    if let caption = trainerStartCaption {
-                        Text(caption)
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
+                if showLearningOptions {
+                    NavigationLink {
+                        StudyView(initialTopic: selectedTopicName)
+                    } label: {
+                        Label(AppLanguage.localized( "Classic Flip Flashcards"), systemImage: "rectangle.stack")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .foregroundStyle(AppTheme.textPrimary)
                     }
+                    .buttonStyle(.plain)
                 }
-
-                NavigationLink {
-                    StudyView(initialTopic: selectedTopicName)
-                } label: {
-                    Label(AppLanguage.localized( "Classic Flip Flashcards"), systemImage: "rectangle.stack")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(AppTheme.textPrimary)
-                }
-                .buttonStyle(.plain)
             }
             .padding(18)
         }
@@ -513,8 +769,14 @@ struct LearnView: View {
 
     /// Shown until the user has taken the placement test once; afterwards it lives on the Progress screen.
     private var placementPromptCard: some View {
-        Button {
-            showPlacementTest = true
+        let receipt = renderedTrainingReceipt
+        let placementReceipt = renderedPlacementReceipt
+        return Button {
+            guard activeGame == nil, placementLaunch == nil, let receipt, let placementReceipt,
+                  currentTrainingReceipt(receipt), receipt.origin.mode.supportsEnglishPractice,
+                  settings.isCurrentPracticeCheckLaunch(placementReceipt, owningContext: modelContext, mountedOrigin: origin),
+                  !settings.hasCompletedPlacement, !showProfileSwitcher else { return }
+            placementLaunch = placementReceipt
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "slider.horizontal.3")
@@ -523,13 +785,10 @@ struct LearnView: View {
                     .frame(width: 40, height: 40)
                     .background(AppTheme.accentSoft, in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(AppLanguage.localized( "Check Your Level (1-min Test)"))
+                    Text(AppLanguage.localized("Check my level"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.textPrimary)
-                    Text(AppLanguage.localized( "The game will skip words you already know."))
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
+                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(.caption)
@@ -542,34 +801,37 @@ struct LearnView: View {
     }
 
     /// One row summarizing progress; tapping opens stats, vocabulary tiers and achievements.
+    @ViewBuilder
     private var progressLinkCard: some View {
-        let unlocked = summary.badges.filter(\.unlocked).count
-        return NavigationLink {
-            LearnProgressView(summary: summary, vocabularyCount: progress.count)
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "chart.bar.fill")
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.accent)
-                    .frame(width: 40, height: 40)
-                    .background(AppTheme.accentSoft, in: Circle())
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(AppLanguage.localized( "Progress & achievements"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Text(verbatim: "\(summary.cefrLevel.rawValue) · \(summary.estimatedKnownWords) \(AppLanguage.localized( "words")) · 🏅 \(unlocked)/\(summary.badges.count)")
-                        .font(.caption.monospacedDigit())
+        if let receipt = renderedProgressReceipt {
+            let counts = recordedWordCounts
+            NavigationLink {
+                LearnProgressView(receipt: receipt)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "chart.bar.fill")
+                        .font(.headline)
+                        .foregroundStyle(AppTheme.accent)
+                        .frame(width: 40, height: 40)
+                        .background(AppTheme.accentSoft, in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(AppLanguage.localized( "Progress & achievements"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text(verbatim: "\(counts.known) \(AppLanguage.localized("Known")) · \(counts.mastered) \(AppLanguage.localized("Mastered"))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
+                .padding(14)
+                .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            .padding(14)
-            .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 
     private var streakAndLevelCard: some View {
@@ -651,7 +913,10 @@ struct LearnView: View {
     ]
 
     private var examPacksCard: some View {
-        AppCard {
+        let renderedOrigin = currentLaunchOrigin
+        let renderedSize = activeRoundSize
+        let renderedStarter = completedRounds == 0
+        return AppCard {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -676,7 +941,11 @@ struct LearnView: View {
                     HStack(spacing: 8) {
                         ForEach(Self.examPacks, id: \.tag) { pack in
                             Button {
-                                activeGameSource = .examPack(tag: pack.tag, label: pack.label)
+                                guard activeGame == nil, let renderedOrigin, settings.plusActive,
+                                      renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: origin),
+                                      renderedSize == activeRoundSize, renderedStarter == (completedRounds == 0) else { return }
+                                activeGame = renderedOrigin.receipt(source: .examPack(tag: pack.tag, label: pack.label),
+                                                                    roundSize: renderedSize, isStarterRound: renderedStarter)
                             } label: {
                                 Text(verbatim: "\(pack.label) · \(pack.sprint)")
                                     .font(.caption.weight(.semibold))
@@ -727,7 +996,12 @@ struct LearnView: View {
 
     private func deckChip(title: String, source: GameDeckSource) -> some View {
         let active = selectedSource == source
+        let renderedOrigin = currentLaunchOrigin
         return Button {
+            guard let renderedOrigin,
+                  renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
+            pendingTrainingLaunch = nil
+            showTrainingPlacementPrompt = false
             selectedSource = source
         } label: {
             Text(active ? "✓ \(title)" : title)

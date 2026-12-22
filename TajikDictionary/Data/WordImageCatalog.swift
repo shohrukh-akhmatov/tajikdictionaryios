@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import UIKit
 
 /// Offline index of curated word illustrations bundled under `word_images/`.
@@ -64,6 +65,35 @@ final class WordImageCatalog: @unchecked Sendable {
         let daysSinceEpoch = Int(floor(startOfDay.timeIntervalSince1970 / 86_400))
         let index = ((daysSinceEpoch % dailyPool.count) + dailyPool.count) % dailyPool.count
         return dailyPool[index]
+    }
+
+    /// Explore-only rotation. The caller supplies the same local civil day as Android.
+    func exploreDailyHeadwords(civilDay: Int) -> [String] {
+        guard !dailyPool.isEmpty else { return [] }
+        let remainder = civilDay % dailyPool.count
+        let start = remainder < 0 ? remainder + dailyPool.count : remainder
+        return (0..<min(dailyPool.count, 8)).map { dailyPool[(start + $0) % dailyPool.count] }
+    }
+
+    /// Do not show a Today card based on a manifest key or a lazily loaded image.
+    /// Keep the widget, trainer and their current image-loading policies unchanged.
+    func decodedExploreImage(forKey key: String) -> UIImage? {
+        let url = Bundle.main.url(forResource: key, withExtension: "webp", subdirectory: "word_images")
+            ?? Bundle.main.url(forResource: key, withExtension: "webp")
+        guard let url, let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        return Self.decodeExploreImage(data)
+    }
+
+    static func decodeExploreImage(_ data: Data) -> UIImage? {
+        guard data.starts(with: "RIFF".utf8),
+              data.dropFirst(8).starts(with: "WEBP".utf8),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let decoded = CGImageSourceCreateImageAtIndex(
+                  source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+              ),
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+        else { return nil }
+        return UIImage(cgImage: decoded)
     }
 
     func image(forKey key: String) -> UIImage? {

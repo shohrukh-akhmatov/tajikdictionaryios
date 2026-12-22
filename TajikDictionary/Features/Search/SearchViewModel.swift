@@ -1,5 +1,44 @@
 import Foundation
 import Observation
+import UIKit
+
+struct ExplorePicturedWord {
+    struct Scope: Equatable {
+        let entryID: Int64
+        let civilDay: Int
+        let mode: DictionaryMode
+    }
+
+    let entry: Entry
+    let image: UIImage
+    let preview: String
+    let civilDay: Int
+    let mode: DictionaryMode
+
+    var scope: Scope { Scope(entryID: entry.id, civilDay: civilDay, mode: mode) }
+
+    // DictionaryRepository.preview uses the partner language for the exact Tajik entry.
+    var previewLanguage: Language { mode.partner }
+
+    static func allowsMeaning(immersion: ImmersionMode, language: Language, revealed: Bool) -> Bool {
+        immersion != .immersion || language == .english || revealed
+    }
+
+    /// Pair the exact selected dictionary entry with the actual decoded picture.
+    static func firstDecoded(
+        candidates: [Entry],
+        catalog: WordImageCatalog,
+        decode: (String) -> UIImage?
+    ) -> (entry: Entry, image: UIImage)? {
+        for entry in candidates where entry.language == .tajik {
+            if let key = catalog.imageKey(for: .tajik, headword: entry.headword),
+               let image = decode(key) {
+                return (entry, image)
+            }
+        }
+        return nil
+    }
+}
 
 @MainActor
 @Observable
@@ -12,41 +51,51 @@ final class SearchViewModel {
     }
 
     var outcome: SearchOutcome = .empty
-    var wordOfTheDay: (entry: Entry, preview: String)?
+    private(set) var wordOfTheDay: ExplorePicturedWord?
     private var searchRevision = 0
     private var wordRevision = 0
-    private var cachedDay: Date?
-    private var cachedWordOfTheDay: (entry: Entry, previews: [DictionaryMode: String])?
+    private var cachedDay: Int?
+    private var cachedWordOfTheDay: (entry: Entry, image: UIImage, previews: [DictionaryMode: String])?
 
     init(repository: DictionaryRepository) {
         self.repository = repository
     }
 
     func refreshWordOfTheDay(mode: DictionaryMode) async {
+        guard !Task.isCancelled else { return }
         wordRevision += 1
         let revision = wordRevision
-        let now = Date.now
-        let day = Calendar(identifier: .gregorian).startOfDay(for: now)
+        let day = SettingsStore.todayEpochDay()
         if cachedDay == day, let cached = cachedWordOfTheDay {
-            wordOfTheDay = (cached.entry, cached.previews[mode] ?? "")
+            wordOfTheDay = ExplorePicturedWord(
+                entry: cached.entry, image: cached.image, preview: cached.previews[mode] ?? "",
+                civilDay: day, mode: mode
+            )
             return
         }
+        // Don't leave a prior-day or prior-direction card actionable while the new pair loads.
+        wordOfTheDay = nil
         do {
-            let result = try await repository.wordOfTheDay(date: now)
-            guard revision == wordRevision, !Task.isCancelled else { return }
-            guard let entry = result else {
-                wordOfTheDay = nil
-                return
-            }
+            let catalog = WordImageCatalog.shared
+            let candidates = try await repository.explorePictureCandidates(civilDay: day, imageCatalog: catalog)
+            guard revision == wordRevision, !Task.isCancelled, SettingsStore.todayEpochDay() == day else { return }
+            guard let pictured = ExplorePicturedWord.firstDecoded(
+                candidates: candidates, catalog: catalog, decode: catalog.decodedExploreImage(forKey:)
+            ) else { return }
             var previews: [DictionaryMode: String] = [:]
             for m in DictionaryMode.allCases {
-                previews[m] = (try? await repository.preview(id: entry.id, mode: m)) ?? ""
+                guard revision == wordRevision, !Task.isCancelled else { return }
+                previews[m] = (try? await repository.preview(id: pictured.entry.id, mode: m)) ?? ""
             }
-            guard revision == wordRevision, !Task.isCancelled else { return }
+            guard revision == wordRevision, !Task.isCancelled, SettingsStore.todayEpochDay() == day else { return }
             cachedDay = day
-            cachedWordOfTheDay = (entry, previews)
-            wordOfTheDay = (entry, previews[mode] ?? "")
+            cachedWordOfTheDay = (pictured.entry, pictured.image, previews)
+            wordOfTheDay = ExplorePicturedWord(
+                entry: pictured.entry, image: pictured.image, preview: previews[mode] ?? "",
+                civilDay: day, mode: mode
+            )
         } catch {
+            // This optional card cannot suppress rest of Explore on a missing database.
             guard revision == wordRevision, !Task.isCancelled else { return }
             wordOfTheDay = nil
         }

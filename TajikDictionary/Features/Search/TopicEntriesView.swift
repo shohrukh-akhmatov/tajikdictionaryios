@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 struct TopicEntriesView: View {
@@ -6,9 +7,13 @@ struct TopicEntriesView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
     @State private var entries: [SearchResult] = []
-    @State private var showGame = false
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
+    @State private var activeGame: WordGameLaunchReceipt?
 
     var body: some View {
+        let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+        let renderedMode = settings.mode
         ScrollView {
             if !entries.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -61,16 +66,18 @@ struct TopicEntriesView: View {
             if !entries.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        settings.studyMode = settings.mode
-                        showGame = true
+                        guard activeGame == nil, let renderedOrigin,
+                              let selected = renderedOrigin.selectingDictionaryMode(renderedMode, settings: settings,
+                                                                                  context: modelContext, origin: wordGameOrigin) else { return }
+                        activeGame = selected.receipt(source: .topic(topic))
                     } label: {
                         Label(AppLanguage.localized( "Practice"), systemImage: "play.fill")
                     }
                 }
             }
         }
-        .fullScreenCover(isPresented: $showGame) {
-            WordGameView(source: .topic(topic))
+        .fullScreenCover(item: $activeGame) { receipt in
+            WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
         }
         .task(id: settings.mode) {
             entries = (try? await repository?.entries(inTopic: topic, mode: settings.mode)) ?? []

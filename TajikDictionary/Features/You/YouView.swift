@@ -1,10 +1,53 @@
 import SwiftData
 import SwiftUI
 
+/// Only an exact, mounted registered adult can display or copy the backup credential.
+struct YouBackupAdultReceipt: Equatable {
+    let owner: WordGameLaunchOrigin
+    let mount: UUID
+
+    @MainActor
+    static func capture(settings: SettingsStore, context: ModelContext,
+                        mountedOrigin: SavedWordProfileOrigin?, mount: UUID?) -> Self? {
+        guard let mount, let mountedOrigin,
+              let owner = WordGameLaunchOrigin.capture(settings: settings, context: context, origin: mountedOrigin),
+              owner.owner.kind == .adult,
+              owner.owner.profileID.utf8.elementsEqual(settings.activeProfileId.utf8),
+              owner.owner.profileID.utf8.elementsEqual(mountedOrigin.profileID.utf8) else { return nil }
+        return .init(owner: owner, mount: mount)
+    }
+
+    // Swift String equality allows canonically equivalent byte sequences. A profile
+    // identifier/receipt is authority, not linguistic text.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.mount == rhs.mount && lhs.owner == rhs.owner
+            && lhs.owner.owner.profileID.utf8.elementsEqual(rhs.owner.owner.profileID.utf8)
+    }
+
+    func matches(observedOwner: WordGameLaunchOrigin?, currentMount: UUID?) -> Bool {
+        guard let observedOwner else { return false }
+        return owner.owner.kind == .adult && owner.matches(observedOwner) && mount == currentMount
+            && owner.owner.profileID.utf8.elementsEqual(observedOwner.owner.profileID.utf8)
+    }
+
+    func copyableCode(renderedCode: String, currentCode: String,
+                      observedOwner: WordGameLaunchOrigin?, currentMount: UUID?, plusActive: Bool) -> String? {
+        guard plusActive, matches(observedOwner: observedOwner, currentMount: currentMount),
+              !renderedCode.isEmpty, renderedCode.utf8.elementsEqual(currentCode.utf8) else { return nil }
+        return renderedCode
+    }
+}
+
+private struct YouBackupCopiedCode {
+    let receipt: YouBackupAdultReceipt
+    let code: String
+}
+
 struct YouView: View {
     var onClose: (() -> Void)? = nil
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var backupMountedOrigin
     @Environment(SettingsStore.self) private var settings
     @Query private var flashcards: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
@@ -16,15 +59,12 @@ struct YouView: View {
     @State private var showSettings = false
     @State private var showParentGate = false
     @State private var gatedAction: (() -> Void)?
-    @State private var showRestoreAlert = false
-    @State private var restoreCodeInput = ""
-    @State private var syncStatus: String?
-    @State private var syncBusy = false
-    @State private var myBuddyCode = ""
-    @State private var buddyCodeInput = ""
-    @State private var buddyStatus: StudyBuddyStatus?
-    @State private var buddyFeedback: String?
-    @State private var buddyBusy = false
+    @State private var backupMount: UUID?
+    @State private var copiedBackupCode: YouBackupCopiedCode?
+    // The @Query rows belong to this first mounted You owner, not a later
+    // profile or same-ID store replacement. Do not remint on navigation return.
+    @State private var didCaptureProgressOwner = false
+    @State private var progressMountedOwner: WordGameMountedOwner?
 
     private var habit: WeeklyHabitProgress {
         ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
@@ -53,6 +93,14 @@ struct YouView: View {
 
     var body: some View {
         @Bindable var settings = settings
+        let renderedBackupReceipt = YouBackupAdultReceipt.capture(
+            settings: settings, context: modelContext, mountedOrigin: backupMountedOrigin, mount: backupMount
+        )
+        let renderedProgressReceipt = progressMountedOwner.flatMap { mounted in
+            ProgressSummaryReceipt.capture(settings: settings, context: modelContext,
+                                           mountedOrigin: backupMountedOrigin, expectedMountedOwner: mounted,
+                                           summary: { summary }, vocabularyCount: { flashcards.count })
+        }
         NavigationStack {
             List {
                 Section {
@@ -160,41 +208,52 @@ struct YouView: View {
                     }
                 }
 
-                Section(AppLanguage.localized("Accountless Sync Code")) {
-                    if settings.plusActive {
-                        Text(AppLanguage.localized("Back up and restore across Android & iOS without creating an account or storing personal data."))
+                if let renderedBackupReceipt {
+                    Section(AppLanguage.localized("Backup & Transfer")) {
+                        if settings.plusActive {
+                            let renderedCode = settings.syncCode
+                            if !renderedCode.isEmpty {
+                                Text(AppLanguage.localized("Accountless Sync Code"))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                HStack {
+                                    Text(renderedCode)
+                                        .font(.system(.subheadline, design: .monospaced).bold())
+                                    Spacer()
+                                    Button(AppLanguage.localized("Copy")) {
+                                        guard let currentReceipt = YouBackupAdultReceipt.capture(
+                                            settings: settings, context: modelContext,
+                                            mountedOrigin: backupMountedOrigin, mount: backupMount
+                                        ), currentReceipt == renderedBackupReceipt,
+                                        let code = renderedBackupReceipt.copyableCode(
+                                            renderedCode: renderedCode, currentCode: settings.syncCode,
+                                            observedOwner: currentReceipt.owner, currentMount: currentReceipt.mount,
+                                            plusActive: settings.plusActive
+                                        ) else { return }
+                                        UIPasteboard.general.string = code
+                                        copiedBackupCode = .init(receipt: renderedBackupReceipt, code: code)
+                                    }
+                                    .buttonStyle(.adaptiveBorderless)
+                                }
+                                if let copied = copiedBackupCode, copied.receipt == renderedBackupReceipt,
+                                   copied.code.utf8.elementsEqual(renderedCode.utf8) {
+                                    Text(AppLanguage.localized("Copied"))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.accent)
+                                }
+                            }
+                        }
+                        // HOLD: the current remote actor has no exact owner-admitted send boundary,
+                        // and legacy async restore can mutate after an owner change. Preserve the
+                        // local backup and existing code; never generate or transfer data here.
+                        Text("Online backup and restore are unavailable right now.")
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
-                        HStack {
-                            Text(settings.syncCode.isEmpty ? "Tap Backup to generate" : settings.syncCode)
-                                .font(.system(.subheadline, design: .monospaced).bold())
-                            Spacer()
-                            if !settings.syncCode.isEmpty {
-                                Button(AppLanguage.localized("Copy")) {
-                                    UIPasteboard.general.string = settings.syncCode
-                                    syncStatus = AppLanguage.localized("Copied")
-                                }
-                                .buttonStyle(.adaptiveBorderless)
-                            }
-                        }
-                        HStack {
-                            Button("Backup Now") {
-                                Task { await performCloudBackup() }
-                            }
-                            .disabled(syncBusy)
-                            Spacer()
-                            Button("Restore") {
-                                showRestoreAlert = true
-                            }
-                            .disabled(syncBusy)
-                        }
-                        if let syncStatus {
-                            Text(syncStatus)
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.accent)
-                        }
-                    } else {
-                        StudyUpgrade("Back up and restore your progress online with Jahon Plus.")
+                        Text(AppLanguage.localized("Local backup"))
+                            .font(.subheadline.weight(.semibold))
+                        Text("Export your profiles as a JSON file in Settings.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
                     }
                 }
 
@@ -210,84 +269,14 @@ struct YouView: View {
                     }
                 }
 
-                Section(AppLanguage.localized("1-on-1 Study Buddy")) {
-                    Text(AppLanguage.localized("Share your weekly goal days with 1 trusted friend and send 1 encouraging nudge per day."))
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                    HStack {
-                        Text(myBuddyCode.isEmpty ? SettingsStore.buddyCode(for: settings.installId) : myBuddyCode)
-                            .font(.system(.subheadline, design: .monospaced).bold())
-                        Spacer()
-                        Button(AppLanguage.localized("Copy")) {
-                            let code = myBuddyCode.isEmpty ? SettingsStore.buddyCode(for: settings.installId) : myBuddyCode
-                            UIPasteboard.general.string = code
-                            buddyFeedback = AppLanguage.localized("Copied")
-                        }
-                        .buttonStyle(.adaptiveBorderless)
-                    }
-                    if let b = buddyStatus, !b.partnerInstallId.isEmpty {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(b.partnerAlias) (\(b.partnerCode))")
-                                    .font(.subheadline.weight(.semibold))
-                                Text("\(b.partnerActiveDays) / \(b.partnerGoalDays) days this week")
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.success)
-                                if !b.lastNudgeNote.isEmpty {
-                                    Text(b.lastNudgeNote)
-                                        .font(.caption2)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                }
-                            }
-                            Spacer()
-                            Button(AppLanguage.localized("Nudge 1/day")) {
-                                runGuarded {
-                                    Task {
-                                        buddyBusy = true
-                                        defer { buddyBusy = false }
-                                        let ok = await SupabaseSyncClient.shared.sendBuddyNudge(
-                                            fromInstallId: settings.installId,
-                                            toInstallId: b.partnerInstallId
-                                        )
-                                        if ok {
-                                            buddyStatus?.canNudgeToday = false
-                                        }
-                                        buddyFeedback = ok
-                                            ? AppLanguage.localized("Encouraging nudge sent!")
-                                            : AppLanguage.localized("Already nudged today.")
-                                    }
-                                }
-                            }
-                            .disabled(!b.canNudgeToday || buddyBusy)
-                        }
-                    } else {
-                        TextField(AppLanguage.localized("Friend's BD-XXXXXX code"), text: $buddyCodeInput)
-                            .textInputAutocapitalization(.characters)
-                            .autocorrectionDisabled()
-                        Button(AppLanguage.localized("Link Study Buddy")) {
-                            let cleanCode = buddyCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                            guard cleanCode.count >= 5 else { return }
-                            runGuarded {
-                                Task {
-                                    buddyBusy = true
-                                    defer { buddyBusy = false }
-                                    let linked = await SupabaseSyncClient.shared.linkStudyBuddy(
-                                        myInstallId: settings.installId,
-                                        partnerBuddyCode: cleanCode
-                                    )
-                                    buddyStatus = linked
-                                    buddyFeedback = linked != nil
-                                        ? "Linked with \(linked!.partnerAlias)!"
-                                        : AppLanguage.localized("Buddy code not found yet.")
-                                }
-                            }
-                        }
-                        .disabled(buddyCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).count < 5 || buddyBusy)
-                    }
-                    if let buddyFeedback {
-                        Text(buddyFeedback)
+                if renderedBackupReceipt != nil {
+                    Section(AppLanguage.localized("1-on-1 Study Buddy")) {
+                        // HOLD: current install-scoped remote calls have no explicit adult
+                        // consent or exact learner/transport authority. Do not expose codes,
+                        // partner data, link, or nudge until that boundary is verified.
+                        Text("Study Buddy is unavailable right now.")
                             .font(.caption)
-                            .foregroundStyle(AppTheme.accent)
+                            .foregroundStyle(AppTheme.textSecondary)
                     }
                 }
 
@@ -310,10 +299,12 @@ struct YouView: View {
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
-                    NavigationLink {
-                        LearnProgressView(summary: summary, vocabularyCount: flashcards.count)
-                    } label: {
-                        Label(AppLanguage.localized("Detailed Progress"), systemImage: "chart.bar.fill")
+                    if let receipt = renderedProgressReceipt {
+                        NavigationLink {
+                            LearnProgressView(receipt: receipt)
+                        } label: {
+                            Label(AppLanguage.localized("Detailed Progress"), systemImage: "chart.bar.fill")
+                        }
                     }
                     Button {
                         showHistory = true
@@ -342,25 +333,33 @@ struct YouView: View {
             }
             .task(id: "\(habit.completedDaysThisWeek)-\(settings.weeklyGoalDays)-\(settings.activeProfile.name)") {
                 settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
-                let inst = settings.installId
-                let code = SettingsStore.buddyCode(for: inst)
-                myBuddyCode = code
-                let rawAlias = settings.activeProfile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                let alias = rawAlias.isEmpty ? "Learner" : rawAlias
-                let latestDay = dailyLogs.map(\.dateKey).max()
-                let sig = "\(inst)|\(alias)|\(habit.completedDaysThisWeek)|\(habit.goalDays)|\(latestDay ?? "")"
-                if settings.lastSyncedBuddySignature != sig {
-                    let synced = await SupabaseSyncClient.shared.upsertStudyBuddyProfile(
-                        installId: inst,
-                        buddyCode: code,
-                        displayAlias: alias,
-                        weeklyActiveDays: habit.completedDaysThisWeek,
-                        weeklyGoalDays: habit.goalDays,
-                        lastActiveDay: latestDay
-                    )
-                    if synced != nil {
-                        settings.lastSyncedBuddySignature = sig
-                    }
+            }
+
+            .onAppear {
+                if backupMount == nil { backupMount = UUID() }
+                if !didCaptureProgressOwner {
+                    didCaptureProgressOwner = true
+                    progressMountedOwner = ProgressSummaryReceipt.currentOrigin(
+                        settings: settings, context: modelContext, mountedOrigin: backupMountedOrigin
+                    )?.owner
+                }
+            }
+            .onDisappear {
+                backupMount = nil
+                copiedBackupCode = nil
+            }
+            .onChange(of: renderedBackupReceipt) { _, _ in
+                let current = YouBackupAdultReceipt.capture(
+                    settings: settings, context: modelContext, mountedOrigin: backupMountedOrigin, mount: backupMount
+                )
+                if copiedBackupCode?.receipt != current { copiedBackupCode = nil }
+            }
+            .onChange(of: settings.plusActive) { _, _ in
+                if !settings.plusActive { copiedBackupCode = nil }
+            }
+            .onChange(of: renderedBackupReceipt != nil && settings.plusActive ? Array(settings.syncCode.utf8) : []) { _, _ in
+                if let copied = copiedBackupCode, !copied.code.utf8.elementsEqual(settings.syncCode.utf8) {
+                    copiedBackupCode = nil
                 }
             }
             .sheet(isPresented: $showProfileSwitcher) { ProfileSwitcherSheet() }
@@ -372,13 +371,6 @@ struct YouView: View {
                     gatedAction?()
                     gatedAction = nil
                 }
-            }
-            .alert(AppLanguage.localized("Accountless Sync Code"), isPresented: $showRestoreAlert) {
-                TextField("XXXX-XXXX-XXXX", text: $restoreCodeInput)
-                Button("Restore") {
-                    Task { await performCloudRestore(code: restoreCodeInput) }
-                }
-                Button(AppLanguage.localized("Cancel"), role: .cancel) { }
             }
         }
     }
@@ -413,58 +405,4 @@ struct YouView: View {
         }
     }
 
-    @MainActor
-    private func performCloudBackup() async {
-        guard settings.plusActive else { return }
-        syncBusy = true
-        defer { syncBusy = false }
-        let code: String
-        if settings.syncCode.isEmpty {
-            let chars = Array("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
-            var out = ""
-            for i in 0..<12 {
-                if i > 0 && i % 4 == 0 { out.append("-") }
-                out.append(chars.randomElement() ?? "Z")
-            }
-            settings.syncCode = out
-            code = out
-        } else {
-            code = settings.syncCode
-        }
-        guard let data = try? settings.exportAllProfilesData() else {
-            syncStatus = "Could not serialize backup"
-            return
-        }
-        let ok = await SupabaseSyncClient.shared.pushSyncSnapshot(syncCode: code, payloadData: data)
-        syncStatus = ok ? "Backed up anonymously" : "Offline — try again online"
-    }
-
-    @MainActor
-    private func performCloudRestore(code: String) async {
-        guard settings.plusActive else { return }
-        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard trimmed.count >= 8 else { return }
-        syncBusy = true
-        defer { syncBusy = false }
-        let result = await SupabaseSyncClient.shared.pullSyncSnapshot(syncCode: trimmed)
-        switch result {
-        case .success(let data):
-            guard let repository else { return }
-            do {
-                let imported = try await settings.importProfilesBackup(from: data) { id, lang, word, preview in
-                    try await repository.backupEntryID(id, lang, word, preview)
-                }
-                settings.syncCode = trimmed
-                syncStatus = "Restored \(imported) words"
-            } catch SettingsStore.ProfileImportError.needsPro {
-                syncStatus = AppLanguage.localized("Restoring additional profiles requires Jahon Pro.")
-            } catch {
-                syncStatus = "Data corrupted"
-            }
-        case .notFound:
-            syncStatus = "Sync code not found"
-        case .unreachable:
-            syncStatus = "Network error"
-        }
-    }
 }

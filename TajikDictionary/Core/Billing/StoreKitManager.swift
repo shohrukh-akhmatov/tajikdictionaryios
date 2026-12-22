@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import StoreKit
+import SwiftData
 
 enum PlusProductId: String, CaseIterable, Identifiable {
     case adFreeMonthly = "jahon_adfree_monthly"
@@ -34,6 +35,31 @@ enum PlusProductId: String, CaseIterable, Identifiable {
     }
 }
 
+/// Immutable authority for one mounted adult paywall, using the actual registered profile/context.
+struct PaywallAdultReceipt: Equatable {
+    let id: UUID
+    let owner: WordGameMountedOwner
+
+    @MainActor
+    static func capture(settings: SettingsStore, context: ModelContext,
+                        mountedOrigin: SavedWordProfileOrigin?, mountID: UUID) -> Self? {
+        guard let owner = WordGameMountedOwner.capture(settings: settings, context: context, origin: mountedOrigin),
+              owner.kind == .adult else { return nil }
+        return .init(id: mountID, owner: owner)
+    }
+
+    func matches(observedOwner: WordGameMountedOwner?, activeReceipt: Self?) -> Bool {
+        owner.kind == .adult && owner == observedOwner && self == activeReceipt
+    }
+}
+
+enum PaywallRestoreStatus {
+    static func message(syncSucceeded: Bool, plan: StudyPlan, adsRemoved: Bool) -> String {
+        guard syncSucceeded else { return "Purchases could not be restored. Please try again." }
+        return (plan != .free || adsRemoved) ? "Purchases restored." : "No active purchases could be verified."
+    }
+}
+
 @MainActor
 @Observable
 final class StoreKitManager {
@@ -42,6 +68,10 @@ final class StoreKitManager {
     private(set) var products: [Product] = []
     private(set) var isPurchasing = false
     private(set) var statusMessage: String?
+    private var catalogReceipt: PaywallAdultReceipt?
+    private var statusReceipt: PaywallAdultReceipt?
+    private var catalogRequestID = UUID()
+    private var isLoadingCatalog = false
     private var updatesTask: Task<Void, Never>?
 
     private init() {}
@@ -61,80 +91,170 @@ final class StoreKitManager {
         }
     }
 
-    func loadProducts() async {
+    func visibleProducts(for receipt: PaywallAdultReceipt) -> [Product] {
+        catalogReceipt == receipt ? products : []
+    }
+
+    var catalogRequestInFlight: Bool { isLoadingCatalog }
+    func catalogWasRequested(for receipt: PaywallAdultReceipt) -> Bool { catalogReceipt == receipt }
+    func catalogIsLoading(for receipt: PaywallAdultReceipt) -> Bool { catalogReceipt == receipt && isLoadingCatalog }
+    func visibleStatus(for receipt: PaywallAdultReceipt) -> String? { statusReceipt == receipt ? statusMessage : nil }
+
+    /// Leaving a paywall retires only its UI data, never a submitted OS transaction.
+    func retire(_ receipt: PaywallAdultReceipt) {
+        if catalogReceipt == receipt {
+            catalogRequestID = UUID()
+            catalogReceipt = nil
+            products = []
+            isLoadingCatalog = false
+        }
+        if statusReceipt == receipt {
+            statusReceipt = nil
+            statusMessage = nil
+        }
+    }
+
+    private func admitted(_ receipt: PaywallAdultReceipt, settings: SettingsStore,
+                          context: ModelContext, mountedOrigin: SavedWordProfileOrigin?,
+                          currentReceipt: @MainActor () -> PaywallAdultReceipt?) -> Bool {
+        receipt.matches(observedOwner: WordGameMountedOwner.capture(
+            settings: settings, context: context, origin: mountedOrigin
+        ), activeReceipt: currentReceipt())
+    }
+
+    func loadProducts(settings: SettingsStore, receipt: PaywallAdultReceipt, context: ModelContext,
+                      mountedOrigin: SavedWordProfileOrigin?,
+                      currentReceipt: @MainActor () -> PaywallAdultReceipt?) async {
+        guard admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt),
+              !Task.isCancelled, !isPurchasing, !catalogIsLoading(for: receipt) else { return }
+        let request = UUID()
+        catalogRequestID = request
+        catalogReceipt = receipt
+        products = []
+        isLoadingCatalog = true
+        statusReceipt = receipt
+        statusMessage = nil
+        defer {
+            if catalogRequestID == request { isLoadingCatalog = false }
+        }
         do {
-            products = try await Product.products(for: PlusProductId.allCases.map(\.rawValue))
+            let loaded = try await Product.products(for: PlusProductId.allCases.map(\.rawValue))
+            guard catalogRequestID == request, catalogReceipt == receipt, !Task.isCancelled,
+                  admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt) else { return }
+            products = loaded
         } catch {
+            guard catalogRequestID == request, catalogReceipt == receipt, !Task.isCancelled,
+                  admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt) else { return }
+            statusReceipt = receipt
             statusMessage = "Couldn’t load plans. Please try again online."
         }
     }
 
-    func purchase(_ productId: PlusProductId, settings: SettingsStore) async {
-        guard !settings.activeProfile.isChild, productId.isSubscription, productId != .family,
+    func purchase(_ productId: PlusProductId, settings: SettingsStore,
+                  receipt: PaywallAdultReceipt, context: ModelContext,
+                  mountedOrigin: SavedWordProfileOrigin?,
+                  currentReceipt: @MainActor () -> PaywallAdultReceipt?) async {
+        func ownsUI() -> Bool {
+            admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
+        }
+        func report(_ message: String?) {
+            guard ownsUI() else { return }
+            statusReceipt = receipt
+            statusMessage = message
+        }
+        guard ownsUI(), !Task.isCancelled, productId.isSubscription, productId != .family,
               productId.plan != .adFree || AdConfig.isEnabled,
-              !isPurchasing, !productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
-        statusMessage = nil
+              !isPurchasing, !isLoadingCatalog, !productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
+        guard let product = visibleProducts(for: receipt).first(where: { $0.id == productId.rawValue }) else {
+            report("Store catalog is loading — try again online.")
+            return
+        }
+        report(nil)
         isPurchasing = true
         defer { isPurchasing = false }
-        if let product = products.first(where: { $0.id == productId.rawValue }) {
-            do {
-                let result = try await product.purchase()
-                switch result {
-                case .success(let verification):
-                    switch verification {
-                    case .verified(let tx):
-                        await tx.finish()
-                        await recomputeEntitlements(settings: settings)
-                        if tx.offerType == .introductory,
-                           product.subscription?.introductoryOffer?.paymentMode == .freeTrial,
-                           let expiry = tx.expirationDate {
-                            _ = await recordSubscriptionAndScheduleTrialReminderIfNeeded(
-                                productId: productId, settings: settings, trialEnd: expiry
-                            )
-                        }
-                        statusMessage = "Thank you! Unlocked."
-                    case .unverified(let tx, _):
-                        await tx.finish()
-                        statusMessage = "Purchase could not be verified."
+        do {
+            guard ownsUI(), !Task.isCancelled else { return }
+            let result = try await product.purchase()
+            switch result {
+            case .success(let verification):
+                switch verification {
+                case .verified(let tx):
+                    // The accepted OS transaction must finish and account entitlements must
+                    // be recomputed even if its original adult view has since gone away.
+                    await tx.finish()
+                    await recomputeEntitlements(settings: settings)
+                    if tx.offerType == .introductory,
+                       product.subscription?.introductoryOffer?.paymentMode == .freeTrial,
+                       let expiry = tx.expirationDate {
+                        // Preserve device-wide trial bookkeeping. The existing reminder helper
+                        // awaits notification authorization without an owner fence; do not schedule
+                        // a notification from this receipt until that separate boundary is guarded.
+                        _ = await recordSubscriptionAndScheduleTrialReminderIfNeeded(
+                            productId: productId, settings: settings, trialEnd: expiry, scheduleNotification: false
+                        )
                     }
-                case .userCancelled:
-                    break
-                case .pending:
-                    statusMessage = "Purchase pending approval."
-                @unknown default:
-                    break
+                    report(productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved)
+                           ? "Thank you! Unlocked." : "Purchase verified. Entitlement is not available yet.")
+                case .unverified(let tx, _):
+                    await tx.finish()
+                    report("Purchase could not be verified.")
                 }
-            } catch {
-                statusMessage = "Purchase could not complete right now."
+            case .userCancelled:
+                break
+            case .pending:
+                report("Purchase pending approval.")
+            @unknown default:
+                break
             }
-        } else {
-            statusMessage = "Store catalog is loading — try again online."
+        } catch {
+            report("Purchase could not complete right now.")
         }
     }
 
-    func restore(settings: SettingsStore) async {
-        try? await AppStore.sync()
-        await recomputeEntitlements(settings: settings, isRestore: true)
+    func restore(settings: SettingsStore, receipt: PaywallAdultReceipt, context: ModelContext,
+                 mountedOrigin: SavedWordProfileOrigin?,
+                 currentReceipt: @MainActor () -> PaywallAdultReceipt?) async {
+        func ownsUI() -> Bool {
+            admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
+        }
+        guard ownsUI(), !Task.isCancelled, !isPurchasing, !isLoadingCatalog else { return }
+        statusReceipt = receipt
+        statusMessage = nil
+        isPurchasing = true
+        defer { isPurchasing = false }
+        do {
+            guard ownsUI(), !Task.isCancelled else { return }
+            try await AppStore.sync()
+            // Account-wide recomputation follows a successful authorized sync even if the
+            // view has left; stale success UI is never transferred to another learner.
+            await recomputeEntitlements(settings: settings)
+            if ownsUI() {
+                statusReceipt = receipt
+                statusMessage = PaywallRestoreStatus.message(syncSucceeded: true, plan: settings.studyPlan, adsRemoved: settings.adsRemoved)
+            }
+        } catch {
+            if ownsUI() {
+                statusReceipt = receipt
+                statusMessage = PaywallRestoreStatus.message(syncSucceeded: false, plan: settings.studyPlan, adsRemoved: settings.adsRemoved)
+            }
+        }
     }
 
-    func recomputeEntitlements(settings: SettingsStore, isRestore: Bool = false) async {
+    func recomputeEntitlements(settings: SettingsStore) async {
         var active: Set<PlusProductId> = []
         for await result in Transaction.currentEntitlements {
             guard case .verified(let tx) = result, tx.revocationDate == nil, !tx.isUpgraded,
                   let product = PlusProductId(rawValue: tx.productID) else { continue }
             active.insert(product)
         }
-        apply(active, settings: settings, isRestore: isRestore)
+        apply(active, settings: settings)
     }
 
-    func apply(_ active: Set<PlusProductId>, settings: SettingsStore, isRestore: Bool = false) {
+    func apply(_ active: Set<PlusProductId>, settings: SettingsStore) {
         let plan = active.map(\.plan).max() ?? .free
         let removed = active.contains(.removeAds)
         settings.studyPlan = plan
         settings.adsRemoved = removed
-        if isRestore {
-            statusMessage = (plan != .free || removed) ? "Purchases restored." : "No prior purchases found."
-        }
     }
 
 

@@ -15,7 +15,28 @@ enum DictionarySegment: String, CaseIterable, Identifiable {
     }
 }
 
+struct VoiceSearchRouteReceipt: Equatable {
+    let origin: PhotoOCRRouteOrigin
+    let visit: UUID
+    let revision: UUID
+    let appLanguage: AppLanguage
+    let segment: DictionarySegment
+    let locale: String
+    let queryBytes: Data
+
+    func matches(_ observed: Self?) -> Bool {
+        guard let observed else { return false }
+        return self == observed && origin.owner.owner.profileID.utf8.elementsEqual(observed.origin.owner.owner.profileID.utf8)
+    }
+}
+
 struct SearchView: View {
+    private struct PicturedWordReveal {
+        let scope: ExplorePicturedWord.Scope
+        let origin: SavedWordProfileOrigin?
+    }
+
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
@@ -32,15 +53,68 @@ struct SearchView: View {
     @State private var navigationPath = NavigationPath()
     @State private var supportPayload: SupportEmailPayload?
     @State private var voice = VoiceRecognizer()
+    @State private var voiceVisit: UUID?
+    @State private var voiceRevision = UUID()
+    @State private var voiceNoticeRoute: VoiceSearchRouteReceipt?
     @State private var selectedPosFilter: PartOfSpeech? = nil
     @State private var activeSegment: DictionarySegment = .explore
-    @State private var showPhotoOcr = false
+    @State private var picturedWordReveal: PicturedWordReveal?
+    @State private var photoOCRReceipt: PhotoOCRRouteReceipt?
+    @State private var photoOCRMount: UUID?
 
-    /// Apple has no Tajik speech model, so voice search is shown only when a supported pair locale is available.
+    /// Voice Search is offered only for a currently supported and available local model.
     private var voiceLocale: String? {
         [settings.mode.partner, settings.mode.base]
             .compactMap(\.speechLocaleIdentifier)
-            .first { VoiceRecognizer.isLocaleSupported($0) }
+            .first { VoiceRecognizer.isLocalRecognitionAvailable($0) }
+    }
+
+    private var voiceStopLabel: String {
+        switch settings.appLanguage {
+        case .english: "Stop voice search"
+        case .russian: "Остановить голосовой поиск"
+        case .tajik: "Қатъ кардани ҷустуҷӯи овозӣ"
+        case .uzbek: "Ovozli qidiruvni to‘xtatish"
+        }
+    }
+
+    private var voiceUnavailableLabel: String {
+        switch settings.appLanguage {
+        case .english: "Voice search unavailable. Type instead."
+        case .russian: "Голосовой поиск недоступен. Введите слово вручную."
+        case .tajik: "Ҷустуҷӯи овозӣ дастрас нест. Калимаро нависед."
+        case .uzbek: "Ovozli qidiruv mavjud emas. So‘zni yozib qidiring."
+        }
+    }
+
+    @MainActor
+    private func voiceRoute(locale: String, checkLocalAvailability: Bool = true) -> VoiceSearchRouteReceipt? {
+        guard let visit = voiceVisit, scenePhase == .active,
+              UIApplication.shared.applicationState == .active,
+              navigationPath.isEmpty, supportPayload == nil, photoOCRReceipt == nil,
+              !checkLocalAvailability || voiceLocale == locale,
+              let origin = PhotoOCRRouteOrigin.capture(settings: settings, context: modelContext,
+                                                       mountedOrigin: savedWordOrigin, repository: repository),
+              let savedWordOrigin,
+              origin.owner.owner.profileID.utf8.elementsEqual(settings.activeProfileId.utf8),
+              origin.owner.owner.profileID.utf8.elementsEqual(savedWordOrigin.profileID.utf8)
+        else { return nil }
+        return .init(origin: origin, visit: visit, revision: voiceRevision,
+                     appLanguage: settings.appLanguage, segment: activeSegment,
+                     locale: locale, queryBytes: Data(query.utf8))
+    }
+
+    @MainActor
+    private func retireVoiceRoute() {
+        voiceRevision = UUID()
+        voiceNoticeRoute = nil
+        if let attempt = voice.currentAttempt { voice.cancel(attempt) }
+    }
+
+    @MainActor
+    private func editQuery(_ next: String) {
+        retireVoiceRoute()
+        query = next
     }
 
     init(
@@ -57,6 +131,15 @@ struct SearchView: View {
 
     var body: some View {
         @Bindable var settings = settings
+        let renderedOCROrigin = PhotoOCRRouteOrigin.capture(
+            settings: settings, context: modelContext, mountedOrigin: savedWordOrigin, repository: repository
+        )
+        let renderedOCRMount = photoOCRMount
+        let renderedVoiceVisit = voiceVisit
+        let renderedVoiceLocale = voiceLocale
+        let renderedVoiceRoute = renderedVoiceLocale.flatMap { voiceRoute(locale: $0) }
+        let renderedVoiceAttempt = voice.currentAttempt
+        let renderedVoiceAction = voice.actionEpoch
         NavigationStack(path: $navigationPath) {
             VStack(spacing: 0) {
                 VStack(spacing: 10) {
@@ -66,7 +149,7 @@ struct SearchView: View {
                             .foregroundStyle(AppTheme.accent)
                         TextField(
                             settings.mode.title,
-                            text: $query
+                            text: Binding(get: { query }, set: { editQuery($0) })
                         )
                         .foregroundStyle(AppTheme.textPrimary)
                         .textInputAutocapitalization(.never)
@@ -75,7 +158,7 @@ struct SearchView: View {
 
                         if !query.isEmpty {
                             Button {
-                                query = ""
+                                editQuery("")
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
                                     .foregroundStyle(AppTheme.textSecondary)
@@ -84,32 +167,52 @@ struct SearchView: View {
                             .accessibilityLabel(AppLanguage.localized("Clear"))
                         }
 
-                        if let locale = voiceLocale {
+                        if let attempt = renderedVoiceAttempt {
                             Button {
-                                if voice.isListening {
-                                    voice.stop()
+                                guard voice.currentAttempt == attempt else { return }
+                                if let route = renderedVoiceRoute, route.matches(voiceRoute(locale: route.locale)) {
+                                    voice.stop(attempt)
                                 } else {
-                                    Task {
-                                        await voice.start(localeIdentifier: locale) { spoken in
-                                            query = spoken
-                                        }
-                                    }
+                                    voice.cancel(attempt)
                                 }
                             } label: {
-                                Image(systemName: voice.isListening ? "waveform.circle.fill" : "mic.fill")
-                                    .foregroundStyle(voice.isListening ? AppTheme.accent : AppTheme.textSecondary)
+                                Image(systemName: "stop.circle.fill")
+                                    .foregroundStyle(AppTheme.accent)
+                            }
+                            .buttonStyle(.adaptivePlain)
+                            .accessibilityLabel(voice.isListening ? voiceStopLabel : AppLanguage.localized("Cancel"))
+                        } else if let route = renderedVoiceRoute, !voice.isPermissionDraining {
+                            Button {
+                                guard voice.currentAttempt == nil, renderedVoiceAction == voice.actionEpoch,
+                                      route.matches(voiceRoute(locale: route.locale)) else { return }
+                                voiceNoticeRoute = route
+                                voice.start(localeIdentifier: route.locale, renderedEpoch: renderedVoiceAction, isCurrent: {
+                                    route.matches(voiceRoute(locale: route.locale))
+                                }) { spoken in
+                                    guard route.matches(voiceRoute(locale: route.locale)) else { return }
+                                    editQuery(spoken)
+                                }
+                            } label: {
+                                Image(systemName: "mic.fill")
+                                    .foregroundStyle(AppTheme.textSecondary)
                             }
                             .buttonStyle(.adaptivePlain)
                             .accessibilityLabel(AppLanguage.localized("Voice search"))
                         }
 
                         Button {
-                            showPhotoOcr = true
+                            guard photoOCRReceipt == nil, let renderedOCRMount, renderedOCRMount == photoOCRMount,
+                                  let renderedOCROrigin,
+                                  renderedOCROrigin.isCurrent(settings: settings, context: modelContext,
+                                                              mountedOrigin: savedWordOrigin, repository: repository) else { return }
+                            retireVoiceRoute()
+                            photoOCRReceipt = .init(origin: renderedOCROrigin, parentMount: renderedOCRMount)
                         } label: {
                             Image(systemName: "doc.text.viewfinder")
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
                         .buttonStyle(.adaptivePlain)
+                        .disabled(renderedOCROrigin == nil || renderedOCRMount == nil || photoOCRReceipt != nil)
                         .accessibilityLabel("Photo OCR Lookup")
                     }
                     .padding(.horizontal, 12)
@@ -124,12 +227,19 @@ struct SearchView: View {
                             )
                     )
 
+                    if case .unavailable = voice.state, let notice = voiceNoticeRoute,
+                       notice.matches(voiceRoute(locale: notice.locale, checkLocalAvailability: false)) {
+                        Text(verbatim: voiceUnavailableLabel)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+
                     SpecialCharKeyboardBar(
                         targetLanguage: settings.mode.languages.contains(.tajik)
                             ? .tajik
                             : (settings.mode.languages.contains(.uzbek) ? .uzbek : .russian)
                     ) { letter in
-                        query += letter
+                        editQuery(query + letter)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -151,7 +261,7 @@ struct SearchView: View {
                     ModeSwitcher(mode: $settings.mode)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HeaderProfileActions(onOpenYou: onOpenYou)
+                    HeaderProfileActions(onOpenYou: { retireVoiceRoute(); onOpenYou() })
                 }
             }
             .navigationDestination(for: Int64.self) { entryId in
@@ -165,23 +275,58 @@ struct SearchView: View {
                 await vm.refreshWordOfTheDay(mode: settings.mode)
             }
             if let entryId = deepLinkEntryId {
+                retireVoiceRoute()
                 navigationPath.append(entryId)
                 deepLinkEntryId = nil
             }
         }
+        .onAppear {
+            if photoOCRMount == nil { photoOCRMount = UUID() }
+            if voiceVisit == nil { voiceVisit = UUID(); voiceRevision = UUID() }
+        }
         .onDisappear {
+            if renderedVoiceVisit == voiceVisit {
+                retireVoiceRoute()
+                voiceVisit = nil
+            }
+            if renderedOCRMount == photoOCRMount {
+                photoOCRReceipt = nil
+                photoOCRMount = nil
+            }
+            picturedWordReveal = nil
             SpeechSpeaker.shared.stop()
+        }
+        .onChange(of: renderedOCROrigin) { _, _ in
+            retireVoiceRoute()
+            if let receipt = photoOCRReceipt, !receipt.matches(observedOrigin: PhotoOCRRouteOrigin.capture(
+                settings: settings, context: modelContext, mountedOrigin: savedWordOrigin, repository: repository
+            ), activeReceipt: photoOCRReceipt, currentMount: photoOCRMount) {
+                photoOCRReceipt = nil
+            }
         }
         .onChange(of: deepLinkEntryId) { _, entryId in
             guard let entryId else { return }
+            retireVoiceRoute()
             navigationPath.append(entryId)
             deepLinkEntryId = nil
         }
         .onChange(of: requestedSegment) { _, seg in
             guard let seg else { return }
+            retireVoiceRoute()
             activeSegment = seg
             requestedSegment = nil
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            retireVoiceRoute()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { retireVoiceRoute() }
+        }
+        .onChange(of: navigationPath.isEmpty) { _, empty in
+            if !empty { retireVoiceRoute() }
+        }
+        .onChange(of: activeSegment) { _, _ in retireVoiceRoute() }
+        .onChange(of: settings.appLanguage) { _, _ in retireVoiceRoute() }
         .onChange(of: query) { _, newValue in
             selectedPosFilter = nil
             triggerSearch(newValue, mode: settings.mode)
@@ -192,7 +337,24 @@ struct SearchView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await viewModel?.refreshWordOfTheDay(mode: settings.mode) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            Task { await viewModel?.refreshWordOfTheDay(mode: settings.mode) }
+        }
+        .onChange(of: viewModel?.wordOfTheDay?.scope) { _, _ in
+            picturedWordReveal = nil
+        }
+        .onChange(of: settings.immersionMode) { _, mode in
+            picturedWordReveal = nil
+            if mode == .immersion { SpeechSpeaker.shared.stop() }
+        }
+        .onChange(of: savedWordOrigin) { _, _ in
+            picturedWordReveal = nil
+            SpeechSpeaker.shared.stop()
+        }
         .onChange(of: settings.mode) { _, newMode in
+            retireVoiceRoute()
+            picturedWordReveal = nil
+            if settings.immersionMode == .immersion { SpeechSpeaker.shared.stop() }
             selectedPosFilter = nil
             triggerSearch(query, mode: newMode)
             Task { await viewModel?.refreshWordOfTheDay(mode: newMode) }
@@ -200,9 +362,19 @@ struct SearchView: View {
         .sheet(item: $supportPayload) { payload in
             SupportFeedbackSheet(payload: payload)
         }
-        .sheet(isPresented: $showPhotoOcr) {
-            CameraOCRView { entryId in
-                navigationPath.append(entryId)
+        .sheet(item: $photoOCRReceipt) { receipt in
+            if receipt.matches(observedOrigin: PhotoOCRRouteOrigin.capture(
+                settings: settings, context: modelContext, mountedOrigin: savedWordOrigin, repository: repository
+            ), activeReceipt: photoOCRReceipt, currentMount: photoOCRMount) {
+                CameraOCRView(receipt: receipt, activeReceipt: $photoOCRReceipt, activeParentMount: $photoOCRMount) { entryId in
+                    guard entryId > 0, receipt.matches(observedOrigin: PhotoOCRRouteOrigin.capture(
+                        settings: settings, context: modelContext, mountedOrigin: savedWordOrigin, repository: repository
+                    ), activeReceipt: photoOCRReceipt, currentMount: photoOCRMount) else { return }
+                    retireVoiceRoute()
+                    photoOCRReceipt = nil
+                    navigationPath.append(entryId)
+                }
+                .id(receipt.id)
             }
         }
     }
@@ -212,7 +384,12 @@ struct SearchView: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             VStack(spacing: 0) {
-                Picker("", selection: $activeSegment) {
+                Picker("", selection: Binding(get: { activeSegment }, set: { next in
+                    if activeSegment != next {
+                        retireVoiceRoute()
+                        activeSegment = next
+                    }
+                })) {
                     ForEach(DictionarySegment.allCases) { seg in
                         Text(seg.title).tag(seg)
                     }
@@ -407,6 +584,7 @@ struct SearchView: View {
         let diagnostics = SupportDiagnostics.buildSummary(extraContext: [
             ("Dictionary mode", settings.mode.title),
         ])
+        retireVoiceRoute()
         supportPayload = SupportEmailPayload(
             subject: "Missing word: \(query)",
             initialNote: "Please add: \(query) (\(settings.mode.title))",
@@ -417,7 +595,8 @@ struct SearchView: View {
     private var homeScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if let wotd = viewModel?.wordOfTheDay {
+                if let wotd = viewModel?.wordOfTheDay,
+                   wotd.mode == settings.mode, wotd.civilDay == SettingsStore.todayEpochDay() {
                     wordOfTheDayCard(wotd)
                 }
 
@@ -432,6 +611,7 @@ struct SearchView: View {
                             title: AppLanguage.localized( "Recent searches"),
                             actionTitle: AppLanguage.localized("See all")
                         ) {
+                            retireVoiceRoute()
                             activeSegment = .history
                         }
 
@@ -471,11 +651,22 @@ struct SearchView: View {
         }
     }
 
-    private func wordOfTheDayCard(_ wotd: (entry: Entry, preview: String)) -> some View {
-        let canSpeak = SpeechSpeaker.shared.canSpeak(wotd.entry.language) || (!wotd.preview.isEmpty && SpeechSpeaker.shared.canSpeak(settings.mode.partner))
+    private func picturedWordShowsMeaning(_ wotd: ExplorePicturedWord) -> Bool {
+        let revealed = picturedWordReveal.map {
+            $0.scope == wotd.scope && $0.origin == savedWordOrigin
+        } ?? false
+        return ExplorePicturedWord.allowsMeaning(
+            immersion: settings.immersionMode, language: wotd.previewLanguage, revealed: revealed
+        )
+    }
+
+    private func wordOfTheDayCard(_ wotd: ExplorePicturedWord) -> some View {
+        let canSpeakWord = SpeechSpeaker.shared.canSpeak(wotd.entry.language)
+        let showMeaning = picturedWordShowsMeaning(wotd)
+        let canSpeakMeaning = showMeaning && !wotd.preview.isEmpty && SpeechSpeaker.shared.canSpeak(wotd.previewLanguage)
 
         return AppCard(cornerRadius: 20, borderColor: AppTheme.accent.opacity(0.25)) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     HStack(spacing: 6) {
                         Image(systemName: "sparkles")
@@ -483,7 +674,8 @@ struct SearchView: View {
                             .foregroundStyle(AppTheme.accent)
                             .frame(width: 24, height: 24)
                             .background(AppTheme.accentSoft, in: Circle())
-                        Text(AppLanguage.localized( "Word of the day"))
+                            .accessibilityHidden(true)
+                        Text(AppLanguage.localized("Word of the day"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
                     }
@@ -491,16 +683,22 @@ struct SearchView: View {
                     LanguageTag(language: wotd.entry.language)
                 }
 
-                HStack(alignment: .center) {
-                    NavigationLink(value: wotd.entry.id) {
+                NavigationLink(value: wotd.entry.id) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Image(uiImage: wotd.image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 216, maxHeight: 216)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .frame(maxWidth: .infinity)
+                            .accessibilityHidden(true)
+
                         VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .center, spacing: 8) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text(wotd.entry.headword)
                                     .font(.title2.bold())
                                     .foregroundStyle(AppTheme.textPrimary)
-                                if let pos = wotd.entry.pos {
-                                    PosBadge(label: pos.label)
-                                }
+                                if let pos = wotd.entry.pos { PosBadge(label: pos.label) }
                             }
                             if wotd.entry.language == .tajik {
                                 let latin = TajikTransliterator.toLatin(wotd.entry.headword)
@@ -513,45 +711,53 @@ struct SearchView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.plain)
-
-                    if canSpeak {
-                        Button {
-                            if SpeechSpeaker.shared.canSpeak(wotd.entry.language) {
-                                SpeechSpeaker.shared.speak(wotd.entry.headword, language: wotd.entry.language, rate: settings.avSpeechRate)
-                            } else if !wotd.preview.isEmpty {
-                                let firstMeaning = wotd.preview.split(separator: ",").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? wotd.preview
-                                SpeechSpeaker.shared.speak(firstMeaning, language: settings.mode.partner, rate: settings.avSpeechRate)
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "speaker.wave.2.fill")
-                                    .font(.subheadline.weight(.semibold))
-                                if !SpeechSpeaker.shared.canSpeak(wotd.entry.language) {
-                                    Text(settings.mode.partner.tag.uppercased())
-                                        .font(.caption2.bold())
-                                }
-                            }
-                            .foregroundStyle(AppTheme.accent)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(AppTheme.accentSoft, in: Capsule())
-                        }
-                        .buttonStyle(.adaptivePlain)
-                        .accessibilityLabel(AppLanguage.localized( "Listen"))
-                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
 
                 if !wotd.preview.isEmpty {
-                    Divider()
-                    NavigationLink(value: wotd.entry.id) {
+                    if showMeaning {
                         Text(wotd.preview)
                             .font(.body)
                             .foregroundStyle(AppTheme.textSecondary)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Button(AppLanguage.localized("Show meaning")) {
+                            guard viewModel?.wordOfTheDay?.scope == wotd.scope,
+                                  wotd.mode == settings.mode,
+                                  wotd.civilDay == SettingsStore.todayEpochDay() else { return }
+                            picturedWordReveal = PicturedWordReveal(scope: wotd.scope, origin: savedWordOrigin)
+                        }
+                        .buttonStyle(.adaptiveBordered)
                     }
-                    .buttonStyle(.plain)
+                }
+
+                if canSpeakWord || canSpeakMeaning {
+                    Button {
+                        guard viewModel?.wordOfTheDay?.scope == wotd.scope,
+                              wotd.mode == settings.mode,
+                              wotd.civilDay == SettingsStore.todayEpochDay() else { return }
+                        if SpeechSpeaker.shared.canSpeak(wotd.entry.language) {
+                            SpeechSpeaker.shared.speak(wotd.entry.headword, language: wotd.entry.language, rate: settings.avSpeechRate)
+                        } else if picturedWordShowsMeaning(wotd), !wotd.preview.isEmpty {
+                            let firstMeaning = wotd.preview.split(separator: ",").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? wotd.preview
+                            SpeechSpeaker.shared.speak(firstMeaning, language: wotd.previewLanguage, rate: settings.avSpeechRate)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "speaker.wave.2.fill")
+                                .font(.subheadline.weight(.semibold))
+                            if !canSpeakWord {
+                                Text(wotd.previewLanguage.tag.uppercased())
+                                    .font(.caption2.bold())
+                            }
+                        }
+                        .foregroundStyle(AppTheme.accent)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(AppTheme.accentSoft, in: Capsule())
+                    }
+                    .buttonStyle(.adaptivePlain)
+                    .accessibilityLabel(AppLanguage.localized("Listen"))
                 }
             }
             .padding(18)

@@ -11,6 +11,7 @@ private let readerSamplePassages: [(String, String)] = [
 
 struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
@@ -21,13 +22,19 @@ struct ReaderView: View {
     @State private var selectedPreset = 0
     @State private var text = readerSamplePassages[0].1
     @State private var lookupTarget: ReadingTarget?
-    @State private var showGame = false
+    @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
+    @State private var practiceReceipt: WordGameLaunchReceipt?
+    @State private var practiceBuildGeneration = UUID()
     @State private var showGradedReader = false
-    @State private var sentenceToExplain: String?
+    @State private var sentenceRequest: SentenceExplanationRequest?
+    @State private var sentenceVisit: UUID?
+    @State private var sentenceReaderVisible = false
+    @State private var sentenceOwnerLatched = false
+    @State private var sentenceOwner: WordGameLaunchOrigin?
+    @State private var sentenceRepositoryID: ObjectIdentifier?
     @State private var deckStatus: String?
     @State private var importError: String?
     @State private var isBuildingDeck = false
-    @State private var builtDeckIds: [Int64] = []
     @State private var showFileImporter = false
     @State private var readerMode: DictionaryMode = .tjEn
     @State private var readerModeInitialized = false
@@ -54,6 +61,12 @@ struct ReaderView: View {
     }
 
     var body: some View {
+        let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+        let renderedText = text
+        let renderedReaderMode = readerMode
+        let renderedRepository = repository
+        let renderedGeneration = practiceBuildGeneration
+        let renderedSentenceVisit = sentenceVisit
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -65,10 +78,11 @@ struct ReaderView: View {
                         }
                         .pickerStyle(.segmented)
                         .onChange(of: selectedPreset) { _, idx in
-                            text = readerSamplePassages[idx].1
+                            updateSentenceReaderText(readerSamplePassages[idx].1)
                         }
 
                         Button {
+                            rotateSentenceExplanation()
                             showFileImporter = true
                         } label: {
                             Image(systemName: "square.and.arrow.down")
@@ -84,7 +98,7 @@ struct ReaderView: View {
                                 ForEach(documents) { doc in
                                     HStack(spacing: 6) {
                                         Button {
-                                            text = doc.bodyText
+                                            updateSentenceReaderText(doc.bodyText)
                                             doc.updatedAt = .now
                                             try? modelContext.save()
                                         } label: {
@@ -139,32 +153,49 @@ struct ReaderView: View {
                             fontScale: settings.fontScale.multiplier,
                             onTokenTap: { _, tok in
                                 let q = tok.trimmingCharacters(in: .punctuationCharacters)
-                                if !q.isEmpty { lookupTarget = ReadingTarget(word: q) }
+                                if !q.isEmpty {
+                                    rotateSentenceExplanation()
+                                    lookupTarget = ReadingTarget(word: q)
+                                }
                             }
                         )
                         .padding(20)
                     }
 
-                    TextEditor(text: $text)
+                    TextEditor(text: Binding(get: { text }, set: updateSentenceReaderText))
                         .frame(minHeight: 90)
                         .padding(8)
                         .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(AppTheme.border))
 
                     Button {
-                        let firstSentence = text
+                        guard let renderedOrigin, let renderedRepository, let renderedSentenceVisit,
+                              sentenceRequest == nil, sentenceVisit == renderedSentenceVisit,
+                              sentenceOwner == renderedOrigin, sentenceRepositoryID == ObjectIdentifier(renderedRepository),
+                              lookupTarget == nil, !showGradedReader, practiceReceipt == nil, !showFileImporter,
+                              sentenceReaderVisible, scenePhase == .active,
+                              renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin),
+                              text.utf8.elementsEqual(renderedText.utf8), readerMode == renderedReaderMode,
+                              repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
+                        else { return }
+                        let firstSentence = renderedText
                             .components(separatedBy: CharacterSet(charactersIn: ".!?\n"))
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                            .first(where: { !$0.isEmpty }) ?? String(text.prefix(120))
-                        sentenceToExplain = firstSentence
+                            .first(where: { !$0.isEmpty }) ?? String(renderedText.prefix(120))
+                        guard !firstSentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                        sentenceRequest = .init(owner: renderedOrigin, readerVisit: renderedSentenceVisit,
+                            readerText: renderedText, sentence: firstSentence, mode: renderedReaderMode,
+                            repositoryID: ObjectIdentifier(renderedRepository))
                     } label: {
                         Label("Break down first sentence", systemImage: "text.magnifyingglass")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBordered)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                              renderedOrigin == nil || renderedRepository == nil || renderedSentenceVisit == nil)
 
                     Button {
+                        rotateSentenceExplanation()
                         showGradedReader = true
                     } label: {
                         Label("Browse Graded Readers (i+1)", systemImage: "books.vertical")
@@ -173,7 +204,23 @@ struct ReaderView: View {
                     .buttonStyle(.adaptiveBordered)
 
                     Button {
-                        Task { await buildDeckFromUnknownWords(practice: true) }
+                        guard let renderedOrigin, practiceReceipt == nil, !isBuildingDeck,
+                              renderedGeneration == practiceBuildGeneration,
+                              renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin),
+                              text == renderedText, readerMode == renderedReaderMode else { return }
+                        guard let renderedRepository, renderedOrigin.mode == renderedReaderMode,
+                              repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository) else {
+                            deckStatus = AppLanguage.localized("Could not load this practice round")
+                            return
+                        }
+                        rotateSentenceExplanation()
+                        let generation = UUID()
+                        practiceBuildGeneration = generation
+                        Task {
+                            await buildDeckFromUnknownWords(practice: true, launchOrigin: renderedOrigin,
+                                                            renderedText: renderedText, renderedMode: renderedReaderMode,
+                                                            renderedRepository: renderedRepository, generation: generation)
+                        }
                     } label: {
                         Label(AppLanguage.localized("Practice unknown words"), systemImage: "play.fill")
                             .frame(maxWidth: .infinity)
@@ -206,40 +253,55 @@ struct ReaderView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(AppLanguage.localized("Done")) { dismiss() }
+                    Button(AppLanguage.localized("Done")) { retireSentenceExplanation(); dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    ModeSwitcher(mode: $readerMode)
+                    ModeSwitcher(mode: Binding(get: { readerMode }, set: updateSentenceReaderMode))
                 }
             }
             .onAppear {
                 if (!readerModeInitialized) {
-                    readerMode = settings.mode
+                    updateSentenceReaderMode(settings.mode)
                     readerModeInitialized = true
                 }
+                sentenceReaderVisible = true
+                if !sentenceOwnerLatched {
+                    sentenceOwnerLatched = true
+                    sentenceOwner = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+                    sentenceRepositoryID = repository.map { ObjectIdentifier($0) }
+                }
+                if sentenceVisit == nil, sentenceReaderAuthorityCurrent() { sentenceVisit = UUID() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                retireSentenceExplanation()
+                if phase == .active, sentenceReaderAuthorityCurrent() { sentenceVisit = UUID() }
+            }
+            .onChange(of: renderedOrigin) { _, owner in
+                if owner != sentenceOwner { retireSentenceExplanation() }
+            }
+            .onChange(of: renderedRepository.map { ObjectIdentifier($0) }) { _, id in
+                if id != sentenceRepositoryID { retireSentenceExplanation() }
             }
             .sheet(item: $lookupTarget) { target in
                 QuickLookupSheetView(query: target.word, readerMode: readerMode) { _ in }
             }
-            .sheet(isPresented: Binding(
-                get: { sentenceToExplain != nil },
-                set: { if !$0 { sentenceToExplain = nil } }
-            )) {
-                if let sentenceToExplain {
-                    SentenceExplainerSheet(sentenceText: sentenceToExplain, readerMode: readerMode) {
-                        self.sentenceToExplain = nil
-                    }
+            .sheet(item: $sentenceRequest) { request in
+                SentenceExplainerSheet(sentenceText: request.sentence, readerMode: request.mode,
+                    readerRequest: request, parentCurrent: { sentenceExplanationCurrent(request) }) {
+                    if sentenceRequest?.id == request.id { sentenceRequest = nil }
                 }
+                .id(request.id)
             }
             .fullScreenCover(isPresented: $showGradedReader) {
                 GradedReaderView()
             }
-            .fullScreenCover(isPresented: $showGame) {
-                WordGameView(
-                    source: .smartMix,
-                    roundSize: 10,
-                    priorityCardIds: builtDeckIds
-                )
+            .fullScreenCover(item: $practiceReceipt) { receipt in
+                WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
+            }
+            .onDisappear {
+                practiceBuildGeneration = UUID()
+                sentenceReaderVisible = false
+                retireSentenceExplanation()
             }
             .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .text, .utf8PlainText, UTType.pdf, UTType(filenameExtension: "epub")].compactMap { $0 }) { result in
                 importError = nil
@@ -247,7 +309,7 @@ struct ReaderView: View {
                     defer { url.stopAccessingSecurityScopedResource() }
                     do {
                         let content = try DocumentTextExtractor.extractText(from: url)
-                        text = content
+                        updateSentenceReaderText(content)
                         let format = url.pathExtension.lowercased()
                         let doc = ReaderDocumentRecord(
                             title: url.lastPathComponent,
@@ -265,12 +327,66 @@ struct ReaderView: View {
         }
     }
 
+    // Synchronous changes retire old rendered controls even across A→B→A.
+    // A new explicit tap in this same visible Reader may use the new direction/text.
+    private func updateSentenceReaderText(_ value: String) {
+        if !text.utf8.elementsEqual(value.utf8) {
+            rotateSentenceExplanation()
+        }
+        text = value
+    }
+
+    private func updateSentenceReaderMode(_ value: DictionaryMode) {
+        if readerMode != value {
+            if sentenceVisit != nil { sentenceVisit = UUID() }
+            sentenceRequest = nil
+        }
+        readerMode = value
+    }
+
+    private func rotateSentenceExplanation() {
+        if sentenceVisit != nil { sentenceVisit = UUID() }
+        sentenceRequest = nil
+    }
+
+    @MainActor
+    private func sentenceReaderAuthorityCurrent() -> Bool {
+        sentenceReaderVisible && scenePhase == .active && sentenceOwner != nil &&
+            sentenceOwner?.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) == true &&
+            sentenceRepositoryID != nil && repository.map { ObjectIdentifier($0) } == sentenceRepositoryID
+    }
+
+    private func retireSentenceExplanation() {
+        sentenceVisit = nil
+        sentenceRequest = nil
+    }
+
+    @MainActor
+    private func sentenceExplanationCurrent(_ request: SentenceExplanationRequest) -> Bool {
+        sentenceReaderAuthorityCurrent() && sentenceRequest?.id == request.id &&
+            lookupTarget == nil && !showGradedReader && practiceReceipt == nil && !showFileImporter &&
+            request.matches(owner: WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin),
+                visit: sentenceVisit, readerText: text, mode: readerMode,
+                repositoryID: repository.map { ObjectIdentifier($0) })
+    }
+
     /// Resolves every unknown token against the dictionary and queues up to 20 matches as flashcards.
     @MainActor
-    private func buildDeckFromUnknownWords(practice: Bool = false) async {
+    private func buildDeckFromUnknownWords(practice: Bool = false, launchOrigin: WordGameLaunchOrigin? = nil,
+                                           renderedText: String? = nil, renderedMode: DictionaryMode? = nil,
+                                           renderedRepository: DictionaryRepository? = nil, generation: UUID? = nil) async {
         guard !isBuildingDeck else { return }
-        let originalText = text
-        let mode = readerMode
+        let originalText = renderedText ?? text
+        let mode = renderedMode ?? readerMode
+        func currentPractice() -> Bool {
+            guard practice else { return true }
+            guard let launchOrigin, let renderedRepository, let generation, practiceReceipt == nil else { return false }
+            return generation == practiceBuildGeneration && launchOrigin.mode == mode
+                && repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
+                && launchOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin)
+                && originalText == text && mode == readerMode && !Task.isCancelled
+        }
+        guard currentPractice() else { return }
         isBuildingDeck = true
         defer { isBuildingDeck = false }
         let known = knownKeys
@@ -285,24 +401,58 @@ struct ReaderView: View {
 
         var added = 0
         var seenIds = Set<Int64>()
-        var newlyBuiltIds: [Int64] = []
+        var readerIdentities: [WordGameReaderLookupIdentity] = []
+        var readerLookupUnresolved = false
         for tok in unknownTokens.prefix(60) where added < 20 {
-            guard let outcome = try? await repository?.search(query: tok, mode: mode, limit: 1),
+            let lookupRepository = practice ? renderedRepository : repository
+            let searchResult = try? await lookupRepository?.search(query: tok, mode: mode, limit: practice ? 2 : 1)
+            guard currentPractice() else { return }
+            if practice {
+                guard let outcome = searchResult else {
+                    readerLookupUnresolved = true
+                    continue
+                }
+                if outcome.results.isEmpty { continue }
+                // Never turn a top-ranked prefix, stem, homograph or partner-side
+                // lookup into a new stored base-language identity.
+                guard outcome.matchType == .direct, outcome.results.count == 1,
+                      let hit = outcome.results.first,
+                      TextNormalizer.searchKey(hit.headword) == TextNormalizer.searchKey(tok) else {
+                    readerLookupUnresolved = true
+                    continue
+                }
+                let identity = WordGameReaderLookupIdentity(entryID: hit.id, language: hit.language,
+                                                          headword: hit.headword, preview: hit.preview)
+                guard identity.isValid(in: mode) else {
+                    readerLookupUnresolved = true
+                    continue
+                }
+                if seenIds.insert(hit.id).inserted {
+                    readerIdentities.append(identity)
+                    added += 1
+                }
+                continue
+            }
+            guard let outcome = searchResult,
                   outcome.matchType == .direct || outcome.matchType == .stem,
                   let hit = outcome.results.first,
                   seenIds.insert(hit.id).inserted else { continue }
             guard text == originalText, readerMode == mode, !Task.isCancelled else { return }
-            if !practice {
-                insertWord(id: hit.id, lang: hit.language.rawValue, headword: hit.headword, preview: hit.preview)
-            }
-            newlyBuiltIds.append(hit.id)
+            insertWord(id: hit.id, lang: hit.language.rawValue, headword: hit.headword, preview: hit.preview)
             added += 1
         }
         guard text == originalText, readerMode == mode, !Task.isCancelled else { return }
-        builtDeckIds = newlyBuiltIds
-        if practice && added > 0 {
-            deckStatus = nil
-            showGame = true
+        if practice {
+            guard currentPractice(), let launchOrigin, let renderedRepository else { return }
+            if let batch = WordGameReaderBatch(mode: mode, repositoryID: ObjectIdentifier(renderedRepository), entries: readerIdentities),
+               let receipt = launchOrigin.readerReceipt(batch) {
+                deckStatus = nil
+                practiceReceipt = receipt
+                return
+            }
+            // No proven candidates; never save through the unrelated mounted context.
+            deckStatus = AppLanguage.localized(readerLookupUnresolved || !readerIdentities.isEmpty
+                ? "Could not load this practice round" : "No new dictionary words found in this text.")
             return
         }
         try? modelContext.save()

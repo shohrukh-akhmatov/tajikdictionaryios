@@ -247,8 +247,7 @@ struct SavedWordsPane: View {
 
     @State private var filter: MyWordsFilter = .saved
     @State private var searchText = ""
-    @State private var studyIds: [Int64] = []
-    @State private var showStudy = false
+    @State private var studyReceipt: WordGameLaunchReceipt?
     @State private var savedPresentation: SavedWordPresentation?
 
     private var rows: [MyWordDisplayRow] {
@@ -323,12 +322,19 @@ struct SavedWordsPane: View {
     var body: some View {
         let capturedOrigin = origin
         let capturedContextID = ObjectIdentifier(modelContext)
+        let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: capturedOrigin)
+        let renderedFilter = filter
+        let renderedStudyIDs = rows.filter { !$0.isSuspended }.map(\.id)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 if rows.contains(where: { !$0.isSuspended }) {
                     Button {
-                        studyIds = rows.filter { !$0.isSuspended }.map(\.id)
-                        showStudy = true
+                        guard studyReceipt == nil, let renderedOrigin, !renderedStudyIDs.isEmpty,
+                              renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: capturedOrigin),
+                              filter == renderedFilter,
+                              rows.filter({ !$0.isSuspended }).map(\.id) == renderedStudyIDs else { return }
+                        studyReceipt = renderedOrigin.receipt(source: renderedFilter == .saved ? .saved : .smartMix,
+                                                              priorityCardIds: renderedStudyIDs)
                     } label: {
                         Label(AppLanguage.localized("Study"), systemImage: "play.fill")
                             .font(.caption.weight(.semibold))
@@ -435,8 +441,8 @@ struct SavedWordsPane: View {
         .sheet(item: $savedPresentation) { presentation in
             SavedWordSnapshotSheet(presentation: presentation)
         }
-        .fullScreenCover(isPresented: $showStudy) {
-            WordGameView(source: filter == .saved ? .saved : .smartMix, priorityCardIds: studyIds)
+        .fullScreenCover(item: $studyReceipt) { receipt in
+            WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
         }
     }
 

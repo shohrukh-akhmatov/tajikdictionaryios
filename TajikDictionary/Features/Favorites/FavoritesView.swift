@@ -3,9 +3,22 @@ import SwiftUI
 
 struct FavoritesView: View {
     @Environment(\.savedWordProfileOrigin) private var origin
+    private let qualifiedAdmission: QualifiedSavedPresentationAdmission?
+
+    // No existing production caller passes a qualified admission. The future
+    // migrated mount must provide one explicitly after all release gates.
+    init(qualifiedAdmission: QualifiedSavedPresentationAdmission? = nil) {
+        self.qualifiedAdmission = qualifiedAdmission
+    }
 
     var body: some View {
-        FavoritesContent(origin: origin).id(origin)
+        if let qualifiedAdmission {
+            NavigationStack {
+                QualifiedSavedSnapshotsView(page: .favorites, admission: qualifiedAdmission)
+            }
+        } else {
+            FavoritesContent(origin: origin).id(origin)
+        }
     }
 }
 
@@ -14,10 +27,12 @@ private struct FavoritesContent: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
-    @State private var showGame = false
+    @State private var activeGame: WordGameLaunchReceipt?
     @State private var savedPresentation: SavedWordPresentation?
 
     var body: some View {
+        let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: origin)
+        let renderedMode = settings.mode
         NavigationStack {
             Group {
                 if favorites.isEmpty {
@@ -82,16 +97,18 @@ private struct FavoritesContent: View {
                 if !favorites.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
-                            settings.studyMode = settings.mode
-                            showGame = true
+                            guard activeGame == nil, let renderedOrigin,
+                                  let selected = renderedOrigin.selectingDictionaryMode(renderedMode, settings: settings,
+                                                                                      context: modelContext, origin: origin) else { return }
+                            activeGame = selected.receipt(source: .saved)
                         } label: {
                             Label(AppLanguage.localized( "Practice"), systemImage: "play.fill")
                         }
                     }
                 }
             }
-            .fullScreenCover(isPresented: $showGame) {
-                WordGameView(source: .saved)
+            .fullScreenCover(item: $activeGame) { receipt in
+                WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
             }
             .sheet(item: $savedPresentation) { presentation in
                 SavedWordSnapshotSheet(presentation: presentation)

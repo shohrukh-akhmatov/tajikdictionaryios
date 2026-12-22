@@ -37,7 +37,10 @@ struct ListeningQuizView: View {
                     Image(systemName: "speaker.wave.3.fill")
                         .font(.system(size: 32))
                         .foregroundStyle(Color.accentColor)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel(Text(AppLanguage.localized("Play audio")))
 
                 Button {
                     let rate: Float = audioPlayer.playbackRate == 1.0 ? 0.75 : (audioPlayer.playbackRate == 0.75 ? 1.15 : 1.0)
@@ -48,7 +51,11 @@ struct ListeningQuizView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(Color.secondary.opacity(0.15), in: Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel(Text(AppLanguage.localized("Change playback speed")))
+                .accessibilityValue(Text(verbatim: String(format: "%.2fx", audioPlayer.playbackRate)))
             }
             .padding(.top, 40)
 
@@ -153,13 +160,6 @@ struct ListeningQuizView: View {
                         Text(isCorrect ? "Correct!" : "Answer: \(item.accepted.first ?? "")")
                             .font(.headline)
                             .foregroundStyle(isCorrect ? .green : .red)
-                    }
-                    if !isCorrect {
-                        Button("I was right") {
-                            isCorrect = true
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.blue)
                     }
                     if onComplete != nil {
                         Button("Continue") {

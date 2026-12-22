@@ -194,7 +194,10 @@ struct ListeningSessionView: View {
                     if currentIndex > 0 { currentIndex -= 1 }
                 } label: {
                     Image(systemName: "backward.end.fill").font(.title2)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel(Text(AppLanguage.localized("Previous card")))
                 .disabled(currentIndex == 0)
 
                 Button {
@@ -204,12 +207,17 @@ struct ListeningSessionView: View {
                         .font(.system(size: 56))
                         .foregroundStyle(AppTheme.accent)
                 }
+                // This toggles the review sequence; an already playing clip may finish.
+                .accessibilityLabel(Text(AppLanguage.localized(isPlaying ? "Pause review" : "Resume review")))
 
                 Button {
                     if currentIndex < cards.count - 1 { currentIndex += 1 }
                 } label: {
                     Image(systemName: "forward.end.fill").font(.title2)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel(Text(AppLanguage.localized("Next card")))
                 .disabled(currentIndex >= cards.count - 1)
             }
         }
@@ -243,6 +251,7 @@ struct ListeningSessionView: View {
                                     .foregroundStyle(AppTheme.accent)
                             }
                         }
+                        .accessibilityLabel(Text(AppLanguage.localized("Play audio")))
 
                         Button {
                             playbackRate = playbackRate == 1.0 ? 0.75 : (playbackRate == 0.75 ? 1.15 : 1.0)
@@ -253,7 +262,11 @@ struct ListeningSessionView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                                 .background(AppTheme.cardSubtle, in: Capsule())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel(Text(AppLanguage.localized("Change playback speed")))
+                        .accessibilityValue(Text(verbatim: String(format: "%.2fx", playbackRate)))
                     }
 
                     if let prompt = clozeData?.0 {
@@ -355,12 +368,6 @@ struct ListeningSessionView: View {
                         Text("\(AppLanguage.localized("Answer")): \(target)")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
-                        Button("I was right") {
-                            isCorrect = true
-                            recordListeningReview(card: card, knewIt: true)
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.blue)
                     }
                 }
                 .padding(14)

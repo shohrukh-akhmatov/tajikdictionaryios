@@ -4,6 +4,10 @@ import Foundation
 actor DictionaryRepository {
     private static let detailChunkSize = 500
     private let db: SQLiteDatabase
+    private let favoritePackageURL: URL?
+    private let favoritePackageStamp: FavoritePackageFileStamp?
+    private var favoritePackageHashAttempted = false
+    private var favoritePackageSHA256: String?
     /// True when the bundled database carries the v2 `ipa` / `exam_tag` columns.
     private let hasIpaExamCols: Bool
 
@@ -11,10 +15,138 @@ actor DictionaryRepository {
         guard let url = databaseURL else {
             throw SQLiteError.openFailed("dictionary.sqlite missing from app bundle")
         }
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let bundled = Bundle.main.url(forResource: "dictionary", withExtension: "sqlite")?
+            .standardizedFileURL.resolvingSymlinksInPath()
+        let bundleRoot = Bundle.main.bundleURL.standardizedFileURL.resolvingSymlinksInPath()
+        let isBundled = resolved == bundled && resolved.path.hasPrefix(bundleRoot.path + "/")
+        let before = isBundled ? FavoritePackageFileStamp.capture(resolved) : nil
         let database = try SQLiteDatabase(path: url.path)
         self.db = database
+        if let before, FavoritePackageFileStamp.capture(resolved) == before,
+           let opened = database.openedMainPath,
+           URL(fileURLWithPath: opened).standardizedFileURL.resolvingSymlinksInPath() == resolved {
+            self.favoritePackageURL = resolved
+            self.favoritePackageStamp = before
+        } else {
+            // The dictionary may remain usable for display; do not qualify identity.
+            self.favoritePackageURL = nil
+            self.favoritePackageStamp = nil
+        }
         let columns = (try? database.query("PRAGMA table_info(entries)") { $0.string(1) }) ?? []
         self.hasIpaExamCols = columns.contains("ipa") && columns.contains("exam_tag")
+    }
+
+    private func currentFavoritePackage() -> (URL, FavoritePackageFileStamp)? {
+        guard let url = favoritePackageURL, let stamp = favoritePackageStamp,
+              FavoritePackageFileStamp.capture(url) == stamp, let opened = db.openedMainPath,
+              URL(fileURLWithPath: opened).standardizedFileURL.resolvingSymlinksInPath() == url else {
+            favoritePackageHashAttempted = true
+            favoritePackageSHA256 = nil
+            return nil
+        }
+        return (url, stamp)
+    }
+
+    /// Read-side prerequisite only, not permission to modify a saved row.
+    /// Hash actual immutable opened package bytes once on this actor; per-entry
+    /// checks use file metadata and strictly typed raw SQL for this entry only.
+    func qualifiedFavoriteIdentity(entryID: Int64) throws -> QualifiedFavoriteIdentity? {
+        guard FavoriteEntryFingerprint.isValidID(entryID),
+              let (url, stamp) = currentFavoritePackage() else { return nil }
+        try Task.checkCancellation()
+        if !favoritePackageHashAttempted {
+            favoritePackageHashAttempted = true
+            favoritePackageSHA256 = try stamp.sha256(at: url)
+        }
+        guard let packageSHA = favoritePackageSHA256, currentFavoritePackage() != nil else { return nil }
+        guard let fingerprint = try Self.favoriteRowFingerprint(in: db, entryID: entryID),
+              currentFavoritePackage() != nil, favoritePackageSHA256 == packageSHA else { return nil }
+        return QualifiedFavoriteIdentity(packageSha256: packageSHA, entryID: entryID,
+                                         rowFingerprint: fingerprint)
+    }
+
+    /// Read-only exact selection proof for a newly displayed word. The supplied display
+    /// values are assertions, never sources of persisted metadata. Only this actor can
+    /// combine the admitted immutable package identity with the canonical SQL preview.
+    func qualifiedFavoriteSnapshot(entryID: Int64, mode: DictionaryMode, previewTarget: Language,
+                                   displayedLang: String, displayedHeadword: String,
+                                   displayedPreview: String) throws -> QualifiedFavoriteSnapshotProof? {
+        guard let identity = try qualifiedFavoriteIdentity(entryID: entryID),
+              let fields = try Self.favoriteSnapshotFields(in: db, entryID: entryID,
+                                                          mode: mode, previewTarget: previewTarget),
+              fields.matchesDisplayed(lang: displayedLang, headword: displayedHeadword,
+                                      preview: displayedPreview),
+              currentFavoritePackage() != nil,
+              favoritePackageSHA256 == identity.packageSha256 else { return nil }
+        try Task.checkCancellation()
+        return .init(identity: identity, lang: fields.lang, headword: fields.headword,
+                     preview: fields.preview, previewTarget: fields.previewTarget, mode: mode)
+    }
+
+    /// This raw fixture reader alone cannot qualify a package. Production first
+    /// admits the full immutable row fingerprint and rechecks the package after SQL.
+    nonisolated static func favoriteSnapshotFields(in db: SQLiteDatabase, entryID: Int64,
+                                                   mode: DictionaryMode,
+                                                   previewTarget: Language) throws -> QualifiedFavoriteSnapshotFields? {
+        guard FavoriteEntryFingerprint.isValidID(entryID), mode.languages.contains(previewTarget) else { return nil }
+        let rows: [QualifiedFavoriteSnapshotFields?] = try db.query(
+            """
+            SELECT e.id, e.lang, e.headword,
+                   \(Self.previewColumn(entry: "e", limit: 4, fixedPartner: true)) AS preview
+            FROM entries e WHERE e.id = ?
+            """,
+            bindings: [.text(previewTarget.rawValue), .int64(entryID)]
+        ) { row in
+            guard row.exactInt64(0) == entryID, let lang = row.exactText(1),
+                  let entryLanguage = Language(rawValue: lang),
+                  mode.languages.contains(entryLanguage),
+                  entryLanguage != previewTarget,
+                  mode.translationTarget(for: entryLanguage) == previewTarget,
+                  let headword = row.exactText(2), let preview = row.exactText(3),
+                  QualifiedFavoriteSnapshotFields.validRequiredText(headword),
+                  QualifiedFavoriteSnapshotFields.validRequiredText(preview) else { return nil }
+            return .init(lang: lang, headword: headword, preview: preview, previewTarget: previewTarget.rawValue)
+        }
+        guard rows.count == 1 else { return nil }
+        return rows[0]
+    }
+
+    // Uses the same strictly typed queries for production and synthetic SQL fixtures.
+    nonisolated static func favoriteRowFingerprint(in db: SQLiteDatabase, entryID: Int64) throws -> String? {
+        guard FavoriteEntryFingerprint.isValidID(entryID) else { return nil }
+        // Match the cross-platform raw UTF-8 bytes contract, never transcode UTF-16.
+        let encoding: [String?] = try db.query("PRAGMA encoding") { $0.exactText(0) }
+        guard encoding.count == 1, encoding[0] == "UTF-8" else { return nil }
+        let entryRows: [FavoriteEntryFingerprint.Entry?] = try db.query(
+            "SELECT id, lang, headword, pos FROM entries WHERE id = ?",
+            bindings: [.int64(entryID)]
+        ) { row in
+            guard let id = row.exactInt64(0), let lang = row.exactText(1), let headword = row.exactText(2),
+                  row.isNull(3) || row.exactText(3) != nil else { return nil }
+            return .init(id: id, lang: lang, headword: headword, pos: row.exactText(3))
+        }
+        guard entryRows.count == 1, let entry = entryRows[0], entry.id == entryID else { return nil }
+        let relationRows: [FavoriteEntryFingerprint.Relation?] = try db.query(
+            """
+            SELECT t.id, t.to_id, e.id, e.lang, e.headword, e.pos, t.position, t.note
+            FROM translations t LEFT JOIN entries e ON e.id = t.to_id
+            WHERE t.from_id = ? ORDER BY t.id ASC
+            """,
+            bindings: [.int64(entryID)]
+        ) { row in
+            guard let relationID = row.exactInt64(0), let targetID = row.exactInt64(1),
+                  row.exactInt64(2) == targetID, let lang = row.exactText(3),
+                  let headword = row.exactText(4), let position = row.exactInt64(6),
+                  row.isNull(5) || row.exactText(5) != nil,
+                  row.isNull(7) || row.exactText(7) != nil else { return nil }
+            return .init(id: relationID, targetID: targetID, lang: lang, headword: headword,
+                         pos: row.exactText(5), position: position, note: row.exactText(7))
+        }
+        let relations = relationRows.compactMap { $0 }
+        try Task.checkCancellation()
+        guard relations.count == relationRows.count else { return nil }
+        return FavoriteEntryFingerprint.make(entry: entry, relations: relations)
     }
 
     /// Correlated expression resolving a non-Tajik entry alias `e` to its primary Tajik concept entry
@@ -804,30 +936,47 @@ actor DictionaryRepository {
             let start = ((daysSinceEpoch % pool.count) + pool.count) % pool.count
             for step in 0..<min(pool.count, 8) {
                 let headword = pool[(start + step) % pool.count]
-                let rows = try db.query(
-                    """
-                    SELECT id, lang, headword, pos, frequency, topic FROM entries
-                    WHERE lang = 'tg' AND lower(headword) = lower(?)
-                    ORDER BY (pos = 'n') DESC, frequency DESC, id ASC
-                    LIMIT 1
-                    """,
-                    bindings: [.text(headword)]
-                ) { row in
-                    Entry(
-                        id: row.int64(0),
-                        language: Language(rawValue: row.string(1)) ?? .tajik,
-                        headword: row.string(2),
-                        pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
-                        frequency: row.int(4),
-                        topic: row.stringOrNil(5)
-                    )
-                }
-                if let entry = rows.first {
+                if let entry = try preferredIllustratedTajikEntry(headword: headword) {
                     return entry
                 }
             }
         }
         return try wordOfTheDay(date: date)
+    }
+
+    /// Read-only exact candidates in strict Explore order; no frequency-only fallback.
+    func explorePictureCandidates(civilDay: Int, imageCatalog: WordImageCatalog = .shared) throws -> [Entry] {
+        var entries: [Entry] = []
+        for headword in imageCatalog.exploreDailyHeadwords(civilDay: civilDay) {
+            try Task.checkCancellation()
+            if imageCatalog.imageKey(for: .tajik, headword: headword) != nil,
+               let entry = try preferredIllustratedTajikEntry(headword: headword) {
+                entries.append(entry)
+            }
+        }
+        return entries
+    }
+
+    private func preferredIllustratedTajikEntry(headword: String) throws -> Entry? {
+        let rows = try db.query(
+            """
+            SELECT id, lang, headword, pos, frequency, topic FROM entries
+            WHERE lang = 'tg' AND lower(headword) = lower(?)
+            ORDER BY (pos = 'n') DESC, frequency DESC, id ASC
+            LIMIT 1
+            """,
+            bindings: [.text(headword)]
+        ) { row in
+            Entry(
+                id: row.int64(0),
+                language: Language(rawValue: row.string(1)) ?? .tajik,
+                headword: row.string(2),
+                pos: row.stringOrNil(3).flatMap(PartOfSpeech.init(rawValue:)),
+                frequency: row.int(4),
+                topic: row.stringOrNil(5)
+            )
+        }
+        return rows.first
     }
 
     func illustratedCandidates(

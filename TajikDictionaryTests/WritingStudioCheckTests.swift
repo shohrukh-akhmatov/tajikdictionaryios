@@ -1,0 +1,90 @@
+import Foundation
+import SwiftData
+import XCTest
+@testable import TajikDictionary
+
+final class WritingStudioCheckTests: XCTestCase {
+    private let identity = NSObject()
+    private let otherIdentity = NSObject()
+    private let activation = UUID()
+    private let session = UUID()
+    private let visit = UUID()
+    private let revision = UUID()
+
+    private func owner(profile: String = "learner-a", role: String = "adult",
+                       created: Int64 = 1, activation: UUID? = nil, session: UUID? = nil,
+                       mode: DictionaryMode = .tjEn, differentContext: Bool = false) -> WritingStudioOwner {
+        WritingStudioOwner(settingsID: ObjectIdentifier(identity), profileID: Array(profile.utf8),
+                           profileCreatedAtMs: created, role: role, activation: activation ?? self.activation,
+                           session: session ?? self.session, mode: mode,
+                           contextID: ObjectIdentifier(differentContext ? otherIdentity : identity),
+                           containerID: ObjectIdentifier(identity))
+    }
+
+    private func check(owner: WritingStudioOwner? = nil, visit: UUID? = nil, revision: UUID? = nil,
+                       draft: String = "I goes to market.", level: String = "B1", prompt: String = "p_b1_study",
+                       due: [String] = ["market"], targets: [String] = ["practice"]) -> WritingStudioCheck {
+        WritingStudioCheck(owner: owner ?? self.owner(), visit: visit ?? self.visit,
+                           revision: revision ?? self.revision, draft: Array(draft.utf8),
+                           level: level, promptID: prompt,
+                           dueWords: due.map { Array($0.utf8) }, targetWords: targets.map { Array($0.utf8) })
+    }
+
+    func testCurrentAdvisoryAndEveryDraftOrPromptChange() {
+        let current = check()
+        XCTAssertTrue(current.admits(check(), isCancelled: false))
+        XCTAssertFalse(current.admits(check(), isCancelled: true))
+        XCTAssertFalse(current.admits(nil, isCancelled: false))
+        XCTAssertFalse(current.admits(check(draft: "I go to the market."), isCancelled: false))
+        XCTAssertFalse(current.admits(check(revision: UUID()), isCancelled: false)) // edit then undo
+        XCTAssertFalse(current.admits(check(level: "A2"), isCancelled: false))
+        XCTAssertFalse(current.admits(check(prompt: "p_a2_weekend"), isCancelled: false))
+        XCTAssertFalse(current.admits(check(due: ["friend"]), isCancelled: false))
+        XCTAssertFalse(current.admits(check(targets: ["review"]), isCancelled: false))
+        XCTAssertFalse(check(draft: "é").admits(check(draft: "e\u{301}"), isCancelled: false))
+    }
+
+    func testNewVisitOrLearnerAuthorityNeverReceivesOldResult() {
+        let current = check()
+        for candidate in [
+            check(visit: UUID()),
+            check(owner: owner(profile: "learner-b")),
+            check(owner: owner(role: "child")),
+            check(owner: owner(created: 2)),
+            check(owner: owner(activation: UUID())),
+            check(owner: owner(session: UUID())),
+            check(owner: owner(mode: .tjRu)),
+            check(owner: owner(differentContext: true)),
+        ] {
+            XCTAssertFalse(current.admits(candidate, isCancelled: false))
+        }
+    }
+
+    @MainActor
+    func testForgedMatchingOriginWithUnregisteredContainerCannotReadWritingDraftScope() throws {
+        let name = "writing-owner-fixture-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = SettingsStore(defaults: defaults)
+        let foreign = try ModelContainer(for: FavoriteItem.self,
+                                         configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = foreign.mainContext
+        let origin = SavedWordProfileOrigin(profileID: settings.activeProfileId,
+                                            activation: settings.savedWordActivation,
+                                            containerID: ObjectIdentifier(foreign))
+        XCTAssertTrue(origin.isCurrent(settings: settings, context: context))
+        XCTAssertNil(settings.registeredModelContainerID(for: settings.activeProfileId))
+        XCTAssertNil(WritingStudioOwner.verified(origin, context: context, settings: settings))
+    }
+
+    func testActualOfflineAnalyzerReturnsAdvisoryIssuesForCurrentRequest() async {
+        let current = check()
+        let result = await WritingAnalyzer.analyzeAsync(
+            text: String(decoding: current.draft, as: UTF8.self),
+            dueWords: current.dueWords.map { String(decoding: $0, as: UTF8.self) },
+            targetWords: current.targetWords.map { String(decoding: $0, as: UTF8.self) })
+        XCTAssertTrue(current.admits(check(), isCancelled: false))
+        XCTAssertFalse(result.issues.isEmpty)
+        XCTAssertFalse(current.admits(check(revision: UUID()), isCancelled: false))
+    }
+}

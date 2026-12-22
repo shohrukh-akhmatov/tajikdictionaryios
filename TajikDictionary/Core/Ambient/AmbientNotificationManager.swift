@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 import UserNotifications
 
-/// Manages 3-second interactive notification micro-lessons with zero-willpower background actions.
+/// Manages local practice reminders; interactive review is withheld until ownership is verified.
 @MainActor
 final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = AmbientNotificationManager()
@@ -18,19 +18,9 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
     }
 
     func registerCategoryAndDelegate() {
-        let knowAction = UNNotificationAction(
-            identifier: Self.knowActionId,
-            title: AppLanguage.localized("I know ✓"),
-            options: []
-        )
-        let revealAction = UNNotificationAction(
-            identifier: Self.revealActionId,
-            title: AppLanguage.localized("Show meaning"),
-            options: []
-        )
         let category = UNNotificationCategory(
             identifier: Self.categoryId,
-            actions: [knowAction, revealAction],
+            actions: [],
             intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: AppLanguage.localized("1-minute language card"),
             options: []
@@ -68,10 +58,8 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
 
         let content = UNMutableNotificationContent()
         content.title = lockScreenPrivate ? AppLanguage.localized("Today") : pick.headword
-        content.subtitle = lockScreenPrivate ? pick.headword : ""
-        content.body = lockScreenPrivate
-            ? AppLanguage.localized("Tap and hold to practice")
-            : "\(pick.preview) — Do you remember its meaning?"
+        content.subtitle = ""
+        content.body = AppLanguage.localized("Practice")
         content.categoryIdentifier = Self.categoryId
         content.userInfo = [
             "entryId": pick.entryId,
@@ -111,30 +99,8 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let userInfo = response.notification.request.content.userInfo
-        let entryId = (userInfo["entryId"] as? Int64) ?? Int64((userInfo["entryId"] as? Int) ?? 0)
-        let lang = (userInfo["lang"] as? String) ?? "tg"
-        let headword = (userInfo["headword"] as? String) ?? ""
-        let preview = (userInfo["preview"] as? String) ?? ""
-        let actionId = response.actionIdentifier
-
-        await MainActor.run {
-            if entryId > 0, !headword.isEmpty, actionId == Self.knowActionId || actionId == Self.revealActionId {
-                let settings = SettingsStore()
-                if let ctx = settings.activeModelContainer?.mainContext {
-                    settings.recordAmbientReview(
-                        entryId: entryId,
-                        lang: lang,
-                        headword: headword,
-                        preview: preview,
-                        knewIt: actionId == Self.knowActionId,
-                        context: ctx
-                    )
-                    settings.notificationCadence = .daily
-                    settings.ignoredNotificationCount = 0
-                }
-            }
-        }
+        // Ignore all responses, including previously delivered legacy actions.
+        // A reminder does not carry current-learner review authority.
     }
 
     nonisolated func userNotificationCenter(

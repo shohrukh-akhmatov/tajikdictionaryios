@@ -362,6 +362,12 @@ final class DuelWordEngine: @unchecked Sendable {
         guard supportsLanguage(lang) else {
             return .rejected(reason: .unsupportedLang, expectedLetter: requiredLetter, minLength: minLength)
         }
+        // Validate committed English input before the legacy transition analyzer normalizes it.
+        if lang == "en" && (rawInput.isEmpty || !rawInput.utf8.allSatisfy({ byte in
+            (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+        })) {
+            return .rejected(reason: .invalidScript, expectedLetter: requiredLetter, minLength: minLength)
+        }
         let analysis = LetterTransitionEngine.analyze(lang: lang, raw: rawInput)
         guard analysis.valid else {
             return .rejected(reason: analysis.reason ?? .invalidScript, expectedLetter: requiredLetter, minLength: minLength)

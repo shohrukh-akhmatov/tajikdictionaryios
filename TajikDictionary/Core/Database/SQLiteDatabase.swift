@@ -32,6 +32,12 @@ final class SQLiteDatabase: @unchecked Sendable {
         self.handle = db
     }
 
+    /// Inspect the actual opened main file, never a guessed metadata version.
+    var openedMainPath: String? {
+        guard let handle, let path = sqlite3_db_filename(handle, "main") else { return nil }
+        return String(validatingUTF8: path)
+    }
+
     deinit {
         if let handle {
             sqlite3_close(handle)
@@ -95,6 +101,26 @@ struct SQLiteRow {
     func intOrNil(_ index: Int32) -> Int? {
         guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
         return Int(sqlite3_column_int64(stmt, index))
+    }
+
+    // Qualified identity needs raw types and complete strict UTF-8, not permissive
+    // display conversions or C-string truncation.
+    func exactInt64(_ index: Int32) -> Int64? {
+        guard sqlite3_column_type(stmt, index) == SQLITE_INTEGER else { return nil }
+        return sqlite3_column_int64(stmt, index)
+    }
+
+    func isNull(_ index: Int32) -> Bool {
+        sqlite3_column_type(stmt, index) == SQLITE_NULL
+    }
+
+    func exactText(_ index: Int32) -> String? {
+        guard sqlite3_column_type(stmt, index) == SQLITE_TEXT,
+              let bytes = sqlite3_column_text(stmt, index) else { return nil }
+        let count = Int(sqlite3_column_bytes(stmt, index))
+        let raw = UnsafeBufferPointer(start: bytes, count: count)
+        guard !raw.contains(0) else { return nil }
+        return String(bytes: raw, encoding: .utf8)
     }
 
     func stringOrNil(_ index: Int32) -> String? {

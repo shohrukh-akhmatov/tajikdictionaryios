@@ -1,6 +1,51 @@
+import Foundation
 import SwiftData
 import SwiftUI
 
+struct GrammarRoadmapIndexRequest: Equatable {
+    let initialUnitId: String?
+    let mode: DictionaryMode
+    let profileActivation: UUID
+    let modeActivation: UUID
+    let retryID: UUID
+
+    func admits(current: Self, attempt: UUID, currentAttempt: UUID?, cancelled: Bool) -> Bool {
+        !cancelled && self == current && attempt == currentAttempt
+    }
+}
+
+enum GrammarRoadmapIndexPolicy {
+    // Bundle absence, decode errors, permission failures, and unusable indexes
+    // cannot be repaired by tapping Retry. Only a proven transient file I/O
+    // cause is retryable, including Foundation's wrapper of that POSIX cause.
+    static func isRetryableRead(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        let transient = [POSIXErrorCode.EINTR, .EAGAIN, .EBUSY].map { Int($0.rawValue) }
+        if nsError.domain == NSPOSIXErrorDomain {
+            return transient.contains(nsError.code)
+        }
+        guard nsError.domain == NSCocoaErrorDomain,
+              nsError.code == CocoaError.Code.fileReadUnknown.rawValue,
+              let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError,
+              underlying.domain == NSPOSIXErrorDomain else { return false }
+        return transient.contains(underlying.code)
+    }
+
+    static func isUsable(_ course: GrammarCourseIndex) -> Bool {
+        func hasUniqueIDs(_ ids: [String]) -> Bool {
+            !ids.isEmpty && ids.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                && Set(ids).count == ids.count
+        }
+        let levelIDs = course.levels.map(\.id)
+        let unitIDs = course.units.map(\.id)
+        let topicIDs = course.units.flatMap(\.topics).map(\.id)
+        return hasUniqueIDs(levelIDs) && hasUniqueIDs(unitIDs) && hasUniqueIDs(topicIDs)
+            && Set(course.units.map(\.level)) == Set(levelIDs)
+            && course.units.allSatisfy { !$0.topics.isEmpty }
+    }
+}
+
+@MainActor
 struct GrammarRoadmapView: View {
     var initialUnitId: String? = nil
     var onOpenPlacement: () -> Void = {}
@@ -10,11 +55,46 @@ struct GrammarRoadmapView: View {
     @Query(sort: \GrammarTestAttemptRecord.createdAt, order: .reverse) private var testAttempts: [GrammarTestAttemptRecord]
 
     @State private var repository = GrammarRepository()
-    @State private var courseIndex: GrammarCourseIndex?
+    @State private var indexRead: IndexRead = .idle
+    @State private var retryID = UUID()
+    @State private var loadAttemptID: UUID?
     @State private var selectedLevel = "A0"
     @State private var expandedUnitId: String?
     @State private var checklistExpandedUnitIds: Set<String> = []
     @State private var activeSession: GrammarSessionLaunch?
+    @State private var activeSessionRequest: GrammarRoadmapIndexRequest?
+
+
+    private enum IndexRead {
+        case idle
+        case loading(GrammarRoadmapIndexRequest)
+        case unusable(GrammarRoadmapIndexRequest)
+        case failed(GrammarRoadmapIndexRequest)
+        case ready(GrammarRoadmapIndexRequest, GrammarCourseIndex)
+
+        var request: GrammarRoadmapIndexRequest? {
+            switch self {
+            case .idle: return nil
+            case .loading(let request), .unusable(let request), .failed(let request), .ready(let request, _):
+                return request
+            }
+        }
+    }
+
+    private var loadRequest: GrammarRoadmapIndexRequest {
+        GrammarRoadmapIndexRequest(
+            initialUnitId: initialUnitId,
+            mode: settings.studyMode,
+            profileActivation: settings.savedWordActivation,
+            modeActivation: settings.practiceSessionID,
+            retryID: retryID
+        )
+    }
+
+    private var currentRead: IndexRead {
+        let request = loadRequest
+        return indexRead.request == request ? indexRead : .loading(request)
+    }
 
     private var progressByTopic: [String: GrammarTopicProgressRecord] {
         Dictionary(progressRecords.map { ($0.topicId, $0) }, uniquingKeysWith: { a, _ in a })
@@ -49,9 +129,10 @@ struct GrammarRoadmapView: View {
     }
 
     private var englishRoadmap: some View {
-        ScrollView {
+        let request = loadRequest
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let course = courseIndex {
+                if case .ready(_, let course) = currentRead {
                     if !dueRecords.isEmpty {
                         AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.45)) {
                             HStack {
@@ -68,7 +149,9 @@ struct GrammarRoadmapView: View {
                                 }
                                 Spacer()
                                 Button(AppLanguage.localized("Review")) {
+                                    guard hasCurrentIndex(for: request) else { return }
                                     let target = dueRecords.count > 1 ? "interleaved" : dueRecords[0].topicId
+                                    activeSessionRequest = request
                                     activeSession = GrammarSessionLaunch(scopeType: "fsrs_review", targetId: target)
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
@@ -91,6 +174,7 @@ struct GrammarRoadmapView: View {
                                         ForEach(weakUnitIds, id: \.self) { uId in
                                             let unitMeta = course.unit(id: uId)
                                             Button {
+                                                guard hasCurrentIndex(for: request) else { return }
                                                 if let unitMeta {
                                                     selectedLevel = unitMeta.level
                                                 }
@@ -122,7 +206,10 @@ struct GrammarRoadmapView: View {
                                     .foregroundStyle(AppTheme.textSecondary)
                             }
                             Spacer()
-                            Button(AppLanguage.localized("Placement")) { onOpenPlacement() }
+                            Button(AppLanguage.localized("Placement")) {
+                                    guard hasCurrentIndex(for: request) else { return }
+                                    onOpenPlacement()
+                                }
                                 .buttonStyle(.adaptiveBordered)
                         }
                         .padding(14)
@@ -132,6 +219,7 @@ struct GrammarRoadmapView: View {
                         HStack(spacing: 8) {
                             ForEach(course.levels) { lvl in
                                 Button {
+                                    guard hasCurrentIndex(for: request) else { return }
                                     selectedLevel = lvl.id
                                     expandedUnitId = nil
                                 } label: {
@@ -175,7 +263,7 @@ struct GrammarRoadmapView: View {
 
                         let units = course.units.filter { $0.level == selectedLevel }
                         ForEach(units) { unit in
-                            unitCard(unit: unit, isFirst: unit.id == units.first?.id)
+                            unitCard(unit: unit, isFirst: unit.id == units.first?.id, request: request)
                         }
 
                         AppCard(backgroundColor: AppTheme.secondary.opacity(0.10)) {
@@ -189,6 +277,8 @@ struct GrammarRoadmapView: View {
                                 }
                                 Spacer()
                                 Button(settings.plusActive ? AppLanguage.localized("Start Test") : "Level Test · Plus") {
+                                    guard hasCurrentIndex(for: request), selectedLevel == levelSummary.id else { return }
+                                    activeSessionRequest = request
                                     activeSession = GrammarSessionLaunch(scopeType: "level_test", targetId: levelSummary.id)
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
@@ -196,6 +286,10 @@ struct GrammarRoadmapView: View {
                             .padding(14)
                         }
                     }
+                } else if case .unusable = currentRead {
+                    indexUnavailable()
+                } else if case .failed = currentRead {
+                    indexRetry(message: "Could not load the grammar curriculum.", request: request)
                 } else {
                     ProgressView(AppLanguage.localized("Loading A0–C2 grammar curriculum…"))
                         .frame(maxWidth: .infinity, minHeight: 200)
@@ -205,29 +299,97 @@ struct GrammarRoadmapView: View {
         }
         .background(AppTheme.background)
         .navigationTitle(AppLanguage.localized("Grammar A0–C2"))
-        .task {
-            if courseIndex == nil {
-                courseIndex = try? repository.loadIndex()
-                if let initialUnitId, let u = courseIndex?.unit(id: initialUnitId) {
-                    selectedLevel = u.level
-                    expandedUnitId = u.id
-                } else if let p = settings.placementLevel?.rawValue,
-                          ["A0", "A1", "A2", "B1", "B2", "C1", "C2"].contains(p) {
-                    selectedLevel = p
-                }
-            }
+        .task(id: request) {
+            await loadIndex(for: request)
+        }
+        .onChange(of: request) { _, _ in
+            activeSession = nil
+            activeSessionRequest = nil
         }
         .fullScreenCover(item: $activeSession) { launch in
-            GrammarExercisePlayerView(
-                repository: repository,
-                scopeType: launch.scopeType,
-                targetId: launch.targetId
-            )
+            if let activeSessionRequest, hasCurrentIndex(for: activeSessionRequest) {
+                GrammarExercisePlayerView(
+                    repository: repository,
+                    scopeType: launch.scopeType,
+                    targetId: launch.targetId
+                )
+            }
         }
     }
 
+    private func hasCurrentIndex(for request: GrammarRoadmapIndexRequest) -> Bool {
+        if case .ready(let loadedRequest, _) = currentRead { return loadedRequest == request }
+        return false
+    }
+
+    private func indexUnavailable() -> some View {
+        Text(AppLanguage.localized("Grammar curriculum is unavailable."))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 200)
+    }
+
+    private func indexRetry(message: String, request: GrammarRoadmapIndexRequest) -> some View {
+        VStack(spacing: 12) {
+            Text(AppLanguage.localized(message))
+                .fixedSize(horizontal: false, vertical: true)
+            Button(AppLanguage.localized("Retry grammar curriculum")) {
+                guard loadRequest == request, case .failed(let failedRequest) = currentRead,
+                      failedRequest == request else { return }
+                retryID = UUID()
+            }
+            .buttonStyle(.adaptiveBorderedProminent)
+        }
+        .frame(maxWidth: .infinity, minHeight: 200)
+    }
+
+    private func loadIndex(for request: GrammarRoadmapIndexRequest) async {
+        guard !Task.isCancelled, loadRequest == request else { return }
+        // Do not retry a completed or terminal same-request read merely on
+        // reappearance. The explicit retry button alone creates a fresh request.
+        switch currentRead {
+        case .ready, .unusable, .failed: return
+        case .idle, .loading: break
+        }
+        let attempt = UUID()
+        loadAttemptID = attempt
+        indexRead = .loading(request)
+        await Task.yield()
+        guard isCurrentAttempt(attempt, request: request) else { return }
+
+        // Keep the existing synchronous repository access. A retry must use a
+        // fresh repository rather than an index/root cached by an earlier read.
+        let attemptRepository = GrammarRepository()
+        do {
+            let course = try attemptRepository.loadIndex()
+            guard isCurrentAttempt(attempt, request: request) else { return }
+            guard GrammarRoadmapIndexPolicy.isUsable(course) else {
+                indexRead = .unusable(request)
+                return
+            }
+            repository = attemptRepository
+            if let initialUnitId = request.initialUnitId, let unit = course.unit(id: initialUnitId) {
+                selectedLevel = unit.level
+                expandedUnitId = unit.id
+            } else {
+                let preferred = settings.placementLevel?.rawValue ?? "A0"
+                selectedLevel = course.levels.first(where: { $0.id == preferred })?.id
+                    ?? course.levels[0].id
+                expandedUnitId = nil
+            }
+            indexRead = .ready(request, course)
+        } catch {
+            guard isCurrentAttempt(attempt, request: request) else { return }
+            indexRead = GrammarRoadmapIndexPolicy.isRetryableRead(error) ? .failed(request) : .unusable(request)
+        }
+    }
+
+    private func isCurrentAttempt(_ attempt: UUID, request: GrammarRoadmapIndexRequest) -> Bool {
+        request.admits(current: loadRequest, attempt: attempt, currentAttempt: loadAttemptID,
+                       cancelled: Task.isCancelled)
+    }
+
     @ViewBuilder
-    private func unitCard(unit: GrammarUnitIndex, isFirst: Bool) -> some View {
+    private func unitCard(unit: GrammarUnitIndex, isFirst: Bool, request: GrammarRoadmapIndexRequest) -> some View {
         let passedCount = unit.topics.filter { progressByTopic[$0.id]?.passed == true }.count
         let ratio = unit.topics.isEmpty ? 0 : Double(passedCount) / Double(unit.topics.count)
         let isExpanded = expandedUnitId == unit.id || (expandedUnitId == nil && isFirst)
@@ -235,6 +397,7 @@ struct GrammarRoadmapView: View {
         AppCard {
             VStack(alignment: .leading, spacing: 10) {
                 Button {
+                    guard hasCurrentIndex(for: request), selectedLevel == unit.level else { return }
                     expandedUnitId = isExpanded ? "__none__" : unit.id
                 } label: {
                     HStack {
@@ -271,7 +434,9 @@ struct GrammarRoadmapView: View {
                         Divider()
                         let st = progressByTopic[topic.id]
                         NavigationLink {
-                            GrammarTopicLessonView(topicId: topic.id, repository: repository)
+                            if hasCurrentIndex(for: request), selectedLevel == unit.level {
+                                GrammarTopicLessonView(topicId: topic.id, repository: repository)
+                            }
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -309,6 +474,7 @@ struct GrammarRoadmapView: View {
                     if let detail = try? repository.loadUnit(id: unit.id), !detail.checklistMd.isEmpty {
                         let showChecklist = checklistExpandedUnitIds.contains(unit.id)
                         Button {
+                            guard hasCurrentIndex(for: request), selectedLevel == unit.level else { return }
                             if showChecklist {
                                 checklistExpandedUnitIds.remove(unit.id)
                             } else {
@@ -329,12 +495,16 @@ struct GrammarRoadmapView: View {
 
                     HStack(spacing: 10) {
                         Button(AppLanguage.localized("Unit Review")) {
+                            guard hasCurrentIndex(for: request), selectedLevel == unit.level else { return }
+                            activeSessionRequest = request
                             activeSession = GrammarSessionLaunch(scopeType: "unit_review", targetId: unit.id)
                         }
                         .buttonStyle(.adaptiveBordered)
                         .frame(maxWidth: .infinity)
 
                         Button(settings.plusActive ? AppLanguage.localized("Unit Test (75%)") : "Unit Test · Plus") {
+                            guard hasCurrentIndex(for: request), selectedLevel == unit.level else { return }
+                            activeSessionRequest = request
                             activeSession = GrammarSessionLaunch(scopeType: "unit_test", targetId: unit.id)
                         }
                         .buttonStyle(.adaptiveBorderedProminent)

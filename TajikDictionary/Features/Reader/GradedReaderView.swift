@@ -1,3 +1,5 @@
+import AVFoundation
+import Foundation
 import SwiftUI
 import SwiftData
 
@@ -39,6 +41,26 @@ struct GradedStory: Codable, Identifiable {
         case targetWords = "target_words"
         case connectedSpeechNotes = "connected_speech_notes"
     }
+}
+
+enum GradedStoryNarrationInput {
+    static func permitsVoice(language: String, isDefaultQuality: Bool, hasSpecialTraits: Bool) -> Bool {
+        language == "en-US" && isDefaultQuality && !hasSpecialTraits
+    }
+
+    // Conservative app bound; the pinned bundled catalog fits without clipping.
+    static func completeText(_ prose: String, voiceAvailable: Bool) -> String? {
+        guard voiceAvailable, prose.utf16.count <= 4_096 else { return nil }
+        let text = prose.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+}
+
+struct GradedStoryNarrationOrigin: Equatable {
+    let owner: WordGameLaunchOrigin
+    let visit: UUID
+    let storyID: [UInt8]
+    let prose: [UInt8]
 }
 
 private struct GradedReadersEnvelope: Codable {
@@ -98,6 +120,8 @@ struct KnownCoverageCalculator {
 
 struct GradedReaderView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.savedWordProfileOrigin) private var narrationMountedOrigin
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
@@ -117,6 +141,29 @@ struct GradedReaderView: View {
     @State private var quizScore = 0
     @State private var lookupTarget: ReadingTarget?
     @State private var statusBanner: String?
+    @State private var storyNarrator: AVSpeechSynthesizer?
+    @State private var narrationVisit: UUID?
+    @State private var narrationCatalogConfirmed = false
+
+    private var narrationOwner: WordGameLaunchOrigin? {
+        WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: narrationMountedOrigin)
+    }
+
+    private func narrationOrigin(for story: GradedStory) -> GradedStoryNarrationOrigin? {
+        guard narrationCatalogConfirmed, let owner = narrationOwner, let visit = narrationVisit, scenePhase == .active,
+              lookupTarget == nil, let selectedStory,
+              selectedStory.id.utf8.elementsEqual(story.id.utf8),
+              selectedStory.text.utf8.elementsEqual(story.text.utf8),
+              stories.contains(where: {
+                  $0.id.utf8.elementsEqual(story.id.utf8) && $0.text.utf8.elementsEqual(story.text.utf8)
+              }) else { return nil }
+        return .init(owner: owner, visit: visit, storyID: Array(story.id.utf8), prose: Array(story.text.utf8))
+    }
+
+    private func retireStoryNarrationVisit() {
+        stopStoryNarration()
+        if narrationVisit != nil { narrationVisit = UUID() }
+    }
 
     private var knownKeys: Set<String> {
         KnownCoverageCalculator.knownKeys(from: flashcards)
@@ -157,13 +204,18 @@ struct GradedReaderView: View {
                 if selectedStory != nil {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Catalog") {
+                            retireStoryNarrationVisit()
                             selectedStory = nil
                             SpeechSpeaker.shared.stop()
                         }
                     }
                 } else {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { dismiss() }
+                        Button("Close") {
+                            stopStoryNarration()
+                            narrationVisit = nil
+                            dismiss()
+                        }
                     }
                 }
             }
@@ -171,7 +223,15 @@ struct GradedReaderView: View {
                 QuickLookupSheetView(query: target.word, readerMode: settings.studyMode) { _ in }
             }
             .onAppear {
+                narrationVisit = UUID()
                 loadBundledStories()
+            }
+            .onChange(of: narrationOwner) { _, _ in retireStoryNarrationVisit() }
+            .onChange(of: scenePhase) { _, _ in retireStoryNarrationVisit() }
+            .onChange(of: lookupTarget?.id) { _, _ in retireStoryNarrationVisit() }
+            .onDisappear {
+                stopStoryNarration()
+                narrationVisit = nil
             }
         }
     }
@@ -225,6 +285,7 @@ struct GradedReaderView: View {
                         selectedAnswers = [:]
                         quizSubmitted = false
                         statusBanner = nil
+                        retireStoryNarrationVisit()
                         selectedStory = story
                     } label: {
                         AppCard(cornerRadius: 16, borderColor: item.isIdeal ? Color.green.opacity(0.45) : AppTheme.border) {
@@ -280,6 +341,9 @@ struct GradedReaderView: View {
 
     @ViewBuilder
     private func storyDetailView(_ story: GradedStory) -> some View {
+        let renderedOrigin = narrationOrigin(for: story)
+        let hasNarrationInput = bundledNarrationText(for: story, voice: Self.narrationVoice()) != nil
+        let canListen = hasNarrationInput && renderedOrigin != nil
         let storyWords = story.text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
         let selectedPhrase: String = {
             guard let s = spanStart, let e = spanEnd, !storyWords.isEmpty else { return "" }
@@ -298,13 +362,36 @@ struct GradedReaderView: View {
                             PosBadge(label: story.genre)
                             PosBadge(label: "\(story.wordCount)w")
                             Spacer()
-                            Button {
-                                SpeechSpeaker.shared.speak(String(story.text.prefix(450)), language: .english, rate: settings.avSpeechRate)
-                            } label: {
-                                Label("Listen", systemImage: "play.circle.fill")
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(AppTheme.accent)
+                            if hasNarrationInput {
+                                Button {
+                                    guard let renderedOrigin,
+                                          narrationOrigin(for: story) == renderedOrigin,
+                                          let voice = Self.narrationVoice(),
+                                          let text = bundledNarrationText(for: story, voice: voice) else { return }
+                                    stopStoryNarration()
+                                    // An explicit story request supersedes older word/lookup audio.
+                                    SpeechSpeaker.shared.stop()
+                                    SentenceAudioPlayer.shared.stop()
+                                    let narrator = AVSpeechSynthesizer()
+                                    narrator.usesApplicationAudioSession = false
+                                    let utterance = AVSpeechUtterance(string: text)
+                                    utterance.voice = voice
+                                    utterance.rate = settings.avSpeechRate
+                                    storyNarrator = narrator
+                                    narrator.speak(utterance)
+                                } label: {
+                                    Label("Listen", systemImage: "play.circle.fill")
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(AppTheme.accent)
+                                }
+                                .disabled(!canListen)
                             }
+                        }
+
+                        if !hasNarrationInput {
+                            Label(AppLanguage.localized("Story audio unavailable"), systemImage: "speaker.slash")
+                                .font(.subheadline)
+                                .foregroundStyle(AppTheme.textSecondary)
                         }
 
                         if !phraseMode { ReaderAllowanceLabel() }
@@ -362,6 +449,7 @@ struct GradedReaderView: View {
                             } else {
                                 let lookup = raw.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
                                 if !lookup.isEmpty {
+                                    retireStoryNarrationVisit()
                                     lookupTarget = ReadingTarget(word: lookup)
                                 }
                             }
@@ -453,8 +541,34 @@ struct GradedReaderView: View {
             .padding()
         }
         .onDisappear {
+            retireStoryNarrationVisit()
             SpeechSpeaker.shared.stop()
         }
+    }
+
+    private static func narrationVoice() -> AVSpeechSynthesisVoice? {
+        // Query this device's inventory; Apple's custom provider voices are exposed as enhanced.
+        return AVSpeechSynthesisVoice.speechVoices()
+            .filter {
+                GradedStoryNarrationInput.permitsVoice(
+                    language: $0.language,
+                    isDefaultQuality: $0.quality == .default,
+                    hasSpecialTraits: !$0.voiceTraits.isEmpty
+                )
+            }
+            .min { $0.identifier < $1.identifier }
+    }
+
+    private func bundledNarrationText(for story: GradedStory, voice: AVSpeechSynthesisVoice?) -> String? {
+        guard narrationCatalogConfirmed, stories.contains(where: {
+            $0.id.utf8.elementsEqual(story.id.utf8) && $0.text.utf8.elementsEqual(story.text.utf8)
+        }) else { return nil }
+        return GradedStoryNarrationInput.completeText(story.text, voiceAvailable: voice != nil)
+    }
+
+    private func stopStoryNarration() {
+        _ = storyNarrator?.stopSpeaking(at: .immediate)
+        storyNarrator = nil
     }
 
     @MainActor
@@ -478,11 +592,14 @@ struct GradedReaderView: View {
     }
 
     private func loadBundledStories() {
+        retireStoryNarrationVisit()
+        narrationCatalogConfirmed = false
         if let url = Bundle.main.url(forResource: "graded_readers", withExtension: "json"),
            let data = try? Data(contentsOf: url),
            let env = try? JSONDecoder().decode(GradedReadersEnvelope.self, from: data),
            !env.stories.isEmpty {
             stories = env.stories
+            narrationCatalogConfirmed = true
         }
     }
 }

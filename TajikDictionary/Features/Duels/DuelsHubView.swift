@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 extension BotDifficulty {
@@ -17,13 +18,39 @@ enum DuelsSegment: String, CaseIterable, Identifiable {
     }
 }
 
+/// Public static archive only; no learner, query, referral or live roster is sent.
+enum HallOfChampionsAccess {
+    static func destination(renderedOrigin: WordGameLaunchOrigin?,
+                            observedOrigin: WordGameLaunchOrigin?,
+                            renderedMount: UUID?, currentMount: UUID?) -> URL? {
+        guard let renderedOrigin, renderedOrigin.owner.kind == .adult,
+              renderedOrigin.matches(observedOrigin),
+              let renderedMount, renderedMount == currentMount else { return nil }
+        return URL(string: "https://jahon.web.app/champions")
+    }
+
+    @MainActor
+    static func destination(renderedOrigin: WordGameLaunchOrigin?,
+                            settings: SettingsStore, context: ModelContext,
+                            mountedOrigin: SavedWordProfileOrigin?,
+                            renderedMount: UUID?, currentMount: UUID?) -> URL? {
+        destination(renderedOrigin: renderedOrigin,
+                    observedOrigin: WordGameLaunchOrigin.capture(settings: settings, context: context, origin: mountedOrigin),
+                    renderedMount: renderedMount, currentMount: currentMount)
+    }
+}
+
 struct DuelsHubView: View {
     var onOpenYou: () -> Void = {}
     @Binding var pendingInviteCode: String
 
     @Environment(SettingsStore.self) private var settings
     @State private var segment: DuelsSegment = .chain
-    @State private var showSprint = false
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
+    @Environment(\.openURL) private var openURL
+    @State private var hallMount: UUID?
+    @State private var sprintReceipt: WordGameLaunchReceipt?
 
     // EN and RU only per product rule
     @State private var selectedLang = "en"
@@ -85,6 +112,7 @@ struct DuelsHubView: View {
                                 onlineDuelsCard
                                 friendChallengeCard
                                 activeMatchesSection
+                                hallOfChampionsCard
                             } else {
                                 AppCard {
                                     Text("Child Mode keeps public 1v1 matchmaking and leagues turned off. Enjoy unlimited offline Practice Bot duels above!")
@@ -121,8 +149,8 @@ struct DuelsHubView: View {
                     HeaderProfileActions(onOpenYou: onOpenYou)
                 }
             }
-            .fullScreenCover(isPresented: $showSprint) {
-                WordGameView(source: .smartMix, roundSize: 10)
+            .fullScreenCover(item: $sprintReceipt) { receipt in
+                WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
             }
             .fullScreenCover(item: $activeDuelConfig) { cfg in
                 if let engine = DuelWordEngine.shared {
@@ -177,6 +205,35 @@ struct DuelsHubView: View {
             } message: {
                 Text(statusMessage ?? "")
             }
+        }
+    }
+
+    @ViewBuilder
+    private var hallOfChampionsCard: some View {
+        // Do not expose the external action on a missing/fallback or child profile.
+        if let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin),
+           renderedOrigin.owner.kind == .adult {
+            let renderedMount = hallMount
+            AppCard {
+                Button {
+                    guard segment == .chain,
+                          let destination = HallOfChampionsAccess.destination(
+                            renderedOrigin: renderedOrigin, settings: settings, context: modelContext,
+                            mountedOrigin: wordGameOrigin, renderedMount: renderedMount, currentMount: hallMount
+                          ) else { return }
+                    openURL(destination)
+                } label: {
+                    Label(AppLanguage.localized("Hall of Champions: archived results, when available"), systemImage: "arrow.up.right.square")
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .buttonStyle(.adaptiveBordered)
+                .disabled(renderedMount == nil)
+                .padding(12)
+            }
+            .onAppear { hallMount = UUID() }
+            .onDisappear { hallMount = nil }
         }
     }
 
@@ -439,7 +496,8 @@ struct DuelsHubView: View {
     }
 
     private var sprintSection: some View {
-        AppCard {
+        let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+        return AppCard {
             VStack(alignment: .leading, spacing: 10) {
                 Label("Weekly Vocabulary Sprint", systemImage: "bolt.fill")
                     .font(.headline)
@@ -447,7 +505,9 @@ struct DuelsHubView: View {
                     .font(.subheadline)
                     .foregroundStyle(AppTheme.textSecondary)
                 Button(AppLanguage.localized("Study")) {
-                    showSprint = true
+                    guard sprintReceipt == nil, let renderedOrigin,
+                          renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
+                    sprintReceipt = renderedOrigin.receipt(source: .smartMix, roundSize: 10)
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
             }
@@ -647,6 +707,7 @@ private struct LiveDuelSearchView: View {
         }
         guard queued else {
             searchEnded = "Live search is unavailable."
+            offerPractice = true
             return
         }
 

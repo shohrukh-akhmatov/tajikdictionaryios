@@ -1,0 +1,131 @@
+import Foundation
+import SwiftData
+import XCTest
+@testable import TajikDictionary
+
+@MainActor
+final class WordGameOptionalRoundReadTests: XCTestCase {
+    func testOptionalReadKeepsSuccessfulValue() async throws {
+        let result = try await optionalWordGameRoundRead(or: [1]) { [2, 3] }
+        XCTAssertEqual(result, [2, 3])
+    }
+
+    func testMissingDistractorsKeepOriginalPoolFallback() async throws {
+        let result: [String] = try await optionalWordGameRoundRead(or: []) {
+            throw NSError(domain: "SyntheticRoundRead", code: 1)
+        }
+        XCTAssertTrue(result.isEmpty)
+    }
+
+    func testSmartMixDistinguishesReadFailureFromRealEmpty() async throws {
+        let fallback: [Int]? = nil
+        let failure = try await optionalWordGameRoundRead(or: fallback) {
+            throw NSError(domain: "SyntheticRoundRead", code: 1)
+        }
+        let empty = try await optionalWordGameRoundRead(or: fallback) { [] }
+        XCTAssertNil(failure)
+        XCTAssertEqual(empty, [])
+    }
+
+    func testCancellationOfOptionalLoadDoesNotFabricateFallback() async {
+        do {
+            _ = try await optionalWordGameRoundRead(or: [1]) { throw CancellationError() }
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testOwnerReceiptRejectsProfileIncarnationRoleAndActivationChanges() {
+        let settings = NSObject(), context = NSObject(), container = NSObject()
+        let otherSettings = NSObject(), otherContext = NSObject(), otherContainer = NSObject()
+        let activation = UUID()
+        func owner(profile: String = "fixture-a", creation: Int64 = 1, kind: ProfileKind = .adult,
+                   epoch: UUID? = nil, settingsObject: NSObject? = nil,
+                   contextObject: NSObject? = nil, containerObject: NSObject? = nil) -> WordGameMountedOwner {
+            .init(settingsID: ObjectIdentifier(settingsObject ?? settings), profileID: profile,
+                  createdAtMs: creation, kind: kind, activation: epoch ?? activation,
+                  contextID: ObjectIdentifier(contextObject ?? context),
+                  containerID: ObjectIdentifier(containerObject ?? container))
+        }
+        let baseline = owner()
+        XCTAssertEqual(owner(), baseline)
+        XCTAssertNotEqual(owner(profile: "fixture-b"), baseline)
+        XCTAssertNotEqual(owner(creation: 2), baseline)
+        XCTAssertNotEqual(owner(kind: .child), baseline)
+        XCTAssertNotEqual(owner(epoch: UUID()), baseline)
+        XCTAssertNotEqual(owner(settingsObject: otherSettings), baseline)
+        XCTAssertNotEqual(owner(contextObject: otherContext), baseline)
+        XCTAssertNotEqual(owner(containerObject: otherContainer), baseline)
+    }
+
+    func testRoundOwnerDistinguishesAwayAndBackModeWithNewSession() {
+        let settings = NSObject(), context = NSObject(), container = NSObject()
+        let mount = WordGameMountedOwner(
+            settingsID: ObjectIdentifier(settings), profileID: "fixture-a", createdAtMs: 1,
+            kind: .adult, activation: UUID(), contextID: ObjectIdentifier(context),
+            containerID: ObjectIdentifier(container)
+        )
+        let firstSession = UUID()
+        let first = WordGameRoundOwner(mount: mount, learner: .init(
+            profileID: mount.profileID, practiceSessionID: firstSession, studyMode: .tjEn
+        ))
+        let same = WordGameRoundOwner(mount: mount, learner: .init(
+            profileID: mount.profileID, practiceSessionID: firstSession, studyMode: .tjEn
+        ))
+        let away = WordGameRoundOwner(mount: mount, learner: .init(
+            profileID: mount.profileID, practiceSessionID: UUID(), studyMode: .tjRu
+        ))
+        let back = WordGameRoundOwner(mount: mount, learner: .init(
+            profileID: mount.profileID, practiceSessionID: UUID(), studyMode: .tjEn
+        ))
+        XCTAssertEqual(first, same)
+        XCTAssertNotEqual(first, away)
+        XCTAssertNotEqual(first, back)
+    }
+
+    func testSnapshotUsesOnlyCapturedRowsAndRejectsDuplicateProgress() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let known = WordProgressSnapshot(entryId: 1, stabilityDays: 5, nextReviewAt: now, isKnownSkipped: true)
+        let weak = WordProgressSnapshot(entryId: 2, masteryStage: 1, stabilityDays: 1,
+                                        lastReviewedAt: now, nextReviewAt: now)
+        let stable = WordProgressSnapshot(entryId: 3, masteryStage: 3, stabilityDays: 5,
+                                          lastReviewedAt: now, nextReviewAt: now)
+        let untouched = WordProgressSnapshot(entryId: 4, masteryStage: 0, stabilityDays: 0, nextReviewAt: now)
+        let snapshot = try WordGameRoundReadSnapshot(progress: [known, weak, stable, untouched],
+                                                     favoriteIDs: [4, 2], completedRounds: 3, startOffset: 7)
+        XCTAssertEqual(Set(snapshot.progressByID.keys), Set([1, 2, 3, 4]))
+        XCTAssertEqual(snapshot.studiedOrSkippedIDs, Set([1, 2, 3]))
+        XCTAssertEqual(snapshot.activeIDs, [2, 3])
+        XCTAssertEqual(snapshot.weakIDs, [2, 4])
+        XCTAssertEqual(snapshot.favoriteIDs, [4, 2])
+        XCTAssertEqual(snapshot.completedRounds, 3)
+        XCTAssertEqual(snapshot.startOffset, 7)
+        XCTAssertThrowsError(try WordGameRoundReadSnapshot(progress: [known, known],
+                                                            favoriteIDs: [], completedRounds: 0, startOffset: 0))
+    }
+
+    func testUnregisteredContainerCannotMintOwnerOrOpenAStore() throws {
+        let suite = "WordGameOwnerFixture-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previousLanguage = AppLanguage.current
+        defer { AppLanguage.current = previousLanguage }
+        let settings = SettingsStore(defaults: defaults)
+        let schema = Schema([FlashcardProgress.self])
+        let container = try ModelContainer(for: schema, configurations: [
+            ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        ])
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        let profileID = settings.activeProfileId
+        let origin = SavedWordProfileOrigin(profileID: profileID, activation: settings.savedWordActivation,
+                                           containerID: ObjectIdentifier(container))
+        XCTAssertNil(settings.registeredModelContainerID(for: profileID))
+        XCTAssertNil(WordGameMountedOwner.capture(settings: settings, context: context, origin: nil))
+        XCTAssertNil(WordGameMountedOwner.capture(settings: settings, context: context, origin: origin))
+        XCTAssertNil(settings.registeredModelContainerID(for: profileID))
+        XCTAssertFalse(context.hasChanges)
+    }
+}

@@ -1,0 +1,240 @@
+import Foundation
+import SwiftData
+import XCTest
+@testable import TajikDictionary
+
+/// Invokes the actual production writer, not a duplicate model implementation.
+/// The injected failure is before save; it cannot prove native save-throw behavior
+/// or refresh of a mounted @Query. Use only these temporary file-backed stores.
+@MainActor
+final class WordGameOwnedWriterTests: XCTestCase {
+    private enum Abort: Error { case beforeSave }
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func card(_ id: Int64, preview: String = "meaning") -> WordCardCandidate {
+        WordCardCandidate(entryId: id, language: .tajik, headword: "word\(id)",
+                          preview: preview, pos: nil, frequency: 90, topic: nil,
+                          exampleTg: nil, examplePartner: nil, curriculumRank: Int(id),
+                          clozeEn: "The {{word}}.")
+    }
+
+    private func request(_ card: WordCardCandidate, correct: Bool = false,
+                         existing: Bool = false, favorite: Bool = false) -> WordGameGradeRequest {
+        .init(card: card, isCorrect: correct, usedHintOrNearMiss: false, responseMs: 2000,
+              wasRetriedInRound: false, skill: .production, confidence: nil,
+              isCollocation: false, isFormPrompt: true, ratingOverride: nil,
+              sessionID: "fixture-round", actualText: "attempt",
+              requireExistingCard: existing, requireMatchingFavorite: favorite, now: now)
+    }
+
+    private func makeContainer(_ url: URL) throws -> ModelContainer {
+        let schema = Schema([FlashcardProgress.self, DailyStudyLog.self, ErrorEventRecord.self, FavoriteItem.self])
+        return try ModelContainer(for: schema, configurations: [
+            ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
+        ])
+    }
+
+    private func fileURL() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("WordGameWriter-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        return directory.appendingPathComponent("practice.store")
+    }
+
+    private func reader(_ container: ModelContainer) -> ModelContext {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        return context
+    }
+
+    private func assertEmpty(_ container: ModelContainer, file: StaticString = #filePath, line: UInt = #line) throws {
+        let context = reader(container)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<FlashcardProgress>()).isEmpty, file: file, line: line)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<DailyStudyLog>()).isEmpty, file: file, line: line)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<ErrorEventRecord>()).isEmpty, file: file, line: line)
+    }
+
+    func testNewGradePersistsCardDailyAndErrorWithoutSavingUnrelatedMountedEdit() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let candidate = card(41)
+        let expected = WordGameEngine.evaluateAnswer(existing: nil, entryId: 41, isCorrect: false,
+            usedHintOrNearMiss: false, responseMs: 2000, wasRetriedInRound: false, now: now)
+        do {
+            let container = try makeContainer(url)
+            let mounted = container.mainContext
+            mounted.autosaveEnabled = false
+            let unrelated = FavoriteItem(entryId: 99, lang: "en", headword: "other", preview: "committed")
+            mounted.insert(unrelated)
+            try mounted.save()
+            unrelated.preview = "pending"
+            let ack = try WordGameOwnedWriter.grade(request(candidate), container: container, authorize: { true })
+            XCTAssertEqual(ack.xpAwarded, expected.1)
+            XCTAssertEqual(ack.newlyLearned, expected.2)
+            XCTAssertTrue(mounted.hasChanges)
+            XCTAssertEqual(unrelated.preview, "pending")
+            let fresh = reader(container)
+            let row = try XCTUnwrap(try fresh.fetch(FetchDescriptor<FlashcardProgress>()).first)
+            XCTAssertEqual(row.entryId, 41)
+            XCTAssertEqual(row.headword, candidate.headword)
+            XCTAssertEqual(row.preview, candidate.preview)
+            let day = try XCTUnwrap(try fresh.fetch(FetchDescriptor<DailyStudyLog>()).first)
+            XCTAssertEqual(day.wordsReviewed, 1)
+            XCTAssertEqual(day.xpEarned, ack.xpAwarded)
+            XCTAssertEqual(day.correctReviews, 0)
+            XCTAssertEqual(day.studySeconds, 2)
+            XCTAssertEqual(try fresh.fetch(FetchDescriptor<ErrorEventRecord>()).map(\.sessionId), ["fixture-round"])
+            XCTAssertEqual(try fresh.fetch(FetchDescriptor<FavoriteItem>()).first?.preview, "committed")
+            mounted.rollback()
+        }
+        let durable = reader(try makeContainer(url))
+        XCTAssertEqual(try durable.fetch(FetchDescriptor<FlashcardProgress>()).map(\.entryId), [41])
+        XCTAssertEqual(try durable.fetch(FetchDescriptor<DailyStudyLog>()).first?.wordsReviewed, 1)
+        XCTAssertEqual(try durable.fetch(FetchDescriptor<ErrorEventRecord>()).count, 1)
+        XCTAssertEqual(try durable.fetch(FetchDescriptor<FavoriteItem>()).first?.preview, "committed")
+    }
+
+    func testExistingExactDisplayPreservesIdentityAndDuplicateAuthorizationDenied() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        let mounted = container.mainContext
+        mounted.autosaveEnabled = false
+        let candidate = card(42)
+        mounted.insert(FlashcardProgress(entryId: 42, lang: candidate.language.rawValue,
+                                        headword: candidate.headword, preview: candidate.preview))
+        try mounted.save()
+        var allowed = true
+        let grade = request(candidate, correct: true, existing: true)
+        let ack = try WordGameOwnedWriter.grade(grade, container: container, authorize: { allowed })
+        allowed = false // The mounted exercise consumes authority only after acknowledgement.
+        XCTAssertThrowsError(try WordGameOwnedWriter.grade(grade, container: container, authorize: { allowed })) {
+            XCTAssertEqual($0 as? WordGameOwnedWriteError, .notAttempted)
+        }
+        let fresh = reader(container)
+        let rows = try fresh.fetch(FetchDescriptor<FlashcardProgress>())
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.lang, candidate.language.rawValue)
+        XCTAssertEqual(rows.first?.headword, candidate.headword)
+        XCTAssertEqual(rows.first?.preview, candidate.preview)
+        let log = try XCTUnwrap(try fresh.fetch(FetchDescriptor<DailyStudyLog>()).first)
+        XCTAssertEqual(log.wordsReviewed, 1)
+        XCTAssertEqual(log.correctReviews, 1)
+        XCTAssertEqual(log.xpEarned, ack.xpAwarded)
+        XCTAssertTrue(try fresh.fetch(FetchDescriptor<ErrorEventRecord>()).isEmpty)
+    }
+
+    func testAbortedOrStaleGradeCommitsNothingAndDefinitelyUnattemptedCanRetry() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        let candidate = request(card(43))
+        XCTAssertThrowsError(try WordGameOwnedWriter.grade(candidate, container: container, authorize: { false })) {
+            XCTAssertEqual($0 as? WordGameOwnedWriteError, .notAttempted)
+        }
+        XCTAssertThrowsError(try WordGameOwnedWriter.grade(candidate, container: container, authorize: { true },
+            beforeSave: { throw Abort.beforeSave })) {
+            XCTAssertEqual($0 as? WordGameOwnedWriteError, .notAttempted)
+        }
+        try assertEmpty(container)
+        var current = true
+        XCTAssertThrowsError(try WordGameOwnedWriter.grade(candidate, container: container, authorize: { current },
+            beforeSave: { current = false })) {
+            XCTAssertEqual($0 as? WordGameOwnedWriteError, .notAttempted)
+        }
+        try assertEmpty(container)
+        current = true
+        _ = try WordGameOwnedWriter.grade(candidate, container: container, authorize: { current })
+        let fresh = reader(container)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<FlashcardProgress>()).count, 1)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<DailyStudyLog>()).first?.wordsReviewed, 1)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<ErrorEventRecord>()).count, 1)
+    }
+
+    func testUnknownPriorityMismatchedIdentitySuspendedAndSavedRouteFailClosed() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        let mounted = container.mainContext
+        mounted.autosaveEnabled = false
+        mounted.insert(FlashcardProgress(entryId: 44, lang: "tg", headword: "word44", preview: "old meaning"))
+        mounted.insert(FlashcardProgress(entryId: 45, lang: "tg", headword: "word45", preview: "meaning", isSuspended: true))
+        mounted.insert(FavoriteItem(entryId: 46, lang: "tg", headword: "word46", preview: "different meaning"))
+        try mounted.save()
+        for rejected in [request(card(44)), request(card(45)), request(card(46), favorite: true),
+                         request(card(47), existing: true), request(card(48, preview: ""))] {
+            XCTAssertThrowsError(try WordGameOwnedWriter.grade(rejected, container: container, authorize: { true })) {
+                XCTAssertEqual($0 as? WordGameOwnedWriteError, .notAttempted)
+            }
+        }
+        let fresh = reader(container)
+        let rows = try fresh.fetch(FetchDescriptor<FlashcardProgress>()).sorted { $0.entryId < $1.entryId }
+        XCTAssertEqual(rows.map(\.entryId), [44, 45])
+        XCTAssertEqual(rows.first?.preview, "old meaning")
+        XCTAssertEqual(rows.last?.isSuspended, true)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<FavoriteItem>()).first?.preview, "different meaning")
+        XCTAssertTrue(try fresh.fetch(FetchDescriptor<DailyStudyLog>()).isEmpty)
+        XCTAssertTrue(try fresh.fetch(FetchDescriptor<ErrorEventRecord>()).isEmpty)
+    }
+
+    func testRoundBonusSeparateACKDoesNotEraseCommittedGradeOnAbort() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        let ack = try WordGameOwnedWriter.grade(request(card(49), correct: true), container: container, authorize: { true })
+        XCTAssertThrowsError(try WordGameOwnedWriter.completeRound(now: now, container: container, authorize: { true },
+            beforeSave: { throw Abort.beforeSave })) {
+            XCTAssertEqual($0 as? WordGameOwnedWriteError, .notAttempted)
+        }
+        let beforeReader = reader(container)
+        let before = try XCTUnwrap(try beforeReader.fetch(FetchDescriptor<DailyStudyLog>()).first)
+        XCTAssertEqual(before.wordsReviewed, 1)
+        XCTAssertEqual(before.xpEarned, ack.xpAwarded)
+        XCTAssertEqual(before.roundsCompleted, 0)
+        var rewardAvailable = true
+        let snapshot = try WordGameOwnedWriter.completeRound(now: now, container: container, authorize: { rewardAvailable })
+        rewardAvailable = false // The original reward receipt is released only after ACK.
+        XCTAssertEqual(snapshot.logs.first?.roundsCompleted, 1)
+        XCTAssertEqual(snapshot.logs.first?.xpEarned, ack.xpAwarded + 20)
+        XCTAssertThrowsError(try WordGameOwnedWriter.completeRound(now: now, container: container, authorize: { rewardAvailable }))
+        let afterReader = reader(container)
+        let after = try XCTUnwrap(try afterReader.fetch(FetchDescriptor<DailyStudyLog>()).first)
+        XCTAssertEqual(after.roundsCompleted, 1)
+        XCTAssertEqual(after.xpEarned, ack.xpAwarded + 20)
+        XCTAssertEqual(after.wordsReviewed, 1)
+    }
+
+    func testKnownSkipAcknowledgedAndDoesNotWriteReviewCredit() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        try WordGameOwnedWriter.markKnown(card(50), now: now, requireExisting: false, requireFavorite: false,
+                                         container: container, authorize: { true })
+        let fresh = reader(container)
+        let known = try XCTUnwrap(try fresh.fetch(FetchDescriptor<FlashcardProgress>()).first)
+        XCTAssertTrue(known.isKnownSkipped)
+        XCTAssertEqual(known.masteryStage, 4)
+        XCTAssertTrue(try fresh.fetch(FetchDescriptor<DailyStudyLog>()).isEmpty)
+        XCTAssertTrue(try fresh.fetch(FetchDescriptor<ErrorEventRecord>()).isEmpty)
+    }
+
+    func testErrorCapRetainsActualNewEvent() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        let mounted = container.mainContext
+        mounted.autosaveEnabled = false
+        for index in 0..<500 {
+            mounted.insert(ErrorEventRecord(category: "old", source: "fixture",
+                itemId: "\(index)", sessionId: "old-\(index)", expectedText: "", actualText: "",
+                createdAt: now.addingTimeInterval(Double(index - 500))))
+        }
+        try mounted.save()
+        _ = try WordGameOwnedWriter.grade(request(card(51)), container: container, authorize: { true })
+        let fresh = reader(container)
+        let errors = try fresh.fetch(FetchDescriptor<ErrorEventRecord>())
+        XCTAssertEqual(errors.count, 500)
+        XCTAssertTrue(errors.contains { $0.sessionId == "fixture-round" })
+        XCTAssertFalse(errors.contains { $0.sessionId == "old-0" })
+    }
+}

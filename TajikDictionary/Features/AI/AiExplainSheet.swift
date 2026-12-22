@@ -1,5 +1,41 @@
 import SwiftUI
 
+struct AiFeedbackReportContext: Equatable {
+    let activation: UUID
+    let responseID: UUID
+    let entryID: Int64
+    let action: String
+}
+
+struct AiFeedbackReportState {
+    enum Status: Equatable { case ready, sending, sent, failed }
+
+    private var pending: AiFeedbackReportContext?
+    private var completed: AiFeedbackReportContext?
+    private var succeeded = false
+
+    func status(for context: AiFeedbackReportContext) -> Status {
+        if pending != nil { return .sending }
+        guard completed == context else { return .ready }
+        return succeeded ? .sent : .failed
+    }
+
+    mutating func begin(_ context: AiFeedbackReportContext, isChild: Bool) -> Bool {
+        guard !isChild, pending == nil, status(for: context) != .sent else { return false }
+        pending = context
+        return true
+    }
+
+    mutating func finish(_ context: AiFeedbackReportContext, success: Bool,
+                         current: AiFeedbackReportContext?, isChild: Bool) {
+        guard pending == context else { return }
+        pending = nil
+        guard !isChild, current == context else { return }
+        completed = context
+        succeeded = success
+    }
+}
+
 struct AiExplainSheet: View {
     let detail: EntryDetail
     let preferredLanguage: Language
@@ -10,7 +46,8 @@ struct AiExplainSheet: View {
     @State private var compareWith = ""
     @State private var response: AiAssistantResponse?
     @State private var isLoading = false
-    @State private var reported = false
+    @State private var feedbackState = AiFeedbackReportState()
+    @State private var responseReportContext: AiFeedbackReportContext?
     @State private var scenario = "cafe"
     @State private var turnIndex = 0
     @State private var roleplayInput = ""
@@ -70,6 +107,7 @@ struct AiExplainSheet: View {
         .task(id: detail.entry.id) {
             await runQuery("explain")
         }
+        .onDisappear { responseReportContext = nil }
     }
 
     @ViewBuilder
@@ -89,7 +127,7 @@ struct AiExplainSheet: View {
         }
         .onChange(of: selectedAction) { _, next in
             response = nil
-            reported = false
+            responseReportContext = nil
             if next == "explain" {
                 Task { await runQuery("explain") }
             } else if next == "roleplay" && settings.plusActive {
@@ -192,30 +230,57 @@ struct AiExplainSheet: View {
         }
     }
 
+    private var currentReportContext: AiFeedbackReportContext? {
+        guard !settings.activeProfile.isChild, response != nil, let context = responseReportContext,
+              context.activation == settings.savedWordActivation,
+              context.entryID == detail.entry.id,
+              context.action == selectedAction else { return nil }
+        return context
+    }
+
     @ViewBuilder
     private var feedbackSection: some View {
-        if response != nil && selectedAction != "roleplay" {
+        if let context = currentReportContext {
+            let status = feedbackState.status(for: context)
             HStack {
-                Button {
-                    guard let response else { return }
-                    reported = true
-                    Task {
-                        _ = await SupabaseSyncClient.shared.submitContentFeedback(
-                            installId: settings.installId,
-                            entryId: detail.entry.id,
-                            headword: detail.entry.headword,
-                            feedbackType: "ai_report",
-                            payload: ["action": selectedAction, "text": response.text]
-                        )
-                    }
-                } label: {
-                    Label(reported ? AppLanguage.localized("Reported — thank you") : AppLanguage.localized("Report issue"), systemImage: "flag")
+                Button(action: reportFeedback) {
+                    Label(status == .sent ? AppLanguage.localized("Reported — thank you") : AppLanguage.localized("Report issue"), systemImage: "flag")
                         .font(.caption.weight(.medium))
                 }
-                .disabled(reported || response == nil)
-
+                .disabled(status == .sending || status == .sent)
+                if status == .sending {
+                    ProgressView()
+                } else if status == .failed {
+                    Text(AppLanguage.localized("Couldn't confirm report — try again"))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
                 Spacer()
             }
+        }
+    }
+
+    @MainActor
+    private func reportFeedback() {
+        guard let context = currentReportContext, let response,
+              feedbackState.begin(context, isChild: settings.activeProfile.isChild) else { return }
+        let installId = settings.installId
+        let entryId = detail.entry.id
+        let headword = detail.entry.headword
+        let text = response.text
+        Task { @MainActor in
+            guard !Task.isCancelled, currentReportContext == context else {
+                feedbackState.finish(context, success: false, current: nil,
+                                     isChild: settings.activeProfile.isChild)
+                return
+            }
+            let success = await SupabaseSyncClient.shared.submitContentFeedback(
+                installId: installId, entryId: entryId, headword: headword,
+                feedbackType: "ai_report", payload: ["action": context.action, "text": text]
+            )
+            feedbackState.finish(context, success: success,
+                                 current: Task.isCancelled ? nil : currentReportContext,
+                                 isChild: settings.activeProfile.isChild)
         }
     }
 
@@ -238,6 +303,9 @@ struct AiExplainSheet: View {
                 userInput: nil,
                 compareWith: action == "compare" ? compareWith : nil,
                 targetLang: detail.entry.language.rawValue
+            )
+            responseReportContext = settings.activeProfile.isChild ? nil : AiFeedbackReportContext(
+                activation: settings.savedWordActivation, responseID: UUID(), entryID: detail.entry.id, action: action
             )
             isLoading = false
             return

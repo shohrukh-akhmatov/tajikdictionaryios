@@ -3,59 +3,168 @@ import Foundation
 import Observation
 import Speech
 
-/// One-shot on-device-friendly speech transcriber used for Voice Search and the spoken
-/// pronunciation check. Always optional: if permission or recognition is unavailable the
-/// caller simply gets `.unavailable` and the typed experience keeps working.
+/// Unique attempt identity is reserved synchronously, before any permission
+/// suspension. Revoking an old token never retires a newer attempt.
+struct VoiceRecognitionGeneration {
+    private(set) var current: UUID?
+    private(set) var draining: UUID?
+    private(set) var actionEpoch = UUID()
+
+    mutating func begin(renderedEpoch: UUID) -> UUID? {
+        guard actionEpoch == renderedEpoch else { return nil }
+        actionEpoch = UUID()
+        guard current == nil, draining == nil else { return nil }
+        let id = UUID()
+        current = id
+        draining = id
+        return id
+    }
+
+    func owns(_ id: UUID) -> Bool { current == id }
+
+    @discardableResult
+    mutating func finishPermission(_ id: UUID) -> Bool {
+        guard draining == id else { return false }
+        draining = nil
+        return true
+    }
+
+    @discardableResult
+    mutating func retire(_ id: UUID) -> Bool {
+        guard owns(id) else { return false }
+        current = nil
+        actionEpoch = UUID()
+        return true
+    }
+}
+
+/// One-shot local-only speech transcription for optional Voice Search.
+/// Unsupported or denied recognition always leaves typed search available.
 @MainActor
 @Observable
 final class VoiceRecognizer {
     enum State: Equatable {
         case idle
+        case requesting
         case listening
         case unavailable(String)
     }
 
     private(set) var state: State = .idle
     private(set) var transcript: String = ""
+    private var generation = VoiceRecognitionGeneration()
 
     private let audioEngine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
+    private var recognizer: SFSpeechRecognizer?
+    private var permissionTask: Task<Void, Never>?
     private var silenceTask: Task<Void, Never>?
     private var onFinish: ((String) -> Void)?
+    private var isCurrentRoute: (() -> Bool)?
+    private var installedTap = false
+    private var hardwareAttempt: UUID?
+    private static var activeHardwareAttempt: UUID?
+    private static var activePermissionAttempt: UUID?
 
     var isListening: Bool { state == .listening }
+    var currentAttempt: UUID? { generation.current }
+    var actionEpoch: UUID { generation.actionEpoch }
+    var isPermissionDraining: Bool { generation.draining != nil }
+
+    nonisolated private static func normalizedLocale(_ id: String) -> String {
+        id.replacingOccurrences(of: "_", with: "-").lowercased()
+    }
 
     nonisolated static func isLocaleSupported(_ localeIdentifier: String?) -> Bool {
         guard let id = localeIdentifier, !id.isEmpty else { return false }
-        let normalized = id.replacingOccurrences(of: "_", with: "-").lowercased()
+        let normalized = normalizedLocale(id)
         return SFSpeechRecognizer.supportedLocales().contains {
-            $0.identifier.replacingOccurrences(of: "_", with: "-").lowercased() == normalized
+            normalizedLocale($0.identifier) == normalized
         }
     }
 
-    /// Starts listening. `localeIdentifier` of nil falls back to the device locale (Tajik has no
-    /// Apple speech model, so callers pass `ru-RU` / `en-US` / `uz-UZ` where supported).
-    func start(localeIdentifier: String?, onFinish: @escaping (String) -> Void) async {
-        guard state != .listening else { return }
+    private static func localRecognizer(_ id: String) -> SFSpeechRecognizer? {
+        guard isLocaleSupported(id),
+              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: id)),
+              normalizedLocale(recognizer.locale.identifier) == normalizedLocale(id),
+              recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { return nil }
+        return recognizer
+    }
+
+    static func isLocalRecognitionAvailable(_ id: String) -> Bool {
+        localRecognizer(id) != nil
+    }
+
+    /// Explicit current route only. No nil/device-locale fallback and no
+    /// remote recognition fallback. Returns immediately with a reserved token.
+    @discardableResult
+    func start(localeIdentifier: String, renderedEpoch: UUID, isCurrent: @escaping () -> Bool,
+               onFinish: @escaping (String) -> Void) -> UUID? {
+        guard let attempt = generation.begin(renderedEpoch: renderedEpoch) else { return nil }
+        guard isCurrent(), Self.activePermissionAttempt == nil, Self.activeHardwareAttempt == nil,
+              Self.localRecognizer(localeIdentifier) != nil else {
+            // Nothing was submitted to the OS. Release only this unstarted
+            // reservation. Its rendered action has nonetheless been consumed.
+            generation.retire(attempt)
+            generation.finishPermission(attempt)
+            state = .unavailable("Speech recognition is unavailable.")
+            return nil
+        }
+        Self.activePermissionAttempt = attempt
         self.onFinish = onFinish
+        isCurrentRoute = isCurrent
         transcript = ""
-
-        guard await Self.requestSpeechAuthorization() else {
-            state = .unavailable("Speech recognition permission was not granted.")
-            return
+        state = .requesting
+        permissionTask = Task { [weak self] in
+            guard let self else {
+                // The task may begin after the old view/recognizer was released.
+                // Only this exact abandoned reservation can be cleared.
+                if Self.activePermissionAttempt == attempt { Self.activePermissionAttempt = nil }
+                return
+            }
+            await self.startReserved(attempt, localeIdentifier: localeIdentifier)
         }
-        guard await Self.requestMicrophoneAuthorization() else {
-            state = .unavailable("Microphone permission was not granted.")
-            return
+        return attempt
+    }
+
+    private func authorized(_ attempt: UUID) -> Bool {
+        generation.owns(attempt) && (isCurrentRoute?() ?? false)
+    }
+
+    private func startReserved(_ attempt: UUID, localeIdentifier: String) async {
+        // Permission continuations are not cancellable platform operations.
+        // A retired attempt drains before another permission request may begin.
+        defer {
+            if generation.finishPermission(attempt) {
+                permissionTask = nil
+                if Self.activePermissionAttempt == attempt { Self.activePermissionAttempt = nil }
+            }
+        }
+        guard !Task.isCancelled, authorized(attempt),
+              Self.localRecognizer(localeIdentifier) != nil else {
+            cancel(attempt); return
+        }
+        let speechAllowed = await Self.requestSpeechAuthorization()
+        guard !Task.isCancelled, authorized(attempt) else { cancel(attempt); return }
+        guard speechAllowed else {
+            fail(attempt, "Speech recognition permission was not granted."); return
+        }
+        let micAllowed = await Self.requestMicrophoneAuthorization()
+        guard !Task.isCancelled, authorized(attempt) else { cancel(attempt); return }
+        guard micAllowed else {
+            fail(attempt, "Microphone permission was not granted."); return
+        }
+        guard let recognizer = Self.localRecognizer(localeIdentifier),
+              Self.activeHardwareAttempt == nil, authorized(attempt) else {
+            fail(attempt, "Speech recognition is not available for this language."); return
         }
 
-        let locale = localeIdentifier.map(Locale.init(identifier:)) ?? Locale.current
-        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
-            state = .unavailable("Speech recognition is not available for this language.")
-            return
-        }
-
+        // No suspension from the final route/local capability check into
+        // microphone setup. Hardware ownership is specific to this attempt.
+        Self.activeHardwareAttempt = attempt
+        hardwareAttempt = attempt
+        self.recognizer = recognizer
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
@@ -63,17 +172,19 @@ final class VoiceRecognizer {
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
-            if recognizer.supportsOnDeviceRecognition {
-                request.requiresOnDeviceRecognition = true
-            }
+            request.requiresOnDeviceRecognition = true
             self.request = request
 
             let input = audioEngine.inputNode
             let format = input.outputFormat(forBus: 0)
-            input.removeTap(onBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0,
+                  authorized(attempt), recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
+                cancel(attempt); return
+            }
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                 request.append(buffer)
             }
+            installedTap = true
             audioEngine.prepare()
             try audioEngine.start()
             state = .listening
@@ -83,59 +194,90 @@ final class VoiceRecognizer {
                 let isFinal = result?.isFinal ?? false
                 let failed = error != nil
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.generation.owns(attempt) else { return }
+                    guard self.authorized(attempt), self.hardwareAttempt == attempt,
+                          self.state == .listening else { self.cancel(attempt); return }
+                    if failed {
+                        self.fail(attempt, "Speech recognition is unavailable.")
+                        return
+                    }
                     if let text, !text.isEmpty {
                         self.transcript = text
-                        self.armSilenceTimer()
+                        self.armSilenceTimer(attempt)
                     }
-                    if isFinal || failed {
-                        self.finish()
-                    }
+                    if isFinal { self.finish(attempt) }
                 }
             }
-            armSilenceTimer(seconds: 6)
+            armSilenceTimer(attempt, seconds: 6)
         } catch {
-            teardown()
-            state = .unavailable("Could not start the microphone.")
+            fail(attempt, "Could not start the microphone.")
         }
     }
 
-    /// Ends listening and delivers the best transcript so far.
-    func stop() {
-        finish()
+    /// Explicit stop delivers only the exact current authorized attempt.
+    /// Stopping while permission is pending is cancellation, not transcription.
+    func stop(_ attempt: UUID) {
+        guard generation.owns(attempt) else { return }
+        if state == .listening { finish(attempt) } else { cancel(attempt) }
     }
 
-    private func armSilenceTimer(seconds: Double = 1.6) {
+    func cancel(_ attempt: UUID) {
+        retire(attempt, next: .idle)
+    }
+
+    private func fail(_ attempt: UUID, _ message: String) {
+        retire(attempt, next: authorized(attempt) ? .unavailable(message) : .idle)
+    }
+
+    private func armSilenceTimer(_ attempt: UUID, seconds: Double = 1.6) {
+        guard authorized(attempt) else { cancel(attempt); return }
         silenceTask?.cancel()
         silenceTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            self?.finish()
+            self?.finish(attempt)
         }
     }
 
-    private func finish() {
-        guard state == .listening else { return }
+    private func finish(_ attempt: UUID) {
+        guard generation.owns(attempt) else { return }
+        guard state == .listening, authorized(attempt) else { cancel(attempt); return }
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        teardown()
-        state = .idle
         let callback = onFinish
-        onFinish = nil
-        if !text.isEmpty { callback?(text) }
+        let route = isCurrentRoute
+        retire(attempt, next: .idle)
+        if !text.isEmpty, route?() == true { callback?(text) }
     }
 
-    private func teardown() {
+    private func retire(_ attempt: UUID, next: State) {
+        guard generation.retire(attempt) else { return }
+        if generation.draining == attempt { permissionTask?.cancel() }
         silenceTask?.cancel()
         silenceTask = nil
-        if audioEngine.isRunning {
-            audioEngine.stop()
+        onFinish = nil
+        isCurrentRoute = nil
+        transcript = ""
+        teardown(attempt)
+        state = next
+    }
+
+    private func teardown(_ attempt: UUID) {
+        guard hardwareAttempt == attempt else { return }
+        if audioEngine.isRunning { audioEngine.stop() }
+        if installedTap {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            installedTap = false
         }
-        audioEngine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
         task?.cancel()
         request = nil
         task = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        recognizer = nil
+        hardwareAttempt = nil
+        if Self.activeHardwareAttempt == attempt {
+            Self.activeHardwareAttempt = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     // MARK: - Permissions

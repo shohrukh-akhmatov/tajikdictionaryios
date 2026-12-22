@@ -231,10 +231,19 @@ final class SettingsStore {
         return Int(floor(local / 86_400))
     }
 
+    /// Manual goals are explicit selections; keep an existing custom or legacy goal visible
+    /// until the learner chooses a supported target. Do not rewrite stored settings.
+    static func dailyGoalOptions(current: Int) -> [Int] {
+        let ladder = [5, 10, 15, 25, 35, 50]
+        guard current > 0, !ladder.contains(current) else { return ladder }
+        return (ladder + [current]).sorted()
+    }
+
     /// Cards per day needed to cover a ~120-card exam deck before the exam date.
     static func sprinterDailyPace(daysLeft: Int) -> Int {
         let d = max(1, daysLeft)
-        return min(30, max(5, (120 + d - 1) / d))
+        let roundedUp = 120 / d + (120 % d == 0 ? 0 : 1)
+        return min(50, max(5, roundedUp))
     }
 
     nonisolated static func buddyCode(for installId: String) -> String {
@@ -639,6 +648,17 @@ final class SettingsStore {
 
     var profiles: [LearnerProfile] {
         didSet {
+            // A role edit may preserve the active ID. Revoke captures made under the old
+            // role synchronously, including an adult → child → adult transition.
+            let previousMatches = oldValue.filter { $0.id == activeProfileId }
+            let currentMatches = profiles.filter { $0.id == activeProfileId }
+            if previousMatches.count != 1 || currentMatches.count != 1
+                || previousMatches.first?.id.utf8.elementsEqual(activeProfileId.utf8) != true
+                || currentMatches.first?.id.utf8.elementsEqual(activeProfileId.utf8) != true
+                || previousMatches.first?.kind != currentMatches.first?.kind
+                || previousMatches.first?.createdAtMs != currentMatches.first?.createdAtMs {
+                invalidateSavedWordRoutes()
+            }
             if let data = try? JSONEncoder().encode(profiles) {
                 defaults.set(data, forKey: Keys.profilesData)
             }
@@ -649,7 +669,7 @@ final class SettingsStore {
 
     var activeProfileId: String {
         didSet {
-            if activeProfileId != oldValue { invalidateSavedWordRoutes() }
+            if !activeProfileId.utf8.elementsEqual(oldValue.utf8) { invalidateSavedWordRoutes() }
             defaults.set(activeProfileId, forKey: Keys.activeProfileId)
         }
     }
@@ -688,8 +708,14 @@ final class SettingsStore {
         didSet { defaults.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
     }
 
+    /// Process-local receipt fence for explicit dictionary-mode actions, including ABA.
+    private(set) var dictionaryModeActivation = UUID()
+
     var mode: DictionaryMode {
-        didSet { defaults.set(mode.rawValue, forKey: Keys.mode) }
+        didSet {
+            if mode != oldValue { dictionaryModeActivation = UUID() }
+            defaults.set(mode.rawValue, forKey: Keys.mode)
+        }
     }
 
     var appLanguage: AppLanguage {
@@ -746,13 +772,207 @@ final class SettingsStore {
         "english_practice_v1_\(profile)_\(mode.rawValue)"
     }
 
-    @discardableResult
-    func savePractice(_ state: PracticeState, sessionID: UUID) -> Bool {
-        guard studyMode.supportsEnglishPractice, sessionID == practiceSessionID,
-              let data = try? JSONEncoder().encode(state) else { return false }
-        defaults.set(data, forKey: practiceKey(activeProfile.id, studyMode))
-        practiceState = state
-        return true
+    struct PracticeCheckOrigin: Equatable, Sendable {
+        fileprivate let settingsID: ObjectIdentifier
+        fileprivate let profileID: [UInt8]
+        fileprivate let profileCreatedAtMs: Int64
+        fileprivate let profileRole: String
+        fileprivate let activation: UUID
+        fileprivate let studyMode: DictionaryMode
+        fileprivate let studySession: UUID
+        fileprivate let mountGeneration: UUID
+        fileprivate let contextID: ObjectIdentifier
+        fileprivate let containerID: ObjectIdentifier
+
+        fileprivate func sameRegisteredOwner(as other: Self) -> Bool {
+            settingsID == other.settingsID && profileID == other.profileID
+                && profileCreatedAtMs == other.profileCreatedAtMs && profileRole == other.profileRole
+                && activation == other.activation && studyMode == other.studyMode
+                && contextID == other.contextID && containerID == other.containerID
+        }
+    }
+
+    struct PracticeCheckLaunchReceipt: Identifiable, Equatable, Sendable {
+        let id: UUID
+        fileprivate let owner: PracticeCheckOrigin
+        fileprivate let previousAttempt: UUID?
+        fileprivate let generation: UUID
+    }
+
+    @MainActor
+    func capturePracticeCheckLaunchReceipt(owningContext: ModelContext,
+                                          mountedOrigin: SavedWordProfileOrigin?) -> PracticeCheckLaunchReceipt? {
+        guard let owner = capturePracticeCheckOrigin(owningContext: owningContext,
+                                                      mountedOrigin: mountedOrigin) else { return nil }
+        return .init(id: UUID(), owner: owner, previousAttempt: practiceCheckAttempt, generation: practiceCheckLaunchGeneration)
+    }
+
+    @MainActor
+    func isCurrentPracticeCheckLaunch(_ receipt: PracticeCheckLaunchReceipt, owningContext: ModelContext,
+                                      mountedOrigin: SavedWordProfileOrigin?) -> Bool {
+        practiceCheckLaunchGeneration == receipt.generation && practiceCheckAttempt == receipt.previousAttempt
+            && capturePracticeCheckOrigin(owningContext: owningContext, mountedOrigin: mountedOrigin) == receipt.owner
+    }
+
+    private enum PracticeCheckPreferenceValue: Equatable {
+        case missing
+        case bytes(Data)
+        case unsupported
+    }
+
+    private struct PracticeCheckPreferenceSnapshot {
+        let key: String
+        let value: PracticeCheckPreferenceValue
+    }
+
+    @ObservationIgnored private var practiceCheckPreference: PracticeCheckPreferenceSnapshot?
+    private var practiceCheckLaunchGeneration = UUID()
+    private var practiceCheckMountGeneration = UUID()
+    private(set) var practiceCheckAttempt: UUID?
+
+    private func readPracticeCheckPreference(_ key: String) -> PracticeCheckPreferenceValue {
+        guard let value = defaults.object(forKey: key) else { return .missing }
+        guard let bytes = value as? Data else { return .unsupported }
+        return .bytes(bytes)
+    }
+
+    private func practiceCheckKey(_ origin: PracticeCheckOrigin) -> String {
+        practiceKey(String(decoding: origin.profileID, as: UTF8.self), origin.studyMode)
+    }
+
+    @MainActor
+    private func verifyPracticeCheckPreimage(_ origin: PracticeCheckOrigin) -> PracticeCheckPreferenceSnapshot? {
+        let key = practiceCheckKey(origin)
+        guard let preimage = practiceCheckPreference, preimage.key == key,
+              readPracticeCheckPreference(key) == preimage.value else {
+            // Retire the attempt and open the newly observed local value, never overwrite it from a stale draft.
+            reloadPlacementValues(for: String(decoding: origin.profileID, as: UTF8.self), mode: origin.studyMode)
+            return nil
+        }
+        return preimage
+    }
+
+    @MainActor
+    func currentPracticeCheckState(owningContext: ModelContext, mountedOrigin: SavedWordProfileOrigin?,
+                                   origin: PracticeCheckOrigin) -> PracticeState? {
+        guard capturePracticeCheckOrigin(owningContext: owningContext, mountedOrigin: mountedOrigin) == origin,
+              let preimage = practiceCheckPreference, preimage.key == practiceCheckKey(origin),
+              readPracticeCheckPreference(preimage.key) == preimage.value else { return nil }
+        return practiceState
+    }
+
+    @MainActor
+    func capturePracticeCheckOrigin(owningContext: ModelContext,
+                                    mountedOrigin: SavedWordProfileOrigin?) -> PracticeCheckOrigin? {
+        let id = activeProfileId
+        let registered = profiles.filter { $0.id == id }
+        guard studyMode.supportsEnglishPractice, let mountedOrigin,
+              registered.count == 1, let profile = registered.first,
+              profile.id.utf8.elementsEqual(id.utf8),
+              mountedOrigin.profileID.utf8.elementsEqual(id.utf8),
+              mountedOrigin.activation == savedWordActivation,
+              let container = containersByProfile[id], owningContext.container === container,
+              mountedOrigin.containerID == ObjectIdentifier(container) else { return nil }
+        return PracticeCheckOrigin(settingsID: ObjectIdentifier(self), profileID: Array(id.utf8),
+                                   profileCreatedAtMs: profile.createdAtMs, profileRole: profile.kind.rawValue,
+                                   activation: savedWordActivation, studyMode: studyMode,
+                                   studySession: practiceSessionID, mountGeneration: practiceCheckMountGeneration,
+                                   contextID: ObjectIdentifier(owningContext),
+                                   containerID: ObjectIdentifier(container))
+    }
+
+    /// Only a fresh screen may recover an externally replaced preference.
+    /// Re-read the exact current registered owner's value without writing it.
+    /// Existing invalidated mounts must not call this to acquire a new session.
+    @MainActor
+    func prepareFreshPracticeCheckMount(owningContext: ModelContext,
+                                       mountedOrigin: SavedWordProfileOrigin?,
+                                       launch: PracticeCheckLaunchReceipt) -> PracticeCheckOrigin? {
+        guard isCurrentPracticeCheckLaunch(launch, owningContext: owningContext, mountedOrigin: mountedOrigin) else { return nil }
+        let captured = launch.owner
+        if currentPracticeCheckState(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: captured) != nil {
+            guard isCurrentPracticeCheckLaunch(launch, owningContext: owningContext, mountedOrigin: mountedOrigin) else { return nil }
+            // Supersede the old mounted screen even when the stored bytes
+            // are unchanged and neither screen has started an attempt.
+            // Do not invalidate other learning routes' practiceSessionID.
+            practiceCheckAttempt = nil
+            practiceCheckMountGeneration = UUID()
+            practiceCheckLaunchGeneration = UUID()
+            guard let admitted = capturePracticeCheckOrigin(owningContext: owningContext, mountedOrigin: mountedOrigin),
+                  admitted.sameRegisteredOwner(as: captured), admitted.studySession == captured.studySession,
+                  admitted.mountGeneration != captured.mountGeneration,
+                  currentPracticeCheckState(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: admitted) != nil,
+                  capturePracticeCheckOrigin(owningContext: owningContext, mountedOrigin: mountedOrigin) == admitted,
+                  practiceCheckAttempt == nil else { return nil }
+            return admitted
+        }
+        // The cached read is stale or unusable. Retire the old attempt/session
+        // before exposing any replacement, and keep malformed data untouched.
+        guard isCurrentPracticeCheckLaunch(launch, owningContext: owningContext, mountedOrigin: mountedOrigin) else { return nil }
+        reloadPlacementValues(for: String(decoding: captured.profileID, as: UTF8.self), mode: captured.studyMode)
+        guard let recovered = capturePracticeCheckOrigin(owningContext: owningContext, mountedOrigin: mountedOrigin),
+              recovered.sameRegisteredOwner(as: captured),
+              recovered.mountGeneration != captured.mountGeneration, recovered.studySession != captured.studySession,
+              currentPracticeCheckState(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: recovered) != nil,
+              capturePracticeCheckOrigin(owningContext: owningContext, mountedOrigin: mountedOrigin) == recovered,
+              practiceCheckAttempt == nil else { return nil }
+        // The renewed session already invalidates the prior launch receipt.
+        return recovered
+    }
+
+    @MainActor
+    func beginPracticeCheck(owningContext: ModelContext, mountedOrigin: SavedWordProfileOrigin?,
+                            origin: PracticeCheckOrigin) -> UUID? {
+        guard capturePracticeCheckOrigin(owningContext: owningContext, mountedOrigin: mountedOrigin) == origin,
+              verifyPracticeCheckPreimage(origin) != nil else { return nil }
+        let attempt = UUID()
+        practiceCheckAttempt = attempt
+        practiceCheckLaunchGeneration = UUID()
+        return attempt
+    }
+
+    @MainActor
+    func endPracticeCheck(attempt: UUID) {
+        if practiceCheckAttempt == attempt {
+            practiceCheckAttempt = nil
+            practiceCheckLaunchGeneration = UUID()
+        }
+    }
+
+    @MainActor
+    private func hasPracticeCheckAuthority(owningContext: ModelContext, mountedOrigin: SavedWordProfileOrigin?,
+                                           origin: PracticeCheckOrigin, attempt: UUID) -> Bool {
+        practiceCheckAttempt == attempt
+            && capturePracticeCheckOrigin(owningContext: owningContext, mountedOrigin: mountedOrigin) == origin
+    }
+
+    @MainActor
+    func ownsPracticeCheck(owningContext: ModelContext, mountedOrigin: SavedWordProfileOrigin?,
+                           origin: PracticeCheckOrigin, attempt: UUID) -> Bool {
+        hasPracticeCheckAuthority(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: origin, attempt: attempt)
+            && currentPracticeCheckState(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: origin) != nil
+    }
+
+    @MainActor
+    func savePractice(_ state: PracticeState, owningContext: ModelContext, mountedOrigin: SavedWordProfileOrigin?,
+                      origin: PracticeCheckOrigin, attempt: UUID) -> Bool {
+        guard hasPracticeCheckAuthority(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: origin, attempt: attempt),
+              let data = try? JSONEncoder().encode(state),
+              let preimage = verifyPracticeCheckPreimage(origin) else { return false }
+        defaults.set(data, forKey: preimage.key)
+        let observed = readPracticeCheckPreference(preimage.key)
+        guard hasPracticeCheckAuthority(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: origin, attempt: attempt) else { return false }
+        // This compares process-local preference values; it is not a disk flush or cross-process CAS.
+        if observed == .bytes(data) {
+            practiceCheckPreference = PracticeCheckPreferenceSnapshot(key: preimage.key, value: observed)
+            practiceState = state
+            return true
+        }
+        if observed != preimage.value {
+            // An unexpected changed value has unknown provenance. Its contents survive; old callbacks do not.
+            reloadPlacementValues(for: String(decoding: origin.profileID, as: UTF8.self), mode: origin.studyMode)
+        }
+        return false
     }
 
     // MARK: - Weekly Challenges (per profile, WEEKLY_CHALLENGES.md §7)
@@ -905,11 +1125,24 @@ final class SettingsStore {
 
     private func reloadPlacementValues(for profileId: String, mode: DictionaryMode) {
         practiceSessionID = UUID()
+        practiceCheckAttempt = nil
+        practiceCheckPreference = nil
+        practiceCheckLaunchGeneration = UUID()
+        practiceCheckMountGeneration = UUID()
         practiceState = PracticeState()
-        guard mode.supportsEnglishPractice,
-              let data = defaults.data(forKey: practiceKey(profileId, mode)),
-              let state = try? JSONDecoder().decode(PracticeState.self, from: data) else { return }
-        practiceState = state
+        guard mode.supportsEnglishPractice else { return }
+        let key = practiceKey(profileId, mode)
+        let raw = readPracticeCheckPreference(key)
+        switch raw {
+        case .missing:
+            practiceCheckPreference = PracticeCheckPreferenceSnapshot(key: key, value: raw)
+        case .bytes(let data):
+            guard let state = try? JSONDecoder().decode(PracticeState.self, from: data) else { return }
+            practiceCheckPreference = PracticeCheckPreferenceSnapshot(key: key, value: raw)
+            practiceState = state
+        case .unsupported:
+            break
+        }
     }
 
     var diagnosticWeakGrammarUnitIds: [String] { [] }
@@ -1237,6 +1470,28 @@ final class SettingsStore {
 
     var activeModelContainer: ModelContainer? {
         try? modelContainer(for: activeProfile.id)
+    }
+
+    /// Identity only: a validation must never open, create or reconcile a store.
+    func registeredModelContainerID(for profileId: String) -> ObjectIdentifier? {
+        containersByProfile[profileId].map { ObjectIdentifier($0) }
+    }
+
+    /// Read-only observation of actual raw registry and existing cached
+    /// configurations. Never lazily opens, creates or reconciles a store.
+    func qualifiedStoreRegistrationObservation() -> QualifiedStoreRegistrationObservation {
+        let cached = containersByProfile.map { entry -> QualifiedStoreCachedConfiguration in
+            let configurations = entry.value.configurations
+            let configuration = configurations.count == 1 ? configurations.first : nil
+            return .init(profileID: entry.key, containerID: ObjectIdentifier(entry.value),
+                url: configuration?.url, persistent: configuration?.isStoredInMemoryOnly == false)
+        }.sorted { $0.profileID.utf8.lexicographicallyPrecedes($1.profileID.utf8) }
+        return .init(settingsID: ObjectIdentifier(self),
+            rawProfiles: defaults.object(forKey: Keys.profilesData) as? Data,
+            rawActiveID: defaults.object(forKey: Keys.activeProfileId) as? String,
+            observedProfiles: profiles, observedActiveID: activeProfileId, activation: savedWordActivation,
+            applicationSupportRoot: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+            cached: cached)
     }
 
     func modelContainer(for profileId: String) throws -> ModelContainer {

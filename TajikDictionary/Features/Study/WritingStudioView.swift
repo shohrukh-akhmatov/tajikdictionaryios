@@ -9,24 +9,131 @@ struct WritingPrompt: Identifiable {
     let targetWords: [String]
 }
 
+struct WritingStudioOwner: Equatable {
+    let settingsID: ObjectIdentifier
+    let profileID: [UInt8]
+    let profileCreatedAtMs: Int64
+    let role: String
+    let activation: UUID
+    let session: UUID
+    let mode: DictionaryMode
+    let contextID: ObjectIdentifier
+    let containerID: ObjectIdentifier
+
+    @MainActor
+    static func verified(_ origin: SavedWordProfileOrigin?, context: ModelContext,
+                         settings: SettingsStore) -> Self? {
+        guard let origin,
+              origin.isCurrent(settings: settings, context: context),
+              origin.profileID.utf8.elementsEqual(settings.activeProfileId.utf8) else { return nil }
+        let profiles = settings.profiles.filter { $0.id.utf8.elementsEqual(origin.profileID.utf8) }
+        guard profiles.count == 1, let profile = profiles.first,
+              settings.registeredModelContainerID(for: profile.id) == origin.containerID else { return nil }
+        return Self(settingsID: ObjectIdentifier(settings), profileID: Array(profile.id.utf8),
+                    profileCreatedAtMs: profile.createdAtMs, role: profile.kind.rawValue,
+                    activation: origin.activation, session: settings.practiceSessionID,
+                    mode: settings.studyMode, contextID: ObjectIdentifier(context),
+                    containerID: origin.containerID)
+    }
+}
+
+/// Only the same live draft, prompt, mounted learner and visit may receive
+/// advisory output. Edits rotate revision even on an A -> B -> A change.
+struct WritingStudioCheck: Equatable {
+    let owner: WritingStudioOwner
+    let visit: UUID
+    let revision: UUID
+    let draft: [UInt8]
+    let level: String
+    let promptID: String
+    let dueWords: [[UInt8]]
+    let targetWords: [[UInt8]]
+
+    func admits(_ current: Self?, isCancelled: Bool) -> Bool {
+        !isCancelled && current == self
+    }
+}
+
 struct WritingStudioView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.savedWordProfileOrigin) private var mountedOrigin
     @Query private var flashcards: [FlashcardProgress]
 
     @State private var selectedLevel = "B1"
     @State private var userText = ""
-    @State private var analysisResult: WritingAnalysisResult?
+    @State private var suggestions: [WritingGrammarIssue]?
+    @State private var resultCheck: WritingStudioCheck?
+    @State private var activeCheckID: UUID?
     @State private var isAnalyzing = false
     @State private var analysisTask: Task<Void, Never>?
     @State private var timerRemaining = 60
     @State private var timerActive = false
     @State private var timerTask: Task<Void, Never>?
-    @State private var sessionId = UUID().uuidString
-    @State private var creditedWords: [String] = []
+    @State private var owner: WritingStudioOwner?
+    @State private var didCaptureOwner = false
+    @State private var visit: UUID?
+    @State private var revision = UUID()
+
+    private var currentOwner: WritingStudioOwner? {
+        WritingStudioOwner.verified(mountedOrigin, context: modelContext, settings: settings)
+    }
+
+    private var ownsMountedStore: Bool {
+        settings.plusActive && visit != nil && owner != nil && owner == currentOwner
+    }
+
+    private var currentCheck: WritingStudioCheck? {
+        guard ownsMountedStore, let owner, let visit else { return nil }
+        return WritingStudioCheck(owner: owner, visit: visit, revision: revision,
+                                  draft: Array(userText.utf8), level: selectedLevel,
+                                  promptID: activePrompt.id,
+                                  dueWords: dueWords.map { Array($0.utf8) },
+                                  targetWords: activePrompt.targetWords.map { Array($0.utf8) })
+    }
+
+    private func ownsVisit(_ expected: UUID?) -> Bool {
+        expected != nil && visit == expected && ownsMountedStore
+    }
+
+    private func draftBinding(_ expected: UUID?) -> Binding<String> {
+        Binding(get: { ownsVisit(expected) ? userText : "" }, set: { proposed in
+            guard ownsVisit(expected), !userText.utf8.elementsEqual(proposed.utf8) else { return }
+            invalidateAnalysis()
+            userText = proposed
+        })
+    }
+
+    private func levelBinding(_ expected: UUID?) -> Binding<String> {
+        Binding(get: { selectedLevel }, set: { proposed in
+            guard ownsVisit(expected), prompts.contains(where: { $0.level == proposed }),
+                  proposed != selectedLevel else { return }
+            invalidateAnalysis()
+            selectedLevel = proposed
+        })
+    }
+
+    private func invalidateAnalysis() {
+        revision = UUID()
+        analysisTask?.cancel()
+        analysisTask = nil
+        activeCheckID = nil
+        isAnalyzing = false
+        suggestions = nil
+        resultCheck = nil
+    }
+
+    private func revokeVisit() {
+        visit = nil
+        timerActive = false
+        timerTask?.cancel()
+        timerTask = nil
+        invalidateAnalysis()
+    }
 
     private var dueWords: [String] {
+        guard ownsMountedStore else { return [] }
         let now = Date.now
         return flashcards
             .filter { !$0.isKnownSkipped && $0.nextReviewAt <= now }
@@ -63,24 +170,50 @@ struct WritingStudioView: View {
     }
 
     var body: some View {
-        if settings.plusActive {
-            studio
-        } else {
-            StudyLockScreen(message: "Unlock Writing Studio, timed prompts and offline feedback.")
+        Group {
+            if !settings.plusActive {
+                StudyLockScreen(message: "Unlock Writing Studio, timed prompts and offline feedback.")
+            } else if ownsMountedStore {
+                studio
+            } else {
+                NavigationStack {
+                    if didCaptureOwner {
+                        Button(AppLanguage.localized("Close")) { dismiss() }
+                    } else {
+                        ProgressView()
+                    }
+                }
+            }
         }
+        .onAppear {
+            if !didCaptureOwner {
+                didCaptureOwner = true
+                owner = currentOwner
+            }
+            if visit == nil, owner != nil, owner == currentOwner { visit = UUID() }
+        }
+        .onChange(of: currentOwner) { _, _ in
+            if owner != currentOwner { revokeVisit() }
+        }
+        .onChange(of: settings.plusActive) { _, unlocked in
+            revokeVisit()
+            if unlocked, owner != nil, owner == currentOwner { visit = UUID() }
+        }
+        .onDisappear { revokeVisit() }
     }
 
     private var studio: some View {
-        NavigationStack {
+        let renderedVisit = visit
+        let renderedCheck = currentCheck
+        return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Picker("Level", selection: $selectedLevel) {
+                    Picker("Level", selection: levelBinding(renderedVisit)) {
                         Text("A2").tag("A2")
                         Text("B1").tag("B1")
                         Text("IELTS").tag("IELTS")
                     }
                     .pickerStyle(.segmented)
-                    .disabled(analysisResult != nil)
 
                     if !dueWords.isEmpty {
                         AppCard(backgroundColor: AppTheme.accentSoft) {
@@ -91,7 +224,7 @@ struct WritingStudioView: View {
                                         .foregroundStyle(AppTheme.accent)
                                     Spacer()
                                     Button {
-                                        toggleTimer()
+                                        toggleTimer(renderedVisit)
                                     } label: {
                                         Text(timerActive ? "\(timerRemaining)s · Stop" : (timerRemaining < 60 ? "Resume \(timerRemaining)s" : "Start 60s"))
                                             .font(.caption.monospacedDigit().bold())
@@ -100,10 +233,9 @@ struct WritingStudioView: View {
                                             .background(timerActive ? Color.orange.opacity(0.2) : AppTheme.card, in: Capsule())
                                     }
                                     .buttonStyle(.adaptivePlain)
-                                    .disabled(analysisResult != nil)
                                 }
 
-                                Text("FSRS queue words turn green as you write them:")
+                                Text(AppLanguage.localized("Writing Studio highlights word matches, not correct usage."))
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textSecondary)
 
@@ -114,8 +246,8 @@ struct WritingStudioView: View {
                                             .font(.caption.bold())
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 4)
-                                            .background(used ? Color.green.opacity(0.2) : AppTheme.card, in: Capsule())
-                                            .foregroundStyle(used ? .green : AppTheme.textPrimary)
+                                            .background(used ? AppTheme.accent.opacity(0.2) : AppTheme.card, in: Capsule())
+                                            .foregroundStyle(used ? AppTheme.accent : AppTheme.textPrimary)
                                     }
                                 }
                             }
@@ -138,8 +270,8 @@ struct WritingStudioView: View {
                                         .font(.caption2.bold())
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3)
-                                        .background(used ? Color.green.opacity(0.18) : AppTheme.cardSubtle, in: Capsule())
-                                        .foregroundStyle(used ? .green : AppTheme.textSecondary)
+                                        .background(used ? AppTheme.accent.opacity(0.18) : AppTheme.cardSubtle, in: Capsule())
+                                        .foregroundStyle(used ? AppTheme.accent : AppTheme.textSecondary)
                                 }
                             }
                         }
@@ -147,8 +279,7 @@ struct WritingStudioView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        TextEditor(text: $userText)
-                        .disabled(analysisResult != nil)
+                        TextEditor(text: draftBinding(renderedVisit))
                             .frame(minHeight: 160)
                             .padding(8)
                             .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12))
@@ -169,44 +300,36 @@ struct WritingStudioView: View {
                     }
 
                     Button {
-                        evaluateWriting()
+                        evaluateWriting(renderedCheck)
                     } label: {
                         HStack(spacing: 8) {
                             if isAnalyzing {
                                 ProgressView().controlSize(.small)
                             }
-                            Text("Check Grammar & Award FSRS Credit")
+                            Text(AppLanguage.localized("Check writing offline"))
                                 .font(.headline)
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
-                    .disabled(isAnalyzing || analysisResult != nil || userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isAnalyzing || renderedCheck == nil || userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    if let result = analysisResult {
+                    if let issues = suggestions, let resultCheck,
+                       resultCheck.admits(currentCheck, isCancelled: false) {
                         AppCard(backgroundColor: Color.blue.opacity(0.08)) {
                             VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Label("Offline Coach Score: \(String(format: "%.1f", result.scoreOutOfTen))/10", systemImage: "checkmark.seal.fill")
-                                        .font(.headline)
-                                        .foregroundStyle(.blue)
-                                    Spacer()
-                                    Text("\(result.wordCount) words")
+                                Label(AppLanguage.localized("Practice notes"), systemImage: "note.text")
+                                    .font(.headline)
+                                Text(AppLanguage.localized("These offline tips check a few patterns. Reread your draft to see whether each highlighted word fits what you meant."))
+                                    .font(.subheadline)
+                                if issues.isEmpty {
+                                    Text(AppLanguage.localized("No common patterns were flagged. Your writing has not been graded."))
                                         .font(.caption)
                                         .foregroundStyle(AppTheme.textSecondary)
                                 }
 
-                                Text(result.summary)
-                                    .font(.subheadline)
-
-                                if !creditedWords.isEmpty {
-                                    Text("FSRS Production credit +20 XP awarded for: \(creditedWords.joined(separator: ", "))")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(.green)
-                                }
-
-                                ForEach(result.issues) { issue in
+                                ForEach(issues) { issue in
                                     Divider()
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text("\"\(issue.snippet)\"")
@@ -214,16 +337,6 @@ struct WritingStudioView: View {
                                             .foregroundStyle(.orange)
                                         Text(issue.suggestion)
                                             .font(.caption)
-                                        Text(issue.explanation)
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                        NavigationLink {
-                                            GrammarTopicLessonView(topicId: issue.grammarTopicId, repository: GrammarRepository())
-                                        } label: {
-                                            Label("Practice \(issue.grammarTopicId)", systemImage: "arrow.right.circle")
-                                                .font(.caption2.bold())
-                                                .foregroundStyle(AppTheme.accent)
-                                        }
                                     }
                                 }
                             }
@@ -238,17 +351,14 @@ struct WritingStudioView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button("Close") { revokeVisit(); dismiss() }
                 }
-            }
-            .onDisappear {
-                timerTask?.cancel()
-                analysisTask?.cancel()
             }
         }
     }
 
-    private func toggleTimer() {
+    private func toggleTimer(_ expected: UUID?) {
+        guard ownsVisit(expected) else { return }
         if timerActive {
             timerActive = false
             timerTask?.cancel()
@@ -260,9 +370,9 @@ struct WritingStudioView: View {
         timerActive = true
         timerTask?.cancel()
         timerTask = Task { @MainActor in
-            while timerActive && timerRemaining > 0 && !Task.isCancelled {
+            while ownsVisit(expected) && timerActive && timerRemaining > 0 && !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled && timerActive else { break }
+                guard !Task.isCancelled && ownsVisit(expected) && timerActive else { break }
                 timerRemaining = max(0, timerRemaining - 1)
                 if timerRemaining == 0 {
                     timerActive = false
@@ -271,15 +381,19 @@ struct WritingStudioView: View {
         }
     }
 
-    private func evaluateWriting() {
-        guard !isAnalyzing, analysisResult == nil else { return }
+    private func evaluateWriting(_ expected: WritingStudioCheck?) {
+        guard let expected, expected.admits(currentCheck, isCancelled: false),
+              !isAnalyzing, !userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         timerActive = false
         timerTask?.cancel()
 
-        let textSnapshot = userText
-        let dueSnapshot = dueWords
-        let targetSnapshot = activePrompt.targetWords
-        let promptId = activePrompt.id
+        let textSnapshot = String(decoding: expected.draft, as: UTF8.self)
+        let dueSnapshot = expected.dueWords.map { String(decoding: $0, as: UTF8.self) }
+        let targetSnapshot = expected.targetWords.map { String(decoding: $0, as: UTF8.self) }
+        let checkID = UUID()
+        activeCheckID = checkID
+        suggestions = nil
+        resultCheck = nil
         isAnalyzing = true
 
         analysisTask = Task { @MainActor in
@@ -288,83 +402,14 @@ struct WritingStudioView: View {
                 dueWords: dueSnapshot,
                 targetWords: targetSnapshot
             )
-            guard !Task.isCancelled else {
-                isAnalyzing = false
-                return
-            }
-            isAnalyzing = false
+            // An obsolete completion must not clear a newer request.
+            guard activeCheckID == checkID else { return }
+            activeCheckID = nil
             analysisTask = nil
-            analysisResult = result
-            applyWritingEvaluation(result: result, promptId: promptId)
+            isAnalyzing = false
+            guard expected.admits(currentCheck, isCancelled: Task.isCancelled) else { return }
+            suggestions = result.issues
+            resultCheck = expected
         }
-    }
-
-    private func applyWritingEvaluation(result: WritingAnalysisResult, promptId: String) {
-        let now = Date.now
-        var updatedHeadwords: [String] = []
-        for word in result.usedDueWords {
-            guard let card = flashcards.first(where: { $0.headword.caseInsensitiveCompare(word) == .orderedSame }) else {
-                continue
-            }
-            let currentFsrs = FsrsState(
-                stabilityDays: card.stabilityDays,
-                difficulty: card.difficulty,
-                reps: card.repetitions,
-                lapses: card.lapses,
-                vocabState: VocabState(rawValue: card.vocabState) ?? .learning,
-                recognitionReps: card.recognitionReps,
-                productionReps: card.productionReps,
-                contextReps: card.contextReps,
-                listeningReps: card.listeningReps,
-                formReps: card.formReps,
-                collocationReps: card.collocationReps,
-                calibratedGuesses: card.calibratedGuesses,
-                overconfidentErrors: card.overconfidentErrors
-            )
-            let elapsed = card.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
-            let scheduled = FsrsScheduler.review(
-                current: currentFsrs,
-                rating: .good,
-                elapsedDays: elapsed,
-                now: now,
-                context: ReviewContext(skill: .production, isFormPrompt: true)
-            )
-            card.stabilityDays = scheduled.state.stabilityDays
-            card.difficulty = scheduled.state.difficulty
-            card.repetitions = scheduled.state.reps
-            card.lapses = scheduled.state.lapses
-            card.intervalDays = max(1, scheduled.intervalDays)
-            card.nextReviewAt = scheduled.nextReviewAt
-            card.lastReviewedAt = now
-            card.vocabState = scheduled.state.vocabState.rawValue
-            card.productionReps = scheduled.state.productionReps
-            card.formReps = scheduled.state.formReps
-            updatedHeadwords.append(card.headword)
-        }
-        creditedWords = updatedHeadwords
-
-        for issue in result.issues {
-            settings.recordErrorEvent(
-                context: modelContext,
-                category: "writing:\(issue.grammarTopicId)",
-                source: "writing_studio",
-                itemId: promptId,
-                sessionId: sessionId,
-                expectedText: issue.suggestion,
-                actualText: issue.snippet
-            )
-        }
-
-        let dk = WordGameEngine.dateKey(for: now)
-        let xp = 10 + (updatedHeadwords.count * 10)
-        if let today = try? DailyStudyLog.forDay(dk, in: modelContext) {
-            today.xpEarned += xp
-            today.wordsReviewed += updatedHeadwords.count
-            today.correctReviews += updatedHeadwords.count
-            today.studySeconds += 60
-            today.roundsCompleted += 1
-        }
-        try? modelContext.save()
-        settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
     }
 }

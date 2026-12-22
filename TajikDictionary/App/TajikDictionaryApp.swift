@@ -1,6 +1,7 @@
 import CoreSpotlight
 import SwiftData
 import SwiftUI
+import UIKit
 
 private struct DictionaryRepositoryKey: EnvironmentKey {
     static let defaultValue: DictionaryRepository? = {
@@ -32,15 +33,15 @@ struct RootView: View {
     @State private var requestedSearchSegment: DictionarySegment? = nil
     @State private var showYouSheet = false
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
     @State private var showOnboarding = false
-    @State private var placementAfterOnboarding = false
-    @State private var showPlacementTest = false
+    @State private var placementLaunch: SettingsStore.PracticeCheckLaunchReceipt?
+    @State private var pendingGrammarPlacement: SettingsStore.PracticeCheckLaunchReceipt?
+    private var showPlacementTest: Bool { placementLaunch != nil }
     @State private var defaultTabApplied = false
     @State private var quickLookupQuery: String? = nil
-    @State private var showQuickPractice = false
-    @State private var practiceSize = 5
-    @State private var starterPractice = false
-    @State private var comebackCardIds: [Int64] = []
+    @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
+    @State private var quickPractice: WordGameLaunchReceipt?
     @State private var showListening = false
     @State private var showReader = false
     @State private var showGradedReader = false
@@ -52,39 +53,61 @@ struct RootView: View {
     @State private var requestedGrammarTopic: GrammarTopicSheetTarget?
     @State private var requestedMediaId: MediaSheetTarget?
     @State private var pendingDuelInviteCode = ""
+    @State private var privateCallIngress = PrivateCallIngressState()
 
     private var quickLookupBinding: Binding<String?> { $quickLookupQuery }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
+        let renderedPractice = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+        let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext,
+                                                                           mountedOrigin: wordGameOrigin)
+        let registeredPrivateOwner = privateRegisteredOwner
+        let renderedPrivateVisit = privateCallIngress.rootVisit
+        let renderedPrivateEpoch = privateCallIngress.routeEpoch
+        let privateCopy = PrivateCallIngressCopy.forLanguage(settings.appLanguage)
+        TabView(selection: Binding(get: { selectedTab }, set: { tab in
+            if tab != selectedTab {
+                privateCallIngress.revokeRoute()
+                selectedTab = tab
+            }
+        })) {
             SearchView(
                 deepLinkEntryId: $deepLinkEntryId,
                 requestedSegment: $requestedSearchSegment,
-                onOpenYou: { showYouSheet = true },
+                onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true },
                 todayDashboard: settings.activeProfile.isChild ? nil : {
                     AnyView(
                         TodayView(
                             onContinuePractice: { count, starter in
-                                practiceSize = count
-                                starterPractice = starter
-                                comebackCardIds = []
-                                showQuickPractice = true
+                                guard quickPractice == nil, let renderedPractice,
+                                      renderedPractice.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
+                                privateCallIngress.revokeRoute()
+                                quickPractice = renderedPractice.receipt(source: .smartMix, roundSize: count, isStarterRound: starter)
                             },
                             onStartComeback: { ids in
-                                comebackCardIds = ids
-                                showQuickPractice = true
+                                guard quickPractice == nil, let renderedPractice, !ids.isEmpty,
+                                      renderedPractice.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
+                                privateCallIngress.revokeRoute()
+                                quickPractice = renderedPractice.receipt(source: .smartMix, roundSize: ids.count, priorityCardIds: ids)
                             },
                             onOpenSearch: {},
-                            onOpenListening: { showListening = true },
-                            onOpenReader: { showReader = true },
-                            onOpenYou: { showYouSheet = true },
-                            onOpenGrammarFsrsReview: { showGrammarFsrsReview = true },
-                            onOpenGrammarUnit: { unitId in requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId) },
-                            onOpenGradedReader: { showGradedReader = true },
-                            onOpenWritingStudio: { showWritingStudio = true },
-                            onOpenPronunciationLab: { showPronunciationLab = true },
-                            onOpenFluencySprint: { showFluencySprint = true },
-                            onOpenGrammarTopic: { topicId in requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) },
+                            onOpenListening: { privateCallIngress.revokeRoute(); showListening = true },
+                            onOpenReader: { privateCallIngress.revokeRoute(); showReader = true },
+                            onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true },
+                            onOpenGrammarFsrsReview: { privateCallIngress.revokeRoute(); showGrammarFsrsReview = true },
+                            onOpenGrammarUnit: { unitId in
+                                guard !settings.activeProfile.isChild else { return }
+                                let receipt = renderedPlacement.flatMap {
+                                    settings.isCurrentPracticeCheckLaunch($0, owningContext: modelContext, mountedOrigin: wordGameOrigin) ? $0 : nil
+                                }
+                                privateCallIngress.revokeRoute()
+                                requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId, placementReceipt: receipt)
+                            },
+                            onOpenGradedReader: { privateCallIngress.revokeRoute(); showGradedReader = true },
+                            onOpenWritingStudio: { privateCallIngress.revokeRoute(); showWritingStudio = true },
+                            onOpenPronunciationLab: { privateCallIngress.revokeRoute(); showPronunciationLab = true },
+                            onOpenFluencySprint: { privateCallIngress.revokeRoute(); showFluencySprint = true },
+                            onOpenGrammarTopic: { topicId in privateCallIngress.revokeRoute(); requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) },
                             embeddedInDictionary: true
                         )
                     )
@@ -97,7 +120,7 @@ struct RootView: View {
                 }
                 .tag(AppTab.dictionary)
 
-            LearnView(onOpenYou: { showYouSheet = true })
+            LearnView(onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true })
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
@@ -107,12 +130,18 @@ struct RootView: View {
 
             if !settings.activeProfile.isChild {
                 NavigationStack {
-                    GrammarRoadmapView(onOpenPlacement: { showPlacementTest = true })
+                    GrammarRoadmapView(onOpenPlacement: {
+                        guard placementLaunch == nil, !settings.activeProfile.isChild, let renderedPlacement,
+                              settings.isCurrentPracticeCheckLaunch(renderedPlacement, owningContext: modelContext,
+                                                                    mountedOrigin: wordGameOrigin) else { return }
+                        privateCallIngress.revokeRoute()
+                        placementLaunch = renderedPlacement
+                    })
                         .navigationTitle(AppLanguage.localized("Grammar"))
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItemGroup(placement: .topBarTrailing) {
-                                HeaderProfileActions(onOpenYou: { showYouSheet = true })
+                                HeaderProfileActions(onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true })
                             }
                         }
                 }
@@ -124,7 +153,7 @@ struct RootView: View {
                 .tag(AppTab.grammar)
             }
 
-            WatchHubView(onOpenYou: { showYouSheet = true })
+            WatchHubView(onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true })
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .watch && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
@@ -133,7 +162,8 @@ struct RootView: View {
                 .tag(AppTab.watch)
 
             if !settings.activeProfile.isChild {
-                DuelsHubView(onOpenYou: { showYouSheet = true }, pendingInviteCode: $pendingDuelInviteCode)
+                DuelsHubView(onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true }, pendingInviteCode: $pendingDuelInviteCode)
+                    .environment(\.privateCallIngressHandoff, privateCallHandoffContext)
                     .id(settings.activeProfileId)
                     .stickyBannerAd(isActive: selectedTab == .duels && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                     .tabItem {
@@ -141,6 +171,56 @@ struct RootView: View {
                     }
                     .tag(AppTab.duels)
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let offer = privateCallIngress.pending,
+               privateCallIngress.isPending(offer, observedOwner: privateRouteOwner) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: privateCopy.offer)
+                        .font(.caption)
+                    HStack {
+                        Button {
+                            guard privateCallIngress.transfer(offer, observedOwner: privateRouteOwner) else { return }
+                            selectedTab = .duels
+                        } label: {
+                            Text(verbatim: privateCopy.open)
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                        Button(AppLanguage.localized("Cancel")) { privateCallIngress.close(offer) }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppTheme.card)
+            } else if let receipt = privateCallIngress.handoff,
+                      selectedTab == .duels,
+                      privateCallIngress.isCurrent(receipt, observedOwner: privateRouteOwner) {
+                // There is no admitted live provider in this build. Show a
+                // neutral local preview only, never an Accept/start action.
+                HStack {
+                    Text(verbatim: privateCopy.unavailable)
+                        .font(.caption)
+                    Spacer()
+                    Button(AppLanguage.localized("Close")) { privateCallIngress.close(receipt) }
+                }
+                .padding(12)
+                .background(AppTheme.card)
+            }
+        }
+        .onAppear { privateCallIngress.appear(privateRegisteredOwner) }
+        .onDisappear { privateCallIngress.disappear() }
+        .onChange(of: registeredPrivateOwner) { _, _ in
+            privateCallIngress.ownerChanged(privateRegisteredOwner)
+        }
+        .onChange(of: privateCompetingModal) { _, shown in
+            if shown { privateCallIngress.revokeRoute() }
+        }
+        .onChange(of: selectedTab) { _, tab in
+            if tab != .duels { privateCallIngress.revokeRoute() }
+        }
+        .onChange(of: settings.appLanguage) { _, _ in privateCallIngress.revokeRoute() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            privateCallIngress.revokeRoute()
         }
         .preferredColorScheme(settings.theme.colorScheme)
         .environment(\.locale, settings.appLanguage.locale)
@@ -175,6 +255,7 @@ struct RootView: View {
             AdsManager.shared.isAdsSuppressed = removed || settings.plusActive
         }
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { privateCallIngress.revokeRoute() }
             if phase == .active {
                 Task { await StoreKitManager.shared.recomputeEntitlements(settings: settings) }
             }
@@ -186,26 +267,21 @@ struct RootView: View {
             }
         }
         .fullScreenCover(isPresented: $showOnboarding, onDismiss: {
-            // Present the test only after the onboarding cover is gone; two covers can't animate at once.
-            if placementAfterOnboarding {
-                placementAfterOnboarding = false
-                selectedTab = .learn
-                showPlacementTest = true
-            } else {
-                Task { await AdsManager.shared.start() }
-            }
+            Task { await AdsManager.shared.start() }
         }) {
-            OnboardingView { startPlacement in
+            // Current onboarding finishes into the app; its compatibility bool
+            // has no true-producing action. Do not infer a placement opt-in.
+            OnboardingView { _ in
                 settings.hasCompletedOnboarding = true
-                placementAfterOnboarding = startPlacement
                 showOnboarding = false
             }
             .environment(settings)
         }
-        .fullScreenCover(isPresented: $showPlacementTest, onDismiss: {
+        .fullScreenCover(item: $placementLaunch, onDismiss: {
             Task { await AdsManager.shared.start() }
-        }) {
-            PlacementTestView()
+        }) { receipt in
+            PracticeCheckLaunchPresentation(receipt: receipt)
+                .id(receipt.id)
                 .environment(settings)
         }
         .task {
@@ -215,15 +291,18 @@ struct RootView: View {
         }
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
             if let id = SpotlightIndexer.entryId(from: activity) {
+                privateCallIngress.revokeRoute()
                 selectedTab = .dictionary
                 deepLinkEntryId = id
             }
         }
         .onOpenURL { url in
-            handleIncomingURL(url)
+            handleIncomingURL(url, renderedPrivateVisit: renderedPrivateVisit, renderedPrivateEpoch: renderedPrivateEpoch)
         }
         .onReceive(NotificationCenter.default.publisher(for: .zabonomuzDeepLink)) { note in
-            if let url = note.object as? URL { handleIncomingURL(url) }
+            if let url = note.object as? URL {
+                handleIncomingURL(url, renderedPrivateVisit: renderedPrivateVisit, renderedPrivateEpoch: renderedPrivateEpoch)
+            }
         }
         .sheet(isPresented: Binding(
             get: { quickLookupQuery != nil },
@@ -237,14 +316,10 @@ struct RootView: View {
                 .environment(settings)
             }
         }
-        .fullScreenCover(isPresented: $showQuickPractice, onDismiss: { comebackCardIds = []; practiceSize = 5; starterPractice = false }) {
-            WordGameView(
-                source: .smartMix,
-                roundSize: comebackCardIds.isEmpty ? practiceSize : comebackCardIds.count,
-                    isStarterRound: starterPractice,
-                priorityCardIds: comebackCardIds
-            )
-            .environment(settings)
+        .fullScreenCover(item: $quickPractice) { receipt in
+            WordGameLaunchPresentation(receipt: receipt)
+                .id(receipt.id)
+                .environment(settings)
         }
         .fullScreenCover(isPresented: $showGrammarFsrsReview) {
             GrammarExercisePlayerView(
@@ -254,11 +329,23 @@ struct RootView: View {
             )
             .environment(settings)
         }
-        .sheet(item: $requestedGrammarUnit) { unitTarget in
+        .sheet(item: $requestedGrammarUnit, onDismiss: {
+            guard let receipt = pendingGrammarPlacement else { return }
+            pendingGrammarPlacement = nil
+            guard placementLaunch == nil, !settings.activeProfile.isChild,
+                  settings.isCurrentPracticeCheckLaunch(receipt, owningContext: modelContext,
+                                                        mountedOrigin: wordGameOrigin) else { return }
+            privateCallIngress.revokeRoute()
+            placementLaunch = receipt
+        }) { unitTarget in
             NavigationStack {
                 GrammarRoadmapView(initialUnitId: unitTarget.id) {
+                    guard requestedGrammarUnit?.generation == unitTarget.generation, placementLaunch == nil,
+                          !settings.activeProfile.isChild, let receipt = unitTarget.placementReceipt,
+                          settings.isCurrentPracticeCheckLaunch(receipt, owningContext: modelContext,
+                                                                mountedOrigin: wordGameOrigin) else { return }
+                    pendingGrammarPlacement = receipt
                     requestedGrammarUnit = nil
-                    showPlacementTest = true
                 }
             }
             .environment(settings)
@@ -314,51 +401,86 @@ struct RootView: View {
         }
     }
 
-    private func handleIncomingURL(_ url: URL) {
-        if let id = SpotlightIndexer.entryId(from: url) {
+    @MainActor
+    private var privateRegisteredOwner: PrivateCallIngressOwner? {
+        PrivateCallIngressOwner.capture(settings: settings, context: modelContext, mountedOrigin: savedWordOrigin)
+    }
+
+    private var privateCompetingModal: Bool {
+        showOnboarding || showPlacementTest || pendingGrammarPlacement != nil ||
+        showYouSheet || quickLookupQuery != nil || quickPractice != nil ||
+        showListening || showReader || showGradedReader || showWritingStudio ||
+        showPronunciationLab || showFluencySprint || showGrammarFsrsReview ||
+        requestedGrammarUnit != nil || requestedGrammarTopic != nil || requestedMediaId != nil
+    }
+
+    @MainActor
+    private var privateRouteOwner: PrivateCallIngressOwner? {
+        // Cold or not-yet-mounted arrivals are deliberately held; no
+        // delayed startup binding to an arbitrary default learner.
+        guard defaultTabApplied, settings.hasCompletedOnboarding, !privateCompetingModal,
+              scenePhase == .active, UIApplication.shared.applicationState == .active,
+              pendingDuelInviteCode.isEmpty else { return nil }
+        return privateRegisteredOwner
+    }
+
+    @MainActor
+    private var privateCallHandoffContext: PrivateCallIngressContext? {
+        guard selectedTab == .duels, let receipt = privateCallIngress.handoff,
+              privateCallIngress.isCurrent(receipt, observedOwner: privateRouteOwner) else { return nil }
+        return .init(handoff: receipt, parentCurrent: {
+            selectedTab == .duels && privateCallIngress.isCurrent(receipt, observedOwner: privateRouteOwner)
+        })
+    }
+
+    @MainActor
+    private var canOpenAdultLinkRoute: Bool {
+        guard let origin = savedWordOrigin,
+              origin.profileID == settings.activeProfileId,
+              origin.isCurrent(settings: settings, context: modelContext) else { return false }
+        let registered = settings.profiles.filter { $0.id == settings.activeProfileId }
+        return registered.count == 1 && registered.first?.isChild == false
+    }
+
+    @MainActor
+    private func handleIncomingURL(_ url: URL, renderedPrivateVisit: UUID?, renderedPrivateEpoch: UUID) {
+        let parsed = StrictAppLinks.parse(url)
+        if case .privateCall(let capability)? = parsed {
+            privateCallIngress.receive(capability, renderedVisit: renderedPrivateVisit,
+                                       renderedEpoch: renderedPrivateEpoch, observedOwner: privateRouteOwner)
+            return
+        }
+        // Even malformed or competing VIEW deliveries retire the prior
+        // ephemeral capability; no behavior change for existing valid routes.
+        privateCallIngress.revokeRoute()
+        guard let route = parsed else { return }
+        switch route {
+        case .dictionaryEntry(let id):
             selectedTab = .dictionary
             deepLinkEntryId = id
-            return
-        }
-        if url.host == "grammar" || url.pathComponents.contains("grammar") {
-            guard !settings.activeProfile.isChild else { return }
+        case .lookup(let query):
+            quickLookupQuery = query
+        case .grammar(let id):
+            guard canOpenAdultLinkRoute else { return }
             selectedTab = .grammar
-            if let id = url.pathComponents.last, id != "grammar", !id.isEmpty {
-                requestedGrammarTopic = GrammarTopicSheetTarget(id: id)
-            }
-            return
-        }
-        if url.host == "watch" || url.pathComponents.contains("watch") {
+            if let id { requestedGrammarTopic = GrammarTopicSheetTarget(id: id) }
+        case .watch(let id):
             selectedTab = .watch
-            if let id = url.pathComponents.last, id != "watch", !id.isEmpty {
-                requestedMediaId = MediaSheetTarget(id: id)
-            }
-            return
-        }
-        if url.scheme == BrandConfig.deepLinkScheme, url.host == "duels" {
-            guard !settings.activeProfile.isChild else { return }
-            // A board visit is not consent to join a match.
+            if let id { requestedMediaId = MediaSheetTarget(id: id) }
+        case .practice:
+            // This explicit incoming action may capture the actual current mounted owner.
+            guard quickPractice == nil,
+                  let origin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
+            quickPractice = origin.receipt(source: .smartMix, roundSize: 5)
+        case .duelsBoard:
+            guard canOpenAdultLinkRoute else { return }
+            // Opening the board is not consent to join a match.
+            pendingDuelInviteCode = ""
             selectedTab = .duels
+        case .duel, .legacyDuel, .privateCall, .referral, .weeklyChallenge, .canonicalWord:
+            // Parsed only: reliable web fallback and consent/ownership flows are
+            // still required. Never autojoin, attribute, or import on URL open.
             return
-        }
-        if url.host == "duel" {
-            let code = url.pathComponents.dropFirst().first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !code.isEmpty, !settings.activeProfile.isChild {
-                pendingDuelInviteCode = code.uppercased()
-                selectedTab = .duels
-                return
-            }
-        }
-        if url.host == "practice" {
-            comebackCardIds = []
-            showQuickPractice = true
-            return
-        }
-        if url.host == "lookup",
-           let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-           let q = comps.queryItems?.first(where: { $0.name == "q" })?.value,
-           !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            quickLookupQuery = q
         }
     }
 
@@ -519,6 +641,8 @@ struct RootView: View {
 
 private struct GrammarUnitSheetTarget: Identifiable {
     let id: String
+    let generation = UUID()
+    let placementReceipt: SettingsStore.PracticeCheckLaunchReceipt?
 }
 private struct GrammarTopicSheetTarget: Identifiable {
     let id: String

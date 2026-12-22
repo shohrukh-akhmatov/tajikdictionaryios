@@ -123,6 +123,32 @@ final class DuelWordEngineTests: XCTestCase {
 }
 
 extension DuelWordEngineTests {
+    func testEnglishOriginalInputMustBeASCIIBeforeNormalization() throws {
+        let engine = try loadEngine()
+        let invalid = [
+            " apple", "apple ", "apple\n", "\tapple", "a\u{0301}pple", "ápple",
+            "аpple", "apple0", "apple\u{200B}", "𝖆pple", ""
+        ]
+        for input in invalid {
+            let result = engine.validateLocalMove(lang: "en", rawInput: input,
+                                                  requiredLetter: "a", usedLemmaIds: [])
+            guard case .rejected(.invalidScript, _, _) = result else {
+                return XCTFail("Expected invalid script for \(input.debugDescription)")
+            }
+            let peer = engine.verifyPeerMove(lang: "en", submittedText: input, expectedStartLetter: "a",
+                                             claimedLemmaEntryId: nil, claimedNextLetter: "",
+                                             usedLemmaIds: [])
+            guard case .invalid(let reason) = peer else {
+                return XCTFail("Expected invalid peer input")
+            }
+            XCTAssertEqual(reason, DuelRejectReason.invalidScript.rawValue)
+        }
+        guard case .accepted = engine.validateLocalMove(lang: "en", rawInput: "Apple",
+                                                        requiredLetter: "a", usedLemmaIds: []) else {
+            return XCTFail("Expected ASCII Apple to remain accepted")
+        }
+    }
+
     func testBotCanMissWithoutFabricatingAnInvalidWord() throws {
         let bot = OfflinePracticeBotEngine(engine: try loadEngine())
         for difficulty in BotDifficulty.allCases {
