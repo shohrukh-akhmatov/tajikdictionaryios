@@ -612,6 +612,97 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         )
         XCTAssertEqual(mm.status, "error")
         XCTAssertEqual(mm.error, "OFFLINE")
+
+        // Extended Firebase feature flags and offline championship/call short-circuits
+        let extJSON = """
+        {
+          "brand": "Jahon",
+          "duelsBackend": "firebase",
+          "duelLeaguesEnabled": false,
+          "championshipEnabled": true,
+          "referralsEnabled": true,
+          "cloudSyncEnabled": true,
+          "studyBuddyEnabled": false,
+          "functionsBaseUrl": "https://europe-west1-zabonomuz.cloudfunctions.net",
+          "rtdbUrl": "https://zabonomuz-default-rtdb.europe-west1.firebasedatabase.app"
+        }
+        """
+        let extParsed = SupabaseSyncClient.parseFirebaseRemoteConfig(Data(extJSON.utf8))
+        XCTAssertEqual(extParsed?.championshipEnabled, true)
+        XCTAssertEqual(extParsed?.referralsEnabled, true)
+        XCTAssertEqual(extParsed?.cloudSyncEnabled, true)
+        XCTAssertEqual(extParsed?.studyBuddyEnabled, false)
+        XCTAssertEqual(extParsed?.functionsBaseUrl, "https://europe-west1-zabonomuz.cloudfunctions.net")
+        XCTAssertEqual(extParsed?.rtdbUrl, "https://zabonomuz-default-rtdb.europe-west1.firebasedatabase.app")
+
+        let enrolled = await SupabaseSyncClient.shared.duelChampionshipEnroll(
+            installId: "test-install",
+            secretToken: "test-secret",
+            weekKey: "2026-W52",
+            alias: "Arman"
+        )
+        XCTAssertFalse(enrolled)
+        let withdrawn = await SupabaseSyncClient.shared.duelChampionshipWithdraw(
+            installId: "test-install",
+            secretToken: "test-secret",
+            weekKey: "2026-W52"
+        )
+        XCTAssertFalse(withdrawn)
+        let champStatus = await SupabaseSyncClient.shared.duelChampionshipStatus(
+            installId: "test-install",
+            weekKey: "2026-W52"
+        )
+        XCTAssertNil(champStatus)
+        let called = await SupabaseSyncClient.shared.duelCallForChallenge(
+            installId: "test-install",
+            secretToken: "test-secret",
+            targetUid: "target-uid"
+        )
+        XCTAssertFalse(called)
+
+        // Compact Firebase RTDB header + ID-only /last move parsing (§30.18.2, zero raw word text)
+        let compactHeader: [String: Any] = [
+            "l": "en",
+            "f": "classic",
+            "tp": "per_turn_45s",
+            "p1": "uid-1",
+            "p2": "uid-2",
+            "st": "active",
+            "turn": "uid-2",
+            "seq": 3,
+            "req": "t",
+            "minL": 2,
+            "dl": 1_766_172_050_000,
+            "l1": 3,
+            "l2": 3,
+            "rx1": "nice_word",
+        ]
+        let parsedMatch = SupabaseSyncClient.parseMatchDict(compactHeader, fallbackId: "match-abc")
+        XCTAssertNotNil(parsedMatch)
+        XCTAssertEqual(parsedMatch?.id, "match-abc")
+        XCTAssertEqual(parsedMatch?.timerPolicy, "per_turn_45s")
+        XCTAssertEqual(parsedMatch?.player1Id, "uid-1")
+        XCTAssertEqual(parsedMatch?.currentTurnPlayer, "uid-2")
+        XCTAssertEqual(parsedMatch?.requiredLetter, "t")
+        XCTAssertEqual(parsedMatch?.turnSeq, 3)
+
+        if let parsedMatch {
+            let compactLast: [String: Any] = [
+                "f": "en:w:51397",
+                "i": 51397,
+                "n": "t",
+                "p": 1,
+                "s": 3,
+                "op": "op-3",
+                "ts": 1_766_172_005_000,
+            ]
+            let parsedMove = SupabaseSyncClient.parseCompactLastMove(match: parsedMatch, last: compactLast)
+            XCTAssertNotNil(parsedMove)
+            XCTAssertEqual(parsedMove?.turnSeq, 3)
+            XCTAssertEqual(parsedMove?.playerId, "uid-1")
+            XCTAssertEqual(parsedMove?.lemmaEntryId, 51397)
+            XCTAssertEqual(parsedMove?.nextLetter, "t")
+        }
     }
 
     func testAudioSessionRouteStateTracksCategoryTransitions() {

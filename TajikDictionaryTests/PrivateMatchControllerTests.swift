@@ -175,6 +175,17 @@ final class PrivateMatchControllerTests: XCTestCase {
             makeSnapshotData(deadlineMs: 42_000, observedAtMs: 12_000),
             request: req, slot: "acceptor", lexiconVersion: "synthetic-en-v1"
         ))
+        // Allowed 45s and 60s turn durations pass when deadline is within turnDurationMs,
+        // and unsupported durations (e.g. 20s) are rejected.
+        let s45 = Data(String(decoding: makeSnapshotData(deadlineMs: 57_000, observedAtMs: 12_000), as: UTF8.self)
+            .replacingOccurrences(of: "\"turnDurationMs\":30000", with: "\"turnDurationMs\":45000").utf8)
+        XCTAssertNotNil(PrivateMatchWire.decodeCurrentMatch(s45, request: req, slot: "acceptor", lexiconVersion: "synthetic-en-v1"))
+        let s60 = Data(String(decoding: makeSnapshotData(deadlineMs: 72_000, observedAtMs: 12_000), as: UTF8.self)
+            .replacingOccurrences(of: "\"turnDurationMs\":30000", with: "\"turnDurationMs\":60000").utf8)
+        XCTAssertNotNil(PrivateMatchWire.decodeCurrentMatch(s60, request: req, slot: "acceptor", lexiconVersion: "synthetic-en-v1"))
+        let s20 = Data(String(decoding: makeSnapshotData(deadlineMs: 32_000, observedAtMs: 12_000), as: UTF8.self)
+            .replacingOccurrences(of: "\"turnDurationMs\":30000", with: "\"turnDurationMs\":20000").utf8)
+        XCTAssertNil(PrivateMatchWire.decodeCurrentMatch(s20, request: req, slot: "acceptor", lexiconVersion: "synthetic-en-v1"))
         // Settled timeout before deadlineMs + 750ms grace is rejected; at grace passes.
         let settledExtra = #","winnerSlot":"creator","timedOutSlot":"acceptor","reason":"timeout""#
         XCTAssertNil(PrivateMatchWire.decodeCurrentMatch(

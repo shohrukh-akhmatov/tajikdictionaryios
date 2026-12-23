@@ -387,7 +387,11 @@ struct DuelsHubView: View {
                                 friendInviteCode: res.code
                             )
                         } else {
-                            statusMessage = res.error ?? "Offline"
+                            if res.error == nil || res.error == "OFFLINE" {
+                                statusMessage = AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!")
+                            } else {
+                                statusMessage = res.error
+                            }
                         }
                     }
                 } label: {
@@ -449,6 +453,18 @@ struct DuelsHubView: View {
 
                             Button(AppLanguage.localized("Withdraw")) {
                                 settings.championshipEnrolledWeek = ""
+                                let inst = settings.installId
+                                let sec = settings.duelSessionSecret
+                                let week = currentWeekKey
+                                let lang = selectedLang
+                                Task {
+                                    _ = await SupabaseSyncClient.shared.duelChampionshipWithdraw(
+                                        installId: inst,
+                                        secretToken: sec,
+                                        weekKey: week,
+                                        language: lang
+                                    )
+                                }
                             }
                             .buttonStyle(.adaptiveBordered)
                         }
@@ -456,6 +472,20 @@ struct DuelsHubView: View {
                         Button {
                             settings.championshipEnrolledWeek = currentWeekKey
                             statusMessage = AppLanguage.localized("You are enrolled in this week's championship!")
+                            let inst = settings.installId
+                            let sec = settings.duelSessionSecret
+                            let week = currentWeekKey
+                            let alias = settings.activeProfile.name
+                            let lang = selectedLang
+                            Task {
+                                _ = await SupabaseSyncClient.shared.duelChampionshipEnroll(
+                                    installId: inst,
+                                    secretToken: sec,
+                                    weekKey: week,
+                                    alias: alias,
+                                    language: lang
+                                )
+                            }
                         } label: {
                             Label(AppLanguage.localized("Enroll to Championship"), systemImage: "checkmark.seal.fill")
                                 .frame(maxWidth: .infinity)

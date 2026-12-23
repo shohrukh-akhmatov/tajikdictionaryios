@@ -164,6 +164,38 @@ extension DuelWordEngineTests {
         XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "").absoluteString, "https://jahon.web.app/download/?lang=ru")
     }
 
+    func testOpaqueFormIdRoundTripForBaseAndInflectedForms() throws {
+        let engine = try loadEngine()
+        guard case .accepted(let baseNorm, let baseDisp, let baseId, let baseNext, let baseInf, _, _, _) =
+            engine.validateLocalMove(lang: "en", rawInput: "apple", requiredLetter: "a", usedLemmaIds: []) else {
+            return XCTFail("Expected apple to be accepted")
+        }
+        XCTAssertFalse(baseInf)
+        let baseFormId = engine.opaqueFormId(lang: "en", normWord: baseNorm, lemmaEntryId: baseId, isInflectedForm: baseInf)
+        XCTAssertEqual(baseFormId, "en:w:\(baseId)")
+        let resolvedBase = try XCTUnwrap(engine.resolveApprovedForm(lang: "en", formIdOrText: baseFormId, lemmaEntryId: baseId))
+        XCTAssertEqual(resolvedBase.normWord, baseNorm)
+        XCTAssertEqual(resolvedBase.displayWord, baseDisp)
+        if case .invalid(let r) = engine.verifyPeerMove(
+            lang: "en", submittedText: resolvedBase.normWord, expectedStartLetter: "a",
+            claimedLemmaEntryId: baseId, claimedNextLetter: baseNext, usedLemmaIds: []
+        ) {
+            XCTFail("Resolved base form should verify cleanly, got \(r)")
+        }
+
+        guard case .accepted(let infNorm, _, let infId, let infNext, let isInf, _, _, _) =
+            engine.validateLocalMove(lang: "en", rawInput: "books", requiredLetter: "b", usedLemmaIds: []) else {
+            return XCTFail("Expected inflected books to be accepted")
+        }
+        XCTAssertTrue(isInf)
+        let infFormId = engine.opaqueFormId(lang: "en", normWord: infNorm, lemmaEntryId: infId, isInflectedForm: isInf)
+        XCTAssertTrue(infFormId.hasPrefix("en:i:\(infId):"), "Unexpected inflection formId \(infFormId)")
+        let resolvedInf = try XCTUnwrap(engine.resolveApprovedForm(lang: "en", formIdOrText: infFormId, lemmaEntryId: infId))
+        XCTAssertEqual(resolvedInf.normWord, "books")
+        XCTAssertEqual(infNext, "s")
+        XCTAssertNil(engine.resolveApprovedForm(lang: "en", formIdOrText: "en:w:999999999", lemmaEntryId: 999999999))
+    }
+
     func testBotCanMissWithoutFabricatingAnInvalidWord() throws {
         let bot = OfflinePracticeBotEngine(engine: try loadEngine())
         for difficulty in BotDifficulty.allCases {

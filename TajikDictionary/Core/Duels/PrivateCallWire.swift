@@ -287,7 +287,9 @@ enum PrivateCallWire {
               ["creator", "acceptor"].contains(first), let letter = f["firstLetter"]?.string,
               letter.utf8.count == 1, let byte = letter.utf8.first, (65...90).contains(byte),
               let started = f["startedAtMs"]?.integer, let deadline = f["deadlineMs"]?.integer,
-              deadline - started == 30_000, f["turnDurationMs"]?.integer == 30_000, f["language"]?.string == "en",
+              let turnDurationMs = f["turnDurationMs"]?.integer,
+              PrivateMatchWire.allowedTurnDurationsMs.contains(turnDurationMs),
+              deadline - started == turnDurationMs, f["language"]?.string == "en",
               f["format"]?.string == "classic", f["timing"]?.string == "fixed-live",
               f["lexiconVersion"]?.string == lexicon else { return nil }
         return .started(firstSlot: first, letter: letter, started: started, deadline: deadline)

@@ -95,7 +95,14 @@ struct DuelMatchView: View {
                         }
                         Spacer()
                         if !config.friendInviteCode.isEmpty {
-                            let msg = "Challenge me to a Jahon Word-Chain Duel (\(turnSec)s/turn)!\nJoin: zabonomuz://duel/\(config.friendInviteCode)?lang=en&fmt=classic\nDownload Jahon: \(AppLinks.downloadURL().absoluteString)"
+                            let fmt = AppLinkRoute.InviteFormat(rawValue: matchFormat) ?? .classic
+                            let inviteURL = StrictAppLinks.canonicalDuelURL(
+                                code: config.friendInviteCode,
+                                format: fmt,
+                                referral: nil,
+                                isChild: settings.activeProfile.isChild
+                            )?.absoluteString ?? "https://jahon.web.app/duel/\(config.friendInviteCode)?lang=en&fmt=classic"
+                            let msg = "Challenge me to a Jahon Word-Chain Duel (\(turnSec)s/turn)!\nJoin: \(inviteURL)\nDownload Jahon: \(AppLinks.downloadURL().absoluteString)"
                             ShareLink(item: msg) {
                                 Label(AppLanguage.localized("Share Link"), systemImage: "link")
                                     .font(.caption.weight(.semibold))
@@ -232,8 +239,7 @@ struct DuelMatchView: View {
                                     secretToken: settings.duelSessionSecret,
                                     action: "resign"
                                 ) {
-                                    let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: m.id)
-                                    applyRemoteState(res, moves: mvs)
+                                    applyRemoteState(res, moves: [])
                                 }
                             }
                         } label: {
@@ -338,10 +344,7 @@ struct DuelMatchView: View {
 
     private var statusHeaderBar: some View {
         let deadline = config.isOnline ? (activeMatch?.turnDeadlineEpoch ?? 0) : botTurnDeadlineEpoch
-        let windowSec: Double = timerPolicy.hasPrefix("async_")
-            ? 86400
-            : max(1, DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq))
-        let isAsync = timerPolicy.hasPrefix("async_")
+        let windowSec: Double = max(1, DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq))
         let isEnded = matchEndedReason != nil
         return VStack(spacing: 6) {
             HStack {
@@ -375,7 +378,7 @@ struct DuelMatchView: View {
                 }
                 .font(.caption2.weight(.semibold))
             }
-            if deadline > 0 && !isEnded && !isAsync {
+            if deadline > 0 && !isEnded {
                 DuelCountdownBar(deadline: deadline, windowSec: windowSec)
             }
         }
@@ -545,7 +548,7 @@ struct DuelMatchView: View {
             } else {
                 localError = reason.message
             }
-        case .accepted(let normWord, let displayWord, let lemmaEntryId, let nextLetter, _, _, _, _):
+        case .accepted(let normWord, let displayWord, let lemmaEntryId, let nextLetter, let isInflectedForm, _, _, _):
             localError = nil
             typedWord = ""
 
@@ -574,6 +577,12 @@ struct DuelMatchView: View {
                 isBotThinking = true
             } else if let match = activeMatch {
                 isSubmitting = true
+                let wireFormId = engine.opaqueFormId(
+                    lang: match.language,
+                    normWord: normWord,
+                    lemmaEntryId: lemmaEntryId,
+                    isInflectedForm: isInflectedForm
+                )
                 Task {
                     let res = await SupabaseSyncClient.shared.duelSubmitMove(
                         matchId: match.id,
@@ -585,12 +594,27 @@ struct DuelMatchView: View {
                         displayWord: displayWord,
                         lemmaEntryId: lemmaEntryId,
                         nextLetter: nextLetter,
-                        idempotencyKey: UUID().uuidString
+                        idempotencyKey: UUID().uuidString,
+                        language: match.language,
+                        formId: wireFormId
                     )
                     await MainActor.run { isSubmitting = false }
                     if res.outcome == "ACCEPTED", let updated = res.match {
-                        let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: match.id)
-                        applyRemoteState(updated, moves: mvs)
+                        // Use returned move directly instead of a redundant 2nd network fetch per turn!
+                        var nextMoves = chainMoves.map {
+                            SupabaseSyncClient.RemoteDuelMove(
+                                id: "\(match.id):\($0.turnSeq)",
+                                turnSeq: $0.turnSeq,
+                                playerId: $0.isMine ? settings.installId : (updated.player2Id ?? ""),
+                                submittedText: $0.normWord,
+                                canonicalWord: $0.displayWord,
+                                lemmaEntryId: $0.lemmaEntryId,
+                                nextLetter: $0.nextLetter,
+                                accepted: true
+                            )
+                        }
+                        if let mv = res.move { nextMoves.append(mv) }
+                        applyRemoteState(updated, moves: nextMoves)
                     } else {
                         await MainActor.run { localError = "Move rejected (\(res.outcome))." }
                     }
@@ -616,24 +640,37 @@ struct DuelMatchView: View {
         var rebuilt: [BoardChainMove] = []
         for m in moves {
             let mine = m.playerId == settings.installId
+            // §30.18.2: Resolve opaque ID-only wire payloads (`en:w:<id>` / `en:i:<id>:<idx>`) locally through approved lexicon.
+            let isOpaqueWire = m.submittedText.contains(":") || m.submittedText.isEmpty
+            let localResolved = engine.resolveApprovedForm(
+                lang: match.language,
+                formIdOrText: m.submittedText,
+                lemmaEntryId: m.lemmaEntryId
+            )
+            let resolvedNorm = localResolved?.normWord ?? m.submittedText
+            let resolvedDisplay = (isOpaqueWire || m.canonicalWord.contains(":") || m.canonicalWord.isEmpty)
+                ? (localResolved?.displayWord ?? m.canonicalWord)
+                : m.canonicalWord
             var verified = true
             if !mine && !verifiedPeerTurns.contains(m.turnSeq) && match.status == "active" {
                 let minLen = (match.matchFormat == "escalating" && m.turnSeq >= 24) ? 5
                     : (match.matchFormat == "escalating" && m.turnSeq >= 12) ? 4 : 2
-                let check = engine.verifyPeerMove(
-                    lang: match.language,
-                    submittedText: m.submittedText,
-                    expectedStartLetter: expectedStart,
-                    claimedLemmaEntryId: m.lemmaEntryId,
-                    claimedNextLetter: m.nextLetter,
-                    usedLemmaIds: runningUsed,
-                    minLength: minLen,
-                    topicFilter: match.topicFilter
-                )
+                let check: PeerVerifyResult = (isOpaqueWire && localResolved == nil)
+                    ? .invalid(reason: DuelRejectReason.notInLexicon.rawValue)
+                    : engine.verifyPeerMove(
+                        lang: match.language,
+                        submittedText: resolvedNorm,
+                        expectedStartLetter: expectedStart,
+                        claimedLemmaEntryId: m.lemmaEntryId,
+                        claimedNextLetter: m.nextLetter,
+                        usedLemmaIds: runningUsed,
+                        minLength: minLen,
+                        topicFilter: match.topicFilter
+                    )
                 verifiedPeerTurns.insert(m.turnSeq)
                 if case .invalid(let reason) = check {
                     verified = false
-                    disputeBanner = "Opponent word '\(m.submittedText)' failed local engine check (\(reason)) — match voided."
+                    disputeBanner = "Opponent move failed local lexicon check (\(reason)) — reported."
                     Task {
                         _ = await SupabaseSyncClient.shared.duelPeerDispute(
                             matchId: match.id,
@@ -652,9 +689,9 @@ struct DuelMatchView: View {
                     turnSeq: m.turnSeq,
                     isMine: mine,
                     playerLabel: mine ? "You" : "Opponent",
-                    displayWord: m.canonicalWord,
-                    normWord: m.submittedText.lowercased(),
-                    startLetter: String(m.canonicalWord.prefix(1)).lowercased(),
+                    displayWord: resolvedDisplay,
+                    normWord: resolvedNorm.lowercased(),
+                    startLetter: String(resolvedDisplay.prefix(1)).lowercased(),
                     nextLetter: m.nextLetter,
                     lemmaEntryId: m.lemmaEntryId,
                     peerVerified: verified
@@ -673,12 +710,14 @@ struct DuelMatchView: View {
         let initial = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: matchId)
         guard !Task.isCancelled, activeMatch?.id == matchId, matchEndedReason == nil else { return }
         if let m = initial.0 { applyRemoteState(m, moves: initial.1) }
-        let isAsync = timerPolicy.hasPrefix("async_")
+        var waitingElapsedSec: Double = 0
         while !Task.isCancelled, (activeMatch?.status == "waiting" || activeMatch?.status == "active") {
+            // Cap waiting lobby sync at 15 minutes (INVITE_TTL_MS) to prevent idle forever-polling
+            if activeMatch?.status == "waiting", waitingElapsedSec >= 15 * 60 { break }
             let delaySec: Double = activeMatch?.status == "waiting" ? 2.0
-                : isAsync ? (isMyTurn ? 30.0 : 10.0)
                 : (isMyTurn ? 4.5 : 1.5)
             do { try await Task.sleep(for: .seconds(delaySec)) } catch { return }
+            if activeMatch?.status == "waiting" { waitingElapsedSec += delaySec }
             guard !Task.isCancelled, activeMatch?.id == matchId, matchEndedReason == nil else { return }
             let (m, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: matchId)
             guard !Task.isCancelled, activeMatch?.id == matchId, matchEndedReason == nil else { return }
@@ -722,8 +761,19 @@ struct DuelMatchView: View {
                             secretToken: settings.duelSessionSecret,
                             action: "claim_timeout"
                         ) {
-                            let (_, mvs) = await SupabaseSyncClient.shared.duelFetchMatchAndMoves(matchId: m.id)
-                            applyRemoteState(claimed, moves: mvs)
+                            let currentMoves = chainMoves.map {
+                                SupabaseSyncClient.RemoteDuelMove(
+                                    id: "\(m.id):\($0.turnSeq)",
+                                    turnSeq: $0.turnSeq,
+                                    playerId: $0.isMine ? settings.installId : (claimed.player2Id ?? ""),
+                                    submittedText: $0.normWord,
+                                    canonicalWord: $0.displayWord,
+                                    lemmaEntryId: $0.lemmaEntryId,
+                                    nextLetter: $0.nextLetter,
+                                    accepted: true
+                                )
+                            }
+                            applyRemoteState(claimed, moves: currentMoves)
                         }
                     }
                 }

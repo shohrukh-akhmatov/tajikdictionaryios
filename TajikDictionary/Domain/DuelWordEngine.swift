@@ -48,6 +48,7 @@ struct DuelInflectionTarget: Sendable {
     let form: String
     let lemmaEntryId: Int64
     let next: String
+    let formId: String
 }
 
 enum DuelValidationResult: Sendable {
@@ -200,6 +201,7 @@ final class DuelWordEngine: @unchecked Sendable {
     private let wordsByLang: [String: [String: DuelLexiconEntry]]
     private let byStartLetter: [String: [String: [DuelLexiconEntry]]]
     private let inflectionsByLang: [String: [String: DuelInflectionTarget]]
+    private let inflectionsByFormId: [String: [String: DuelInflectionTarget]]
     private let entriesById: [String: [Int64: DuelLexiconEntry]]
 
     static let shared: DuelWordEngine? = {
@@ -268,24 +270,33 @@ final class DuelWordEngine: @unchecked Sendable {
         }
 
         var infMapAll: [String: [String: DuelInflectionTarget]] = [:]
+        var infByIdAll: [String: [String: DuelInflectionTarget]] = [:]
         let infObj = root["inflections"] as? [String: Any] ?? [:]
         for (lang, listAny) in infObj {
             guard let rows = listAny as? [[Any]] else { continue }
             var map: [String: DuelInflectionTarget] = [:]
+            var byFormId: [String: DuelInflectionTarget] = [:]
             map.reserveCapacity(rows.count)
-            for row in rows {
+            byFormId.reserveCapacity(rows.count)
+            for (idx, row) in rows.enumerated() {
                 guard row.count >= 3,
                       let form = row[0] as? String,
                       let idNum = row[1] as? NSNumber,
                       let nxt = row[2] as? String else { continue }
-                map[form] = DuelInflectionTarget(form: form, lemmaEntryId: idNum.int64Value, next: nxt)
+                let lemmaId = idNum.int64Value
+                let fid = "\(lang):i:\(lemmaId):\(idx)"
+                let target = DuelInflectionTarget(form: form, lemmaEntryId: lemmaId, next: nxt, formId: fid)
+                map[form] = target
+                byFormId[fid] = target
             }
             infMapAll[lang] = map
+            infByIdAll[lang] = byFormId
         }
 
         self.wordsByLang = wByLang
         self.byStartLetter = sByLang
         self.inflectionsByLang = infMapAll
+        self.inflectionsByFormId = infByIdAll
         self.entriesById = idByLang
     }
 
@@ -299,6 +310,46 @@ final class DuelWordEngine: @unchecked Sendable {
 
     func entry(lang: String, id: Int64) -> DuelLexiconEntry? {
         entriesById[lang]?[id]
+    }
+
+    /// Deterministic opaque form ID matching backend `lexiconIndex.ts` (`§30.18.2` zero raw word wire).
+    func opaqueFormId(lang: String, normWord: String, lemmaEntryId: Int64, isInflectedForm: Bool) -> String {
+        if isInflectedForm, let inf = inflectionsByLang[lang]?[normWord.lowercased()] {
+            return inf.formId
+        }
+        return "\(lang):w:\(lemmaEntryId)"
+    }
+
+    /// Resolves an opaque ID-only wire payload (`<lang>:w:<id>` or `<lang>:i:<id>:<idx>`) locally (`§30.18.2`).
+    func resolveApprovedForm(lang: String, formIdOrText: String, lemmaEntryId: Int64?) -> (normWord: String, displayWord: String)? {
+        let trimmed = formIdOrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains(":") {
+            let parts = trimmed.split(separator: ":").map(String.init)
+            let effectiveLang = (parts.first.flatMap { supportsLanguage($0) ? $0 : nil }) ?? lang
+            if parts.count >= 4, parts[1] == "i", let target = inflectionsByFormId[effectiveLang]?[trimmed] {
+                if let claimed = lemmaEntryId, claimed != target.lemmaEntryId {
+                    return nil
+                }
+                return (target.form, target.form)
+            }
+            if parts.count >= 3, parts[1] == "w" {
+                let parsedId = Int64(parts[2]) ?? lemmaEntryId
+                if let lid = parsedId, let entry = entriesById[effectiveLang]?[lid] {
+                    if let claimed = lemmaEntryId, claimed != entry.id {
+                        return nil
+                    }
+                    return (entry.norm, entry.display)
+                }
+            }
+            return nil
+        }
+        if trimmed.isEmpty {
+            if let lid = lemmaEntryId, let entry = entriesById[lang]?[lid] {
+                return (entry.norm, entry.display)
+            }
+            return nil
+        }
+        return (trimmed.lowercased(), trimmed)
     }
 
     func candidatesForLetter(

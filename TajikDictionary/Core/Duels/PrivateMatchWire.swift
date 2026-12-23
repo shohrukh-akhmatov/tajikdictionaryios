@@ -152,6 +152,7 @@ enum PrivateMatchWire {
     static let maxSafe: Int64 = PrivateCallWire.maxSafe
     static let maxReplyBytes = 16_384
     static let maxEventsPerPage = 32
+    static let allowedTurnDurationsMs: Set<Int64> = [30_000, 45_000, 60_000]
     static let turnDurationMs: Int64 = 30_000
     static let timeoutGraceMs: Int64 = 750
 
@@ -351,13 +352,14 @@ enum PrivateMatchWire {
               f["language"]?.string == "en",
               f["format"]?.string == "classic",
               f["timing"]?.string == "fixed-live",
-              f["turnDurationMs"]?.integer == turnDurationMs,
+              let turnDurationMs = f["turnDurationMs"]?.integer,
+              allowedTurnDurationsMs.contains(turnDurationMs),
               let fromTurn = f["fromTurn"]?.integer, fromTurn == request.afterTurn,
               let nextCursor = f["nextCursor"]?.integer,
               let events = f["events"]?.events
         else { return nil }
 
-        // Server deadline bound: never allow impossible future deadline > observedAtMs + 30_000.
+        // Server deadline bound: never allow impossible future deadline > observedAtMs + turnDurationMs.
         guard deadlineMs - observedAtMs <= turnDurationMs else { return nil }
 
         // Contiguous cursor and page bounds.
