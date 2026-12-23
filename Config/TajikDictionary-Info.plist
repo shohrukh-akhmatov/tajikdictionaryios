@@ -16,10 +16,8 @@
 			</array>
 		</dict>
 	</array>
-	<!-- Google UMP (GDPR consent). TODO: replace with the real AdMob app ID before release. -->
 	<key>GADApplicationIdentifier</key>
 	<string>ca-app-pub-3940256099942544~1458002511</string>
-	<!-- Yandex Mobile Ads SKAdNetwork IDs: https://yastatic.net/pcode-static/skadnetwork/skadids.json -->
 	<key>SKAdNetworkItems</key>
 	<array>
 		<dict>
@@ -935,13 +933,10 @@
 			<string>53nm4hsx3w.skadnetwork</string>
 		</dict>
 	</array>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Used for optional voice search and spoken pronunciation checks.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Used for optional voice search and pronunciation practice.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>remote-notification</string>
 	</array>
 </dict>
 </plist>

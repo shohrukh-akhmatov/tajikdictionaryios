@@ -21,6 +21,8 @@
 		7D0A00000000000000000512 /* GoogleUserMessagingPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000522 /* GoogleUserMessagingPlatform */; };
 		7D0A00000000000000000513 /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000523 /* GoogleMobileAds */; };
 		7D0A00000000000000000514 /* HarperBridge in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000524 /* HarperBridge */; };
+		7D0A00000000000000000515 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000525 /* FirebaseCore */; };
+		7D0A00000000000000000516 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000526 /* FirebaseMessaging */; };
 		82F80C292519FA42292433CC /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */; };
 		A50390000000000000002000 /* normalization_vectors.json in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001000 /* normalization_vectors.json */; };
 		A50390000000000000002001 /* search_golden.json in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001001 /* search_golden.json */; };
@@ -113,6 +115,8 @@
 				7D0A00000000000000000512 /* GoogleUserMessagingPlatform in Frameworks */,
 				7D0A00000000000000000513 /* GoogleMobileAds in Frameworks */,
 				7D0A00000000000000000514 /* HarperBridge in Frameworks */,
+				7D0A00000000000000000515 /* FirebaseCore in Frameworks */,
+				7D0A00000000000000000516 /* FirebaseMessaging in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -250,6 +254,8 @@
 				7D0A00000000000000000522 /* GoogleUserMessagingPlatform */,
 				7D0A00000000000000000523 /* GoogleMobileAds */,
 				7D0A00000000000000000524 /* HarperBridge */,
+				7D0A00000000000000000525 /* FirebaseCore */,
+				7D0A00000000000000000526 /* FirebaseMessaging */,
 			);
 			productName = TajikDictionary;
 			productReference = 7D0A00000000000000000011 /* TajikDictionary.app */;
@@ -311,6 +317,7 @@
 				7D0A00000000000000000501 /* XCRemoteSwiftPackageReference "yandex-ads-sdk-ios" */,
 				7D0A00000000000000000502 /* XCRemoteSwiftPackageReference "swift-package-manager-google-user-messaging-platform" */,
 				7D0A00000000000000000503 /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */,
+				7D0A00000000000000000505 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 				7D0A00000000000000000504 /* XCLocalSwiftPackageReference "Packages/HarperBridge" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -560,6 +567,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = TajikDictionary/TajikDictionary.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QFQ4Y77UM9;
@@ -568,6 +576,8 @@
 				INFOPLIST_FILE = "Config/TajikDictionary-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Jahon;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Used for optional voice search and pronunciation practice.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Used for optional voice search and spoken pronunciation checks.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -597,6 +607,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = TajikDictionary/TajikDictionary.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = QFQ4Y77UM9;
@@ -605,6 +616,8 @@
 				INFOPLIST_FILE = "Config/TajikDictionary-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Jahon;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Used for optional voice search and pronunciation practice.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Used for optional voice search and spoken pronunciation checks.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -768,6 +781,14 @@
 				minimumVersion = 13.13.0;
 			};
 		};
+		7D0A00000000000000000505 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.3.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -790,6 +811,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 7D0A00000000000000000504 /* XCLocalSwiftPackageReference "Packages/HarperBridge" */;
 			productName = HarperBridge;
+		};
+		7D0A00000000000000000525 /* FirebaseCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7D0A00000000000000000505 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseCore;
+		};
+		7D0A00000000000000000526 /* FirebaseMessaging */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7D0A00000000000000000505 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseMessaging;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

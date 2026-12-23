@@ -283,6 +283,9 @@ struct RootView: View {
                 repository: repository,
                 studyMode: settings.studyMode
             )
+            PushNotificationManager.shared.syncPreferences(
+                notificationsOptIn: settings.notificationsEnabled
+            )
         }
         .onChange(of: settings.adsRemovedEffective) { _, removed in
             AdsManager.shared.isAdsSuppressed = removed || settings.plusActive
@@ -724,8 +727,26 @@ private struct MediaSheetTarget: Identifiable {
     let id: String
 }
 
+private final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        PushNotificationManager.shared.configure()
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        PushNotificationManager.shared.handleAPNsDeviceToken(deviceToken)
+    }
+}
+
 @main
 struct TajikDictionaryApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var settings: SettingsStore
     private let repository = try? DictionaryRepository()
 

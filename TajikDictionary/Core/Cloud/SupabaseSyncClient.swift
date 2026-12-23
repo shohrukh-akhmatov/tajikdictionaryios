@@ -1101,6 +1101,28 @@ actor SupabaseSyncClient {
         return (obj["ok"] as? Bool) ?? false
     }
 
+    func upsertFcmToken(
+        token: String,
+        platform: String = "ios",
+        quietStartHour: Int = 22,
+        quietEndHour: Int = 8,
+        notificationsOptIn: Bool
+    ) async -> Bool {
+        guard isFirebaseFunctionsActive else { return false }
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 10, trimmed.count <= 4096 else { return false }
+        let body: [String: Any] = [
+            "token": trimmed,
+            "platform": platform,
+            "quietStartHour": max(0, min(23, quietStartHour)),
+            "quietEndHour": max(0, min(23, quietEndHour)),
+            "notificationsOptIn": notificationsOptIn,
+        ]
+        guard let data = await postFirebaseFunction(name: "upsertFcmToken", body: body),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (obj["ok"] as? Bool) ?? false
+    }
+
     private func postFirebaseFunction(name: String, body: [String: Any]) async -> Data? {
         guard isFirebaseFunctionsActive else { return nil }
         let base = cachedConfig.functionsBaseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
