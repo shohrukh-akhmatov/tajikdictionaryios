@@ -703,6 +703,16 @@ final class ZabonomuzV2ParityTests: XCTestCase {
             XCTAssertEqual(parsedMove?.lemmaEntryId, 51397)
             XCTAssertEqual(parsedMove?.nextLetter, "t")
         }
+
+        // Bundled GoogleService-Info.plist validation (zabonomuz, europe-west1 RTDB, zero analytics/ads flags)
+        let fbCfg = FirebaseProjectConfig.bundled
+        XCTAssertNotNil(fbCfg)
+        XCTAssertEqual(fbCfg?.projectId, "zabonomuz")
+        XCTAssertEqual(fbCfg?.bundleId, "tj.tajikdictionary")
+        XCTAssertEqual(fbCfg?.gcmSenderId, "422201806143")
+        XCTAssertEqual(fbCfg?.databaseUrl, "https://zabonomuz-default-rtdb.europe-west1.firebasedatabase.app")
+        XCTAssertEqual(fbCfg?.isAnalyticsEnabled, false)
+        XCTAssertEqual(fbCfg?.isAdsEnabled, false)
     }
 
     func testAudioSessionRouteStateTracksCategoryTransitions() {

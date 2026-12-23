@@ -1110,6 +1110,9 @@ actor SupabaseSyncClient {
         req.httpMethod = "POST"
         req.httpBody = envelope
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let idToken = await FirebaseAuthSession.shared.validIdToken() {
+            req.setValue("Bearer \(idToken)", forHTTPHeaderField: "Authorization")
+        }
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
         if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
