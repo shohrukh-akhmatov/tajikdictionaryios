@@ -300,12 +300,12 @@ struct CameraOCRView: View {
             data = try await item.loadTransferable(type: Data.self)
         } catch {
             guard owns(token), !Task.isCancelled else { return }
-            errorMessage = AppLanguage.localized("Could not load the selected image.")
+            errorMessage = "Could not load the selected image."
             return
         }
         guard owns(token), !Task.isCancelled else { return }
         guard let data, let cgImage = UIImage(data: data)?.cgImage else {
-            errorMessage = AppLanguage.localized("Could not load the selected image.")
+            errorMessage = "Could not load the selected image."
             return
         }
 
@@ -338,9 +338,9 @@ struct CameraOCRView: View {
         case let .words(words):
             recognizedWords = words
         case .noText:
-            errorMessage = AppLanguage.localized("No readable text found in this photo.")
+            errorMessage = "No readable text found in this photo."
         case .failed:
-            errorMessage = AppLanguage.localized("Could not recognize text in the selected image.")
+            errorMessage = "Could not recognize text in the selected image."
         }
     }
 }
