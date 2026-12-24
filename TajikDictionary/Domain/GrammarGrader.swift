@@ -45,6 +45,32 @@ enum GrammarGrader {
         return parts.joined(separator: " ").lowercased()
     }
 
+    /// Tile-built punctuation can have an artificial separating space.
+    /// Only the order-word input path receives this punctuation treatment.
+    static func orderWordsDisplay(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\s+([,;])(?=\s|$)"#, with: "$1", options: .regularExpression)
+    }
+
+    private static func normalizeOrderWords(_ text: String) -> String {
+        normalize(text).replacingOccurrences(of: #"\s+([,;])(?=\s|$)"#, with: "$1", options: .regularExpression)
+    }
+
+    private static func matchesOrderWords(item: GrammarItem, textInput: String) -> Bool {
+        let actual = normalizeOrderWords(textInput)
+        guard !actual.isEmpty else { return false }
+        let commaAvailable = item.tokens.contains { $0.contains(",") }
+        return item.answers.contains { answer in
+            if normalizeOrderWords(answer) == actual { return true }
+            // A required comma cannot be constructed if no authored tile has
+            // a comma. Omit only expected commas; never strip input punctuation.
+            guard !item.tokens.isEmpty, !commaAvailable, !actual.contains(",") else { return false }
+            // Only separator commas with following whitespace are optional
+            // when unavailable; never merge a lexical token such as 1,000.
+            let omitted = answer.replacingOccurrences(of: #",(?=\s)"#, with: "", options: .regularExpression)
+            return omitted != answer && normalizeOrderWords(omitted) == actual
+        }
+    }
+
     static func grade(
         item: GrammarItem,
         textInput: String = "",
@@ -101,7 +127,14 @@ enum GrammarGrader {
                 expectedDisplay: item.blanks.compactMap(\.first).joined(separator: " / ")
             )
 
-        case .transform, .orderWords, .errorCorrection:
+        case .orderWords:
+            return GrammarGradeResult(
+                isCorrect: matchesOrderWords(item: item, textInput: textInput),
+                feedback: item.feedback,
+                expectedDisplay: item.answers.first ?? ""
+            )
+
+        case .transform, .errorCorrection:
             let norm = normalize(textInput)
             let ok = !norm.isEmpty && item.answers.contains { normalize($0) == norm }
             return GrammarGradeResult(

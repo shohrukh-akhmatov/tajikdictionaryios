@@ -243,11 +243,6 @@ struct YouView: View {
                                            mountedOrigin: backupMountedOrigin, expectedMountedOwner: mounted.origin.owner,
                                            summary: { summary }, vocabularyCount: { flashcards.count })
         }
-        let widgetProjection = renderedMount.map { receipt in
-            let current = habit
-            return YouWidgetProjection(receipt: receipt, completedDays: current.completedDaysThisWeek,
-                                       goalDays: current.goalDays)
-        }
         NavigationStack {
             List {
                 if let currentMount = renderedMount, let progressReceipt = renderedProgressReceipt {
@@ -530,10 +525,6 @@ struct YouView: View {
                 let loaded = (try? await repository?.lexiconStats()) ?? .fallback
                 guard !Task.isCancelled, owns(renderedMount) else { return }
                 lexiconStats = loaded
-            }
-            .task(id: widgetProjection) {
-                guard !Task.isCancelled, let widgetProjection, owns(widgetProjection.receipt) else { return }
-                settings.syncWidgetWeeklyProgress(completedDays: widgetProjection.completedDays, goalDays: widgetProjection.goalDays)
             }
 
             .onAppear {

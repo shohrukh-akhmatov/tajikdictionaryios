@@ -638,7 +638,7 @@ struct WatchHubView: View {
     private func seriesLessonsSheet(_ presentation: WatchSeriesPresentation) -> some View {
         let series = presentation.series
         let lessons = MediaCatalogRepository.shared.lessons(inSeries: series.id)
-        return NavigationStack {
+        NavigationStack {
             List(lessons) { lesson in
                 Button {
                     beginLesson(lesson, series: presentation)

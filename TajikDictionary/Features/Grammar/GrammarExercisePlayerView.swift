@@ -22,6 +22,31 @@ private struct LoadedGrammarSession {
     let items: [GrammarItem]
 }
 
+/// Error correction is an editable full-sentence task, never a choice list.
+enum GrammarExerciseAnswerInput {
+    static func initialText(for item: GrammarItem) -> String {
+        item.type == .errorCorrection ? item.prompt : ""
+    }
+
+    static func correctionReady(item: GrammarItem, input: String) -> Bool {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return item.type == .errorCorrection && !text.isEmpty &&
+            text != item.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func orderWordsText(item: GrammarItem, selectedIndices: [Int]) -> String? {
+        guard item.type == .orderWords, Set(selectedIndices).count == selectedIndices.count,
+              selectedIndices.allSatisfy({ item.tokens.indices.contains($0) }) else { return nil }
+        return GrammarGrader.orderWordsDisplay(selectedIndices.map { item.tokens[$0] }.joined(separator: " "))
+    }
+
+    static func orderWordsComplete(item: GrammarItem, selectedIndices: [Int]) -> Bool {
+        item.type == .orderWords && !item.tokens.isEmpty &&
+            selectedIndices.count == item.tokens.count &&
+            Set(selectedIndices) == Set(item.tokens.indices)
+    }
+}
+
 /// No evidence for a modality is not a score of 0.5.
 enum GrammarExerciseMastery {
     static func ratio(indices: [Int], grades: [Int: Bool]) -> Double? {
@@ -304,7 +329,8 @@ struct GrammarExercisePlayerView: View {
             return textAnswer.split(whereSeparator: { $0.isWhitespace }).count >= max(1, item.minWords)
         case .gapFill: return blankAnswers.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         case .match: return matchedPairs.count == item.pairs.count && !item.pairs.isEmpty
-        case .orderWords: return !orderedIndices.isEmpty
+        case .errorCorrection: return GrammarExerciseAnswerInput.correctionReady(item: item, input: textAnswer)
+        case .orderWords: return GrammarExerciseAnswerInput.orderWordsComplete(item: item, selectedIndices: orderedIndices)
         default: return !textAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
@@ -653,7 +679,7 @@ struct GrammarExercisePlayerView: View {
                                     submittedByIndex[currentIndex] = submitted
                                     let res = GrammarGrader.grade(
                                         item: item,
-                                        textInput: textAnswer,
+                                        textInput: item.type == .orderWords ? submitted : textAnswer,
                                         blankInputs: blankAnswers,
                                         pairInputs: matchedPairs.map { ($0.key, $0.value) }
                                     )
@@ -854,7 +880,21 @@ struct GrammarExercisePlayerView: View {
                 }
             }
 
-        case .transform, .errorCorrection:
+        case .errorCorrection:
+            VStack(alignment: .leading, spacing: 8) {
+                Text(AppLanguage.localized("Edit the sentence below and submit the entire corrected sentence."))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.textPrimary)
+                TextField(AppLanguage.localized("Your corrected sentence"), text: Binding(
+                    get: { textAnswer }, set: { if canEdit() { textAnswer = $0 } }), axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(2...5)
+                    .textInputAutocapitalization(.sentences)
+                    .autocorrectionDisabled(true)
+                    .disabled(lastGrade != nil)
+            }
+
+        case .transform:
             VStack(alignment: .leading, spacing: 8) {
                 TextField(AppLanguage.localized("Your corrected sentence"), text: Binding(
                     get: { textAnswer }, set: { if canEdit() { textAnswer = $0 } }))
@@ -868,7 +908,7 @@ struct GrammarExercisePlayerView: View {
 
         case .orderWords:
             VStack(alignment: .leading, spacing: 10) {
-                let built = orderedIndices.map { item.tokens[$0] }.joined(separator: " ")
+                let built = GrammarExerciseAnswerInput.orderWordsText(item: item, selectedIndices: orderedIndices) ?? ""
                 Text(built.isEmpty ? AppLanguage.localized("Tap words below in order…") : built)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(built.isEmpty ? AppTheme.textSecondary : AppTheme.textPrimary)
@@ -886,7 +926,7 @@ struct GrammarExercisePlayerView: View {
                             } else {
                                 orderedIndices.append(idx)
                             }
-                            textAnswer = orderedIndices.map { item.tokens[$0] }.joined(separator: " ")
+                            textAnswer = GrammarExerciseAnswerInput.orderWordsText(item: item, selectedIndices: orderedIndices) ?? ""
                         }
                         .buttonStyle(.adaptiveBordered)
                         .opacity(used ? 0.45 : 1.0)
@@ -1108,6 +1148,8 @@ struct GrammarExercisePlayerView: View {
         switch item.type {
         case .gapFill:
             return blankAnswers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.joined(separator: " | ")
+        case .orderWords:
+            return GrammarExerciseAnswerInput.orderWordsText(item: item, selectedIndices: orderedIndices) ?? ""
         case .match:
             return matchedPairs.keys.sorted().map { "\($0) -> \(matchedPairs[$0] ?? "")" }.joined(separator: "; ")
         default:
@@ -1116,7 +1158,9 @@ struct GrammarExercisePlayerView: View {
     }
 
     private func resetItemState(for item: GrammarItem) {
-        textAnswer = ""
+        // Editing the original sentence is the productive correction task;
+        // the displayed stem is not an answer or auto-submitted.
+        textAnswer = GrammarExerciseAnswerInput.initialText(for: item)
         blankAnswers = Array(repeating: "", count: item.blanks.count)
         activeBlankIndex = 0
         focusedBlankIndex = nil
