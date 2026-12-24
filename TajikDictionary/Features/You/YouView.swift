@@ -419,9 +419,19 @@ struct YouView: View {
                             .foregroundStyle(AppTheme.textSecondary)
                         Text(AppLanguage.localized("Local backup"))
                             .font(.subheadline.weight(.semibold))
-                        Text("Export your profiles as a JSON file in Settings.")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
+                        Button {
+                            guard owns(currentMount), YouBackupAdultReceipt.capture(
+                                settings: settings, context: modelContext,
+                                mountedOrigin: backupMountedOrigin, mount: backupMount
+                            ) == renderedBackupReceipt else { return }
+                            runGuarded(.settings, rendered: currentMount)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label(AppLanguage.localized("Settings"), systemImage: "gearshape")
+                                Text(AppLanguage.localized("Export profiles as JSON"))
+                                Text(AppLanguage.localized("Check backup file"))
+                            }
+                        }
                     }
                 }
 

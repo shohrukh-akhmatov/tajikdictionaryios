@@ -5,6 +5,7 @@ import UIKit
 
 struct PlusPaywallSheetView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.isPresented) private var isPresented
     @Environment(\.scenePhase) private var scenePhase
     @Environment(SettingsStore.self) private var settings
@@ -67,7 +68,6 @@ struct PlusPaywallSheetView: View {
                     Section("Jahon Plus") {
                         Label("Unlimited English grammar checks and tap-to-translate", systemImage: "text.book.closed")
                         Label("Writing Studio, written role-play and dictation", systemImage: "pencil")
-                        Label("Unit and level tests, exam packs and ad-free study", systemImage: "graduationcap")
                         purchaseRows([.monthly, .yearly], receipt: receipt)
                     }
                     Section("Jahon Pro") {
@@ -76,6 +76,8 @@ struct PlusPaywallSheetView: View {
                     }
                     Section("Free access") {
                         Text("Dictionary, basic lessons and vocabulary practice. Each day includes 3 English sentence checks and 20 reader translations.")
+                        Label(AppLanguage.localized("Unit Test (75%)"), systemImage: "checkmark.circle")
+                        Label(AppLanguage.localized("Level Test"), systemImage: "graduationcap")
                     }
                     // No live referral service is configured. Never offer a share or grant here.
                     let referral = Self.referralTerms(settings.appLanguage)
@@ -120,10 +122,16 @@ struct PlusPaywallSheetView: View {
                         Text("Payment is charged to your Apple ID account at confirmation of purchase. Subscriptions automatically renew unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in your App Store Account Settings.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                        Link(AppLanguage.localized("Privacy Policy"),
-                             destination: SettingsExternalDestination.privacyPolicy.url(language: settings.appLanguage))
-                        Link(AppLanguage.localized("Terms of Use"),
-                             destination: SettingsExternalDestination.termsOfUse.url(language: settings.appLanguage))
+                        Button(AppLanguage.localized("Privacy Policy")) {
+                            guard scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                  currentReceipt() == receipt else { return }
+                            openURL(SettingsExternalDestination.privacyPolicy.url(language: settings.appLanguage))
+                        }
+                        Button(AppLanguage.localized("Terms of Use")) {
+                            guard scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                  currentReceipt() == receipt else { return }
+                            openURL(SettingsExternalDestination.termsOfUse.url(language: settings.appLanguage))
+                        }
                     } header: {
                         Text("Subscription Terms")
                     }
@@ -142,7 +150,8 @@ struct PlusPaywallSheetView: View {
                 }
             } else {
                 VStack(spacing: 16) {
-                    Text("Ask a parent to manage subscriptions.")
+                    Text(AppLanguage.localized(renderedOwner?.kind == .child
+                        ? "Ask a parent to manage subscriptions." : "Close this screen and try again."))
                         .multilineTextAlignment(.center)
                     Button(AppLanguage.localized("Close")) {
                         guard isPresented, let renderedPresentation, renderedPresentation == presentationID else { return }

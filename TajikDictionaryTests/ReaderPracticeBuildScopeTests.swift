@@ -3,6 +3,22 @@ import XCTest
 @testable import TajikDictionary
 
 final class ReaderPracticeBuildScopeTests: XCTestCase {
+    func testPassageCandidatesIncludeShortWordsAndDoNotInferKnowledge() {
+        XCTAssertEqual(ReaderPracticeTokens.candidates(in: "I, am! I ... 42 cat café cafe"),
+                       ["I", "am", "cat", "café", "cafe"])
+        XCTAssertEqual(ReaderPracticeTokens.candidates(in: "Ҳафта ҳафта хафта"),
+                       ["Ҳафта", "хафта"])
+        XCTAssertEqual(ReaderPracticeTokens.candidates(in: "… 42 !"), [])
+        XCTAssertEqual(ReaderPracticeTokens.candidates(in: (0..<100).map { "word\($0)" }.joined(separator: " ")).count, 60)
+    }
+
+    func testPracticeSpellingRejectsNormalizedHomographAliases() {
+        XCTAssertTrue(ReaderPracticeTokens.sameSpelling("Ҳафта", "ҳафта"))
+        XCTAssertFalse(ReaderPracticeTokens.sameSpelling("ҳафта", "хафта"))
+        XCTAssertFalse(ReaderPracticeTokens.sameSpelling("café", "cafe"))
+        XCTAssertFalse(ReaderPracticeTokens.sameSpelling("don't", "don’t"))
+    }
+
     func testDraftRejectsOldGenerationOwnerModeTextAndPendingReceipt() {
         let settings = NSObject(), context = NSObject(), container = NSObject(), repository = NSObject()
         let owner = WordGameLaunchOrigin(owner: WordGameMountedOwner(settingsID: ObjectIdentifier(settings),

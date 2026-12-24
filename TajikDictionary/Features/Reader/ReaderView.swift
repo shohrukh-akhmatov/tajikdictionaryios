@@ -38,6 +38,27 @@ private let readerSamplePassages: [(String, String)] = [
     ("B1 News", "Сегодня утром в городе открылась новая библиотека и современный центр обучения языкам для всех возрастов."),
 ]
 
+/// A passage supplies candidate words, not learner knowledge evidence. Preserve
+/// distinct spellings rather than collapsing dictionary normalization aliases.
+enum ReaderPracticeTokens {
+    static func sameSpelling(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.lowercased() == rhs.lowercased()
+    }
+
+    static func candidates(in text: String) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in text.split(whereSeparator: { $0.isWhitespace }) {
+            let clean = String(raw).trimmingCharacters(in: .punctuationCharacters)
+            guard clean.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }),
+                  seen.insert(clean.lowercased()).inserted else { continue }
+            result.append(clean)
+            if result.count == 60 { break }
+        }
+        return result
+    }
+}
+
 /** A Reader practice draft is read-only until the existing owned launch accepts it. */
 struct ReaderPracticeBuildScope {
     let generation: UUID
@@ -204,7 +225,6 @@ struct ReaderView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
 
-    @Query private var flashcards: [FlashcardProgress]
     @Query(sort: \ReaderDocumentRecord.updatedAt, order: .reverse) private var documents: [ReaderDocumentRecord]
 
     @State private var selectedPreset = 0
@@ -242,27 +262,6 @@ struct ReaderView: View {
         let current = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
         return ReaderPrivateText.visible(sourceText, owner: privateTextOwner, currentOwner: current,
             fallback: readerSamplePassages[0].1)
-    }
-
-    private var knownKeys: Set<String> {
-        Set(
-            flashcards
-                .filter { $0.isKnownSkipped || $0.masteryStage >= 2 || $0.repetitions >= 1 }
-                .map { TextNormalizer.searchKey($0.headword) }
-        )
-    }
-
-    private var tokens: [String] {
-        text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-    }
-
-    private var knownPercent: Int {
-        guard !tokens.isEmpty else { return 0 }
-        let known = tokens.filter { tok in
-            let k = TextNormalizer.searchKey(tok)
-            return k.count <= 2 || knownKeys.contains(k)
-        }.count
-        return min(100, max(0, Int((Double(known) / Double(tokens.count) * 100.0).rounded())))
     }
 
     var body: some View {
@@ -353,9 +352,6 @@ struct ReaderView: View {
 
                     AppCard(backgroundColor: AppTheme.success.opacity(0.12)) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("You know \(knownPercent)% of words in this text")
-                                .font(.headline)
-                                .foregroundStyle(AppTheme.textPrimary)
                             ReaderAllowanceLabel()
                             Text(AppLanguage.localized("Tap Word Lookup"))
                                 .font(.caption)
@@ -467,17 +463,18 @@ struct ReaderView: View {
                         let generation = UUID()
                         practiceBuildGeneration = generation
                         Task {
-                            await buildDeckFromUnknownWords(launchOrigin: renderedOrigin,
+                            await buildDeckFromPassage(launchOrigin: renderedOrigin,
                                                             renderedText: renderedText, renderedMode: renderedReaderMode,
                                                             renderedRepository: renderedRepository, generation: generation,
                                                             sourceVisit: practiceVisit)
                         }
                     } label: {
-                        Label(AppLanguage.localized("Practice unknown words"), systemImage: "play.fill")
+                        Label(AppLanguage.localized("Practice"), systemImage: "play.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
-                    .disabled(isBuildingDeck)
+                    .disabled(isBuildingDeck || renderedOrigin == nil || renderedSentenceVisit == nil ||
+                              renderedRepository == nil || renderedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     // Bulk save has no safe exact-owner batch writer. Keep
                     // the independently admitted Reader practice journey.
@@ -755,7 +752,7 @@ struct ReaderView: View {
     /// Resolve only exact, unique, base-language hits for the existing owned Reader
     /// practice route. No bulk favorites/cards are inserted from Reader text.
     @MainActor
-    private func buildDeckFromUnknownWords(launchOrigin: WordGameLaunchOrigin,
+    private func buildDeckFromPassage(launchOrigin: WordGameLaunchOrigin,
                                             renderedText: String, renderedMode: DictionaryMode,
                                             renderedRepository: DictionaryRepository, generation: UUID,
                                             sourceVisit: UUID) async {
@@ -773,20 +770,14 @@ struct ReaderView: View {
         guard currentPractice() else { return }
         isBuildingDeck = true
         defer { isBuildingDeck = false }
-        let known = knownKeys
-        var seenKeys = Set<String>()
-        var unknownTokens: [String] = []
-        for tok in tokens {
-            let clean = tok.trimmingCharacters(in: .punctuationCharacters)
-            let key = TextNormalizer.searchKey(clean)
-            guard key.count > 2, !known.contains(key), seenKeys.insert(key).inserted else { continue }
-            unknownTokens.append(clean)
-        }
+        // Coverage and unknown-word classification require qualified progress
+        // evidence; this route only offers actual dictionary-backed practice.
+        let passageTokens = ReaderPracticeTokens.candidates(in: renderedText)
 
         var seenIds = Set<Int64>()
         var readerIdentities: [WordGameReaderLookupIdentity] = []
         var readerLookupUnresolved = false
-        for tok in unknownTokens.prefix(60) where readerIdentities.count < 20 {
+        for tok in passageTokens where readerIdentities.count < 20 {
             let searchResult = try? await renderedRepository.search(query: tok, mode: mode, limit: 2)
             guard currentPractice() else { return }
             guard let outcome = searchResult else {
@@ -798,7 +789,7 @@ struct ReaderView: View {
             // lookup into a new stored base-language identity.
             guard outcome.matchType == .direct, outcome.results.count == 1,
                   let hit = outcome.results.first,
-                  TextNormalizer.searchKey(hit.headword) == TextNormalizer.searchKey(tok) else {
+                  ReaderPracticeTokens.sameSpelling(hit.headword, tok) else {
                 readerLookupUnresolved = true
                 continue
             }
@@ -818,7 +809,7 @@ struct ReaderView: View {
             return
         }
         deckStatus = AppLanguage.localized(readerLookupUnresolved || !readerIdentities.isEmpty
-            ? "Could not load this practice round" : "No new dictionary words found in this text.")
+            ? "Could not load this practice round" : "Nothing to practice yet")
     }
 
 }
