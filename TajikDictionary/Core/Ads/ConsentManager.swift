@@ -21,9 +21,17 @@ enum ConsentManager {
 
         do {
             try await ConsentInformation.shared.requestConsentInfoUpdate(with: parameters)
-            guard stillCurrent() else { return false }
-            guard let presenter = UIApplication.topViewController(), stillCurrent(), mayPresent() else { return false }
-            try await ConsentForm.loadAndPresentIfRequired(from: presenter)
+            guard stillCurrent(), mayPresent() else { return false }
+            // The combined convenience API loads asynchronously and can present
+            // after the learner leaves the admitted browse page. Load first,
+            // then recheck the exact current route immediately before presenting.
+            if ConsentInformation.shared.consentStatus == .required {
+                let form = try await ConsentForm.load()
+                guard stillCurrent(), mayPresent(),
+                      let presenter = UIApplication.topViewController(),
+                      stillCurrent(), mayPresent() else { return false }
+                try await form.present(from: presenter)
+            }
         } catch {
             #if DEBUG
             print("UMP consent error: \(error.localizedDescription)")

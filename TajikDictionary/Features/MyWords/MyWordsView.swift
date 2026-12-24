@@ -433,7 +433,7 @@ struct SavedWordsPane: View {
                             }
                         }
                     }
-                    if AdConfig.isEnabled, renderedOrigin != nil, studyReceipt == nil,
+                    if AdConfig.canLoadBanners, renderedOrigin != nil, studyReceipt == nil,
                        savedPresentation == nil {
                         InlineBannerAd(placement: .savedList, admitted: {
                             savedPaneVisible && studyReceipt == nil && savedPresentation == nil &&

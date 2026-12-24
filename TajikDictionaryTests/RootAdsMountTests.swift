@@ -47,4 +47,38 @@ final class RootAdsMountTests: XCTestCase {
         XCTAssertNil(gate.owner)
         XCTAssertFalse(gate.presentationReady)
     }
+
+    func testAutomaticStartupRequiresCurrentDictionaryBrowseReceipt() {
+        let settings = NSObject(), context = NSObject(), container = NSObject()
+        let current = owner(settings, context, container, activation: UUID())
+        let gate = RootAdsMount()
+        gate.owner = current
+        gate.visible = true
+        gate.presentationReady = true
+        XCTAssertFalse(gate.permitsBrowseStartup(expected: current, rootBrowseReady: true))
+
+        let firstVisit = UUID()
+        var pageCurrent = true
+        gate.applyBrowseEvent(.mounted(.init(visit: firstVisit, owner: current,
+                                            isCurrent: { pageCurrent })))
+        XCTAssertTrue(gate.permitsBrowseStartup(expected: current, rootBrowseReady: true))
+        XCTAssertFalse(gate.permitsBrowseStartup(expected: current, rootBrowseReady: false))
+        pageCurrent = false // Child route changed before the root observer ran.
+        XCTAssertFalse(gate.permitsBrowseStartup(expected: current, rootBrowseReady: true))
+        XCTAssertTrue(gate.applyBrowseEvent(.changed(firstVisit)))
+        let replacement = UUID()
+        let otherOwner = owner(settings, context, container, activation: UUID())
+        gate.applyBrowseEvent(.mounted(.init(visit: replacement, owner: otherOwner,
+                                            isCurrent: { true })))
+        XCTAssertFalse(gate.applyBrowseEvent(.retired(firstVisit)))
+        XCTAssertFalse(gate.permitsBrowseStartup(expected: current, rootBrowseReady: true))
+        gate.owner = otherOwner
+        XCTAssertTrue(gate.permitsBrowseStartup(expected: otherOwner, rootBrowseReady: true))
+        XCTAssertTrue(gate.applyBrowseEvent(.retired(replacement)))
+        XCTAssertFalse(gate.permitsBrowseStartup(expected: otherOwner, rootBrowseReady: true))
+        // A Settings privacy request still uses foreground presentation,
+        // which is not made dependent on the Dictionary browse receipt.
+        XCTAssertTrue(gate.permitsPresentation(liveReady: true, connectedSceneCount: 1,
+            foregroundScene: true, keyWindowCount: 1))
+    }
 }

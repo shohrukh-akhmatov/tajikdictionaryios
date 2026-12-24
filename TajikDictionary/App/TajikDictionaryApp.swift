@@ -24,6 +24,19 @@ private enum AppTab: Hashable {
     case duels
 }
 
+/// An exact Search root visit supplies live child-route admission, not a cached Bool.
+struct RootAdsBrowseReceipt {
+    let visit: UUID
+    let owner: WordGameMountedOwner
+    let isCurrent: @MainActor () -> Bool
+}
+
+enum RootAdsBrowseEvent {
+    case mounted(RootAdsBrowseReceipt)
+    case changed(UUID)
+    case retired(UUID)
+}
+
 /// Root-owned stable mount identity is distinct from eligibility to dispatch
 /// a new SDK call. A native consent/interstitial modal may temporarily remove focus.
 @MainActor
@@ -32,6 +45,32 @@ final class RootAdsMount {
     var presentationReady = false
     var owner: WordGameMountedOwner?
     var authority: AdsManager.AdultAuthority?
+    private var dictionaryBrowse: RootAdsBrowseReceipt?
+
+    /// Only the exact mounted visit can relinquish or refresh this route proof.
+    @discardableResult
+    func applyBrowseEvent(_ event: RootAdsBrowseEvent) -> Bool {
+        switch event {
+        case .mounted(let receipt):
+            dictionaryBrowse = receipt
+            return true
+        case .changed(let visit):
+            return dictionaryBrowse?.visit == visit
+        case .retired(let visit):
+            guard dictionaryBrowse?.visit == visit else { return false }
+            dictionaryBrowse = nil
+            return true
+        }
+    }
+
+    /// Root startup and asynchronous UMP form presentation require an actually
+    /// mounted Dictionary browse surface. Existing leaf ads and an explicitly
+    /// requested Settings privacy form have their own admission paths.
+    func permitsBrowseStartup(expected: WordGameMountedOwner, rootBrowseReady: Bool) -> Bool {
+        guard rootBrowseReady, let receipt = dictionaryBrowse,
+              owns(expected, observed: receipt.owner) else { return false }
+        return receipt.isCurrent()
+    }
 
     func owns(_ expected: WordGameMountedOwner, observed: WordGameMountedOwner?) -> Bool {
         visible && expected.kind == .adult && owner == expected && observed == expected
@@ -122,6 +161,9 @@ struct RootView: View {
                 deepLinkEntryId: $deepLinkEntryId,
                 requestedSegment: $requestedSearchSegment,
                 onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true },
+                onAdsBrowseEvent: { event in
+                    if rootAdsMount.applyBrowseEvent(event) { reconcileRootAds() }
+                },
                 todayDashboard: settings.activeProfile.isChild ? nil : { placedWordBanner in
                     AnyView(
                         TodayView(
@@ -391,6 +433,7 @@ struct RootView: View {
         }
         .onChange(of: rootAdsOwner) { _, _ in reconcileRootAds() }
         .onChange(of: rootAdsPresentationReady) { _, _ in reconcileRootAds() }
+        .onChange(of: rootAdsStartupReady) { _, _ in reconcileRootAds() }
         .onChange(of: AdsManager.shared.consentDrainGeneration) { _, _ in reconcileRootAds() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             reminderForegroundRevision = UUID()
@@ -568,6 +611,14 @@ struct RootView: View {
         scenePhase == .active
     }
 
+    @MainActor
+    private var rootAdsStartupReady: Bool {
+        guard let expected = rootAdsMount.owner else { return false }
+        let rootBrowseReady = inlineBaseReady && selectedTab == .dictionary &&
+            !privateCompetingModal && deepLinkEntryId == nil && requestedSearchSegment == nil
+        return rootAdsMount.permitsBrowseStartup(expected: expected, rootBrowseReady: rootBrowseReady)
+    }
+
     /// A live check, separate from the root's settled captured presentation.
     /// In a multi-scene ambiguity do not choose a different scene's presenter.
     @MainActor
@@ -624,6 +675,9 @@ struct RootView: View {
             let authority = AdsManager.AdultAuthority(stillCurrent: stable, mayDispatch: { [weak mount] in
                 guard let mount, stable() else { return false }
                 return Self.rootAdsForeground(mount, liveReady: livePresentationReady())
+            }, mayStart: { [weak mount] in
+                guard let mount, stable() else { return false }
+                return Self.rootAdsForeground(mount, liveReady: rootAdsStartupReady)
             })
             guard stable() else { mount.release(); return }
             manager.isChildProfileActive = false
@@ -632,11 +686,11 @@ struct RootView: View {
         }
         mount.presentationReady = rootAdsPresentationReady
         manager.isAdsSuppressed = settings.adsRemovedEffective || settings.plusActive
-        guard let authority = mount.authority, manager.admitsAdSdkStart(authority) else { return }
+        guard let authority = mount.authority, manager.admitsInitialAdStartup(authority) else { return }
         // Existing manager serializes exact UMP operations and actual SDK-leg
-        // state. Only foreground/owner/modal/drain events retry, not a polling loop.
+        // state. Only foreground/owner/modal/browse/drain events retry.
         Task { @MainActor [weak mount] in
-            guard mount?.authority === authority, manager.admitsAdSdkStart(authority) else { return }
+            guard mount?.authority === authority, manager.admitsInitialAdStartup(authority) else { return }
             await manager.start(authority: authority)
         }
     }

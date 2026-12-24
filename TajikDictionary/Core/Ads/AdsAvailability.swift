@@ -1,17 +1,9 @@
 import Foundation
 import Network
 
-/// App-wide circuit breaker for the ad waterfall (Yandex → Google), same rules as the Android app.
-///
-/// Every screen change remounts the pinned banner. Without a back-off, each remount re-opens a
-/// doomed request on a network whose answer the app already knows, and each one pays its own
-/// full-length timeout before moving on. Two independent, escalating cooldowns stop that:
-///
-/// - Yandex leg: the first failure retries shortly (10 s), a second consecutive failure backs off
-///   for 5 min, anything beyond for 15 min, so Google still runs in the meantime.
-///   A Yandex success resets the escalation.
-/// - Whole waterfall: after 3 consecutive placements where both networks failed, ads are skipped
-///   entirely for 6 h. A success from either network resets it.
+/// Process-wide symmetric, monotonic provider breakers. Latest actual fill wins
+/// preference, but only a healthy provider may be selected. No persistence,
+/// periodic retries or wall-clock dependence.
 @MainActor
 final class AdsAvailability {
     static let shared = AdsAvailability()
@@ -22,8 +14,13 @@ final class AdsAvailability {
     nonisolated static let adsFailureThreshold = 3
     nonisolated static let adsCooldown: TimeInterval = 6 * 60 * 60
 
-    private var yandexFailures = 0
-    private var yandexCooldownUntil: TimeInterval = 0
+    private struct Breaker {
+        var failures = 0
+        var until: TimeInterval = 0
+    }
+    private var yandex = Breaker()
+    private var google = Breaker()
+    private(set) var preferredProvider: BannerProvider = .yandex
     private var adsFailures = 0
     private var adsCooldownUntil: TimeInterval = 0
     private(set) var isOnline = true
@@ -51,36 +48,62 @@ final class AdsAvailability {
         TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000
     }
 
-    /// False while the Yandex breaker is open; callers should start at Google.
-    var shouldTryYandex: Bool { now() >= yandexCooldownUntil }
-
-    /// False while the ads breaker is open; callers should skip the slot entirely.
+    var shouldTryYandex: Bool { canTry(.yandex) }
+    var shouldTryGoogle: Bool { canTry(.google) }
     var shouldTryAds: Bool { now() >= adsCooldownUntil }
 
-    func recordYandexSuccess() {
-        yandexFailures = 0
-        yandexCooldownUntil = 0
+    func canTry(_ provider: BannerProvider) -> Bool {
+        switch provider {
+        case .yandex: now() >= yandex.until
+        case .google: now() >= google.until
+        case .exhausted: false
+        }
+    }
+
+    func recordSuccess(_ provider: BannerProvider) {
+        switch provider {
+        case .yandex: yandex = Breaker()
+        case .google: google = Breaker()
+        case .exhausted: return
+        }
+        preferredProvider = provider
         recordAdsSuccess()
     }
+
+    func recordYandexSuccess() { recordSuccess(.yandex) }
 
     func recordAdsSuccess() {
         adsFailures = 0
         adsCooldownUntil = 0
     }
 
-    func recordYandexFailure(isOnline: Bool = true) {
+    func recordFailure(_ provider: BannerProvider, isOnline: Bool = true) {
         guard isOnline else { return }
-        yandexFailures += 1
-        let backoff: TimeInterval = switch yandexFailures {
-        case 1: Self.yandexBackoffRetry
-        case 2: Self.yandexBackoffFirst
-        default: Self.yandexBackoffMax
+        let observed = now()
+        func failed(_ breaker: Breaker) -> Breaker {
+            let failures = min(breaker.failures + 1, 3)
+            let backoff: TimeInterval = switch failures {
+            case 1: Self.yandexBackoffRetry
+            case 2: Self.yandexBackoffFirst
+            default: Self.yandexBackoffMax
+            }
+            return Breaker(failures: failures, until: observed + backoff)
         }
-        yandexCooldownUntil = now() + backoff
+        switch provider {
+        case .yandex: yandex = failed(yandex)
+        case .google: google = failed(google)
+        case .exhausted: break
+        }
     }
 
+    func recordYandexFailure(isOnline: Bool = true) {
+        recordFailure(.yandex, isOnline: isOnline)
+    }
+
+    /// Only called after a real failure from every configured provider for the
+    /// exact slot. Skipped/cancelled generations must never trip this breaker.
     func recordAdsFailure(isOnline: Bool = true) {
-        guard isOnline else { return }
+        guard isOnline, shouldTryAds else { return }
         adsFailures += 1
         if adsFailures >= Self.adsFailureThreshold {
             adsFailures = 0

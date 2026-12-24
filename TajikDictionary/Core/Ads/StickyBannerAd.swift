@@ -45,12 +45,12 @@ struct InlineBannerAd: View {
 
     @MainActor
     private var current: Bool {
-        guard AdConfig.isEnabled, mounted, !keyboardVisible, scenePhase == .active,
+        guard AdConfig.canLoadBanners, mounted, !keyboardVisible, scenePhase == .active,
               UIApplication.shared.applicationState == .active,
               scope?.allows(placement) == true, admitted(),
               let settings, !settings.activeProfile.isChild, !settings.adsRemovedEffective,
               !settings.plusActive, ads.canShowAds, !ads.isAdsSuppressed,
-              AdsAvailability.shared.isOnline, AdsAvailability.shared.shouldTryAds else { return false }
+              AdsAvailability.shared.isOnline else { return false }
         return true
     }
 
@@ -88,6 +88,9 @@ private struct WaterfallBannerSlot: View {
     @State private var waterfall: BannerWaterfallState
     @State private var loadedHeight: CGFloat = 0
     @State private var resetGeneration = UUID()
+    // Plain MainActor receipt avoids mutating published SwiftUI state while
+    // UIViewRepresentable synchronously constructs and dispatches its view.
+    @State private var dispatchReceipt = BannerDispatchReceipt()
 
     private var currentLeg: BannerRenderLeg {
         BannerRenderLeg(provider: waterfall.provider, attemptId: waterfall.attemptId,
@@ -99,11 +102,21 @@ private struct WaterfallBannerSlot: View {
         self.authority = authority
         self.admitted = admitted
         _waterfall = State(
-            initialValue: BannerWaterfallState.initial(
-                tryYandex: AdsAvailability.shared.shouldTryYandex,
-                hasYandexUnit: !slot.yandex.isEmpty,
-                hasGoogleUnit: !slot.admob.isEmpty
-            )
+            initialValue: Self.initial(slot: slot, authority: authority)
+        )
+    }
+
+    private static func initial(slot: AdConfig.Slot, authority: AdsManager.AdultAuthority) -> BannerWaterfallState {
+        let availability = AdsAvailability.shared
+        let manager = AdsManager.shared
+        return .initial(
+            tryYandex: availability.shouldTryAds && availability.shouldTryYandex &&
+                manager.mayRequestBanner(.yandex, authority: authority),
+            hasYandexUnit: !slot.yandex.isEmpty,
+            hasGoogleUnit: !slot.admob.isEmpty,
+            tryGoogle: availability.shouldTryAds && availability.shouldTryGoogle &&
+                manager.mayRequestBanner(.google, authority: authority),
+            preferred: availability.preferredProvider
         )
     }
 
@@ -134,6 +147,7 @@ private struct WaterfallBannerSlot: View {
                         slot: slot,
                         width: CGFloat(width),
                         attemptId: renderedLeg.attemptId,
+                        didDispatch: { dispatchReceipt.mark(renderedLeg) },
                         onEvent: { event, height in
                             handle(event, height: height, renderedLeg: renderedLeg)
                         }
@@ -156,13 +170,10 @@ private struct WaterfallBannerSlot: View {
         } action: { newWidth in
             guard newWidth != width else { return }
             resetGeneration = UUID()
+            dispatchReceipt.clear()
             width = newWidth
             // Rotation or a resized window: start the waterfall over at the new width.
-            waterfall = .initial(
-                tryYandex: AdsAvailability.shared.shouldTryYandex,
-                hasYandexUnit: !slot.yandex.isEmpty,
-                hasGoogleUnit: !slot.admob.isEmpty
-            )
+            waterfall = Self.initial(slot: slot, authority: authority)
             loadedHeight = 0
         }
         .task(id: BannerTimeoutKey(leg: renderedLeg, loaded: waterfall.loaded)) {
@@ -175,7 +186,8 @@ private struct WaterfallBannerSlot: View {
             } catch {
                 return // the leg ended (loaded, failed, or the view went away)
             }
-            guard renderedLeg == currentLeg, admitted(), !waterfall.loaded else { return }
+            guard renderedLeg == currentLeg, admitted(), !waterfall.loaded,
+                  dispatchReceipt.matches(renderedLeg) else { return }
             switch renderedLeg.provider {
             case .yandex:
                 AdsManager.log("Yandex banner timed out")
@@ -193,7 +205,20 @@ private struct WaterfallBannerSlot: View {
         guard renderedLeg.accepts(event, current: currentLeg), admitted(),
               AdsManager.shared.mayDispatchAdLoad(authority) else { return }
         let previous = waterfall
-        let next = BannerWaterfall.reduce(previous, event, hasGoogleUnit: !slot.admob.isEmpty)
+        guard previous.provider == event.provider else { return }
+        let availability = AdsAvailability.shared
+        let manager = AdsManager.shared
+        // A skipped leg (consent/cooldown race before dispatch) is not a
+        // network failure. Any real SDK callback needs current provider consent.
+        if event.isLoad || event.isFailure {
+            guard dispatchReceipt.matches(renderedLeg),
+                  manager.mayRequestBanner(event.provider, authority: authority) else { return }
+        }
+        let fallbackEligible = previous.fallback.map {
+            availability.shouldTryAds && availability.canTry($0) &&
+                manager.mayRequestBanner($0, authority: authority)
+        } ?? false
+        let next = BannerWaterfall.reduce(previous, event, fallbackEligible: fallbackEligible)
         // Height belongs to the exact accepted loaded event, never a later
         // provider/generation. A valid refresh of the same leg can resize.
         switch event {
@@ -204,16 +229,16 @@ private struct WaterfallBannerSlot: View {
         default:
             break
         }
+        // A valid SDK refresh is another actual fill, even when the reducer
+        // is already loaded. Its provider becomes the next slot's preference.
+        if event.isLoad { availability.recordSuccess(event.provider) }
         guard next != previous else { return }
-        let availability = AdsAvailability.shared
         let isOnline = availability.isOnline
-        switch event {
-        case .yandexLoaded: availability.recordYandexSuccess()
-        case .googleLoaded: availability.recordAdsSuccess()
-        case .yandexFailed, .yandexTimedOut: availability.recordYandexFailure(isOnline: isOnline)
-        case .googleFailed, .googleTimedOut: break
+        if event.isFailure { availability.recordFailure(event.provider, isOnline: isOnline) }
+        if next.exhaustedAfterAllConfiguredFailures(hasYandexUnit: !slot.yandex.isEmpty,
+                                                     hasGoogleUnit: !slot.admob.isEmpty) {
+            availability.recordAdsFailure(isOnline: isOnline)
         }
-        if next.provider == .exhausted { availability.recordAdsFailure(isOnline: isOnline) }
         waterfall = next
     }
 }
@@ -229,6 +254,14 @@ struct BannerRenderLeg: Hashable {
     }
 }
 
+@MainActor
+final class BannerDispatchReceipt {
+    private var dispatched: BannerRenderLeg?
+    func mark(_ leg: BannerRenderLeg) { dispatched = leg }
+    func matches(_ leg: BannerRenderLeg) -> Bool { dispatched == leg }
+    func clear() { dispatched = nil }
+}
+
 private struct BannerTimeoutKey: Hashable {
     let leg: BannerRenderLeg
     let loaded: Bool
@@ -242,6 +275,7 @@ private struct BannerHost: UIViewRepresentable {
     let slot: AdConfig.Slot
     let width: CGFloat
     let attemptId: Int
+    let didDispatch: @MainActor () -> Void
     let onEvent: @MainActor (BannerWaterfallEvent, CGFloat?) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -256,12 +290,29 @@ private struct BannerHost: UIViewRepresentable {
             coordinator.isActive = false
             return container
         }
+        let availability = AdsAvailability.shared
+        // Another slot may have opened the provider breaker, or consent may
+        // have changed after this leg was selected. Skip without recording
+        // any failure, and permit only its original one-shot alternative.
+        guard availability.shouldTryAds, availability.canTry(provider),
+              AdsManager.shared.mayRequestBanner(provider, authority: authority) else {
+            Task { @MainActor in
+                guard coordinator.isActive else { return }
+                switch provider {
+                case .yandex: coordinator.skip(.yandexSkipped(attemptId: attemptId))
+                case .google: coordinator.skip(.googleSkipped(attemptId: attemptId))
+                case .exhausted: break
+                }
+            }
+            return container
+        }
         switch provider {
         case .yandex:
             let view = BannerAdView(adSize: BannerAdSize.inline(width: width, maxHeight: 250))
             coordinator.yandexView = view
             view.delegate = coordinator
             install(view, in: container)
+            didDispatch()
             view.loadAd(with: AdRequest(adUnitID: slot.yandex))
         case .google:
             let view = BannerView(adSize: inlineAdaptiveBanner(width: width, maxHeight: 250))
@@ -270,6 +321,7 @@ private struct BannerHost: UIViewRepresentable {
             view.rootViewController = UIApplication.topViewController()
             view.delegate = coordinator
             install(view, in: container)
+            didDispatch()
             view.load(Request())
         case .exhausted:
             break
@@ -328,6 +380,8 @@ private struct BannerHost: UIViewRepresentable {
             self.attemptId = attemptId
             self.onEvent = onEvent
         }
+
+        func skip(_ event: BannerWaterfallEvent) { send(event) }
 
         private func send(_ event: BannerWaterfallEvent, height: CGFloat? = nil) {
             guard isActive, admitted(), AdsManager.shared.mayDispatchAdLoad(authority) else { return }

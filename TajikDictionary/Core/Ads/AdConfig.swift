@@ -19,32 +19,32 @@ enum BannerPlacement: String, CaseIterable, Hashable, Sendable {
 }
 
 enum AdConfig {
-    struct Slot: Sendable {
-        let yandex: String
-        let admob: String
-        var configured: Bool { !yandex.isEmpty || !admob.isEmpty }
-    }
-
-    // Each placement has a separate banner/ad-unit ID for each provider.
-    private static let production: [BannerPlacement: Slot] = [
-        .dictionaryHomeWord: .init(yandex: "", admob: ""),
-        .dictionaryHomeWeeklyGoal: .init(yandex: "", admob: ""),
-        .wordDetailCard: .init(yandex: "", admob: ""),
-        .wordDetailExamples: .init(yandex: "", admob: ""),
-        .grammarLibrary: .init(yandex: "", admob: ""),
-        .grammarLessonEnd: .init(yandex: "", admob: ""),
-        .readLibrary: .init(yandex: "", admob: ""),
-        .learnProgress: .init(yandex: "", admob: ""),
-        .searchResults: .init(yandex: "", admob: ""),
-        .duelsLobby: .init(yandex: "", admob: ""),
-        .historyList: .init(yandex: "", admob: ""),
-        .savedList: .init(yandex: "", admob: "")
-    ]
-
+    typealias Slot = AdResources.Slot
+    // Paid-feature and production-activation gate. Debug demo ads must not
+    // make a paid ad-removal product available.
     static let isEnabled = false
     static let debugForceEEA = false
+
+    static var canLoadBanners: Bool {
+        let applicationID = Bundle.main.object(forInfoDictionaryKey: "GADApplicationIdentifier") as? String
+        #if DEBUG
+        // Unit tests must not start consent/SDK traffic merely by loading their app host.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              ProcessInfo.processInfo.environment["XCTestSessionIdentifier"] == nil else { return false }
+        return applicationID == AdResources.demoGoogleApplicationID
+        #else
+        return isEnabled && !AdResources.productionGoogleApplicationID.isEmpty &&
+            !AdResources.productionGoogleApplicationID.hasPrefix("ca-app-pub-3940256099942544~") &&
+            applicationID == AdResources.productionGoogleApplicationID
+        #endif
+    }
+
     static func slot(for placement: BannerPlacement) -> Slot {
-        production[placement] ?? .init(yandex: "", admob: "")
+        #if DEBUG
+        return AdResources.demo
+        #else
+        return AdResources.productionSlot(for: placement)
+        #endif
     }
 
     // Legacy pacing helpers remain testable but no production call can request

@@ -46,6 +46,7 @@ struct SearchView: View {
     @Binding var deepLinkEntryId: Int64?
     @Binding var requestedSegment: DictionarySegment?
     var onOpenYou: () -> Void = {}
+    var onAdsBrowseEvent: (@MainActor (RootAdsBrowseEvent) -> Void)? = nil
     var todayDashboard: ((Bool) -> AnyView)? = nil
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var recent: [HistoryItem]
     @State private var viewModel: SearchViewModel?
@@ -58,6 +59,31 @@ struct SearchView: View {
     @State private var picturedWordReveal: PicturedWordReveal?
     @State private var photoOCRReceipt: PhotoOCRRouteReceipt?
     @State private var photoOCRMount: UUID?
+    @State private var adsBrowseVisit: UUID?
+
+    @MainActor
+    private var adsBrowseOwner: WordGameMountedOwner? {
+        WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: savedWordOrigin)
+    }
+
+    @MainActor
+    private var adsBrowseReady: Bool {
+        repository != nil && scenePhase == .active && navigationPath.isEmpty &&
+            supportPayload == nil && photoOCRReceipt == nil && deepLinkEntryId == nil &&
+            requestedSegment == nil && activeSegment == .explore &&
+            query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @MainActor
+    private func publishAdsBrowseVisit(_ visit: UUID) {
+        guard let owner = adsBrowseOwner, owner.kind == .adult, adsBrowseVisit == visit else {
+            onAdsBrowseEvent?(.retired(visit))
+            return
+        }
+        onAdsBrowseEvent?(.mounted(.init(visit: visit, owner: owner, isCurrent: {
+            adsBrowseVisit == visit && adsBrowseOwner == owner && adsBrowseReady
+        })))
+    }
 
     @MainActor
     private func retireVoiceRoute() {}
@@ -71,11 +97,13 @@ struct SearchView: View {
         deepLinkEntryId: Binding<Int64?> = .constant(nil),
         requestedSegment: Binding<DictionarySegment?> = .constant(nil),
         onOpenYou: @escaping () -> Void = {},
+        onAdsBrowseEvent: (@MainActor (RootAdsBrowseEvent) -> Void)? = nil,
         todayDashboard: ((Bool) -> AnyView)? = nil
     ) {
         _deepLinkEntryId = deepLinkEntryId
         _requestedSegment = requestedSegment
         self.onOpenYou = onOpenYou
+        self.onAdsBrowseEvent = onAdsBrowseEvent
         self.todayDashboard = todayDashboard
     }
 
@@ -162,6 +190,26 @@ struct SearchView: View {
                     .dismissesKeyboardOnTap()
             }
             .background(AppTheme.background)
+            // This is the actual root page, not the outer NavigationStack.
+            .onAppear {
+                if adsBrowseVisit == nil {
+                    let visit = UUID()
+                    adsBrowseVisit = visit
+                    publishAdsBrowseVisit(visit)
+                }
+            }
+            .onDisappear {
+                if let visit = adsBrowseVisit {
+                    adsBrowseVisit = nil
+                    onAdsBrowseEvent?(.retired(visit))
+                }
+            }
+            .onChange(of: adsBrowseOwner) { _, _ in
+                if let visit = adsBrowseVisit { publishAdsBrowseVisit(visit) }
+            }
+            .onChange(of: adsBrowseReady) { _, _ in
+                if let visit = adsBrowseVisit { onAdsBrowseEvent?(.changed(visit)) }
+            }
             .navigationTitle(AppLanguage.localized( "Dictionary"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

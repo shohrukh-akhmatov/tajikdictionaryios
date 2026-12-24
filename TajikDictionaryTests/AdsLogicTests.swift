@@ -52,6 +52,41 @@ final class AdsAvailabilityTests: XCTestCase {
         XCTAssertTrue(availability.shouldTryYandex, "back to the short retry")
     }
 
+    func testGoogleSymmetricBackoffAndLatestSuccessfulProvider() {
+        availability.recordSuccess(.google)
+        XCTAssertEqual(availability.preferredProvider, .google)
+        availability.recordFailure(.google)
+        XCTAssertFalse(availability.shouldTryGoogle)
+        XCTAssertTrue(availability.shouldTryYandex)
+        clock += AdsAvailability.yandexBackoffRetry
+        XCTAssertTrue(availability.shouldTryGoogle)
+        availability.recordFailure(.google)
+        availability.recordSuccess(.yandex)
+        XCTAssertEqual(availability.preferredProvider, .yandex)
+        XCTAssertFalse(availability.shouldTryGoogle, "other network success cannot clear an independent breaker")
+        clock += AdsAvailability.yandexBackoffFirst
+        XCTAssertTrue(availability.shouldTryGoogle)
+        availability.recordFailure(.google)
+        clock += AdsAvailability.yandexBackoffMax - 1
+        XCTAssertFalse(availability.shouldTryGoogle)
+        clock += 1
+        XCTAssertTrue(availability.shouldTryGoogle)
+        availability.recordSuccess(.google)
+        availability.recordFailure(.google)
+        clock += AdsAvailability.yandexBackoffRetry
+        XCTAssertTrue(availability.shouldTryGoogle)
+    }
+
+    func testOfflineFailuresDoNotChangeAnyProviderOrGlobalBreaker() {
+        availability.recordFailure(.google, isOnline: false)
+        availability.recordFailure(.yandex, isOnline: false)
+        for _ in 0..<3 { availability.recordAdsFailure(isOnline: false) }
+        XCTAssertTrue(availability.shouldTryGoogle)
+        XCTAssertTrue(availability.shouldTryYandex)
+        XCTAssertTrue(availability.shouldTryAds)
+        XCTAssertEqual(availability.preferredProvider, .yandex)
+    }
+
     func testYandexFailuresDoNotCloseAdsBreaker() {
         for _ in 0..<10 { availability.recordYandexFailure() }
         XCTAssertTrue(availability.shouldTryAds)
@@ -88,67 +123,67 @@ final class AdsAvailabilityTests: XCTestCase {
 }
 
 final class BannerWaterfallTests: XCTestCase {
-    private func reduce(_ state: BannerWaterfallState, _ event: BannerWaterfallEvent) -> BannerWaterfallState {
-        BannerWaterfall.reduce(state, event, hasGoogleUnit: true)
+    private func reduce(_ state: BannerWaterfallState, _ event: BannerWaterfallEvent,
+                        fallbackEligible: Bool = true) -> BannerWaterfallState {
+        BannerWaterfall.reduce(state, event, fallbackEligible: fallbackEligible)
     }
 
-    func testYandexFailureWithoutGoogleUnitExhausts() {
-        let next = BannerWaterfall.reduce(BannerWaterfallState(), .yandexFailed(attemptId: 0), hasGoogleUnit: false)
-        XCTAssertEqual(next, BannerWaterfallState(provider: .exhausted, attemptId: 1))
+    func testStartsAtPreferredHealthyProviderOrOtherOrNeither() {
+        XCTAssertEqual(BannerWaterfallState.initial(tryYandex: true).provider, .yandex)
+        XCTAssertEqual(BannerWaterfallState.initial(tryYandex: false).provider, .google)
+        XCTAssertEqual(BannerWaterfallState.initial(tryYandex: true, preferred: .google).provider, .google)
+        XCTAssertEqual(BannerWaterfallState.initial(tryYandex: true, tryGoogle: false, preferred: .google).provider, .yandex)
+        XCTAssertEqual(BannerWaterfallState.initial(tryYandex: false, tryGoogle: false).provider, .exhausted)
+        XCTAssertEqual(BannerWaterfallState.initial(tryYandex: true, hasYandexUnit: false).provider, .google)
     }
 
-    func testStartsAtYandexOrSkipsToGoogle() {
-        XCTAssertEqual(BannerWaterfallState.initial(tryYandex: true), BannerWaterfallState(provider: .yandex, attemptId: 0))
-        XCTAssertEqual(BannerWaterfallState.initial(tryYandex: false), BannerWaterfallState(provider: .google, attemptId: 1))
+    func testBothProviderOrdersAndNoRepeatAfterFailures() {
+        for preferred in [BannerProvider.yandex, .google] {
+            let first = BannerWaterfallState.initial(tryYandex: true, preferred: preferred)
+            let second = reduce(first, preferred == .yandex ? .yandexFailed(attemptId: 0) : .googleTimedOut(attemptId: 0))
+            XCTAssertNotEqual(second.provider, first.provider)
+            XCTAssertEqual(second.attemptId, 1)
+            XCTAssertNil(second.fallback)
+            XCTAssertEqual(second.failedProviders, [first.provider])
+            let exhausted = reduce(second, second.provider == .yandex ? .yandexTimedOut(attemptId: 1) : .googleFailed(attemptId: 1))
+            XCTAssertEqual(exhausted.provider, .exhausted)
+            XCTAssertTrue(exhausted.exhaustedAfterAllConfiguredFailures(hasYandexUnit: true, hasGoogleUnit: true))
+            XCTAssertEqual(reduce(exhausted, .yandexLoaded(attemptId: 2)), exhausted)
+        }
     }
 
-    func testYandexLoadMarksLoaded() {
-        let next = reduce(BannerWaterfallState(), .yandexLoaded(attemptId: 0))
-        XCTAssertEqual(next, BannerWaterfallState(provider: .yandex, attemptId: 0, loaded: true))
+    func testNoCreditForSkippedProviderOrCooldownFallback() {
+        let first = BannerWaterfallState.initial(tryYandex: true)
+        let second = reduce(first, .yandexSkipped(attemptId: 0))
+        XCTAssertEqual(second.provider, .google)
+        let exhausted = reduce(second, .googleFailed(attemptId: 1))
+        XCTAssertFalse(exhausted.exhaustedAfterAllConfiguredFailures(hasYandexUnit: true, hasGoogleUnit: true))
+        let cooldown = reduce(first, .yandexFailed(attemptId: 0), fallbackEligible: false)
+        XCTAssertEqual(cooldown.provider, .exhausted)
+        XCTAssertFalse(cooldown.exhaustedAfterAllConfiguredFailures(hasYandexUnit: true, hasGoogleUnit: true))
+        let only = BannerWaterfallState.initial(tryYandex: true, hasGoogleUnit: false)
+        let onlyFailure = reduce(only, .yandexTimedOut(attemptId: 0))
+        XCTAssertTrue(onlyFailure.exhaustedAfterAllConfiguredFailures(hasYandexUnit: true, hasGoogleUnit: false))
     }
 
-    func testYandexFailureMovesToGoogle() {
-        XCTAssertEqual(reduce(BannerWaterfallState(), .yandexFailed(attemptId: 0)), BannerWaterfallState(provider: .google, attemptId: 1))
+    func testLateCallbacksWrongProviderAndTimeoutAfterLoadAreIgnored() {
+        let first = BannerWaterfallState.initial(tryYandex: true, preferred: .google)
+        XCTAssertEqual(reduce(first, .yandexLoaded(attemptId: 0)), first)
+        let second = reduce(first, .googleFailed(attemptId: 0))
+        XCTAssertEqual(reduce(second, .googleLoaded(attemptId: 0)), second)
+        XCTAssertEqual(reduce(second, .yandexFailed(attemptId: 0)), second)
+        let loaded = reduce(second, .yandexLoaded(attemptId: 1))
+        XCTAssertTrue(loaded.loaded)
+        XCTAssertEqual(reduce(loaded, .yandexTimedOut(attemptId: 1)), loaded)
+        XCTAssertEqual(reduce(loaded, .yandexFailed(attemptId: 1)), loaded)
     }
 
-    func testYandexTimeoutMovesToGoogle() {
-        XCTAssertEqual(reduce(BannerWaterfallState(), .yandexTimedOut(attemptId: 0)), BannerWaterfallState(provider: .google, attemptId: 1))
-    }
-
-    func testLateYandexCallbackIsIgnoredAfterMovingOn() {
-        let google = BannerWaterfallState(provider: .google, attemptId: 1)
-        XCTAssertEqual(reduce(google, .yandexLoaded(attemptId: 0)), google)
-        XCTAssertEqual(reduce(google, .yandexFailed(attemptId: 0)), google)
-    }
-
-    func testGoogleLoadMarksLoaded() {
-        let google = BannerWaterfallState(provider: .google, attemptId: 1)
-        XCTAssertEqual(reduce(google, .googleLoaded(attemptId: 1)), BannerWaterfallState(provider: .google, attemptId: 1, loaded: true))
-    }
-
-    func testGoogleFailureExhausts() {
-        let google = BannerWaterfallState(provider: .google, attemptId: 1)
-        XCTAssertEqual(reduce(google, .googleFailed(attemptId: 1)), BannerWaterfallState(provider: .exhausted, attemptId: 2))
-        XCTAssertEqual(reduce(google, .googleTimedOut(attemptId: 1)), BannerWaterfallState(provider: .exhausted, attemptId: 2))
-    }
-
-    func testTimeoutAfterLoadIsIgnored() {
-        let loaded = BannerWaterfallState(provider: .yandex, attemptId: 0, loaded: true)
-        XCTAssertEqual(reduce(loaded, .yandexTimedOut(attemptId: 0)), loaded)
-        let googleLoaded = BannerWaterfallState(provider: .google, attemptId: 1, loaded: true)
-        XCTAssertEqual(reduce(googleLoaded, .googleTimedOut(attemptId: 1)), googleLoaded)
-    }
-
-    func testEventForOtherProviderWithSameAttemptIsIgnored() {
-        let yandex = BannerWaterfallState()
-        XCTAssertEqual(reduce(yandex, .googleLoaded(attemptId: 0)), yandex)
-        XCTAssertEqual(reduce(yandex, .googleFailed(attemptId: 0)), yandex)
-    }
-
-    func testExhaustedIsTerminal() {
-        let exhausted = BannerWaterfallState(provider: .exhausted, attemptId: 2)
-        XCTAssertEqual(reduce(exhausted, .googleLoaded(attemptId: 2)), exhausted)
-        XCTAssertEqual(reduce(exhausted, .yandexLoaded(attemptId: 2)), exhausted)
+    func testUnhealthyOtherCanBecomeEligibleBeforeActualFallback() {
+        let first = BannerWaterfallState.initial(tryYandex: false, preferred: .yandex)
+        XCTAssertEqual(first.provider, .google)
+        let second = reduce(first, .googleFailed(attemptId: 0), fallbackEligible: true)
+        XCTAssertEqual(second.provider, .yandex)
+        XCTAssertEqual(second.attemptId, 1)
     }
 }
 
@@ -298,6 +333,33 @@ final class AdultAdsAdmissionTests: XCTestCase {
         XCTAssertTrue(manager.admitsAdSdkStart(b))
     }
 
+    func testInitialStartupCanBeDeniedWithoutRemovingExplicitPrivacyAuthority() {
+        let manager = AdsManager.shared
+        let oldChild = manager.isChildProfileActive
+        var browse = true
+        var visible = true
+        let owner = AdsManager.AdultAuthority(stillCurrent: { true },
+            mayDispatch: { visible }, mayStart: { browse })
+        defer {
+            manager.releaseAdultAuthority(owner)
+            manager.isChildProfileActive = oldChild
+        }
+        manager.isChildProfileActive = false
+        manager.bindAdultAuthority(owner)
+        XCTAssertTrue(manager.admitsInitialAdStartup(owner))
+        browse = false
+        XCTAssertFalse(manager.admitsInitialAdStartup(owner))
+        XCTAssertTrue(manager.admitsAdSdkStart(owner), "explicit privacy action retains its distinct gate")
+        visible = false
+        XCTAssertFalse(manager.admitsAdSdkStart(owner))
+        browse = true
+        XCTAssertFalse(manager.admitsInitialAdStartup(owner))
+        visible = true
+        XCTAssertTrue(manager.admitsInitialAdStartup(owner))
+        manager.releaseAdultAuthority(owner)
+        XCTAssertFalse(manager.admitsInitialAdStartup(owner))
+    }
+
     func testPendingFallbackIsExactProofScopedAndTakenOnlyOnce() {
         let fallback = DeferredGoogleFallback()
         let original = NSObject()
@@ -362,8 +424,27 @@ final class BannerPlacementPolicyTests: XCTestCase {
         ]))
         XCTAssertFalse(AdConfig.isEnabled)
         for placement in BannerPlacement.allCases {
+            XCTAssertFalse(AdResources.productionSlot(for: placement).configured)
+            #if DEBUG
+            XCTAssertEqual(AdConfig.slot(for: placement).admob, "ca-app-pub-3940256099942544/2435281174")
+            XCTAssertEqual(AdConfig.slot(for: placement).yandex, "demo-banner-yandex")
+            #else
             XCTAssertFalse(AdConfig.slot(for: placement).configured)
+            XCTAssertFalse(AdConfig.canLoadBanners)
+            #endif
         }
+    }
+
+    func testPhysicalDispatchReceiptCannotAuthorizeOtherGeneration() {
+        let first = BannerRenderLeg(provider: .google, attemptId: 0, width: 320, resetGeneration: UUID())
+        let second = BannerRenderLeg(provider: .yandex, attemptId: 1, width: 320, resetGeneration: first.resetGeneration)
+        let receipt = BannerDispatchReceipt()
+        XCTAssertFalse(receipt.matches(first))
+        receipt.mark(first)
+        XCTAssertTrue(receipt.matches(first))
+        XCTAssertFalse(receipt.matches(second))
+        receipt.clear()
+        XCTAssertFalse(receipt.matches(first))
     }
 
     @MainActor
