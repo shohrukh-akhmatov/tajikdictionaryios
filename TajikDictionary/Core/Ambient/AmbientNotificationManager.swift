@@ -58,6 +58,39 @@ enum AmbientLessonSchedulePlan {
         return result
     }
 
+    enum EngagementPrompt: Int, Equatable {
+        case vocabulary = 0
+        case lesson = 1
+        case botPractice = 2
+
+        var localizedBody: String {
+            switch self {
+            case .vocabulary: return AppLanguage.localized("Take a minute to practice words.")
+            case .lesson: return AppLanguage.localized("Try a short lesson or homework practice.")
+            case .botPractice: return AppLanguage.localized("Practice a duel with the bot.")
+            }
+        }
+    }
+
+    // A stable civil-date slot, not a learner score, due count, or inferred
+    // notification engagement. Restricted/unknown learners receive generic practice.
+    static func engagementPrompt(for date: Date, calendar input: Calendar,
+                                 adult: Bool) -> EngagementPrompt {
+        guard adult else { return .vocabulary }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = input.timeZone
+        // Rebuild the observed local civil date in UTC, so DST or historically
+        // skipped local dates do not alter its Gregorian ordinal (Android LocalDate).
+        var civil = Calendar(identifier: .gregorian)
+        civil.timeZone = TimeZone(secondsFromGMT: 0)!
+        let localDate = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let reference = civil.date(from: DateComponents(year: 2001, month: 1, day: 1)),
+              let observed = civil.date(from: localDate),
+              let ordinal = civil.dateComponents([.day], from: reference, to: observed).day
+        else { return .vocabulary }
+        return EngagementPrompt(rawValue: (ordinal % 3 + 3) % 3) ?? .vocabulary
+    }
+
     static func authorizationAllowsSchedule(_ status: UNAuthorizationStatus) -> Bool {
         status == .authorized || status == .provisional || status == .ephemeral
     }
@@ -314,7 +347,9 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
             }
             let content = UNMutableNotificationContent()
             content.title = AppLanguage.localized("Today")
-            content.body = AppLanguage.localized("Practice")
+            content.body = AmbientLessonSchedulePlan.engagementPrompt(
+                for: date, calendar: calendar, adult: authority.owner?.kind == .adult
+            ).localizedBody
             content.categoryIdentifier = Self.categoryId
             var components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
             components.timeZone = calendar.timeZone

@@ -209,12 +209,15 @@ extension DuelWordEngineTests {
             let miss = plan(3, roll: 0)
             XCTAssertNil(miss.word)
             XCTAssertFalse(miss.exhausted)
+            XCTAssertEqual(LocalBotNoReplyReason(exhausted: miss.exhausted).rawValue, "bot_timeout")
             XCTAssertEqual(miss.delay, 9)
             XCTAssertNotNil(plan(3, roll: 0.99).word)
             let exhausted = plan(1, roll: 0.99, letter: "!")
             XCTAssertTrue(exhausted.exhausted)
             XCTAssertNil(exhausted.word)
+            XCTAssertEqual(LocalBotNoReplyReason(exhausted: exhausted.exhausted).rawValue, "bot_out_of_words")
         }
+        XCTAssertNil(LocalBotNoReplyReason(rawValue: "timeout")) // A human timeout is a different outcome.
         let probabilities = BotDifficulty.allCases.map { $0.missChance(turn: 5, choices: 50) }
         XCTAssertGreaterThan(probabilities[0], probabilities[1])
         XCTAssertGreaterThan(probabilities[1], probabilities[2])

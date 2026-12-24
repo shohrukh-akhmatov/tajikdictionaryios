@@ -25,6 +25,29 @@ final class AmbientNotificationScheduleTests: XCTestCase {
         XCTAssertTrue(dates.allSatisfy { $0 > now && c.component(.hour, from: $0) == 8 })
     }
 
+    func testEngagementCopyUsesStableCivilDateAndRestrictedLearnerFallback() {
+        for zone in ["Asia/Dushanbe", "America/New_York", "Pacific/Auckland"] {
+            let c = calendar(zone)
+            let reference = date(2001, 1, 1, 8, calendar: c)
+            XCTAssertEqual(AmbientLessonSchedulePlan.engagementPrompt(for: reference, calendar: c, adult: true), .vocabulary)
+            XCTAssertEqual(AmbientLessonSchedulePlan.engagementPrompt(for: date(2001, 1, 2, 8, calendar: c), calendar: c, adult: true), .lesson)
+            XCTAssertEqual(AmbientLessonSchedulePlan.engagementPrompt(for: date(2001, 1, 3, 8, calendar: c), calendar: c, adult: true), .botPractice)
+            XCTAssertEqual(AmbientLessonSchedulePlan.engagementPrompt(for: date(2000, 12, 31, 8, calendar: c), calendar: c, adult: true), .botPractice)
+            XCTAssertEqual(AmbientLessonSchedulePlan.engagementPrompt(for: date(2001, 1, 3, 8, calendar: c), calendar: c, adult: false), .vocabulary)
+            XCTAssertEqual(AmbientLessonSchedulePlan.engagementPrompt(for: date(2001, 1, 3, 20, calendar: c), calendar: c, adult: true), .botPractice)
+            let now = date(2027, 3, 13, 7, calendar: c)
+            let dates = AmbientLessonSchedulePlan.dates(now: now, calendar: c, hour: 20, minute: 0, intervalDays: 1)
+            XCTAssertEqual(Set(dates.map { c.startOfDay(for: $0) }).count, dates.count)
+            XCTAssertTrue(dates.allSatisfy { $0 > now && !ZeroWillpowerEngine.isQuietHour(c.component(.hour, from: $0)) })
+        }
+    }
+
+    func testEngagementCivilOrdinalIgnoresHistoricallySkippedDate() {
+        let c = calendar("Pacific/Apia")
+        XCTAssertEqual(AmbientLessonSchedulePlan.engagementPrompt(for: date(2011, 12, 29, 12, calendar: c), calendar: c, adult: true), .vocabulary)
+        XCTAssertEqual(AmbientLessonSchedulePlan.engagementPrompt(for: date(2011, 12, 31, 12, calendar: c), calendar: c, adult: true), .botPractice)
+    }
+
     func testCadencesAreStableAcrossRescheduleAndWeeklyHasOneReminder() {
         let c = calendar()
         let start = date(2026, 12, 23, 7, calendar: c)

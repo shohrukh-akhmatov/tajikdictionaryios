@@ -2,6 +2,17 @@ import SwiftData
 import SwiftUI
 import UIKit
 
+/// A nil planned local bot reply may be a deliberate miss, not exhaustion.
+/// The reason affects only feedback; both terminal outcomes still award the same local win.
+enum LocalBotNoReplyReason: String {
+    case exhausted = "bot_out_of_words"
+    case missedTurn = "bot_timeout"
+
+    init(exhausted: Bool) {
+        self = exhausted ? .exhausted : .missedTurn
+    }
+}
+
 struct BoardChainMove: Identifiable {
     var id: String { "\(turnSeq)_\(normWord)" }
     let turnSeq: Int
@@ -782,7 +793,7 @@ struct DuelMatchView: View {
                     }
                 }
                 isBotThinking = false
-                matchEndedReason = "bot_out_of_words"
+                matchEndedReason = LocalBotNoReplyReason(exhausted: plan.exhausted).rawValue
                 matchWon = true
                 showPostMatchSheet = true
                 return
@@ -1217,8 +1228,10 @@ private struct DuelPostMatchSheetView: View {
                         }
                         Text(isVoided ? AppLanguage.localized("Match Voided") : (won == true ? AppLanguage.localized("Victory!") : (won == false ? AppLanguage.localized("Defeat") : (practiceBot == nil ? AppLanguage.localized("Match Ended") : (endReason == "peer_dispute" ? AppLanguage.localized("Match Voided (Dispute)") : AppLanguage.localized("Match Draw"))))))
                             .font(.title2.bold())
-                        if endReason == "bot_out_of_words" {
+                        if endReason == LocalBotNoReplyReason.exhausted.rawValue {
                             Text("The bot couldn’t find another word.")
+                        } else if practiceBot != nil && endReason == LocalBotNoReplyReason.missedTurn.rawValue {
+                            Text("The practice bot missed its turn.")
                         } else if endReason == "empty_topic" {
                             Text("No opening words are available. Try another topic.")
                         }

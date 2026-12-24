@@ -19,6 +19,135 @@ final class FirebaseAuthAdmissionTests: XCTestCase {
         XCTAssertNil(SupabaseSyncClient.parseFirebaseRemoteConfig(Data([0xc3, 0x28])))
     }
 
+    private final class RemoteConfigTestClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var tick: UInt64 = 100
+        func now() -> UInt64 {
+            lock.lock(); defer { lock.unlock() }
+            return tick
+        }
+        func advance(_ amount: UInt64) {
+            lock.lock(); defer { lock.unlock() }
+            tick += amount
+        }
+    }
+
+    private actor RemoteConfigHarness {
+        private(set) var calls = 0
+        private var released = false
+        private var result: Data?
+        private var pending: [CheckedContinuation<Data?, Never>] = []
+        private var observers: [CheckedContinuation<Void, Never>] = []
+
+        func fetch() async -> Data? {
+            calls += 1
+            if released { return result }
+            return await withCheckedContinuation { continuation in
+                pending.append(continuation)
+                let waiting = observers
+                observers.removeAll()
+                for observer in waiting { observer.resume() }
+            }
+        }
+        func waitForRequest() async {
+            if calls > 0 { return }
+            await withCheckedContinuation { observers.append($0) }
+        }
+        func release(_ value: Data?) {
+            released = true
+            result = value
+            let waiting = pending
+            pending.removeAll()
+            for continuation in waiting { continuation.resume(returning: value) }
+        }
+    }
+
+    func testStaticConfigSingleFlightSurvivesOneCancelledWaiter() async {
+        let suite = "RemoteConfigSingleFlight-" + UUID().uuidString
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let harness = RemoteConfigHarness()
+        let client = SupabaseSyncClient(remoteConfigFetch: { _ in await harness.fetch() })
+        let first = Task { await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!) }
+        await harness.waitForRequest()
+        let second = Task { await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!) }
+        for _ in 0..<1000 {
+            if await client.remoteConfigWaiterCountForTesting() == 2 { break }
+            await Task.yield()
+        }
+        let waiterCount = await client.remoteConfigWaiterCountForTesting()
+        XCTAssertEqual(waiterCount, 2)
+        first.cancel()
+        await harness.release(Data(#"{"duelLeaguesEnabled":true}"#.utf8))
+        _ = await first.value
+        let active = await second.value
+        XCTAssertTrue(active.duelLeaguesEnabled)
+        let calls = await harness.calls
+        XCTAssertEqual(calls, 1)
+        let retired = await client.remoteConfigWaiterCountForTesting()
+        XCTAssertEqual(retired, 0)
+        let fresh = await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!)
+        XCTAssertTrue(fresh.duelLeaguesEnabled)
+        let cachedCalls = await harness.calls
+        XCTAssertEqual(cachedCalls, 1)
+    }
+
+    func testStaticConfigCancelledOnlyWaiterCannotPublish() async {
+        let suite = "RemoteConfigCancelled-" + UUID().uuidString
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let harness = RemoteConfigHarness()
+        let clock = RemoteConfigTestClock()
+        let client = SupabaseSyncClient(remoteConfigFetch: { _ in await harness.fetch() },
+                                        remoteConfigClock: { clock.now() })
+        let pending = Task { await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!) }
+        await harness.waitForRequest()
+        pending.cancel()
+        await harness.release(Data(#"{"duelLeaguesEnabled":true}"#.utf8))
+        let cancelled = await pending.value
+        XCTAssertFalse(cancelled.duelLeaguesEnabled)
+        let retired = await client.remoteConfigWaiterCountForTesting()
+        XCTAssertEqual(retired, 0)
+        let cooled = await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!)
+        XCTAssertFalse(cooled.duelLeaguesEnabled)
+        var calls = await harness.calls
+        XCTAssertEqual(calls, 1)
+        clock.advance(30_000_000_000)
+        let resumed = await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!)
+        XCTAssertTrue(resumed.duelLeaguesEnabled)
+        calls = await harness.calls
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testStaticConfigFailureCooldownAndFreshCacheRecovery() async {
+        let suite = "RemoteConfigCooldown-" + UUID().uuidString
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let harness = RemoteConfigHarness()
+        let clock = RemoteConfigTestClock()
+        await harness.release(nil)
+        let client = SupabaseSyncClient(
+            remoteConfigFetch: { _ in await harness.fetch() },
+            remoteConfigClock: { clock.now() }
+        )
+        _ = await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!)
+        for _ in 0..<4 {
+            _ = await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!)
+        }
+        var calls = await harness.calls
+        XCTAssertEqual(calls, 1)
+        clock.advance(29_999_999_999)
+        _ = await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!)
+        calls = await harness.calls
+        XCTAssertEqual(calls, 1)
+        clock.advance(1)
+        await harness.release(Data(#"{"duelLeaguesEnabled":true}"#.utf8))
+        let retried = await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!)
+        XCTAssertTrue(retried.duelLeaguesEnabled)
+        calls = await harness.calls
+        XCTAssertEqual(calls, 2)
+        _ = await client.fetchRemoteConfigCached(defaults: UserDefaults(suiteName: suite)!)
+        calls = await harness.calls
+        XCTAssertEqual(calls, 2)
+    }
+
     private final class OwnerState: @unchecked Sendable {
         private let lock = NSLock()
         private var active = true

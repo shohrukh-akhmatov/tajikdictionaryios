@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Dispatch
 
 struct StudyBuddyStatus: Sendable {
     var buddyCode: String
@@ -127,7 +128,32 @@ actor SupabaseSyncClient {
     private var firebaseConfigGeneration = UUID()
     private var firebaseConfigValidUntil: TimeInterval = 0
     private var firebaseConfigPermit = FirebaseConfigPermit(expiresAt: 0)
-    private var remoteConfigFetchID = UUID()
+    typealias RemoteConfigFetch = @Sendable (URLRequest) async -> Data?
+    typealias RemoteConfigClock = @Sendable () -> UInt64
+
+    private struct RemoteConfigDownload: Sendable {
+        let data: Data?
+        let completedAt: TimeInterval
+    }
+    private struct RemoteConfigFlight {
+        let id: UUID
+        let task: Task<RemoteConfigDownload, Never>
+        var waiters: Set<UUID>
+    }
+
+    private let remoteConfigFetch: RemoteConfigFetch
+    private let remoteConfigClock: RemoteConfigClock
+    private var remoteConfigFlight: RemoteConfigFlight?
+    private var lastRemoteConfigFailure: UInt64?
+
+    init(remoteConfigFetch: RemoteConfigFetch? = nil,
+         remoteConfigClock: @escaping RemoteConfigClock = { DispatchTime.now().uptimeNanoseconds }) {
+        self.remoteConfigFetch = remoteConfigFetch ?? { request in await RemoteConfigTransport.fetch(request) }
+        self.remoteConfigClock = remoteConfigClock
+    }
+
+    // Deterministic nonsecret waiter count for single-flight regression tests.
+    func remoteConfigWaiterCountForTesting() -> Int { remoteConfigFlight?.waiters.count ?? 0 }
     private(set) var cachedConfig = RemoteEconomyConfig() {
         didSet {
             if oldValue != cachedConfig { rotateFirebaseConfigPermit() }
@@ -222,38 +248,75 @@ actor SupabaseSyncClient {
     }
 
     func fetchRemoteConfigCached(defaults: UserDefaults = .standard) async -> RemoteEconomyConfig {
-        let fetchID = UUID()
-        remoteConfigFetchID = fetchID
-        let now = Date().timeIntervalSince1970
-        let cachedRaw = defaults.string(forKey: Self.remoteConfigCacheKey)
-        let fetchedAt = defaults.double(forKey: Self.remoteConfigFetchedAtKey)
-        if let cachedRaw, cachedRaw.utf8.count <= RemoteConfigBodyBudget.maxBytes,
-           let data = cachedRaw.data(using: .utf8),
-           let parsed = Self.parseFirebaseRemoteConfig(data) {
-            cachedConfig = parsed
-            if fetchedAt.isFinite, now - fetchedAt >= 0, now - fetchedAt < Self.remoteConfigTTLSeconds {
-                setFirebaseConfigExpiry(fetchedAt + Self.remoteConfigTTLSeconds)
-                return cachedConfig
+        guard !Task.isCancelled else { return cachedConfig }
+        let waiter = UUID()
+        let flight: RemoteConfigFlight
+        if var current = remoteConfigFlight {
+            current.waiters.insert(waiter)
+            remoteConfigFlight = current
+            flight = current
+        } else {
+            let now = Date().timeIntervalSince1970
+            if firebaseConfigPermit.admits(now: now) { return cachedConfig }
+            let cachedRaw = defaults.string(forKey: Self.remoteConfigCacheKey)
+            let fetchedAt = defaults.double(forKey: Self.remoteConfigFetchedAtKey)
+            if let cachedRaw, cachedRaw.utf8.count <= RemoteConfigBodyBudget.maxBytes,
+               let data = cachedRaw.data(using: .utf8),
+               let parsed = Self.parseFirebaseRemoteConfig(data) {
+                cachedConfig = parsed
+                if fetchedAt.isFinite, now - fetchedAt >= 0, now - fetchedAt < Self.remoteConfigTTLSeconds {
+                    setFirebaseConfigExpiry(fetchedAt + Self.remoteConfigTTLSeconds)
+                    return cachedConfig
+                }
             }
+            // Preserve previously approved offline settings but revoke network
+            // permission before the cooldown or any actual refresh.
+            setFirebaseConfigExpiry(0)
+            let tick = remoteConfigClock()
+            if let failedAt = lastRemoteConfigFailure,
+               tick < failedAt || tick - failedAt < 30_000_000_000 { return cachedConfig }
+            guard let url = URL(string: Self.firebaseRemoteConfigURL) else { return cachedConfig }
+            var request = URLRequest(url: url, timeoutInterval: 6)
+            request.httpMethod = "GET"
+            let fetch = remoteConfigFetch
+            // One bounded public GET for all concurrent user-triggered callers.
+            // It is independent of any learner or credential and is never scheduled.
+            let task = Task { [request] in
+                let data = await fetch(request)
+                return RemoteConfigDownload(data: data, completedAt: Date().timeIntervalSince1970)
+            }
+            flight = RemoteConfigFlight(id: UUID(), task: task, waiters: [waiter])
+            remoteConfigFlight = flight
         }
-        // Keep offline settings, but an expired/unknown network authorization is
-        // never usable while refresh is in flight or after a refresh failure.
-        setFirebaseConfigExpiry(0)
-        guard let url = URL(string: Self.firebaseRemoteConfigURL) else { return cachedConfig }
-        var req = URLRequest(url: url, timeoutInterval: 6)
-        req.httpMethod = "GET"
-        guard let data = await RemoteConfigTransport.fetch(req),
-              remoteConfigFetchID == fetchID,
-              let parsed = Self.parseFirebaseRemoteConfig(data) else {
+
+        let download = await flight.task.value
+        guard var current = remoteConfigFlight, current.id == flight.id,
+              current.waiters.remove(waiter) != nil else { return cachedConfig }
+        if Task.isCancelled {
+            // Cancellation of one waiter cannot discard another waiter's valid
+            // result. If all are cancelled, retire the attempt without publishing.
+            if current.waiters.isEmpty {
+                remoteConfigFlight = nil
+                lastRemoteConfigFailure = remoteConfigClock()
+            } else {
+                remoteConfigFlight = current
+            }
             return cachedConfig
         }
-        let completedAt = Date().timeIntervalSince1970
-        cachedConfig = parsed
-        setFirebaseConfigExpiry(completedAt + Self.remoteConfigTTLSeconds)
-        if let raw = String(data: data, encoding: .utf8) {
-            defaults.set(raw, forKey: Self.remoteConfigCacheKey)
-            defaults.set(completedAt, forKey: Self.remoteConfigFetchedAtKey)
+        remoteConfigFlight = nil
+        let now = Date().timeIntervalSince1970
+        guard let data = download.data, let parsed = Self.parseFirebaseRemoteConfig(data),
+              let raw = String(data: data, encoding: .utf8),
+              download.completedAt.isFinite, now >= download.completedAt,
+              now - download.completedAt < Self.remoteConfigTTLSeconds else {
+            lastRemoteConfigFailure = remoteConfigClock()
+            return cachedConfig
         }
+        lastRemoteConfigFailure = nil
+        cachedConfig = parsed
+        setFirebaseConfigExpiry(download.completedAt + Self.remoteConfigTTLSeconds)
+        defaults.set(raw, forKey: Self.remoteConfigCacheKey)
+        defaults.set(download.completedAt, forKey: Self.remoteConfigFetchedAtKey)
         return cachedConfig
     }
 

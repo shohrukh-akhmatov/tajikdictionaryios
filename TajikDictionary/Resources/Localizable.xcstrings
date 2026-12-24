@@ -23331,6 +23331,151 @@
         }
       }
     },
+    "Take a minute to practice words.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take a minute to practice words."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уделите минуту тренировке слов."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Як дақиқа калимаҳоро машқ кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "So‘zlarni mashq qilishga bir daqiqa ajrating."
+          }
+        }
+      }
+    },
+    "Try a short lesson or homework practice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try a short lesson or homework practice."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Попробуйте короткий урок или домашнее задание."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дарси кӯтоҳ ё машқи хонагиро иҷро кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qisqa dars yoki uy vazifasini mashq qilib ko‘ring."
+          }
+        }
+      }
+    },
+    "Practice a duel with the bot.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Practice a duel with the bot."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Потренируйтесь в дуэли с ботом."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бо бот дуэл машқ кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bot bilan duel mashq qiling."
+          }
+        }
+      }
+    },
+    "Practice reminders": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Practice reminders"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Напоминания о практике"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ёдраскуниҳои машқ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mashq eslatmalari"
+          }
+        }
+      }
+    },
+    "When works best for practice?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When works best for practice?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Когда вам удобнее заниматься?"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кай барои машқ кардан бароятон мувофиқ аст?"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Qachon mashq qilish qulay?"
+          }
+        }
+      }
+    },
     "Saved data unavailable": {
       "localizations": {
         "en": {
@@ -35051,6 +35196,35 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bot so‘z topolmadi. Botning qolgan jonlari: %lld."
+          }
+        }
+      }
+    },
+    "The practice bot missed its turn.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The practice bot missed its turn."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тренировочный бот пропустил ход."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Боти тамрин навбатро аз даст дод."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mashq boti navbatni oʻtkazib yubordi."
           }
         }
       }

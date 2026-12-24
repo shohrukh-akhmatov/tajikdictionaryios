@@ -592,7 +592,7 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
 
                     Toggle(AppLanguage.localized("Auto-learn every lookup"), isOn: $settings.autoLearnAllLookups)
-                    Toggle(AppLanguage.localized("Daily 1-card reminder"), isOn: Binding(
+                    Toggle(AppLanguage.localized("Practice reminders"), isOn: Binding(
                         get: { settings.notificationsEnabled },
                         set: { changeReminder($0, rendered: renderedReminderScope) }
                     ))
@@ -615,7 +615,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     if settings.notificationsEnabled {
-                        Picker(AppLanguage.localized("When works best for 1 minute?"), selection: $settings.routineAnchor) {
+                        Picker(AppLanguage.localized("When works best for practice?"), selection: $settings.routineAnchor) {
                             ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
                                 Text(anchor.rawValue.replacingOccurrences(of: "_", with: " ").capitalized).tag(anchor)
                             }
