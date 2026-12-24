@@ -508,7 +508,7 @@ struct SettingsView: View {
                     HStack {
                         VStack(alignment: .leading) {
                             Text(settings.studyPlan == .free ? AppLanguage.localized("Jahon plans") : settings.studyPlan.title).font(.body.weight(.medium))
-                            Text("Unlimited grammar checks and translations, Writing Studio, tests, and extra profiles").font(.caption).foregroundStyle(.secondary)
+                            Text(AppLanguage.localized("Choose the study tools that fit your day. Core learning stays free.")).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button(settings.studyPlan != .free ? AppLanguage.localized("View") : AppLanguage.localized("Upgrade")) {

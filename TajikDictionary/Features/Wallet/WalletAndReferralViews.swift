@@ -56,79 +56,110 @@ struct PlusPaywallSheetView: View {
         let receipt = currentReceipt()
         NavigationStack {
             if let receipt {
-                List {
-                    Section("Remove Ads") {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        paywallHero
+                        catalogControl(receipt: receipt)
+
+                        planCard(
+                            title: AppLanguage.localized("Jahon Plus"),
+                            subtitle: AppLanguage.localized("For a learner who wants more room to practice."),
+                            icon: "sparkles",
+                            emphasized: true
+                        ) {
+                            benefit("text.book.closed", AppLanguage.localized("Unlimited English sentence checks and reader translations."))
+                            benefit("square.and.pencil", AppLanguage.localized("Unlimited offline Writing Studio checks."))
+                            benefit("waveform.bubble", AppLanguage.localized("Written role-play and dictation practice."))
+                            if AdConfig.isEnabled {
+                                benefit("checkmark.shield", AppLanguage.localized("Study without ads."))
+                            }
+                            purchaseRows([.monthly, .yearly], receipt: receipt)
+                        }
+
+                        planCard(
+                            title: AppLanguage.localized("Jahon Pro"),
+                            subtitle: AppLanguage.localized("Everything in Plus, with separate space for each learner."),
+                            icon: "person.2.fill"
+                        ) {
+                            benefit("person.2", AppLanguage.localized("Up to 3 learner profiles on this phone, each with separate progress."))
+                            benefit("arrow.left.arrow.right", AppLanguage.localized("Switch between your local learner profiles."))
+                            purchaseRows([.proMonthly, .proYearly], receipt: receipt)
+                        }
+
+                        planCard(
+                            title: AppLanguage.localized("Free access"),
+                            subtitle: AppLanguage.localized("Core learning stays free."),
+                            icon: "book.closed"
+                        ) {
+                            benefit("books.vertical", AppLanguage.localized("Offline dictionary, basic lessons and vocabulary practice."))
+                            benefit("graduationcap", AppLanguage.localized("Grammar topic, unit and level tests are free."))
+                            benefit("text.bubble", AppLanguage.localized("3 English sentence checks and 20 reader translations each day."))
+                            benefit("pencil.line", AppLanguage.localized("10 offline Writing Studio checks each day and unlimited local drafts."))
+                        }
+
+                        // Demo ads must not create a paid ad-removal offer.
                         if AdConfig.isEnabled {
-                            Text("Ad-free study on one profile.")
-                            purchaseRows([.adFreeMonthly, .adFreeYearly], receipt: receipt)
-                        } else {
-                            Text("All plans are currently ad-free.")
-                        }
-                    }
-                    Section("Jahon Plus") {
-                        Label("Unlimited English grammar checks and tap-to-translate", systemImage: "text.book.closed")
-                        Label("Writing Studio, written role-play and dictation", systemImage: "pencil")
-                        purchaseRows([.monthly, .yearly], receipt: receipt)
-                    }
-                    Section("Jahon Pro") {
-                        Text("Everything in Plus, with up to 3 learner profiles on this phone. Switch freely and keep progress separate.")
-                        purchaseRows([.proMonthly, .proYearly], receipt: receipt)
-                    }
-                    Section("Free access") {
-                        Text("Dictionary, basic lessons and vocabulary practice. Each day includes 3 English sentence checks and 20 reader translations.")
-                        Label(AppLanguage.localized("Unit Test (75%)"), systemImage: "checkmark.circle")
-                        Label(AppLanguage.localized("Level Test"), systemImage: "graduationcap")
-                    }
-                    Section {
-                        // Catalog requests are explicit adult actions, never triggered by mounting the sheet.
-                        Button(AppLanguage.localized("View plans")) {
-                            guard currentReceipt() == receipt else { return }
-                            Task {
-                                await store.loadProducts(settings: settings, receipt: receipt, context: modelContext,
-                                                         mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
+                            planCard(
+                                title: AppLanguage.localized("Remove Ads"),
+                                subtitle: AppLanguage.localized("Ad-free study on one profile."),
+                                icon: "checkmark.shield"
+                            ) {
+                                purchaseRows([.adFreeMonthly, .adFreeYearly], receipt: receipt)
                             }
                         }
-                        .disabled(store.isPurchasing || store.catalogIsLoading(for: receipt))
-                        if store.catalogIsLoading(for: receipt) {
-                            ProgressView()
-                        } else if store.catalogWasRequested(for: receipt), store.visibleProducts(for: receipt).isEmpty {
-                            Text("Prices are unavailable. Connect to the App Store to see plans.")
-                        }
-                        if let msg = store.visibleStatus(for: receipt) {
-                            Text(msg).font(.caption).foregroundStyle(AppTheme.accent)
-                        }
-                    }
 
-                    Section {
-                        Button(AppLanguage.localized("Restore purchases")) {
-                            guard currentReceipt() == receipt else { return }
-                            Task {
-                                await store.restore(settings: settings, receipt: receipt, context: modelContext,
-                                                    mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
+                        AppCard {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(AppLanguage.localized("Already subscribed?"))
+                                    .font(.headline)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Button {
+                                    guard currentReceipt() == receipt else { return }
+                                    Task {
+                                        await store.restore(settings: settings, receipt: receipt, context: modelContext,
+                                                            mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
+                                    }
+                                } label: {
+                                    Label(AppLanguage.localized("Restore purchases"), systemImage: "arrow.clockwise")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.adaptiveBordered)
+                                .disabled(store.isPurchasing || store.catalogRequestInFlight)
                             }
+                            .padding(16)
                         }
-                        .disabled(store.isPurchasing || store.catalogRequestInFlight)
-                    }
 
-                    Section {
-                        Text("Payment is charged to your Apple ID account at confirmation of purchase. Subscriptions automatically renew unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in your App Store Account Settings.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        Button(AppLanguage.localized("Privacy Policy")) {
-                            guard scenePhase == .active, UIApplication.shared.applicationState == .active,
-                                  currentReceipt() == receipt else { return }
-                            openURL(SettingsExternalDestination.privacyPolicy.url(language: settings.appLanguage))
+                        AppCard {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(AppLanguage.localized("Subscription Terms"))
+                                    .font(.headline)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Text(AppLanguage.localized("Payment is charged to your Apple ID account at confirmation of purchase. Subscriptions automatically renew unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in your App Store Account Settings."))
+                                    .font(.footnote)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button(AppLanguage.localized("Privacy Policy")) {
+                                    guard scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                          currentReceipt() == receipt else { return }
+                                    openURL(SettingsExternalDestination.privacyPolicy.url(language: settings.appLanguage))
+                                }
+                                .buttonStyle(.adaptiveBorderless)
+                                Button(AppLanguage.localized("Terms of Use")) {
+                                    guard scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                          currentReceipt() == receipt else { return }
+                                    openURL(SettingsExternalDestination.termsOfUse.url(language: settings.appLanguage))
+                                }
+                                .buttonStyle(.adaptiveBorderless)
+                            }
+                            .padding(16)
                         }
-                        Button(AppLanguage.localized("Terms of Use")) {
-                            guard scenePhase == .active, UIApplication.shared.applicationState == .active,
-                                  currentReceipt() == receipt else { return }
-                            openURL(SettingsExternalDestination.termsOfUse.url(language: settings.appLanguage))
-                        }
-                    } header: {
-                        Text("Subscription Terms")
                     }
+                    .padding(16)
+                    .frame(maxWidth: 560)
+                    .frame(maxWidth: .infinity)
                 }
-                .navigationTitle("Jahon plans")
+                .background(AppTheme.background)
+                .navigationTitle(AppLanguage.localized("Jahon plans"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -154,7 +185,7 @@ struct PlusPaywallSheetView: View {
                     .buttonStyle(.adaptiveBordered)
                 }
                 .padding()
-                .navigationTitle("Jahon plans")
+                .navigationTitle(AppLanguage.localized("Jahon plans"))
                 .navigationBarTitleDisplayMode(.inline)
             }
         }
@@ -191,11 +222,136 @@ struct PlusPaywallSheetView: View {
         }
     }
 
+    private var paywallHero: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(AppLanguage.localized("Jahon Plus"), systemImage: "sparkles")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.accent)
+            Text(AppLanguage.localized("Practice with confidence"))
+                .font(.largeTitle.bold())
+                .foregroundStyle(AppTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(AppLanguage.localized("Choose the study tools that fit your day. Core learning stays free."))
+                .font(.body)
+                .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            LinearGradient(colors: [AppTheme.accentSoft, AppTheme.card], startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(AppTheme.border, lineWidth: 1)
+        )
+    }
+
+    private func catalogControl(receipt: PaywallAdultReceipt) -> some View {
+        AppCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(AppLanguage.localized("See your App Store prices"))
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.textPrimary)
+                Text(AppLanguage.localized("Choose a plan only after seeing its actual price and billing period."))
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.textSecondary)
+                // Catalog requests remain explicit adult actions, never mount-triggered.
+                Button {
+                    guard currentReceipt() == receipt else { return }
+                    Task {
+                        await store.loadProducts(settings: settings, receipt: receipt, context: modelContext,
+                                                 mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
+                    }
+                } label: {
+                    Label(AppLanguage.localized("View plans"), systemImage: "arrow.down.circle")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
+                .tint(AppTheme.accent)
+                .disabled(store.isPurchasing || store.catalogIsLoading(for: receipt))
+                if store.catalogIsLoading(for: receipt) {
+                    ProgressView(AppLanguage.localized("Loading App Store prices…"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if store.catalogWasRequested(for: receipt), !hasVisiblePlans(receipt) {
+                    Text(AppLanguage.localized("Prices are unavailable. Connect to the App Store to see plans."))
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+                if let msg = store.visibleStatus(for: receipt) {
+                    Text(msg).font(.caption).foregroundStyle(AppTheme.accent)
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func planCard<Content: View>(title: String, subtitle: String, icon: String,
+                                         emphasized: Bool = false,
+                                         @ViewBuilder content: () -> Content) -> some View {
+        AppCard(borderColor: emphasized ? AppTheme.accent : AppTheme.border) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: icon)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(AppTheme.accent)
+                        .padding(10)
+                        .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(.title2.bold())
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Divider()
+                content()
+            }
+            .padding(16)
+        }
+    }
+
+    private func benefit(_ icon: String, _ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(AppTheme.accent)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The storefront, not a hardcoded SKU assumption, provides the actual
+    /// billing amount and period. A malformed non-subscription row is hidden.
+    private func subscriptionProduct(_ item: PlusProductId, receipt: PaywallAdultReceipt) -> Product? {
+        guard let product = store.visibleProducts(for: receipt).first(where: { $0.id == item.rawValue }),
+              product.type == .autoRenewable, let period = product.subscription?.subscriptionPeriod,
+              period.value > 0 else { return nil }
+        return product
+    }
+
+    private func hasVisiblePlans(_ receipt: PaywallAdultReceipt) -> Bool {
+        let plans: [PlusProductId] = [.monthly, .yearly, .proMonthly, .proYearly] +
+            (AdConfig.isEnabled ? [.adFreeMonthly, .adFreeYearly] : [])
+        return plans.contains { subscriptionProduct($0, receipt: receipt) != nil }
+    }
+
     @ViewBuilder
     private func purchaseRows(_ plans: [PlusProductId], receipt: PaywallAdultReceipt) -> some View {
         ForEach(plans) { item in
-            if let product = store.visibleProducts(for: receipt).first(where: { $0.id == item.rawValue }) {
-                let isYearly = item == .yearly || item == .proYearly || item == .adFreeYearly
+            if let product = subscriptionProduct(item, receipt: receipt),
+               let period = product.subscription?.subscriptionPeriod {
+                let billing = period.formatted(product.subscriptionPeriodFormatStyle)
                 Button {
                     guard currentReceipt() == receipt else { return }
                     Task {
@@ -203,15 +359,19 @@ struct PlusPaywallSheetView: View {
                                              mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
                     }
                 } label: {
-                    HStack {
-                        Text(isYearly ? "Yearly" : "Monthly")
-                        Spacer()
-                        Text(product.displayPrice).bold()
-                        Text(isYearly ? "/year" : "/month")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(product.displayPrice)
+                            .font(.title3.bold())
+                        Text(String(format: AppLanguage.localized("Renews every %@"), billing))
+                            .font(.subheadline)
+                        Text(AppLanguage.localized("Subscribe"))
+                            .font(.caption.weight(.semibold))
                     }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 5)
                 }
+                .buttonStyle(.adaptiveBordered)
                 .disabled(store.isPurchasing || store.catalogRequestInFlight || !store.canPurchase(item, in: settings.studyPlan, adsRemoved: settings.adsRemoved))
             }
         }

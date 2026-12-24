@@ -1,6 +1,731 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Practice with confidence": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Practice with confidence"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Практикуйтесь увереннее"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бо боварӣ машқ кунед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ishonch bilan mashq qiling"
+          }
+        }
+      }
+    },
+    "Choose the study tools that fit your day. Core learning stays free.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose the study tools that fit your day. Core learning stays free."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите учебные инструменты на каждый день. Основное обучение остаётся бесплатным."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Воситаҳои омӯзиши мувофиқро интихоб кунед. Омӯзиши асосӣ ройгон мемонад."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kuningizga mos o‘quv vositalarini tanlang. Asosiy ta’lim bepul qoladi."
+          }
+        }
+      }
+    },
+    "For a learner who wants more room to practice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For a learner who wants more room to practice."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для тех, кто хочет больше практиковаться."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои касоне, ки мехоҳанд бештар машқ кунанд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ko‘proq mashq qilishni istaganlar uchun."
+          }
+        }
+      }
+    },
+    "Unlimited English sentence checks and reader translations.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlimited English sentence checks and reader translations."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неограниченные проверки английских предложений и переводы при чтении."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷиши бемаҳдуди ҷумлаҳои англисӣ ва тарҷумаҳо ҳангоми хондан."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inglizcha gaplarni tekshirish va o‘qish paytidagi tarjimalar cheklanmagan."
+          }
+        }
+      }
+    },
+    "Unlimited offline Writing Studio checks.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlimited offline Writing Studio checks."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неограниченные офлайн-проверки в Writing Studio."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷишҳои бемаҳдуди офлайн дар Writing Studio."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing Studio’da cheklanmagan oflayn tekshiruvlar."
+          }
+        }
+      }
+    },
+    "Written role-play and dictation practice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Written role-play and dictation practice."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Письменные ролевые упражнения и диктанты."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Машқҳои нақшофарии хаттӣ ва диктант."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yozma rolli mashqlar va diktantlar."
+          }
+        }
+      }
+    },
+    "Study without ads.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Study without ads."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обучение без рекламы."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Омӯзиши бидуни реклама."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reklamasiz o‘qish."
+          }
+        }
+      }
+    },
+    "Everything in Plus, with separate space for each learner.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything in Plus, with separate space for each learner."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Всё из Plus и отдельное пространство для каждого ученика."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳамаи имконоти Plus ва фазои алоҳида барои ҳар омӯзанда."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plus’dagi barcha imkoniyatlar va har bir o‘rganuvchi uchun alohida joy."
+          }
+        }
+      }
+    },
+    "Up to 3 learner profiles on this phone, each with separate progress.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to 3 learner profiles on this phone, each with separate progress."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "До 3 профилей учащихся на этом телефоне, у каждого свой прогресс."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "То 3 профили омӯзанда дар ҳамин телефон, ҳар кадом бо пешрафти алоҳида."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu telefonda 3 tagacha o‘rganuvchi profili, har birining o‘z natijalari."
+          }
+        }
+      }
+    },
+    "Switch between your local learner profiles.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch between your local learner profiles."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переключайтесь между локальными профилями учащихся."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Байни профилҳои маҳаллии омӯзандагон гузаред."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mahalliy o‘rganuvchi profillari orasida almashing."
+          }
+        }
+      }
+    },
+    "Core learning stays free.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Core learning stays free."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Основное обучение остаётся бесплатным."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Омӯзиши асосӣ ройгон мемонад."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asosiy ta’lim bepul qoladi."
+          }
+        }
+      }
+    },
+    "Offline dictionary, basic lessons and vocabulary practice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline dictionary, basic lessons and vocabulary practice."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Офлайн-словарь, базовые уроки и тренировка словарного запаса."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Луғати офлайн, дарсҳои асосӣ ва машқи калимаҳо."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oflayn lug‘at, asosiy darslar va so‘z mashqlari."
+          }
+        }
+      }
+    },
+    "Grammar topic, unit and level tests are free.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grammar topic, unit and level tests are free."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тесты по темам, разделам и уровням грамматики бесплатны."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷишҳои мавзӯъ, бахш ва сатҳи грамматика ройгонанд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grammatika mavzusi, bo‘limi va darajasi testlari bepul."
+          }
+        }
+      }
+    },
+    "3 English sentence checks and 20 reader translations each day.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 English sentence checks and 20 reader translations each day."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 проверки английских предложений и 20 переводов при чтении ежедневно."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳар рӯз 3 санҷиши ҷумлаҳои англисӣ ва 20 тарҷума ҳангоми хондан."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Har kuni 3 ta inglizcha gap tekshiruvi va o‘qishda 20 ta tarjima."
+          }
+        }
+      }
+    },
+    "10 offline Writing Studio checks each day and unlimited local drafts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10 offline Writing Studio checks each day and unlimited local drafts."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10 офлайн-проверок в Writing Studio в день и неограниченные локальные черновики."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳар рӯз 10 санҷиши офлайн дар Writing Studio ва сиёҳнависҳои маҳаллии бемаҳдуд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Har kuni Writing Studio’da 10 ta oflayn tekshiruv va cheklanmagan mahalliy qoralamalar."
+          }
+        }
+      }
+    },
+    "See your App Store prices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See your App Store prices"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Посмотрите цены в App Store"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нархҳоро дар App Store бинед"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Store narxlarini ko‘ring"
+          }
+        }
+      }
+    },
+    "Choose a plan only after seeing its actual price and billing period.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a plan only after seeing its actual price and billing period."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите план после просмотра его фактической цены и расчётного периода."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нақшаро пас аз дидани нархи воқеӣ ва муҳлати пардохт интихоб кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rejani haqiqiy narxi va to‘lov davrini ko‘rgandan so‘ng tanlang."
+          }
+        }
+      }
+    },
+    "Loading App Store prices…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading App Store prices…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузка цен App Store…"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нархҳои App Store бор мешаванд…"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Store narxlari yuklanmoqda…"
+          }
+        }
+      }
+    },
+    "Renews every %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renews every %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Период продления: %@"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Муҳлати тамдид: %@"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yangilanish davri: %@"
+          }
+        }
+      }
+    },
+    "Subscribe": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subscribe"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подписаться"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обуна шудан"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obuna bo‘lish"
+          }
+        }
+      }
+    },
+    "10 free writing feedback checks per day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10 free writing feedback checks per day"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10 бесплатных проверок письменной речи в день"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10 санҷиши ройгони навиштор дар як рӯз"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kuniga 10 ta bepul yozuv tekshiruvi"
+          }
+        }
+      }
+    },
+    "Unlimited offline writing feedback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlimited offline writing feedback"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неограниченные офлайн-проверки письменной речи"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷиши бемаҳдуди навиштор бе интернет"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cheksiz oflayn yozuv tekshiruvlari"
+          }
+        }
+      }
+    },
+    "Writing feedback checks left today: %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Writing feedback checks left today: %lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Осталось проверок письма на сегодня: %lld"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Санҷишҳои боқимондаи навиштор барои имрӯз: %lld"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bugun qolgan yozuv tekshiruvlari: %lld"
+          }
+        }
+      }
+    },
+    "Your daily writing feedback is used up. Keep drafting and reviewing, or unlock unlimited feedback.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your daily writing feedback is used up. Keep drafting and reviewing, or unlock unlimited feedback."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дневной лимит проверки письменной речи исчерпан. Продолжайте писать и перечитывать текст или откройте неограниченные проверки."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Меъёри ҳаррӯзаи санҷиши навиштор ба охир расид. Навиштан ва бозхониро идома диҳед ё санҷишҳои бемаҳдудро фаъол кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunlik yozuv tekshiruvi limiti tugadi. Yozishni va qayta ko‘rib chiqishni davom ettiring yoki cheksiz tekshiruvlarni yoqing."
+          }
+        }
+      }
+    },
+    "Already subscribed?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already subscribed?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уже подписаны?"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аллакай обуна доред?"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obunangiz bormi?"
+          }
+        }
+      }
+    },
     "Demo ads disabled in this build": {
       "localizations": {
         "en": {

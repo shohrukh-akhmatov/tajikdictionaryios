@@ -1,5 +1,4 @@
 import Foundation
-import MediaPlayer
 import XCTest
 @testable import TajikDictionary
 
@@ -73,34 +72,10 @@ final class ListeningVisitFenceTests: XCTestCase {
         XCTAssertFalse(fence.allows(admitted, observed: b, foreground: true))
     }
 
-    func testStaleRemoteCallbackAndRetireCannotAffectSuccessor() {
-        let gate = ListeningRemoteCallbackGate()
-        let a = UUID(), b = UUID(), first = UUID(), next = UUID()
-        XCTAssertNil(gate.generation(for: a))
-        gate.install(a, generation: first)
-        XCTAssertTrue(gate.owns(a, generation: first))
-        gate.install(a, generation: next)
-        XCTAssertFalse(gate.owns(a, generation: first))
-        XCTAssertTrue(gate.owns(a, generation: next))
-        gate.install(b, generation: first)
-        XCTAssertFalse(gate.owns(a, generation: next))
-        gate.retire(a)
-        XCTAssertTrue(gate.owns(b, generation: first))
-        gate.retire(b)
-        XCTAssertFalse(gate.owns(b, generation: first))
-    }
-
-    func testNowPlayingPayloadHasOnlyNeutralMetadata() {
-        let d = ListeningNeutralNowPlaying.payload(marker: "neutral", title: "Listening Practice", brand: "Jahon", playing: true)
-        XCTAssertEqual(Set(d.keys), Set([
-            MPMediaItemPropertyTitle, MPMediaItemPropertyArtist,
-            MPNowPlayingInfoPropertyPlaybackRate, MPNowPlayingInfoPropertyExternalContentIdentifier,
-        ]))
-        XCTAssertEqual(d[MPMediaItemPropertyTitle] as? String, "Listening Practice")
-        XCTAssertEqual(d[MPMediaItemPropertyArtist] as? String, "Jahon")
-        XCTAssertEqual(d[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1.0)
-        XCTAssertNil(d[MPMediaItemPropertyAlbumTrackNumber])
-        XCTAssertNil(d[MPMediaItemPropertyAlbumTrackCount])
+    func testListeningModesExcludeHandsFreeAndPreserveManualAndDictation() {
+        XCTAssertEqual(ListeningModeTab.allCases, [.manual, .fillInBlank])
+        XCTAssertEqual(ListeningModeTab.manual.rawValue, 0)
+        XCTAssertEqual(ListeningModeTab.fillInBlank.rawValue, 1)
     }
 
     func testClipCompletionRequiresActualStartAndExactLiveOperation() throws {

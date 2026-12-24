@@ -299,12 +299,9 @@ private struct LearnContent: View {
                                         .frame(width: 28, height: 28)
                                         .background(AppTheme.accentSoft, in: Circle())
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(AppLanguage.localized("Hands-free Listening"))
+                                        Text(AppLanguage.localized("Listening Practice"))
                                             .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(AppTheme.textPrimary)
-                                        Text(AppLanguage.localized("Spaced audio review while walking or commuting"))
-                                            .font(.caption)
-                                            .foregroundStyle(AppTheme.textSecondary)
                                     }
                                     Spacer()
                                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
@@ -348,8 +345,9 @@ private struct LearnContent: View {
                                 labRow(
                                     icon: "square.and.pencil",
                                     color: .purple,
-                                    title: settings.plusActive ? AppLanguage.localized("Writing Studio") : AppLanguage.localized("Writing Studio · Plus"),
-                                    subtitle: AppLanguage.localized("Use FSRS words & get offline grammar feedback")
+                                    title: AppLanguage.localized("Writing Studio"),
+                                    subtitle: settings.plusActive ? AppLanguage.localized("Unlimited offline writing feedback") :
+                                        AppLanguage.localized("10 free writing feedback checks per day")
                                 )
                             }
                             .buttonStyle(.adaptivePlain)

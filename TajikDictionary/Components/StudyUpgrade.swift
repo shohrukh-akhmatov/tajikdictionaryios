@@ -181,21 +181,39 @@ struct StudyUpgrade: View {
     var body: some View {
         let renderedOwner = observedOwner
         let renderedToken = visit.token
-        VStack(alignment: .leading, spacing: 10) {
-            Label(pro ? "Jahon Pro" : "Jahon Plus", systemImage: "lock.fill")
-                .font(.headline).foregroundStyle(AppTheme.accent)
-            Text(message).font(.subheadline)
+        VStack(alignment: .leading, spacing: 12) {
+            Label(pro ? AppLanguage.localized("Jahon Pro") : AppLanguage.localized("Jahon Plus"),
+                  systemImage: pro ? "person.2.fill" : "sparkles")
+                .font(.headline)
+                .foregroundStyle(AppTheme.accent)
+            Text(pro
+                 ? AppLanguage.localized("Everything in Plus, with separate space for each learner.")
+                 : AppLanguage.localized("For a learner who wants more room to practice."))
+                .font(.headline)
+                .foregroundStyle(AppTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             if visible, interactive,
                visit.permitsButton(renderedOwner: renderedOwner, renderedToken: renderedToken, observedOwner: renderedOwner) {
-                Button("View plans") {
+                Button {
                     guard visible, interactive, presentation == nil,
                           let request = visit.open(renderedOwner: renderedOwner, renderedToken: renderedToken,
                                                    observedOwner: observedOwner) else { return }
                     presentation = request
+                } label: {
+                    Label(AppLanguage.localized("View plans"), systemImage: "arrow.right")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
+                .tint(AppTheme.accent)
             } else if renderedOwner?.kind != .adult || (visit.owner.map({ !StudyUpgradeOwnerBytes.matches($0, renderedOwner) }) ?? true) {
-                Text("Ask a parent to manage subscriptions.").font(.caption)
+                Text(AppLanguage.localized("Ask a parent to manage subscriptions."))
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
             }
         }
         .padding(16)

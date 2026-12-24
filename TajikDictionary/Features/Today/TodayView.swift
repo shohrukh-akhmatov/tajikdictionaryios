@@ -805,11 +805,6 @@ struct TodayView: View {
                                     Text(AppLanguage.localized("Check writing offline"))
                                         .font(.caption.bold())
                                         .foregroundStyle(AppTheme.textPrimary)
-                                    if !settings.plusActive {
-                                        Text("Plus")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
                                     Spacer()
                                     Image(systemName: "chevron.right")
                                         .font(.caption2)
@@ -882,7 +877,7 @@ struct TodayView: View {
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                         Button { perform(rendered, onOpenListening) } label: {
-                            Label(AppLanguage.localized("Hands-free Listening"), systemImage: "headphones")
+                            Label(AppLanguage.localized("Listening Practice"), systemImage: "headphones")
                                 .font(.subheadline.weight(.semibold))
                                 .frame(maxWidth: .infinity, minHeight: 44)
                         }

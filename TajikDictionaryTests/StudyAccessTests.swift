@@ -81,6 +81,37 @@ final class StudyAccessTests: XCTestCase {
     }
 
     @MainActor
+    func testWritingFeedbackDailyAllowanceIsIndependentAndPersists() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let midnight = Calendar.current.startOfDay(for: .now)
+        let before = midnight.addingTimeInterval(-1)
+        let settings = SettingsStore(defaults: defaults)
+        for plan in [StudyPlan.free, .adFree] {
+            settings.studyPlan = plan
+            XCTAssertEqual(StudyAllowance.writingFeedback.limit(for: plan), 10)
+        }
+        XCTAssertEqual(settings.remaining(.writingFeedback, now: before), 10)
+        for _ in 0..<10 { XCTAssertTrue(settings.consume(.writingFeedback, now: before)) }
+        XCTAssertFalse(settings.consume(.writingFeedback, now: before))
+        XCTAssertEqual(settings.remaining(.translations, now: before), 20)
+        XCTAssertEqual(settings.remaining(.sentences, now: before), 3)
+        let restored = SettingsStore(defaults: defaults)
+        XCTAssertEqual(restored.remaining(.writingFeedback, now: before), 0)
+        for plan in [StudyPlan.plus, .pro] {
+            restored.studyPlan = plan
+            XCTAssertNil(restored.remaining(.writingFeedback, now: before))
+            XCTAssertTrue(restored.consume(.writingFeedback, count: 500, now: before))
+        }
+        restored.studyPlan = .free
+        XCTAssertEqual(restored.remaining(.writingFeedback, now: before), 0)
+        XCTAssertEqual(restored.remaining(.writingFeedback, now: midnight), 10)
+        XCTAssertTrue(restored.consume(.writingFeedback, now: midnight))
+        XCTAssertEqual(restored.remaining(.writingFeedback, now: midnight), 9)
+    }
+
+    @MainActor
     func testOneProfileUntilProAndSafeDowngrade() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -130,13 +161,13 @@ final class StudyAccessTests: XCTestCase {
         XCTAssertTrue(PlusProductId.yearly.isUnlocked(in: .pro, adsRemoved: false))
         XCTAssertFalse(PlusProductId.proYearly.isUnlocked(in: .plus, adsRemoved: true))
         XCTAssertFalse(PlusProductId.monthly.isUnlocked(in: .free, adsRemoved: true))
-        for scope in ["unit_test", "level_test"] {
+        for scope in ["topic_test", "unit_test", "level_test"] {
             for plan in [StudyPlan.free, .adFree, .plus, .pro] {
                 XCTAssertFalse(plan.requiresUpgrade(scope: scope, hasWriting: false))
                 XCTAssertFalse(plan.requiresUpgrade(scope: scope, hasWriting: true))
             }
         }
-        for scope in ["practice", "topic_test", "unit_review", "fsrs_review"] {
+        for scope in ["practice", "unit_review", "fsrs_review"] {
             XCTAssertFalse(StudyPlan.free.requiresUpgrade(scope: scope, hasWriting: false))
             XCTAssertTrue(StudyPlan.free.requiresUpgrade(scope: scope, hasWriting: true))
             XCTAssertFalse(StudyPlan.pro.requiresUpgrade(scope: scope, hasWriting: true))

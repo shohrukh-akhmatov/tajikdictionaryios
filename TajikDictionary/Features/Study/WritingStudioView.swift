@@ -55,6 +55,26 @@ struct WritingStudioCheck: Equatable {
     }
 }
 
+/// Admission for one advisory result. The installed daily budget is only
+/// consumed after an exact current, non-cancelled evaluation succeeds.
+enum WritingStudioFeedbackAdmission {
+    static func canEvaluate(request: WritingStudioCheck?, current: WritingStudioCheck?,
+                            completed: WritingStudioCheck?, isCancelled: Bool = false,
+                            remaining: Int?) -> Bool {
+        guard let request, request.admits(current, isCancelled: isCancelled),
+              completed != request, remaining.map({ $0 > 0 }) ?? true else { return false }
+        return String(decoding: request.draft, as: UTF8.self).contains(where: { $0.isLetter || $0.isNumber })
+    }
+
+    static func acceptResult(request: WritingStudioCheck, current: WritingStudioCheck?,
+                             completed: WritingStudioCheck?, isCancelled: Bool,
+                             wordCount: Int, remaining: Int?, consume: () -> Bool) -> Bool {
+        guard wordCount > 0, canEvaluate(request: request, current: current,
+            completed: completed, isCancelled: isCancelled, remaining: remaining) else { return false }
+        return consume()
+    }
+}
+
 /// Exact frozen learning-row snapshot. Never resolves a numeric dictionary ID.
 struct WritingDueCandidate: Equatable {
     let entryID: Int64
@@ -232,13 +252,14 @@ struct WritingStudioView: View {
     @State private var topic = WritingDueTopic.dailyLife
     @State private var visit: UUID?
     @State private var revision = UUID()
+    @State private var allowanceDate = Date.now
 
     private var currentOwner: WritingStudioOwner? {
         WritingStudioOwner.verified(mountedOrigin, context: modelContext, settings: settings)
     }
 
     private var ownsMountedStore: Bool {
-        settings.plusActive && scenePhase == .active && UIApplication.shared.applicationState == .active &&
+        scenePhase == .active && UIApplication.shared.applicationState == .active &&
             visit != nil && owner != nil && owner == currentOwner
     }
 
@@ -321,7 +342,7 @@ struct WritingStudioView: View {
     }
 
     private func beginVisitIfEligible() {
-        guard !didAttemptVisit, settings.plusActive, scenePhase == .active,
+        guard !didAttemptVisit, scenePhase == .active,
               UIApplication.shared.applicationState == .active,
               let owner, owner == currentOwner, owner.mode.languages.contains(.english) else { return }
         didAttemptVisit = true
@@ -387,8 +408,6 @@ struct WritingStudioView: View {
                     }
                     .padding()
                 }
-            } else if !settings.plusActive {
-                StudyLockScreen(message: "Unlock Writing Studio, timed prompts and offline feedback.")
             } else if ownsMountedStore {
                 studio
             } else {
@@ -411,9 +430,8 @@ struct WritingStudioView: View {
         .onChange(of: currentOwner) { _, _ in
             if owner != currentOwner { revokeVisit() }
         }
-        .onChange(of: settings.plusActive) { _, unlocked in
-            if unlocked { beginVisitIfEligible() }
-            else { revokeVisit() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            allowanceDate = .now
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { revokeVisit() }
@@ -546,6 +564,17 @@ struct WritingStudioView: View {
                         }
                     }
 
+                    let remainingFeedback = settings.remaining(.writingFeedback, now: allowanceDate)
+                    if let remainingFeedback {
+                        Text(AppLanguage.localized("Writing feedback checks left today: \(remainingFeedback)"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    } else {
+                        Text(AppLanguage.localized("Unlimited offline writing feedback"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+
                     Button {
                         evaluateWriting(renderedCheck)
                     } label: {
@@ -560,7 +589,13 @@ struct WritingStudioView: View {
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
-                    .disabled(isAnalyzing || renderedCheck == nil || userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isAnalyzing || !WritingStudioFeedbackAdmission.canEvaluate(
+                        request: renderedCheck, current: currentCheck, completed: resultCheck,
+                        remaining: remainingFeedback))
+
+                    if remainingFeedback == 0 {
+                        StudyUpgrade("Your daily writing feedback is used up. Keep drafting and reviewing, or unlock unlimited feedback.")
+                    }
 
                     if let issues = suggestions, let resultCheck,
                        resultCheck.admits(currentCheck, isCancelled: false) {
@@ -629,8 +664,10 @@ struct WritingStudioView: View {
     }
 
     private func evaluateWriting(_ expected: WritingStudioCheck?) {
-        guard let expected, expected.admits(currentCheck, isCancelled: false),
-              !isAnalyzing, !userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        allowanceDate = .now
+        guard let expected, !isAnalyzing, WritingStudioFeedbackAdmission.canEvaluate(
+            request: expected, current: currentCheck, completed: resultCheck,
+            remaining: settings.remaining(.writingFeedback, now: allowanceDate)) else { return }
         timerTask?.cancel()
         timerTask = nil
         if timer.running && !timer.pause(at: ProcessInfo.processInfo.systemUptime) { revokeVisit(); return }
@@ -655,7 +692,13 @@ struct WritingStudioView: View {
             activeCheckID = nil
             analysisTask = nil
             isAnalyzing = false
-            guard expected.admits(currentCheck, isCancelled: Task.isCancelled) else { return }
+            allowanceDate = .now
+            // No suspension between checking the exact owner/request, spending
+            // the installed budget, and publishing the advisory result.
+            guard WritingStudioFeedbackAdmission.acceptResult(request: expected, current: currentCheck,
+                completed: resultCheck, isCancelled: Task.isCancelled, wordCount: result.wordCount,
+                remaining: settings.remaining(.writingFeedback, now: allowanceDate),
+                consume: { settings.consume(.writingFeedback, now: allowanceDate) }) else { return }
             suggestions = result.issues
             resultCheck = expected
         }

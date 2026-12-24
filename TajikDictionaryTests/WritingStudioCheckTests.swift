@@ -77,6 +77,39 @@ final class WritingStudioCheckTests: XCTestCase {
         XCTAssertNil(WritingStudioOwner.verified(origin, context: context, settings: settings))
     }
 
+    func testFeedbackAdmissionChargesOnlySuccessfulCurrentDistinctResult() {
+        let request = check()
+        var charges = 0
+        func accept(current: WritingStudioCheck? = nil, sameCurrent: Bool = true,
+                    completed: WritingStudioCheck? = nil, cancelled: Bool = false,
+                    count: Int = 1, remaining: Int? = 10, budgetAllows: Bool = true,
+                    candidate: WritingStudioCheck? = nil) -> Bool {
+            let expected = candidate ?? request
+            return WritingStudioFeedbackAdmission.acceptResult(request: expected,
+                current: sameCurrent ? expected : current, completed: completed,
+                isCancelled: cancelled, wordCount: count, remaining: remaining) {
+                    charges += 1
+                    return budgetAllows
+                }
+        }
+        XCTAssertFalse(accept(current: check(revision: UUID()), sameCurrent: false))
+        XCTAssertFalse(accept(current: nil, sameCurrent: false))
+        XCTAssertFalse(accept(cancelled: true))
+        XCTAssertFalse(accept(count: 0))
+        XCTAssertFalse(accept(candidate: check(draft: "  ")))
+        XCTAssertFalse(accept(candidate: check(draft: "...")))
+        XCTAssertFalse(accept(completed: request))
+        XCTAssertFalse(accept(remaining: 0))
+        XCTAssertEqual(charges, 0)
+        XCTAssertTrue(accept())
+        XCTAssertFalse(accept(completed: request))
+        XCTAssertEqual(charges, 1)
+        XCTAssertTrue(accept(candidate: check(revision: UUID(), draft: "I have a new draft.")))
+        XCTAssertFalse(accept(budgetAllows: false))
+        XCTAssertTrue(accept(remaining: nil)) // paid plan has unlimited check admission.
+        XCTAssertEqual(charges, 4)
+    }
+
     func testActualOfflineAnalyzerReturnsAdvisoryIssuesForCurrentRequest() async {
         let current = check()
         let result = await WritingAnalyzer.analyzeAsync(

@@ -448,11 +448,8 @@ struct WatchHubView: View {
                         case .listen:
                             AppCard {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    Label(AppLanguage.localized("Hands-free Listening"), systemImage: "headphones")
+                                    Label(AppLanguage.localized("Listening Practice"), systemImage: "headphones")
                                         .font(.headline)
-                                    Text(AppLanguage.localized("Spaced audio review while walking or commuting"))
-                                        .font(.subheadline)
-                                        .foregroundStyle(AppTheme.textSecondary)
                                     Button(AppLanguage.localized("Study")) {
                                         guard let renderedRoute, renderedRoute.segment == .listen,
                                               beginCompanion(renderedRoute) else { return }
@@ -601,7 +598,7 @@ struct WatchHubView: View {
                     WatchCompanionMount(admit: { admitCompanionMount(id) },
                         current: { companionMountGate?.id == id && companionCurrent() },
                         close: { showSentenceDictation = false }) {
-                        if settings.plusActive { ListeningSessionView() }
+                        if settings.plusActive { ListeningSessionView(initialMode: .fillInBlank) }
                         else { StudyLockScreen(message: "Unlock sentence dictation and listening drills.") }
                     }.id(id)
                 }

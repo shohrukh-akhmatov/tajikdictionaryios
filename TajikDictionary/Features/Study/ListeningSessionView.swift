@@ -1,20 +1,19 @@
 import AVFoundation
 import Combine
 import Foundation
-import MediaPlayer
 import Observation
 import SwiftData
 import SwiftUI
 import UIKit
 
 enum ListeningModeTab: Int, CaseIterable, Identifiable {
-    case handsFree = 0
+    case manual = 0
     case fillInBlank = 1
 
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .handsFree: return AppLanguage.localized("Hands-free")
+        case .manual: return AppLanguage.localized("Listen")
         case .fillInBlank: return AppLanguage.localized("Fill in Blank")
         }
     }
@@ -30,20 +29,18 @@ struct ListeningSessionView: View {
 
     @State private var visit = ListeningVisitFence()
     @State private var audio = ListeningOwnedAudio()
-    @State private var remote = ListeningRemoteControls()
+    @State private var selectedTab: ListeningModeTab
 
-    @State private var selectedTab: ListeningModeTab = .handsFree
+    init(initialMode: ListeningModeTab = .manual) {
+        _selectedTab = State(initialValue: initialMode)
+    }
     @State private var cards: [WordCardCandidate] = []
     @State private var isLoading = true
     @State private var currentIndex = 0
-    // Review intent is separate from a confirmed active native clip.
-    @State private var isPlaying = true
     @State private var audioStatus: ListeningClipFence.Stage = .idle
     @State private var quizAudioCompletedProof: ListeningPromptEvidence?
-    @State private var thinkingTask: Task<Void, Never>?
     @State private var loadFailed = false
     @State private var slowMode = false
-    @State private var showMeaning = false
 
     // Quiz mode state
     @State private var inputGeneration = UUID()
@@ -90,9 +87,7 @@ struct ListeningSessionView: View {
                         stopCurrentAudio()
                         visit.advance()
                         selectedTab = next
-                        if next == .fillInBlank { isPlaying = false }
                         resetQuiz()
-                        updateNowPlaying()
                     }
                 )) {
                     ForEach(ListeningModeTab.allCases) { mode in
@@ -114,10 +109,10 @@ struct ListeningSessionView: View {
                         if settings.plusActive {
                             fillInBlankQuizView(card: card)
                         } else {
-                            StudyUpgrade("Unlock dictation and word tiles. Hands-free listening stays free.")
+                            StudyUpgrade("Unlock sentence dictation and listening drills.")
                         }
                     } else {
-                        handsFreeListeningView(card: card)
+                        manualListeningView(card: card)
                     }
                 } else {
                     ContentUnavailableView(AppLanguage.localized("No words ready"), systemImage: "headphones")
@@ -143,7 +138,6 @@ struct ListeningSessionView: View {
                 return
             }
             isLoading = true
-            registerRemoteCommands(for: step.visitID)
         }
         .task(id: visit.step?.visitID) { [renderedStep = currentStep] in
             guard let step = renderedStep, allows(step), let repository else { return }
@@ -158,19 +152,9 @@ struct ListeningSessionView: View {
                 loadFailed = true
             }
             isLoading = false
+            // Loading or advancing a card never starts audio. Every clip
+            // needs an explicit foreground tap in the currently mounted step.
             visit.advance()
-            updateNowPlaying()
-        }
-        .task(id: visit.step?.generation) { [renderedStep = currentStep] in
-            guard !isLoading, let step = renderedStep, allows(step), let card = currentCard else { return }
-            if selectedTab == .fillInBlank {
-                guard settings.plusActive else { return }
-                let clozeData = WordGameEngine.clozePromptAndAnswers(for: card, studyMode: step.identity.origin.mode)
-                playCardAudio(card: card, clozeData: clozeData, step: step)
-                return
-            }
-            guard isPlaying else { return }
-            startHandsFree(card: card, step: step)
         }
         .onChange(of: observedIdentity) { _, _ in
             if !allows(currentStep) { retireVisit() }
@@ -184,9 +168,7 @@ struct ListeningSessionView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
             guard allows(currentStep), audioStatus == .playing || audioStatus == .preparing else { return }
             stopCurrentAudio()
-            isPlaying = false
             audioStatus = .unavailable
-            updateNowPlaying()
         }
         .onChange(of: settings.plusActive) { _, _ in
             guard selectedTab == .fillInBlank, allows(currentStep) else { return }
@@ -199,13 +181,10 @@ struct ListeningSessionView: View {
 
     private func retireVisit() {
         guard visit.retire() else { return }
-        isPlaying = false
         stopCurrentAudio()
-        remote.retire()
         cards = []
         isLoading = false
         currentIndex = 0
-        showMeaning = false
         resetQuiz()
     }
 
@@ -225,30 +204,18 @@ struct ListeningSessionView: View {
         stopCurrentAudio()
         visit.advance()
         currentIndex = index
-        showMeaning = false
         resetQuiz()
-        updateNowPlaying()
     }
 
-    private func setPlaying(_ playing: Bool, step: ListeningVisitFence.Step?) {
-        guard allows(step), selectedTab == .handsFree, playing != isPlaying else { return }
-        stopCurrentAudio()
-        visit.advance()
-        isPlaying = playing
-        updateNowPlaying()
-    }
-
-    // MARK: - Hands Free View
+    // MARK: - Manual listening
 
     @ViewBuilder
-    private func handsFreeListeningView(card: WordCardCandidate) -> some View {
+    private func manualListeningView(card: WordCardCandidate) -> some View {
         let step = currentStep
         VStack(spacing: 24) {
             ProgressView(value: Double(currentIndex + 1), total: Double(max(1, cards.count)))
                 .tint(AppTheme.accent)
-
             Spacer()
-
             AppCard(cornerRadius: 24) {
                 VStack(spacing: 14) {
                     LanguageTag(language: card.language)
@@ -257,22 +224,14 @@ struct ListeningSessionView: View {
                         .foregroundStyle(AppTheme.textPrimary)
                         .multilineTextAlignment(.center)
                         .minimumScaleFactor(0.65)
-                    if showMeaning {
-                        Text(card.preview)
-                            .font(.title3.weight(.medium))
-                            .foregroundStyle(AppTheme.accent)
-                            .multilineTextAlignment(.center)
-                    }
-                    if audioStatus == .unavailable || audioStatus == .preparing || !showMeaning {
+                    Text(card.preview)
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(AppTheme.accent)
+                        .multilineTextAlignment(.center)
+                    if audioStatus == .unavailable || audioStatus == .preparing {
                         Text(audioStatus == .unavailable
                              ? AppLanguage.localized("Listening audio unavailable")
-                             : audioStatus == .preparing
-                               ? AppLanguage.localized("Preparing listening audio…")
-                               : audioStatus == .playing
-                                 ? AppLanguage.localized("Listen")
-                                 : audioStatus == .completed
-                                   ? AppLanguage.localized("Think for 3 seconds…")
-                                   : AppLanguage.localized("Resume review"))
+                             : AppLanguage.localized("Preparing listening audio…"))
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
@@ -283,8 +242,24 @@ struct ListeningSessionView: View {
                 .frame(maxWidth: .infinity)
                 .padding(28)
             }
-
             Spacer()
+
+            Button {
+                playManualAudio(card: card, step: step, meaning: false)
+            } label: {
+                Label(card.headword, systemImage: "speaker.wave.2.fill")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.adaptiveBorderedProminent)
+            .accessibilityLabel(Text(card.headword))
+            Button {
+                playManualAudio(card: card, step: step, meaning: true)
+            } label: {
+                Label(card.preview, systemImage: "speaker.wave.2")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.adaptiveBordered)
+            .accessibilityLabel(Text(card.preview))
 
             Toggle(AppLanguage.localized("Slow 0.65×"), isOn: Binding(
                 get: { slowMode },
@@ -293,10 +268,9 @@ struct ListeningSessionView: View {
                     stopCurrentAudio()
                     visit.advance()
                     slowMode = value
-                    updateNowPlaying()
                 }
             ))
-                .toggleStyle(.button)
+            .toggleStyle(.button)
 
             HStack(spacing: 32) {
                 Button {
@@ -310,13 +284,16 @@ struct ListeningSessionView: View {
                 .disabled(currentIndex == 0)
 
                 Button {
-                    setPlaying(!isPlaying, step: step)
+                    guard allows(step) else { return }
+                    stopCurrentAudio()
                 } label: {
-                    Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 56))
+                    Image(systemName: "stop.circle.fill")
+                        .font(.system(size: 44))
                         .foregroundStyle(AppTheme.accent)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
-                .accessibilityLabel(Text(AppLanguage.localized(isPlaying ? "Pause review" : "Resume review")))
+                .accessibilityLabel(Text(AppLanguage.localized("Stop audio")))
+                .disabled(audioStatus != .playing && audioStatus != .preparing)
 
                 Button {
                     changeIndex(to: currentIndex + 1, step: step)
@@ -572,55 +549,28 @@ struct ListeningSessionView: View {
     }
 
     private func stopCurrentAudio() {
-        thinkingTask?.cancel()
-        thinkingTask = nil
         audio.stop()
         audioStatus = .idle
         quizAudioCompletedProof = nil
     }
 
-    private func startHandsFree(card: WordCardCandidate, step: ListeningVisitFence.Step) {
-        guard allows(step), isPlaying, selectedTab == .handsFree else { return }
+    /// One tap, one clip. Completion never starts another clip, changes cards,
+    /// schedules a recall delay, or exposes a lock-screen/remote command.
+    private func playManualAudio(card: WordCardCandidate, step: ListeningVisitFence.Step?,
+                                 meaning: Bool) {
+        guard let step, allows(step), selectedTab == .manual else { return }
         stopCurrentAudio()
-        showMeaning = false
         let speechRate: Float = slowMode ? 0.35 : AVSpeechUtteranceDefaultSpeechRate
         let bundledRate: Float = slowMode ? 0.65 : 1.0
-        let partner = step.identity.origin.mode.translationTarget(for: card.language)
+        let language = meaning ? step.identity.origin.mode.translationTarget(for: card.language) : card.language
+        let text = meaning ? card.preview : card.headword
         let authorized: @MainActor () -> Bool = {
-            allows(step) && isPlaying && selectedTab == .handsFree
+            allows(step) && selectedTab == .manual
         }
-        audio.play(text: card.headword, language: card.language, speechRate: speechRate,
+        audio.play(text: text, language: language, speechRate: speechRate,
                    bundledRate: bundledRate, authorized: authorized) { state in
             guard authorized() else { return }
             audioStatus = state
-            updateNowPlaying()
-            if state == .unavailable {
-                isPlaying = false
-                updateNowPlaying()
-            } else if state == .completed {
-                // This recall pause begins only after native completion.
-                thinkingTask = Task { @MainActor in
-                    do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                    guard !Task.isCancelled, authorized(), audioStatus == .completed else { return }
-                    showMeaning = true
-                    audio.play(text: card.preview, language: partner, speechRate: speechRate,
-                               bundledRate: bundledRate, authorized: authorized) { state in
-                        guard authorized() else { return }
-                        audioStatus = state
-                        updateNowPlaying()
-                        if state == .unavailable {
-                            isPlaying = false
-                            updateNowPlaying()
-                        } else if state == .completed {
-                            if currentIndex < cards.count - 1 {
-                                changeIndex(to: currentIndex + 1, step: step)
-                            } else {
-                                setPlaying(false, step: step)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -691,30 +641,6 @@ struct ListeningSessionView: View {
         isSubmitted = true
     }
 
-    // MARK: - Lock screen / Bluetooth / headset controls
-
-    private func updateNowPlaying() {
-        guard let step = currentStep, allows(step), currentCard != nil,
-              selectedTab == .handsFree else {
-            remote.clearMetadata()
-            return
-        }
-        remote.publish(visitID: step.visitID, generation: step.generation, playing: audioStatus == .playing)
-    }
-
-    private func registerRemoteCommands(for visitID: UUID) {
-        remote.install(visitID: visitID) { command, generation in
-            guard let step = currentStep, step.visitID == visitID, step.generation == generation,
-                  allows(step), selectedTab == .handsFree, currentCard != nil else { return }
-            switch command {
-            case .play: setPlaying(true, step: step)
-            case .pause: setPlaying(false, step: step)
-            case .toggle: setPlaying(!isPlaying, step: step)
-            case .next: changeIndex(to: currentIndex + 1, step: step)
-            case .previous: changeIndex(to: currentIndex - 1, step: step)
-            }
-        }
-    }
 }
 
 /// The exact registered learner, store, study-mode generation and repository.
@@ -1032,115 +958,5 @@ private final class ListeningOwnedAudio {
             $0.language.replacingOccurrences(of: "_", with: "-").lowercased() == identifier
                 && $0.quality == .default && $0.voiceTraits.isEmpty
         }.min { $0.identifier < $1.identifier }
-    }
-}
-
-/// Remote queue admission is narrow and thread safe. The queued MainActor
-/// action must still check the exact live visit, scene, owner and current tab.
-final class ListeningRemoteCallbackGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var visitID: UUID?
-    private var currentGeneration: UUID?
-
-    func install(_ id: UUID, generation: UUID) {
-        lock.lock()
-        defer { lock.unlock() }
-        visitID = id
-        currentGeneration = generation
-    }
-
-    func generation(for id: UUID) -> UUID? {
-        lock.lock()
-        defer { lock.unlock() }
-        return visitID == id ? currentGeneration : nil
-    }
-
-    func owns(_ id: UUID, generation: UUID) -> Bool {
-        self.generation(for: id) == generation
-    }
-
-    func retire(_ id: UUID) {
-        lock.lock()
-        defer { lock.unlock() }
-        if visitID == id {
-            visitID = nil
-            currentGeneration = nil
-        }
-    }
-}
-
-enum ListeningNeutralNowPlaying {
-    static func payload(marker: String, title: String, brand: String, playing: Bool) -> [String: Any] {
-        [
-            MPMediaItemPropertyTitle: title,
-            MPMediaItemPropertyArtist: brand,
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
-            MPNowPlayingInfoPropertyExternalContentIdentifier: marker,
-        ]
-    }
-}
-
-@MainActor
-private final class ListeningRemoteControls {
-    enum Command: Sendable { case play, pause, toggle, next, previous }
-
-    private var visitID: UUID?
-    private var handles: [(MPRemoteCommand, Any)] = []
-    private var handler: (@MainActor (Command, UUID) -> Void)?
-    private let callbackGate = ListeningRemoteCallbackGate()
-
-    private func marker(_ id: UUID) -> String { "jahon.listening.\(id.uuidString)" }
-
-    func install(visitID: UUID, handler: @escaping @MainActor (Command, UUID) -> Void) {
-        retire()
-        self.visitID = visitID
-        self.handler = handler
-        let center = MPRemoteCommandCenter.shared()
-        let commands: [(MPRemoteCommand, Command)] = [
-            (center.playCommand, .play), (center.pauseCommand, .pause),
-            (center.togglePlayPauseCommand, .toggle), (center.nextTrackCommand, .next),
-            (center.previousTrackCommand, .previous),
-        ]
-        let gate = callbackGate
-        for (remote, command) in commands {
-            remote.isEnabled = true
-            let handle = remote.addTarget { [weak self] _ in
-                guard let generation = gate.generation(for: visitID) else { return .commandFailed }
-                Task { @MainActor [weak self] in
-                    guard gate.owns(visitID, generation: generation), let self, self.visitID == visitID else { return }
-                    self.handler?(command, generation)
-                }
-                return .success
-            }
-            handles.append((remote, handle))
-        }
-    }
-
-    func publish(visitID: UUID, generation: UUID, playing: Bool) {
-        guard self.visitID == visitID else { return }
-        callbackGate.install(visitID, generation: generation)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = ListeningNeutralNowPlaying.payload(
-            marker: marker(visitID), title: AppLanguage.localized("Listening Practice"),
-            brand: BrandConfig.appDisplayName, playing: playing
-        )
-    }
-
-    func clearMetadata() {
-        guard let visitID else { return }
-        callbackGate.retire(visitID)
-        let center = MPNowPlayingInfoCenter.default()
-        if center.nowPlayingInfo?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String == marker(visitID) {
-            center.nowPlayingInfo = nil
-        }
-    }
-
-    func retire() {
-        guard let visitID else { return }
-        callbackGate.retire(visitID)
-        for (remote, handle) in handles { remote.removeTarget(handle) }
-        handles.removeAll()
-        clearMetadata()
-        handler = nil
-        self.visitID = nil
     }
 }

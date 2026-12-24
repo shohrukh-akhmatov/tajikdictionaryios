@@ -54,7 +54,7 @@
   child profiles get 6-card rounds, multiple choice only, goal 5 and no ads.
 - My Words filters Saved / Learning / Known / Looked up with CSV/Anki export.
 - Reader: paste or choose a passage, see known-word coverage, tap words to look up/save, TTS.
-- Listening: hands-free TTS deck with lock-screen/Control Center now-playing info and remote commands.
+- Listening: foreground manual word and meaning clips, explicit play/stop, and dictation.
 - Ambient 3-second notification micro-lessons aligned to a routine anchor, with quiet hours and lock-screen privacy.
 - Family board / profile switcher / editor, parent gate, per-profile stats.
 
@@ -85,7 +85,7 @@
 - WidgetKit: illustrated Word of the Day + interactive flip/next card, weekly progress in the widget.
 - CoreSpotlight indexing of top entries; App Intents / Siri shortcuts (“Search a word”, “Start 1-minute practice”).
 - Deep links `tajikdictionary://` and `zabonomuz://` for lookup/search, practice, entry, referral and challenge codes.
-- Quick Lookup sheet from shared links; share cards (image + QR + challenge code); background audio for listening.
+- Quick Lookup sheet from shared links; share cards (image + QR + challenge code); foreground-only manual listening.
 
 ## 2. Repository layout
 
@@ -117,7 +117,7 @@
 │   │                                         Wallet, AI, Onboarding, QuickLookup, Share, Settings, Favorites, History
 │   ├── Resources/                            Localizable.xcstrings (521 keys × 4 locales), InfoPlist.xcstrings,
 │   │                                         Assets.xcassets, word_images/ (376 WebP + JSON manifest)
-│   └── Config/TajikDictionary-Info.plist     URL schemes, mic/speech strings, background audio, AdMob app id
+│   └── Config/TajikDictionary-Info.plist     URL schemes, mic/speech strings, remote-notification, AdMob app id
 ├── TajikDictionaryWidget/                    WidgetKit extension (Word of the Day + interactive card)
 ├── TajikDictionaryTests/                     5 XCTest classes (DB, FSRS, weekly, parity, ads)
 ├── TajikDictionary.xcodeproj/                project + shared scheme
