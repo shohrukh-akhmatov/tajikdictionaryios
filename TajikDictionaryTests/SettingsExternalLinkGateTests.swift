@@ -27,13 +27,20 @@ final class SettingsExternalLinkGateTests: XCTestCase {
               url: url ?? target.url(language: language))
     }
 
-    func testFixedURLsUnchangedAndAdultOnlyDirectAdmission() {
+    func testCanonicalURLsAndAdultOnlyDirectAdmission() {
         let expected = [
-            ("https://shohrukh-akhmatov.github.io/tajikdictionary/", "https://shohrukh-akhmatov.github.io/tajikdictionary/?lang=ru"),
+            ("https://jahon.web.app/en/", "https://jahon.web.app/ru/"),
             ("https://shohrukh-akhmatov.github.io/support/", "https://shohrukh-akhmatov.github.io/support/?lang=ru"),
-            ("https://shohrukh-akhmatov.github.io/tajikdictionary/en/privacy.html", "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/privacy.html"),
-            ("https://shohrukh-akhmatov.github.io/tajikdictionary/en/terms.html", "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/terms.html"),
+            ("https://jahon.web.app/en/privacy.html", "https://jahon.web.app/ru/privacy.html"),
+            ("https://jahon.web.app/en/terms.html", "https://jahon.web.app/ru/terms.html"),
         ]
+        XCTAssertEqual(SettingsExternalDestination.website.url(language: .tajik).absoluteString, "https://jahon.web.app/tg/")
+        XCTAssertEqual(SettingsExternalDestination.website.url(language: .uzbek).absoluteString, "https://jahon.web.app/uz/")
+        for language in [AppLanguage.tajik, .uzbek] {
+            for target in [SettingsExternalDestination.privacyPolicy, .termsOfUse] {
+                XCTAssertEqual(target.url(language: language), target.url(language: .russian))
+            }
+        }
         let adult = scope(kind: .adult)
         for (target, pair) in zip(SettingsExternalDestination.allCases, expected) {
             XCTAssertEqual(target.url(language: .english).absoluteString, pair.0)
@@ -46,6 +53,8 @@ final class SettingsExternalLinkGateTests: XCTestCase {
         }
         let wrong = request(adult, url: URL(string: "https://example.invalid/")!)
         XCTAssertNil(SettingsExternalLinkGate.adultURL(wrong, current: adult, language: .english))
+        let legacy = request(adult, url: URL(string: "https://shohrukh-akhmatov.github.io/tajikdictionary/en/privacy.html")!)
+        XCTAssertNil(SettingsExternalLinkGate.adultURL(legacy, current: adult, language: .english))
     }
 
     func testChildChallengeOnlyExactOneUseAndCancellation() {

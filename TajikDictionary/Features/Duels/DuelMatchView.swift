@@ -265,7 +265,6 @@ struct DuelMatchView: View {
     @Environment(\.savedWordProfileOrigin) private var eventMountedOrigin
     @Environment(\.scenePhase) private var eventScenePhase
     @Environment(\.duelMatchEventProvider) private var eventProvider
-    @Query private var favorites: [FavoriteItem]
 
     @State private var chainMoves: [BoardChainMove] = []
     @State private var glossCache: [Int64: String] = [:]
@@ -380,7 +379,6 @@ struct DuelMatchView: View {
         onBack()
     }
 
-    private var favIds: Set<Int64> { Set(favorites.map(\.entryId)) }
     private var usedLemmaIds: Set<Int64> { Set(chainMoves.compactMap(\.lemmaEntryId)) }
     private var duelLanguage: String { activeMatch?.language ?? config.language }
     private var matchFormat: String { activeMatch?.matchFormat ?? config.matchFormat }
@@ -423,6 +421,14 @@ struct DuelMatchView: View {
                 }
 
                 if !config.isOnline || activeMatch?.status != "waiting" { statusHeaderBar }
+                if !config.isOnline {
+                    // The local chain has no qualified learner/sense save receipt.
+                    Text(AppLanguage.localized("Saving words directly from a duel is unavailable. Open the dictionary to save words."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                }
 
                 if let disputeBanner {
                     Text(disputeBanner)
@@ -547,10 +553,8 @@ struct DuelMatchView: View {
                 if !config.isOnline || currentOnlineObservation() {
                 UsedWordsSheetView(
                     moves: chainMoves,
-                    favIds: favIds,
                     glossCache: glossCache,
-                    savesAvailable: !config.isOnline,
-                    onToggleSave: toggleSaveWord
+                    showsLocalSaveNotice: !config.isOnline
                 )
                 }
             }
@@ -562,11 +566,9 @@ struct DuelMatchView: View {
                     duelLanguage: duelLanguage,
                     turnSeconds: Int(DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: 0)),
                     moves: chainMoves,
-                    favIds: favIds,
                     glossCache: glossCache,
                     practiceBot: config.isOnline ? nil : config.botDifficulty,
                     isVoided: config.isOnline && activeMatch?.status == "voided",
-                    onToggleSave: toggleSaveWord,
                     // No participant/owner-bound feedback acknowledgment is available.
                     // The sheet exposes local draft only, with external actions held.
                     onRematch: {
@@ -677,7 +679,6 @@ struct DuelMatchView: View {
     }
 
     private func chainTile(_ move: BoardChainMove) -> some View {
-        let saved = move.lemmaEntryId.map { favIds.contains($0) } ?? false
         let gloss = move.lemmaEntryId.flatMap { glossCache[$0] } ?? ""
         return HStack {
             if move.isMine { Spacer(minLength: 36) }
@@ -691,14 +692,6 @@ struct DuelMatchView: View {
                         Image(systemName: "checkmark.shield.fill")
                             .font(.caption2)
                             .foregroundStyle(AppTheme.success)
-                    }
-                    if !config.isOnline && (move.lemmaEntryId ?? -1) > 0 {
-                        Button { toggleSaveWord(move) } label: {
-                            Image(systemName: saved ? "star.fill" : "star")
-                                .font(.caption)
-                                .foregroundStyle(saved ? AppTheme.accent : AppTheme.textSecondary)
-                        }
-                        .buttonStyle(.adaptivePlain)
                     }
                 }
                 Text(move.displayWord)
@@ -1086,22 +1079,6 @@ struct DuelMatchView: View {
         }
     }
 
-    private func toggleSaveWord(_ move: BoardChainMove) {
-        guard !config.isOnline, let id = move.lemmaEntryId, id > 0 else { return }
-        let gloss = glossCache[id] ?? ""
-        if let existing = try? modelContext.fetch(FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })).first {
-            modelContext.delete(existing)
-            settings.recordDeletedFavoriteId(id)
-        } else {
-            modelContext.insert(FavoriteItem(entryId: id, lang: targetLanguageObj.rawValue, headword: move.displayWord, preview: gloss))
-            settings.clearDeletedFavoriteId(id)
-            if (try? modelContext.fetch(FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })).first) == nil {
-                modelContext.insert(FlashcardProgress(entryId: id, lang: targetLanguageObj.rawValue, headword: move.displayWord, preview: gloss))
-            }
-        }
-        try? modelContext.save()
-    }
-
     private func reactionLabel(_ preset: DuelQuietPreset) -> String {
         switch preset {
         case .niceWord: return AppLanguage.localized("Opponent: Nice word!")
@@ -1139,10 +1116,8 @@ private struct DuelCountdownBar: View {
 
 private struct UsedWordsSheetView: View {
     let moves: [BoardChainMove]
-    let favIds: Set<Int64>
     let glossCache: [Int64: String]
-    let savesAvailable: Bool
-    let onToggleSave: (BoardChainMove) -> Void
+    let showsLocalSaveNotice: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
@@ -1167,6 +1142,11 @@ private struct UsedWordsSheetView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 10) {
+                if showsLocalSaveNotice {
+                    Text(AppLanguage.localized("Saving words directly from a duel is unavailable. Open the dictionary to save words."))
+                        .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                        .padding(.horizontal, 16)
+                }
                 TextField("Search used words…", text: $search)
                     .textFieldStyle(.roundedBorder)
                     .padding(.horizontal, 16)
@@ -1185,7 +1165,6 @@ private struct UsedWordsSheetView: View {
                 }
 
                 List(filtered) { mv in
-                    let saved = mv.lemmaEntryId.map { favIds.contains($0) } ?? false
                     let gloss = mv.lemmaEntryId.flatMap { glossCache[$0] } ?? ""
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -1198,14 +1177,6 @@ private struct UsedWordsSheetView: View {
                             }
                         }
                         Spacer()
-                        if savesAvailable && (mv.lemmaEntryId ?? -1) > 0 {
-                            Button { onToggleSave(mv) } label: {
-                                Image(systemName: saved ? "star.fill" : "star")
-                                    .foregroundStyle(saved ? AppTheme.accent : AppTheme.textSecondary)
-                            }
-                            .buttonStyle(.adaptivePlain)
-                            .accessibilityLabel(saved ? AppLanguage.localized("Remove from saved words") : AppLanguage.localized("Save"))
-                        }
                     }
                 }
             }
@@ -1226,11 +1197,9 @@ private struct DuelPostMatchSheetView: View {
     let duelLanguage: String
     let turnSeconds: Int
     let moves: [BoardChainMove]
-    let favIds: Set<Int64>
     let glossCache: [Int64: String]
     let practiceBot: BotDifficulty?
     let isVoided: Bool
-    let onToggleSave: (BoardChainMove) -> Void
     let onRematch: () -> Void
     let onDone: () -> Void
 
@@ -1283,9 +1252,12 @@ private struct DuelPostMatchSheetView: View {
                     }
                 }
 
-                Section(practiceBot == nil ? String(format: AppLanguage.localized("Used Words (%lld)"), Int64(moves.count)) : AppLanguage.localized("Save Words from This Duel (FSRS)")) {
+                Section(String(format: AppLanguage.localized("Used Words (%lld)"), Int64(moves.count))) {
+                    if practiceBot != nil {
+                        Text(AppLanguage.localized("Saving words directly from a duel is unavailable. Open the dictionary to save words."))
+                            .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                    }
                     ForEach(moves.filter { !$0.isMine } + moves.filter { $0.isMine }) { mv in
-                        let saved = mv.lemmaEntryId.map { favIds.contains($0) } ?? false
                         let gloss = mv.lemmaEntryId.flatMap { glossCache[$0] } ?? ""
                         HStack {
                             VStack(alignment: .leading) {
@@ -1293,10 +1265,6 @@ private struct DuelPostMatchSheetView: View {
                                 if !gloss.isEmpty { Text(gloss).font(.caption).foregroundStyle(AppTheme.textSecondary) }
                             }
                             Spacer()
-                            if practiceBot != nil && (mv.lemmaEntryId ?? -1) > 0 {
-                                Button(saved ? AppLanguage.localized("Saved ★") : AppLanguage.localized("Save +")) { onToggleSave(mv) }
-                                    .font(.caption.weight(.semibold))
-                            }
                         }
                     }
                 }

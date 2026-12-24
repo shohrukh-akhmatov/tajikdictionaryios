@@ -825,21 +825,19 @@ enum SettingsExternalDestination: CaseIterable, Equatable {
         let isRussian = language != .english
         switch self {
         case .website:
-            return URL(string: isRussian
-                ? "https://shohrukh-akhmatov.github.io/tajikdictionary/?lang=ru"
-                : "https://shohrukh-akhmatov.github.io/tajikdictionary/")!
+            return URL(string: "https://jahon.web.app/\(language.rawValue)/")!
         case .support:
             return URL(string: isRussian
                 ? "https://shohrukh-akhmatov.github.io/support/?lang=ru"
                 : "https://shohrukh-akhmatov.github.io/support/")!
         case .privacyPolicy:
             return URL(string: isRussian
-                ? "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/privacy.html"
-                : "https://shohrukh-akhmatov.github.io/tajikdictionary/en/privacy.html")!
+                ? "https://jahon.web.app/ru/privacy.html"
+                : "https://jahon.web.app/en/privacy.html")!
         case .termsOfUse:
             return URL(string: isRussian
-                ? "https://shohrukh-akhmatov.github.io/tajikdictionary/ru/terms.html"
-                : "https://shohrukh-akhmatov.github.io/tajikdictionary/en/terms.html")!
+                ? "https://jahon.web.app/ru/terms.html"
+                : "https://jahon.web.app/en/terms.html")!
         }
     }
 }

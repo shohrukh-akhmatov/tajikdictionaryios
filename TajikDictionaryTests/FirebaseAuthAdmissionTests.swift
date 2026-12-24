@@ -3,6 +3,22 @@ import XCTest
 @testable import TajikDictionary
 
 final class FirebaseAuthAdmissionTests: XCTestCase {
+    func testStaticConfigBodyBudgetAndExactResponse() {
+        let url = URL(string: SupabaseSyncClient.firebaseRemoteConfigURL)!
+        XCTAssertTrue(RemoteConfigBodyBudget.admits(statusCode: 200, responseURL: url, expectedLength: -1))
+        XCTAssertTrue(RemoteConfigBodyBudget.admits(statusCode: 200, responseURL: url, expectedLength: 16384))
+        XCTAssertFalse(RemoteConfigBodyBudget.admits(statusCode: 302, responseURL: url, expectedLength: 0))
+        XCTAssertFalse(RemoteConfigBodyBudget.admits(statusCode: 200, responseURL: URL(string: url.absoluteString + "?x=1"), expectedLength: 0))
+        XCTAssertFalse(RemoteConfigBodyBudget.admits(statusCode: 200, responseURL: url, expectedLength: 16385))
+        XCTAssertFalse(RemoteConfigBodyBudget.admits(statusCode: 200, responseURL: url, expectedLength: -2))
+        var exact = Data(repeating: 97, count: 16383)
+        XCTAssertTrue(RemoteConfigBodyBudget.append(97, to: &exact))
+        XCTAssertFalse(RemoteConfigBodyBudget.append(97, to: &exact))
+        XCTAssertEqual(exact.count, 16384)
+        XCTAssertNil(SupabaseSyncClient.parseFirebaseRemoteConfig(Data(repeating: 32, count: 16385)))
+        XCTAssertNil(SupabaseSyncClient.parseFirebaseRemoteConfig(Data([0xc3, 0x28])))
+    }
+
     private final class OwnerState: @unchecked Sendable {
         private let lock = NSLock()
         private var active = true

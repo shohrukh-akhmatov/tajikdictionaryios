@@ -53,6 +53,63 @@ enum FirebaseCallableRouteAdmission {
     }
 }
 
+/// Static config is public but must not accept redirects, cookies, or an
+/// unbounded body. This transport is separate from authenticated callables.
+private final class RemoteConfigNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+enum RemoteConfigBodyBudget {
+    static let maxBytes = 16 * 1024
+    static func admits(statusCode: Int, responseURL: URL?, expectedLength: Int64) -> Bool {
+        (200...299).contains(statusCode) &&
+            responseURL?.absoluteString.utf8.elementsEqual(SupabaseSyncClient.firebaseRemoteConfigURL.utf8) == true &&
+            (expectedLength == -1 || (expectedLength >= 0 && expectedLength <= Int64(maxBytes)))
+    }
+    static func append(_ byte: UInt8, to data: inout Data) -> Bool {
+        guard data.count < maxBytes else { return false }
+        data.append(byte)
+        return true
+    }
+}
+
+private enum RemoteConfigTransport {
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForResource = 12
+        return URLSession(configuration: config, delegate: RemoteConfigNoRedirectDelegate(), delegateQueue: nil)
+    }()
+
+    static func fetch(_ request: URLRequest) async -> Data? {
+        guard !Task.isCancelled,
+              request.url?.absoluteString.utf8.elementsEqual(SupabaseSyncClient.firebaseRemoteConfigURL.utf8) == true
+        else { return nil }
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            var completed = false
+            defer { if !completed { bytes.task.cancel() } }
+            guard !Task.isCancelled, let http = response as? HTTPURLResponse,
+                  RemoteConfigBodyBudget.admits(statusCode: http.statusCode, responseURL: http.url,
+                                               expectedLength: http.expectedContentLength) else { return nil }
+            var data = Data()
+            for try await byte in bytes {
+                guard !Task.isCancelled, RemoteConfigBodyBudget.append(byte, to: &data) else { return nil }
+            }
+            guard !Task.isCancelled, String(data: data, encoding: .utf8) != nil else { return nil }
+            completed = true
+            return data
+        } catch { return nil }
+    }
+}
+
 /// Zero-PII HTTP client. Legacy Supabase calls are retired behind `legacySupabaseEnabled`
 /// while static configuration is loaded from Firebase Hosting CDN.
 actor SupabaseSyncClient {
@@ -125,7 +182,9 @@ actor SupabaseSyncClient {
     }
 
     static func parseFirebaseRemoteConfig(_ data: Data, base: RemoteEconomyConfig = RemoteEconomyConfig()) -> RemoteEconomyConfig? {
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard data.count <= RemoteConfigBodyBudget.maxBytes,
+              String(data: data, encoding: .utf8) != nil,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         var cfg = base
         if let backend = obj["duelsBackend"] as? String, !backend.isEmpty {
             cfg.duelsBackend = backend.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -168,7 +227,8 @@ actor SupabaseSyncClient {
         let now = Date().timeIntervalSince1970
         let cachedRaw = defaults.string(forKey: Self.remoteConfigCacheKey)
         let fetchedAt = defaults.double(forKey: Self.remoteConfigFetchedAtKey)
-        if let cachedRaw, let data = cachedRaw.data(using: .utf8),
+        if let cachedRaw, cachedRaw.utf8.count <= RemoteConfigBodyBudget.maxBytes,
+           let data = cachedRaw.data(using: .utf8),
            let parsed = Self.parseFirebaseRemoteConfig(data) {
             cachedConfig = parsed
             if fetchedAt.isFinite, now - fetchedAt >= 0, now - fetchedAt < Self.remoteConfigTTLSeconds {
@@ -182,7 +242,7 @@ actor SupabaseSyncClient {
         guard let url = URL(string: Self.firebaseRemoteConfigURL) else { return cachedConfig }
         var req = URLRequest(url: url, timeoutInterval: 6)
         req.httpMethod = "GET"
-        guard let data = await FirebaseHTTPTransport.data(for: req),
+        guard let data = await RemoteConfigTransport.fetch(req),
               remoteConfigFetchID == fetchID,
               let parsed = Self.parseFirebaseRemoteConfig(data) else {
             return cachedConfig

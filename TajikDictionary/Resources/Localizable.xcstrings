@@ -23302,6 +23302,35 @@
         }
       }
     },
+    "Saving words directly from a duel is unavailable. Open the dictionary to save words.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving words directly from a duel is unavailable. Open the dictionary to save words."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранение слов прямо из дуэли пока недоступно. Чтобы сохранить слова, откройте словарь."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сабти калимаҳо бевосита аз дуэл дастрас нест. Барои сабт кардани калимаҳо луғатро кушоед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duel ichidan so‘zlarni bevosita saqlash hozircha mavjud emas. So‘zlarni saqlash uchun lug‘atni oching."
+          }
+        }
+      }
+    },
     "Saved data unavailable": {
       "localizations": {
         "en": {
