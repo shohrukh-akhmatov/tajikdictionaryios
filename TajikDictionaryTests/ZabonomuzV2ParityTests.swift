@@ -629,7 +629,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         """
         let extParsed = SupabaseSyncClient.parseFirebaseRemoteConfig(Data(extJSON.utf8))
         XCTAssertEqual(extParsed?.championshipEnabled, true)
-        XCTAssertEqual(extParsed?.referralsEnabled, true)
+        XCTAssertEqual(extParsed?.referralsEnabled, false)
         XCTAssertEqual(extParsed?.cloudSyncEnabled, true)
         XCTAssertEqual(extParsed?.studyBuddyEnabled, false)
         XCTAssertEqual(extParsed?.functionsBaseUrl, "https://europe-west1-zabonomuz.cloudfunctions.net")

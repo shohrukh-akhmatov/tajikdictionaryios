@@ -263,26 +263,25 @@ enum StrictAppLinks {
     }
 
     // Pure target URL construction, deliberately not called by any share UI.
+    // Legacy incoming referral fields remain parseable; new links never carry them.
     static func canonicalDuelURL(code raw: String, format: AppLinkRoute.InviteFormat,
-                                 referral: String?, isChild: Bool) -> URL? {
-        guard !isChild, let code = normalizedInvite(raw),
-              referral.map(validReferral) ?? true else { return nil }
+                                 referral _: String?, isChild: Bool) -> URL? {
+        guard !isChild, let code = normalizedInvite(raw) else { return nil }
         var c = URLComponents()
         c.scheme = "https"
         c.host = canonicalHost
         c.path = "/duel/\(code)"
         c.queryItems = [.init(name: "lang", value: "en"), .init(name: "fmt", value: format.rawValue)]
-        if let referral { c.queryItems?.append(.init(name: "ref", value: referral.uppercased())) }
         return c.url
     }
 
-    static func canonicalWordURL(id: Int64, referral: String?, isChild: Bool) -> URL? {
-        guard id > 0, isChild || (referral.map(validReferral) ?? true) else { return nil }
+    // Both adult and restricted word links remain plain reference links.
+    static func canonicalWordURL(id: Int64, referral _: String?, isChild _: Bool) -> URL? {
+        guard id > 0 else { return nil }
         var c = URLComponents()
         c.scheme = "https"
         c.host = canonicalHost
         c.path = "/w/\(id)"
-        if !isChild, let referral { c.queryItems = [.init(name: "ref", value: referral.uppercased())] }
         return c.url
     }
 }

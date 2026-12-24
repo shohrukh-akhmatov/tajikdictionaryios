@@ -26,7 +26,8 @@ struct RemoteEconomyConfig: Sendable, Equatable {
     var duelsBackend: String = "firebase"
     var duelLeaguesEnabled: Bool = false
     var championshipEnabled: Bool = true
-    var referralsEnabled: Bool = false
+    // Historical config field cannot reactivate retired referral rewards.
+    var referralsEnabled: Bool { false }
     var cloudSyncEnabled: Bool = false
     var studyBuddyEnabled: Bool = false
     var functionsBaseUrl: String = ""
@@ -220,9 +221,6 @@ actor SupabaseSyncClient {
         }
         if let championship = obj["championshipEnabled"] as? Bool {
             cfg.championshipEnabled = championship
-        }
-        if let referrals = obj["referralsEnabled"] as? Bool {
-            cfg.referralsEnabled = referrals
         }
         if let cloudSync = obj["cloudSyncEnabled"] as? Bool {
             cfg.cloudSyncEnabled = cloudSync

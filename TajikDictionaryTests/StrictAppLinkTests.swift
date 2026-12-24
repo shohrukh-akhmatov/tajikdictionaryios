@@ -161,15 +161,24 @@ final class StrictAppLinkTests: XCTestCase {
         XCTAssertEqual(route("https://jahon.web.app/duel/AB23CD" + query), .duel(code: "AB23CD", format: .classic, referral: nil))
     }
 
-    func testDormantBuildersKeepChildPrivacyAndRoundTrip() throws {
+    func testDormantBuildersStripRetiredReferralForEveryProfileAndRoundTrip() throws {
         let invite = try XCTUnwrap(StrictAppLinks.canonicalDuelURL(code: " ab-23 cd ", format: .threeLives,
                                                                   referral: "ZB-ABC123", isChild: false))
-        XCTAssertEqual(StrictAppLinks.parse(invite), .duel(code: "AB23CD", format: .threeLives, referral: "ZB-ABC123"))
+        XCTAssertEqual(StrictAppLinks.parse(invite), .duel(code: "AB23CD", format: .threeLives, referral: nil))
+        XCTAssertFalse(invite.absoluteString.contains("ref="))
         XCTAssertNil(StrictAppLinks.canonicalDuelURL(code: "AB23CD", format: .classic, referral: nil, isChild: true))
         XCTAssertNil(StrictAppLinks.canonicalDuelURL(code: "AB12CD", format: .classic, referral: nil, isChild: false))
-        let word = try XCTUnwrap(StrictAppLinks.canonicalWordURL(id: 42, referral: "ZB-ABC123", isChild: true))
-        XCTAssertNil(URLComponents(url: word, resolvingAgainstBaseURL: false)?.query)
-        XCTAssertEqual(StrictAppLinks.parse(word), .canonicalWord(42))
+        for isChild in [true, false] {
+            for referral in ["ZB-ABC123", "invalid referral", nil] as [String?] {
+                let word = try XCTUnwrap(StrictAppLinks.canonicalWordURL(id: 42, referral: referral, isChild: isChild))
+                XCTAssertNil(URLComponents(url: word, resolvingAgainstBaseURL: false)?.query)
+                XCTAssertEqual(StrictAppLinks.parse(word), .canonicalWord(42))
+            }
+        }
+        // Old incoming URLs remain safe to classify and never grant any benefit.
+        XCTAssertEqual(route("https://jahon.web.app/r/ZB-ABC123"), .referral("ZB-ABC123"))
+        XCTAssertEqual(route("https://jahon.web.app/duel/AB23CD?lang=en&fmt=classic&ref=ZB-ABC123"),
+                       .duel(code: "AB23CD", format: .classic, referral: "ZB-ABC123"))
         XCTAssertNil(StrictAppLinks.canonicalWordURL(id: 0, referral: nil, isChild: false))
     }
 }

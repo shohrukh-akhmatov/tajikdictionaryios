@@ -47,8 +47,8 @@ final class ReferralWireAndConsentTests: XCTestCase {
         )
     }
 
-    func testConsentGateExcludesChildMissingProviderAndUndisclosedTerms() {
-        XCTAssertTrue(ReferralConsentGate.canShareOrAccept(
+    func testRetiredConsentGateDeniesEvenPreviouslyEligibleAdult() {
+        XCTAssertFalse(ReferralConsentGate.canShareOrAccept(
             serviceAvailable: true, ownerRegistered: true, profileKind: .adult,
             termsShownBeforeAction: true, explicitConsentConfirmed: true,
             termsVersion: ReferralWire.termsVersion
@@ -73,6 +73,17 @@ final class ReferralWireAndConsentTests: XCTestCase {
             termsShownBeforeAction: true, explicitConsentConfirmed: false,
             termsVersion: ReferralWire.termsVersion
         ))
+    }
+
+    @MainActor
+    func testRetiredServiceCannotUseInjectedLegacyTransport() async {
+        let port = CountingReferralPort()
+        let service = ReferralWireService(port: port)
+        for operation in [ReferralOperation.recordLinkVisit, .attributeReferral, .lookupAttribution, .getOwnerStatus] {
+            let reply = await service.invoke(operation, body: Data("{}".utf8))
+            XCTAssertEqual(reply, .unavailable)
+        }
+        XCTAssertEqual(port.calls, 0)
     }
 
     func testInvalidNumbersAndContradictoryGrantsCannotBecomeBenefits() throws {
@@ -101,5 +112,15 @@ final class ReferralWireAndConsentTests: XCTestCase {
                                       ["bonusDaysGranted": 7.3], ["requiredCount": true], ["updatedAtMs": -1]] {
             XCTAssertEqual(try status([entry.merging(change) { _, new in new }]), .unknown)
         }
+    }
+}
+
+@MainActor
+private final class CountingReferralPort: ReferralBytePort {
+    private(set) var calls = 0
+
+    func exchange(_ operation: ReferralOperation, body: Data) async throws -> Data {
+        calls += 1
+        return Data(#"{"status":"no_reward","reason":"visit_only_no_benefit","bonusDays":0}"#.utf8)
     }
 }

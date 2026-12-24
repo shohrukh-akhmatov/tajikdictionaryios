@@ -79,14 +79,6 @@ struct PlusPaywallSheetView: View {
                         Label(AppLanguage.localized("Unit Test (75%)"), systemImage: "checkmark.circle")
                         Label(AppLanguage.localized("Level Test"), systemImage: "graduationcap")
                     }
-                    // No live referral service is configured. Never offer a share or grant here.
-                    let referral = Self.referralTerms(settings.appLanguage)
-                    Section {
-                        Text(verbatim: referral.detail)
-                            .font(.footnote)
-                    } header: {
-                        Text(verbatim: referral.title)
-                    }
                     Section {
                         // Catalog requests are explicit adult actions, never triggered by mounting the sheet.
                         Button(AppLanguage.localized("View plans")) {
@@ -196,25 +188,6 @@ struct PlusPaywallSheetView: View {
                 retireReceipt()
                 presentationID = nil
             }
-        }
-    }
-
-    /// Static approved future policy, not a statement of current availability.
-    /// Use the app's selected language, not the device locale.
-    private static func referralTerms(_ language: AppLanguage) -> (title: String, detail: String) {
-        switch language {
-        case .english:
-            return ("Planned referral terms",
-                "Referrals are not available here yet. Under the planned terms, a new learner must complete at least 5 genuine learning prompts within 14 days of the first qualifying referral visit. After validation, both people receive 7 days each of the disclosed Ad-Free or Plus benefit. Limits: 5 rewarded referrals per inviter per month and 60 bonus days per person per year. Clicks alone earn nothing.")
-        case .russian:
-            return ("Планируемые условия приглашений",
-                "Приглашения пока недоступны в этом разделе. По планируемым условиям новый ученик должен выполнить не менее 5 настоящих учебных заданий в течение 14 дней с первого подходящего перехода по приглашению. После проверки оба участника получат по 7 дней заранее указанного доступа без рекламы или Plus. Лимиты: 5 вознаграждаемых приглашений в месяц на пригласившего и 60 бонусных дней в год на человека. Сами по себе переходы не дают наград.")
-        case .tajik:
-            return ("Шартҳои пешбинишудаи даъват",
-                "Даъватҳо ҳоло дар ин бахш дастрас нестанд. Тибқи шартҳои пешбинишуда, омӯзандаи нав бояд дар давоми 14 рӯз аз аввалин боздиди мувофиқ тавассути даъват ҳадди ақал 5 супориши воқеии омӯзиширо иҷро кунад. Пас аз санҷиш ҳар ду иштирокчӣ ҳар кадом 7 рӯз аз имтиёзи пешакӣ эълоншудаи «Бе реклама» ё Plus баҳра мебаранд. Маҳдудият: 5 даъват бо мукофот дар як моҳ барои даъваткунанда ва 60 рӯзи иловагӣ дар як сол барои ҳар шахс. Танҳо пахши пайванд мукофот намедиҳад.")
-        case .uzbek:
-            return ("Rejalashtirilgan taklif shartlari",
-                "Bu bo‘limda takliflar hozircha mavjud emas. Rejalashtirilgan shartlarga ko‘ra, yangi o‘rganuvchi taklif orqali shartlarga mos ilk tashrifidan boshlab 14 kun ichida kamida 5 ta haqiqiy o‘quv topshirig‘ini bajarishi kerak. Tekshiruvdan so‘ng ikkala ishtirokchi ham oldindan ko‘rsatilgan reklamasiz yoki Plus imtiyozidan 7 kundan foydalanadi. Cheklovlar: taklif qiluvchi uchun oyiga 5 ta mukofotlanadigan taklif va har bir kishi uchun yiliga 60 bonus kuni. Havolani bosishning o‘zi mukofot bermaydi.")
         }
     }
 

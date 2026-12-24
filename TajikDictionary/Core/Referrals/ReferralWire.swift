@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 private struct ReferralServiceKey: EnvironmentKey {
-    /// Production default is strictly nil: no live referral endpoint is enabled.
+    /// Referral rewards are retired. Do not mount a live referral endpoint.
     static let defaultValue: ReferralWireService? = nil
 }
 
@@ -69,17 +69,18 @@ protocol ReferralBytePort: AnyObject {
 
 @MainActor
 final class ReferralWireService {
-    private let port: ReferralBytePort
-    init(port: ReferralBytePort) { self.port = port }
+    // Keep the former interface so compatibility callers cannot accidentally
+    // restore retired referral activity by injecting a legacy transport.
+    init(port _: ReferralBytePort) {}
 
     func invoke(_ operation: ReferralOperation, body: Data) async -> ReferralReply {
-        guard let bytes = try? await port.exchange(operation, body: body) else { return .unknown }
-        return ReferralWire.decode(operation: operation, data: bytes)
+        .unavailable
     }
 }
 
 /// Strict ASCII JSON wire codec matching backend/referrals/referral-wire-fixture.json.
-/// Zero-currency 7+7 policy: no coins, no click or install rewards.
+/// Historical 7+7 receipt codec retained only to interpret legacy evidence;
+/// never an active offer, grant, or authorization to use the network.
 enum ReferralWire {
     static let termsVersion = "referrals-7plus7-v1"
     static let requiredQualifiedPrompts = 5
@@ -184,15 +185,13 @@ enum ReferralWire {
     }
 }
 
-/// Explicit consent & adult eligibility gate required before Share or Accept.
-/// Child profiles are excluded; clicks/installs alone earn nothing.
+/// Referral rewards are retired; even a previously valid consent/provider
+/// combination cannot admit new share or accept actions.
 enum ReferralConsentGate {
     static func canShareOrAccept(serviceAvailable: Bool, ownerRegistered: Bool, profileKind: ProfileKind,
                                  termsShownBeforeAction: Bool, explicitConsentConfirmed: Bool,
                                  termsVersion: String) -> Bool {
-        serviceAvailable && ownerRegistered && profileKind == .adult &&
-            termsShownBeforeAction && explicitConsentConfirmed &&
-            termsVersion == ReferralWire.termsVersion
+        false
     }
 }
 
