@@ -1,7 +1,9 @@
 import AVFoundation
 import Foundation
+import Observation
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct MinimalPairItem: Identifiable {
     let id: String
@@ -21,6 +23,7 @@ private struct EarQuestionScope: Equatable {
 }
 
 struct PronunciationLabView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
@@ -43,7 +46,13 @@ struct PronunciationLabView: View {
     @State private var labIsMounted = false
     @State private var shadowVisitID: UUID?
     @State private var shadowMic = ShadowMicOwnership()
+    @State private var recordingGate = ShadowHardwareStartGate()
+    @State private var playbackGate = ShadowHardwareStartGate()
     @State private var recorder: AVAudioRecorder?
+    @State private var pendingRecordingURL: URL?
+    @State private var finalizingClipURL: URL?
+    @State private var playbackRequestID: UUID?
+    @State private var wordPlaybackID = UUID()
     @State private var recorderTimeout: Task<Void, Never>?
     @State private var ownedClip: ShadowOwnedClip?
     @State private var playbackPlayer: AVAudioPlayer?
@@ -67,7 +76,7 @@ struct PronunciationLabView: View {
     }
 
     private var currentShadowScope: ShadowMicScope? {
-        guard labIsMounted, selectedTab == 2, let shadowVisitID else { return nil }
+        guard labIsMounted, scenePhase == .active, UIApplication.shared.applicationState == .active, selectedTab == 2, let shadowVisitID else { return nil }
         return ShadowMicScope(
             visit: shadowVisitID,
             profileReceipt: settings.practiceSessionID,
@@ -76,11 +85,11 @@ struct PronunciationLabView: View {
         )
     }
 
-    private var isRecording: Bool { recorder != nil && shadowMic.activeTake != nil }
+    private var isRecording: Bool { shadowMic.activeTake != nil }
 
     private var hasRecordedClip: Bool {
         guard let ownedClip, ownedClip.scope == currentShadowScope else { return false }
-        return !isRecording && FileManager.default.fileExists(atPath: ownedClip.url.path)
+        return !isRecording && finalizingClipURL == nil && FileManager.default.fileExists(atPath: ownedClip.url.path)
     }
 
     var body: some View {
@@ -131,10 +140,22 @@ struct PronunciationLabView: View {
                 labIsMounted = true
                 if selectedTab == 2 { shadowVisitID = UUID() }
             }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, labIsMounted, selectedTab == 2, shadowVisitID == nil {
+                    shadowVisitID = UUID()
+                } else if phase != .active {
+                    retireForegroundAudio()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retireForegroundAudio()
+            }
             .onChange(of: settings.practiceSessionID) { _, _ in
+                retireWordAudio()
                 reconcileShadowScope()
             }
             .onChange(of: settings.savedWordActivation) { _, _ in
+                retireWordAudio()
                 reconcileShadowScope()
             }
             .onDisappear {
@@ -297,8 +318,11 @@ struct PronunciationLabView: View {
                         .buttonStyle(.adaptiveBordered)
 
                         Button {
+                            guard let shownScope, currentShadowScope == shownScope, !isRecording else { return }
+                            stopOwnedPlayback()
+                            retireWordAudio()
                             audioPlayer.setRate(slowSpeed ? 0.75 : 1.0)
-                            audioPlayer.play(filename: clip.asset)
+                            audioPlayer.play(filename: clip.asset, admit: { currentShadowScope == shownScope && !isRecording })
                         } label: {
                             Label("Listen Native", systemImage: "play.circle.fill")
                                 .font(.headline)
@@ -366,13 +390,43 @@ struct PronunciationLabView: View {
     }
 
     private func speakWord(_ word: String) {
-        let rate: Float = slowSpeed ? 0.75 : 1.0
-        audioPlayer.setRate(rate)
-        audioPlayer.play(filename: "audio/pron_lab/\(word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()).mp3")
-        if audioPlayer.loadError != nil {
-            let ttsRate: Float = slowSpeed ? 0.35 : settings.avSpeechRate
-            SpeechSpeaker.shared.speak(word, language: .english, rate: ttsRate)
+        guard labIsMounted, scenePhase == .active, selectedTab != 2 else { return }
+        retireWordAudio()
+        let token = wordPlaybackID
+        let tab = selectedTab
+        let owner = settings.practiceSessionID
+        let receipt = settings.savedWordActivation
+        let question = currentEarQuestion
+        let admit: @MainActor () -> Bool = {
+            labIsMounted && scenePhase == .active && UIApplication.shared.applicationState == .active
+                && wordPlaybackID == token && selectedTab == tab
+                && settings.practiceSessionID == owner && settings.savedWordActivation == receipt
+                && currentEarQuestion == question
         }
+        let rate: Float = slowSpeed ? 0.75 : 1.0
+        let ttsRate: Float = slowSpeed ? 0.35 : settings.avSpeechRate
+        audioPlayer.setRate(rate)
+        audioPlayer.play(
+            filename: "audio/pron_lab/\(word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()).mp3",
+            admit: admit,
+            onFailure: {
+                guard admit() else { return }
+                SpeechSpeaker.shared.speak(word, localeIdentifier: "en-US", rate: ttsRate,
+                                           admit: admit, onSubmission: nil)
+            }
+        )
+    }
+
+    private func retireWordAudio() {
+        wordPlaybackID = UUID()
+        audioPlayer.stop()
+        SpeechSpeaker.shared.stop()
+    }
+
+    private func retireForegroundAudio() {
+        shadowVisitID = nil
+        clearShadowRecording()
+        retireWordAudio()
     }
 
     private func playCurrentEarTarget(pair: MinimalPairItem) {
@@ -392,6 +446,7 @@ struct PronunciationLabView: View {
     private func advanceEarPair(expected: EarQuestionScope?, afterFeedback: Bool) {
         guard let expected, currentEarQuestion == expected,
               (earFeedback != nil) == afterFeedback else { return }
+        retireWordAudio()
         earQuestionReceipt = UUID()
         earIndex = (earIndex + 1) % minimalPairs.count
         earTargetIsA = Bool.random()
@@ -425,6 +480,7 @@ struct PronunciationLabView: View {
 
     private func selectLabTab(_ tab: Int) {
         guard tab != selectedTab else { return }
+        retireWordAudio()
         if selectedTab == 2 {
             shadowVisitID = nil
             clearShadowRecording()
@@ -440,6 +496,7 @@ struct PronunciationLabView: View {
         guard next != clipIndex else { return }
         // Returning to the same clip index is a different recording visit.
         shadowVisitID = UUID()
+        retireWordAudio()
         clearShadowRecording()
         clipIndex = next
     }
@@ -466,80 +523,151 @@ struct PronunciationLabView: View {
         case .record(let take):
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("zabonomuz_shadow_clip-\(take.id.uuidString).m4a")
-            playbackPlayer?.stop()
-            playbackPlayer = nil
+            retireWordAudio()
+            stopOwnedPlayback()
+            let gate = recordingGate
+            gate.arm(take.id)
+            fenceOwnerChange(gate: gate, id: take.id)
+            pendingRecordingURL = url
             AudioSessionCoordinator.shared.activate(
-                category: .playAndRecord,
-                mode: .default,
-                options: [.defaultToSpeaker]
+                category: .playAndRecord, mode: .default, options: [.defaultToSpeaker]
             ) { error in
-                guard shadowMic.activeTake?.id == take.id, take.scope == currentShadowScope else {
-                    _ = shadowMic.finishTake(take.id)
-                    try? FileManager.default.removeItem(at: url)
+                guard shadowMic.activeTake?.id == take.id, take.scope == currentShadowScope,
+                      pendingRecordingURL == url, gate.permits(take.id) else {
                     return
                 }
                 if let error {
-                    _ = shadowMic.finishTake(take.id)
-                    try? FileManager.default.removeItem(at: url)
-                    micStatusMessage = "Could not start recording: \(error.localizedDescription)"
+                    failRecording(take: take, url: url, message: error.localizedDescription)
                     return
                 }
-                do {
-                    let settings: [String: Any] = [
-                        AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                        AVSampleRateKey: 16000,
-                        AVNumberOfChannelsKey: 1,
-                        AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
-                    ]
-                    let rec = try AVAudioRecorder(url: url, settings: settings)
-                    guard rec.record(forDuration: 4.0) else {
-                        rec.stop()
-                        _ = shadowMic.finishTake(take.id)
-                        try? FileManager.default.removeItem(at: url)
-                        micStatusMessage = "Could not start recording."
-                        return
-                    }
-                    releaseOwnedClip()
-                    ownedClip = ShadowOwnedClip(scope: take.scope, url: url)
-                    recorder = rec
-                    recorderTimeout?.cancel()
-                    recorderTimeout = Task { @MainActor in
-                        do {
-                            try await Task.sleep(for: .seconds(4.1))
-                        } catch {
-                            return
+                let settingsBox = PronunciationSendableBox<[String: Any]>(value: [
+                    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                    AVSampleRateKey: 16000,
+                    AVNumberOfChannelsKey: 1,
+                    AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
+                ])
+                AudioSessionCoordinator.shared.performPlaybackWork {
+                    guard gate.permits(take.id) else { return }
+                    let result: Result<PronunciationSendableBox<AVAudioRecorder>, NSError>
+                    do {
+                        let rec = try AVAudioRecorder(url: url, settings: settingsBox.value)
+                        guard rec.prepareToRecord() else {
+                            rec.stop()
+                            throw NSError(domain: "PronunciationLab", code: 1,
+                                          userInfo: [NSLocalizedDescriptionKey: "Could not prepare recording."])
                         }
-                        guard !Task.isCancelled else { return }
-                        finishRecording(takeID: take.id)
+                        result = .success(PronunciationSendableBox(value: rec))
+                    } catch {
+                        try? FileManager.default.removeItem(at: url)
+                        result = .failure(error as NSError)
                     }
-                } catch {
-                    _ = shadowMic.finishTake(take.id)
-                    try? FileManager.default.removeItem(at: url)
-                    micStatusMessage = "Could not start recording: \(error.localizedDescription)"
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard shadowMic.activeTake?.id == take.id, take.scope == currentShadowScope,
+                                  pendingRecordingURL == url, gate.permits(take.id) else {
+                                if case .success(let box) = result {
+                                    AudioSessionCoordinator.shared.performPlaybackWork {
+                                        box.value.stop()
+                                        try? FileManager.default.removeItem(at: url)
+                                    }
+                                }
+                                return
+                            }
+                            switch result {
+                            case .failure(let error):
+                                failRecording(take: take, url: url, message: error.localizedDescription)
+                            case .success(let box):
+                                // Store the exact prepared recorder before queuing its one-shot start.
+                                // Retirement can now synchronously revoke and queue its stop.
+                                recorder = box.value
+                                AudioSessionCoordinator.shared.performPlaybackWork {
+                                    let started = gate.startOnce(take.id) { box.value.record(forDuration: 4.0) }
+                                    DispatchQueue.main.async {
+                                        MainActor.assumeIsolated {
+                                            guard shadowMic.activeTake?.id == take.id,
+                                                  take.scope == currentShadowScope,
+                                                  pendingRecordingURL == url, gate.permits(take.id) else { return }
+                                            guard started == true else {
+                                                failRecording(take: take, url: url, message: "Could not start recording.")
+                                                return
+                                            }
+                                            pendingRecordingURL = nil
+                                            releaseOwnedClip()
+                                            ownedClip = ShadowOwnedClip(scope: take.scope, url: url)
+                                            recorderTimeout?.cancel()
+                                            recorderTimeout = Task { @MainActor in
+                                                do { try await Task.sleep(for: .seconds(4.1)) }
+                                                catch { return }
+                                                guard !Task.isCancelled else { return }
+                                                finishRecording(takeID: take.id)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
+    private func failRecording(take: ShadowMicTake, url: URL, message: String) {
+        guard shadowMic.activeTake?.id == take.id, pendingRecordingURL == url else { return }
+        finishRecording(takeID: take.id)
+        micStatusMessage = "Could not start recording: \(message)"
+    }
+
     private func finishRecording(takeID: UUID) {
-        // A late timeout can only stop the exact recorder generation it originally armed.
         guard let finished = shadowMic.finishTake(takeID) else { return }
+        recordingGate.revoke(takeID)
         recorderTimeout?.cancel()
         recorderTimeout = nil
-        recorder?.stop()
+        let activeRecorder = recorder.map { PronunciationSendableBox(value: $0) }
         recorder = nil
-        if finished.scope != currentShadowScope {
-            releaseOwnedClip()
+        let abandonedURL = pendingRecordingURL
+        pendingRecordingURL = nil
+        let clipURL = abandonedURL == nil ? ownedClip?.url : nil
+        finalizingClipURL = clipURL
+        AudioSessionCoordinator.shared.performPlaybackWork {
+            activeRecorder?.value.stop()
+            if activeRecorder != nil, let abandonedURL { try? FileManager.default.removeItem(at: abandonedURL) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if finalizingClipURL == clipURL { finalizingClipURL = nil }
+                }
+            }
+        }
+        if finished.scope != currentShadowScope { releaseOwnedClip() }
+    }
+
+    // Observable receipts change on the main actor. Revoke the exact native start
+    // authorization in willSet, before a deferred SwiftUI onChange can retire UI state.
+    private func fenceOwnerChange(gate: ShadowHardwareStartGate, id: UUID) {
+        withObservationTracking {
+            _ = settings.practiceSessionID
+            _ = settings.savedWordActivation
+        } onChange: {
+            gate.revoke(id)
         }
     }
 
-    private func releaseOwnedClip() {
-        playbackPlayer?.stop()
+    private func stopOwnedPlayback() {
+        playbackGate.revoke()
+        playbackRequestID = nil
+        let player = playbackPlayer.map { PronunciationSendableBox(value: $0) }
         playbackPlayer = nil
-        if let ownedClip {
-            try? FileManager.default.removeItem(at: ownedClip.url)
-        }
+        if let player { AudioSessionCoordinator.shared.performPlaybackWork { player.value.stop() } }
+    }
+
+    private func releaseOwnedClip() {
+        stopOwnedPlayback()
+        let url = ownedClip?.url
         ownedClip = nil
+        finalizingClipURL = nil
+        if let url {
+            AudioSessionCoordinator.shared.performPlaybackWork { try? FileManager.default.removeItem(at: url) }
+        }
     }
 
     private func reconcileShadowScope() {
@@ -552,11 +680,18 @@ struct PronunciationLabView: View {
     }
 
     private func clearShadowRecording() {
+        recordingGate.revoke()
         shadowMic.invalidate()
         recorderTimeout?.cancel()
         recorderTimeout = nil
-        recorder?.stop()
+        let activeRecorder = recorder.map { PronunciationSendableBox(value: $0) }
         recorder = nil
+        let abandonedURL = pendingRecordingURL
+        pendingRecordingURL = nil
+        AudioSessionCoordinator.shared.performPlaybackWork {
+            activeRecorder?.value.stop()
+            if activeRecorder != nil, let abandonedURL { try? FileManager.default.removeItem(at: abandonedURL) }
+        }
         releaseOwnedClip()
         micStatusMessage = nil
     }
@@ -565,26 +700,65 @@ struct PronunciationLabView: View {
         guard hasRecordedClip, let ownedClip, ownedClip.url == expectedURL,
               ownedClip.scope == currentShadowScope else { return }
         let expectedScope = ownedClip.scope
-        playbackPlayer?.stop()
-        playbackPlayer = nil
-        AudioSessionCoordinator.shared.activate(
-            category: .playback,
-            mode: .default,
-            options: []
-        ) { error in
-            guard hasRecordedClip, let liveClip = self.ownedClip,
-                  liveClip.url == expectedURL, liveClip.scope == expectedScope,
-                  liveClip.scope == currentShadowScope else { return }
+        retireWordAudio()
+        stopOwnedPlayback()
+        let id = UUID()
+        let gate = playbackGate
+        playbackRequestID = id
+        gate.arm(id)
+        fenceOwnerChange(gate: gate, id: id)
+        let current: @MainActor () -> Bool = {
+            playbackRequestID == id && gate.permits(id) && hasRecordedClip
+                && self.ownedClip?.url == expectedURL && currentShadowScope == expectedScope
+        }
+        AudioSessionCoordinator.shared.activate(category: .playback, mode: .default, options: []) { error in
+            guard current() else { return }
             if let error {
+                stopOwnedPlayback()
                 micStatusMessage = "Playback failed: \(error.localizedDescription)"
                 return
             }
-            do {
-                let p = try AVAudioPlayer(contentsOf: liveClip.url)
-                p.play()
-                playbackPlayer = p
-            } catch {
-                micStatusMessage = "Playback failed: \(error.localizedDescription)"
+            AudioSessionCoordinator.shared.performPlaybackWork {
+                guard gate.permits(id) else { return }
+                let result: Result<PronunciationSendableBox<AVAudioPlayer>, NSError>
+                do {
+                    let p = try AVAudioPlayer(contentsOf: expectedURL)
+                    guard p.prepareToPlay() else {
+                        p.stop()
+                        throw NSError(domain: "PronunciationLab", code: 2,
+                                      userInfo: [NSLocalizedDescriptionKey: "Playback could not prepare."])
+                    }
+                    result = .success(PronunciationSendableBox(value: p))
+                } catch {
+                    result = .failure(error as NSError)
+                }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard current() else {
+                            if case .success(let box) = result {
+                                AudioSessionCoordinator.shared.performPlaybackWork { box.value.stop() }
+                            }
+                            return
+                        }
+                        switch result {
+                        case .failure(let error):
+                            stopOwnedPlayback()
+                            micStatusMessage = "Playback failed: \(error.localizedDescription)"
+                        case .success(let box):
+                            playbackPlayer = box.value
+                            AudioSessionCoordinator.shared.performPlaybackWork {
+                                let started = gate.startOnce(id) { box.value.play() }
+                                DispatchQueue.main.async {
+                                    MainActor.assumeIsolated {
+                                        guard current(), started != true else { return }
+                                        stopOwnedPlayback()
+                                        micStatusMessage = "Playback could not start."
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -593,9 +767,40 @@ struct PronunciationLabView: View {
         labIsMounted = false
         shadowVisitID = nil
         clearShadowRecording()
-        audioPlayer.stop()
-        SpeechSpeaker.shared.stop()
+        retireWordAudio()
     }
+}
+
+/// Single-use native start authorization shared between UI retirement and the serial audio queue.
+/// The lock linearizes cancellation and the actual native start operation; preparation and
+/// cleanup never hold this lock.
+final class ShadowHardwareStartGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var token: UUID?
+    private var consumed = false
+
+    func arm(_ id: UUID) {
+        lock.withLock { token = id; consumed = false }
+    }
+    func permits(_ id: UUID) -> Bool {
+        lock.withLock { token == id }
+    }
+    func revoke(_ id: UUID? = nil) {
+        lock.withLock {
+            if id == nil || token == id { token = nil; consumed = false }
+        }
+    }
+    func startOnce(_ id: UUID, _ action: () -> Bool) -> Bool? {
+        lock.withLock {
+            guard token == id, !consumed else { return nil }
+            consumed = true
+            return action()
+        }
+    }
+}
+
+private struct PronunciationSendableBox<Value>: @unchecked Sendable {
+    let value: Value
 }
 
 private struct ShadowOwnedClip {

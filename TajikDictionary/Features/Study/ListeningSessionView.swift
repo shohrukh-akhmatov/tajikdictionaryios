@@ -783,18 +783,45 @@ nonisolated private final class ListeningNativeCallback: NSObject, AVAudioPlayer
     let token: UUID
     let source: UUID
     private let report: @Sendable (UUID, UUID, Event) -> Void
+    private let lock = NSLock()
+    private var awaitingBundledStart: Bool
+    private var discarded = false
+    private var bufferedTerminal: Event?
 
-    init(token: UUID, source: UUID, report: @escaping @Sendable (UUID, UUID, Event) -> Void) {
+    init(token: UUID, source: UUID, bundled: Bool = false, report: @escaping @Sendable (UUID, UUID, Event) -> Void) {
         self.token = token
         self.source = source
+        self.awaitingBundledStart = bundled
         self.report = report
     }
 
+    private func reportBundledTerminal(_ event: Event) {
+        lock.withLock {
+            guard !discarded, bufferedTerminal == nil else { return }
+            bufferedTerminal = event
+            if !awaitingBundledStart { report(token, source, event) }
+        }
+    }
+
+    /// Publish terminal events only after an observed native start. A decoder
+    /// failure during startup cannot retire the route before its local fallback.
+    func acceptBundledStart() {
+        lock.withLock {
+            guard !discarded, awaitingBundledStart else { return }
+            awaitingBundledStart = false
+            if let bufferedTerminal { report(token, source, bufferedTerminal) }
+        }
+    }
+
+    func discardBundledEvents() {
+        lock.withLock { discarded = true; bufferedTerminal = nil }
+    }
+
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        report(token, source, flag ? .completed : .failed)
+        reportBundledTerminal(flag ? .completed : .failed)
     }
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-        report(token, source, .failed)
+        reportBundledTerminal(.failed)
     }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         report(token, source, .started)
@@ -807,10 +834,128 @@ nonisolated private final class ListeningNativeCallback: NSObject, AVAudioPlayer
     }
 }
 
+private struct ListeningVoiceBox: @unchecked Sendable {
+    let voice: AVSpeechSynthesisVoice?
+}
+
+private struct ListeningPreparedPlayer: @unchecked Sendable {
+    let value: AVAudioPlayer
+}
+
+/// Keep AVAudioPlayer creation, prepare, start and stop off @MainActor on the
+/// audio session coordinator's serial background queue.
+private final class ListeningPlaybackWorker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var authorizedToken: UUID?
+    private var didGrantStart = false
+    private var player: AVAudioPlayer?
+    private var delegate: ListeningNativeCallback?
+
+    func authorize(_ token: UUID) {
+        lock.withLock {
+            guard authorizedToken != token else { return }
+            authorizedToken = token
+            didGrantStart = false
+        }
+    }
+
+    private func isAuthorized(_ token: UUID) -> Bool {
+        lock.withLock { authorizedToken == token }
+    }
+
+    /// Only the actual native start of an already-prepared clip is inside
+    /// this lock. Revocation and one-shot start share a linearization point.
+    private func startAuthorizedOnce(_ token: UUID, operation: () -> Bool) -> Bool? {
+        lock.withLock {
+            guard authorizedToken == token, !didGrantStart else { return nil }
+            didGrantStart = true
+            return operation()
+        }
+    }
+
+    func cancel() {
+        lock.withLock { authorizedToken = nil }
+        AudioSessionCoordinator.shared.performPlaybackWork { [self] in
+            stopCurrent()
+        }
+    }
+
+    private func stopCurrent() {
+        delegate?.discardBundledEvents()
+        player?.delegate = nil
+        player?.stop()
+        player = nil
+        delegate = nil
+    }
+
+    func startBundled(url: URL, rate: Float, delegate: ListeningNativeCallback, token: UUID,
+                      admitStart: @escaping @MainActor @Sendable () -> Bool,
+                      completion: @escaping @Sendable (Bool) -> Void) {
+        AudioSessionCoordinator.shared.performPlaybackWork { [self] in
+            guard isAuthorized(token) else { delegate.discardBundledEvents(); return }
+            stopCurrent()
+            do {
+                let prepared = try AVAudioPlayer(contentsOf: url)
+                prepared.enableRate = true
+                prepared.rate = max(0.5, min(2.0, rate))
+                guard isAuthorized(token), prepared.prepareToPlay(), isAuthorized(token) else {
+                    prepared.stop()
+                    delegate.discardBundledEvents()
+                    DispatchQueue.main.async { completion(false) }
+                    return
+                }
+                let box = ListeningPreparedPlayer(value: prepared)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        // Preparation may have suspended current owner admission.
+                        // Revalidate it before asking the queue to start the clip.
+                        guard self.isAuthorized(token), admitStart() else {
+                            delegate.discardBundledEvents()
+                            AudioSessionCoordinator.shared.performPlaybackWork { box.value.stop() }
+                            return
+                        }
+                        self.playPrepared(box, delegate: delegate, token: token, completion: completion)
+                    }
+                }
+            } catch {
+                delegate.discardBundledEvents()
+                DispatchQueue.main.async { completion(false) }
+            }
+        }
+    }
+
+    private func playPrepared(_ box: ListeningPreparedPlayer, delegate: ListeningNativeCallback, token: UUID,
+                              completion: @escaping @Sendable (Bool) -> Void) {
+        AudioSessionCoordinator.shared.performPlaybackWork { [self] in
+            let prepared = box.value
+            guard isAuthorized(token) else {
+                delegate.discardBundledEvents(); prepared.stop(); return
+            }
+            prepared.delegate = delegate
+            guard let started = startAuthorizedOnce(token, operation: { prepared.play() }) else {
+                delegate.discardBundledEvents(); prepared.delegate = nil; prepared.stop(); return
+            }
+            // AVAudioPlayer's accepted start is not a claim that it remains
+            // audible: a short clip may already have completed. Only its exact
+            // delegate terminal event completes the clip; do not replay it via TTS.
+            if started, isAuthorized(token) {
+                player = prepared
+                self.delegate = delegate
+                DispatchQueue.main.async { completion(true) }
+                return
+            }
+            delegate.discardBundledEvents()
+            prepared.delegate = nil
+            prepared.stop()
+            DispatchQueue.main.async { completion(false) }
+        }
+    }
+}
+
 @MainActor
 private final class ListeningOwnedAudio {
     private var synthesizer: AVSpeechSynthesizer?
-    private var player: AVAudioPlayer?
+    private let worker = ListeningPlaybackWorker()
     private var nativeDelegate: ListeningNativeCallback?
     private var fence = ListeningClipFence()
     private var watchdog: Task<Void, Never>?
@@ -827,10 +972,7 @@ private final class ListeningOwnedAudio {
         watchdog = nil
         authorized = nil
         update = nil
-        let old = player
-        player = nil
-        old?.delegate = nil
-        old?.stop()
+        worker.cancel()
         let oldSpeech = synthesizer
         synthesizer = nil
         oldSpeech?.delegate = nil
@@ -858,16 +1000,18 @@ private final class ListeningOwnedAudio {
         report?(state)
     }
 
-    private func bindNative(_ token: UUID) -> ListeningNativeCallback? {
+    private func bindNative(_ token: UUID, bundled: Bool = false) -> ListeningNativeCallback? {
         guard let source = fence.bindSource(token) else { return nil }
-        let bridge = ListeningNativeCallback(token: token, source: source) { [weak self] token, source, event in
-            Task { @MainActor [weak self] in
-                guard let self, self.fence.acceptsSource(token, source: source) else { return }
-                switch event {
-                case .started:
-                    if self.admitted(token) { self.markStarted(token) } else { self.stop() }
-                case .completed: self.finish(token, successfully: true)
-                case .failed: self.finish(token, successfully: false)
+        let bridge = ListeningNativeCallback(token: token, source: source, bundled: bundled) { [weak self] token, source, event in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.fence.acceptsSource(token, source: source) else { return }
+                    switch event {
+                    case .started:
+                        if self.admitted(token) { self.markStarted(token) } else { self.stop() }
+                    case .completed: self.finish(token, successfully: true)
+                    case .failed: self.finish(token, successfully: false)
+                    }
                 }
             }
         }
@@ -881,6 +1025,7 @@ private final class ListeningOwnedAudio {
         guard authorized() else { return }
         stop()
         let token = fence.begin()
+        worker.authorize(token)
         self.authorized = authorized
         self.update = update
         update(.preparing)
@@ -888,8 +1033,6 @@ private final class ListeningOwnedAudio {
         guard admitted(token), !trimmed.isEmpty else { finish(token, successfully: false); return }
         let asset = PrebundledAudioCatalog.shared.audioAsset(for: language, text: trimmed)
         let url = asset.flatMap { Self.assetURL($0) }
-        let voice = Self.localVoice(language)
-        guard url != nil || voice != nil else { finish(token, successfully: false); return }
 
         // Only a failure deadline, never a success timer.
         watchdog = Task { @MainActor [weak self] in
@@ -907,30 +1050,58 @@ private final class ListeningOwnedAudio {
                 self.finish(token, successfully: false)
                 return
             }
-            if let url, let prepared = try? AVAudioPlayer(contentsOf: url), let bridge = self.bindNative(token) {
-                prepared.enableRate = true
-                prepared.rate = max(0.5, min(2.0, bundledRate))
-                prepared.delegate = bridge
-                self.player = prepared
-                if prepared.prepareToPlay(), self.admitted(token), prepared.play(), prepared.isPlaying {
-                    self.markStarted(token)
-                    return
+            let startSpeechFallback: @MainActor () -> Void = { [weak self] in
+                guard let self, self.fence.active(token), self.admitted(token) else { return }
+                // Query AVSpeechSynthesisVoice.speechVoices() on a GCD queue (never inside
+                // a Swift Concurrency Task) to avoid AXCoreUtilities unsafeForcedSync faults.
+                AudioSessionCoordinator.shared.performPlaybackWork { [weak self] in
+                    let box = ListeningVoiceBox(voice: Self.localVoice(language))
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, self.fence.active(token) else { return }
+                            guard self.admitted(token) else { self.stop(); return }
+                            guard let voice = box.voice, let bridge = self.bindNative(token) else {
+                                self.finish(token, successfully: false)
+                                return
+                            }
+                            let synthesizer = AVSpeechSynthesizer()
+                            synthesizer.delegate = bridge
+                            self.synthesizer = synthesizer
+                            let utterance = AVSpeechUtterance(string: trimmed)
+                            utterance.voice = voice
+                            utterance.rate = speechRate
+                            // Only this per-native-source delegate didStart acknowledges.
+                            synthesizer.speak(utterance)
+                        }
+                    }
                 }
-                prepared.delegate = nil
-                prepared.stop()
-                self.player = nil
             }
-            guard let voice, self.admitted(token), let bridge = self.bindNative(token) else {
-                self.finish(token, successfully: false); return
+            if let url, let bridge = self.bindNative(token, bundled: true) {
+                self.worker.startBundled(url: url, rate: bundledRate, delegate: bridge, token: token,
+                                         admitStart: { [weak self] in
+                    guard let self, self.fence.active(token) else { return false }
+                    guard self.admitted(token) else { self.stop(); return false }
+                    return true
+                }) { [weak self] started in
+                    MainActor.assumeIsolated {
+                        guard let self, self.fence.active(token) else {
+                            bridge.discardBundledEvents(); return
+                        }
+                        guard self.admitted(token) else {
+                            bridge.discardBundledEvents(); self.stop(); return
+                        }
+                        if started {
+                            self.markStarted(token)
+                            bridge.acceptBundledStart()
+                        } else {
+                            bridge.discardBundledEvents()
+                            startSpeechFallback()
+                        }
+                    }
+                }
+                return
             }
-            let synthesizer = AVSpeechSynthesizer()
-            synthesizer.delegate = bridge
-            self.synthesizer = synthesizer
-            let utterance = AVSpeechUtterance(string: trimmed)
-            utterance.voice = voice
-            utterance.rate = speechRate
-            // Only this per-native-source delegate didStart acknowledges.
-            synthesizer.speak(utterance)
+            startSpeechFallback()
         }
     }
 
@@ -946,7 +1117,7 @@ private final class ListeningOwnedAudio {
             ?? Bundle.main.url(forResource: name, withExtension: ext)
     }
 
-    private static func localVoice(_ language: Language) -> AVSpeechSynthesisVoice? {
+    nonisolated private static func localVoice(_ language: Language) -> AVSpeechSynthesisVoice? {
         let identifier: String
         switch language {
         case .english: identifier = "en-us"

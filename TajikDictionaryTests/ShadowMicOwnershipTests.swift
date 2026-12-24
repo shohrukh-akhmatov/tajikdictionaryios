@@ -123,3 +123,43 @@ final class ShadowMicOwnershipTests: XCTestCase {
 
     private enum FakeRecorderError: Error { case noLease }
 }
+
+final class ShadowHardwareStartGateTests: XCTestCase {
+    func testRevokedPreparedRequestCannotStartHardware() {
+        let gate = ShadowHardwareStartGate()
+        let id = UUID()
+        gate.arm(id)
+        XCTAssertTrue(gate.permits(id))
+        gate.revoke(id)
+        var starts = 0
+        XCTAssertNil(gate.startOnce(id) { starts += 1; return true })
+        XCTAssertEqual(starts, 0)
+    }
+
+    func testOneStartPerGenerationAndStaleRetirementCannotRevokeSuccessor() {
+        let gate = ShadowHardwareStartGate()
+        let first = UUID()
+        let second = UUID()
+        gate.arm(first)
+        var starts = 0
+        XCTAssertEqual(gate.startOnce(first) { starts += 1; return true }, true)
+        XCTAssertNil(gate.startOnce(first) { starts += 1; return true })
+        gate.arm(second)
+        gate.revoke(first)
+        XCTAssertFalse(gate.permits(first))
+        XCTAssertTrue(gate.permits(second))
+        XCTAssertNil(gate.startOnce(first) { starts += 1; return true })
+        XCTAssertEqual(gate.startOnce(second) { starts += 1; return false }, false)
+        XCTAssertNil(gate.startOnce(second) { starts += 1; return true })
+        XCTAssertEqual(starts, 2)
+    }
+
+    func testUnconditionalRetirementDisablesCurrentRequest() {
+        let gate = ShadowHardwareStartGate()
+        let id = UUID()
+        gate.arm(id)
+        gate.revoke()
+        XCTAssertFalse(gate.permits(id))
+        XCTAssertNil(gate.startOnce(id) { XCTFail("Revoked hardware request started"); return true })
+    }
+}

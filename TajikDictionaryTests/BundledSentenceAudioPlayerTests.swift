@@ -256,4 +256,118 @@ final class BundledSentenceAudioPlayerTests: XCTestCase {
         XCTAssertFalse(h.subject.nativeIsPlaying)
         XCTAssertNil(h.subject.nativePositionMs)
     }
+
+    func testDeferredNativeStartPermitCannotBeRevivedByLaterRequest() {
+        let old = BundledAudioStartPermit()
+        XCTAssertTrue(old.isCurrent())
+        old.revoke() // Old background prepare may still return.
+        let successor = BundledAudioStartPermit()
+        XCTAssertTrue(successor.isCurrent())
+        XCTAssertFalse(old.isCurrent())
+        var starts = 0
+        XCTAssertNil(old.startOnce { starts += 1; return true })
+        XCTAssertEqual(starts, 0) // Revocation wins before actual start.
+        XCTAssertEqual(successor.startOnce { starts += 1; return true }, true)
+        XCTAssertNil(successor.startOnce { starts += 1; return true })
+        XCTAssertEqual(starts, 1) // Duplicate native dispatch cannot start twice.
+        successor.revoke()
+        XCTAssertFalse(successor.isCurrent())
+        XCTAssertNil(successor.startOnce { starts += 1; return true })
+        XCTAssertEqual(starts, 1)
+    }
+
+    func testDeferredNativeRevocationLinearizesWithPreparedStart() {
+        let permit = BundledAudioStartPermit()
+        let inActualStart = DispatchSemaphore(value: 0)
+        let allowReturn = DispatchSemaphore(value: 0)
+        let revokeRequested = DispatchSemaphore(value: 0)
+        let revokeReturned = DispatchSemaphore(value: 0)
+        let startReturned = DispatchSemaphore(value: 0)
+        defer { allowReturn.signal() }
+
+        // Synthetic native start boundary only: no audio or device is needed.
+        DispatchQueue.global().async {
+            _ = permit.startOnce {
+                inActualStart.signal()
+                _ = allowReturn.wait(timeout: .now() + 2)
+                return true
+            }
+            startReturned.signal()
+        }
+        XCTAssertEqual(inActualStart.wait(timeout: .now() + 2), .success)
+        DispatchQueue.global().async {
+            revokeRequested.signal()
+            permit.revoke()
+            revokeReturned.signal()
+        }
+        XCTAssertEqual(revokeRequested.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(revokeReturned.wait(timeout: .now() + 0.05), .timedOut)
+        allowReturn.signal()
+        XCTAssertEqual(startReturned.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(revokeReturned.wait(timeout: .now() + 2), .success)
+        XCTAssertFalse(permit.isCurrent())
+        XCTAssertNil(permit.startOnce { true })
+    }
+
+    func testDeferredNativeCompletionWaitsForExactAcceptedStartAndCancels() {
+        nonisolated final class Events: @unchecked Sendable {
+            private let lock = NSLock()
+            private var events: [BundledAudioTerminalEvent] = []
+            func record(_ event: BundledAudioTerminalEvent) { lock.withLock { events.append(event) } }
+            func snapshot() -> [BundledAudioTerminalEvent] { lock.withLock { events } }
+        }
+        let output = Events()
+        let early = BundledAudioNativeRelay { output.record($0) }
+        early.emit(.finished(true))
+        XCTAssertEqual(output.snapshot(), [])
+        early.accept()
+        early.accept()
+        early.emit(.finished(false))
+        XCTAssertEqual(output.snapshot(), [.finished(true)])
+
+        let cancelled = BundledAudioNativeRelay { output.record($0) }
+        cancelled.emit(.finished(true))
+        cancelled.cancel()
+        cancelled.accept()
+        cancelled.emit(.decodeFailed("stale"))
+        XCTAssertEqual(output.snapshot(), [.finished(true)])
+    }
+
+    func testOnFailureFiresForSyncAndAsyncErrorsButNotStaleOrRevokedRequests() {
+        let h = Harness()
+        var failures = 0
+
+        // Synchronous missing-asset failure fires callback.
+        h.subject.play(filename: "missing", onFailure: { failures += 1 })
+        XCTAssertEqual(failures, 1)
+
+        // Asynchronous session activation failure fires callback.
+        h.subject.play(filename: "A", onFailure: { failures += 1 })
+        h.complete(0, error: NSError(domain: "Session", code: 2))
+        XCTAssertEqual(failures, 2)
+
+        // Asynchronous prepare failure fires callback.
+        h.configure = { $0.prepareResult = false }
+        h.subject.play(filename: "A", onFailure: { failures += 1 })
+        h.complete(1)
+        XCTAssertEqual(failures, 3)
+
+        // Superseded / revoked request does NOT fire callback.
+        h.configure = { _ in }
+        h.subject.play(filename: "A", onFailure: { failures += 1 })
+        h.subject.play(filename: "B", onFailure: { failures += 1 })
+        h.complete(2, error: NSError(domain: "Stale", code: 9))
+        XCTAssertEqual(failures, 3)
+        h.complete(3)
+        XCTAssertEqual(failures, 3)
+        XCTAssertTrue(h.subject.isPlaying)
+
+        // Revoked admit closure does NOT fire failure callback.
+        @MainActor final class Gate { var allowed = true }
+        let gate = Gate()
+        h.subject.play(filename: "A", admit: { gate.allowed }, onFailure: { failures += 1 })
+        gate.allowed = false
+        h.complete(4, error: NSError(domain: "Revoked", code: 3))
+        XCTAssertEqual(failures, 3)
+    }
 }
