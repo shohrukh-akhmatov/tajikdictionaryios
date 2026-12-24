@@ -29,6 +29,62 @@ final class PrivateCallIngressTests: XCTestCase {
         return typed
     }
 
+    func testMountedInvitationRetirementCannotRevokeReplacementHandoff() throws {
+        let token = try capability()
+        let adult = owner()
+        let repository = NSObject(), service = NSObject()
+        let scope = PrivateCallMountedScope(owner: adult.origin, activeProfileID: adult.profileIDBytes,
+            repository: repository, lexiconVersion: "fixture-v1", service: service)
+        let id = UUID(), visit = UUID(), epoch = UUID()
+        let first = PrivateCallIngressHandoff(id: id, rootVisit: visit, owner: adult,
+            invitation: PrivateInvitation(token))
+        // Even a copied identifier is not the same invitation object.
+        let second = PrivateCallIngressHandoff(id: id, rootVisit: visit, owner: adult,
+            invitation: PrivateInvitation(token))
+        let mounted = PrivateCallMountedReceipt(scope: scope, hubEpoch: epoch, visit: UUID(), incomingHandoff: first)
+        let replacement = PrivateCallIngressContext(handoff: second, parentCurrent: { true })
+        XCTAssertTrue(mounted.admitsIncoming(.init(handoff: first, parentCurrent: { true })))
+        XCTAssertFalse(mounted.admitsIncoming(.init(handoff: first, parentCurrent: { false })))
+        XCTAssertFalse(mounted.admitsIncoming(replacement))
+        XCTAssertFalse(mounted.admitsIncoming(nil))
+        mounted.retireInvitation()
+        XCTAssertFalse(first.invitation.valid)
+        XCTAssertTrue(second.invitation.valid)
+        // A retired original cannot be readmitted even with a stale affirmative parent.
+        XCTAssertFalse(mounted.admitsIncoming(.init(handoff: first, parentCurrent: { true })))
+        let creator = PrivateCallMountedReceipt(scope: scope, hubEpoch: epoch, visit: UUID(), incomingHandoff: nil)
+        XCTAssertTrue(creator.admitsIncoming(nil))
+        XCTAssertFalse(creator.admitsIncoming(replacement))
+        creator.retireInvitation()
+        XCTAssertTrue(second.invitation.valid)
+    }
+
+    func testIncomingRequiresAnIdleOrClosedCreator() throws {
+        let request = try XCTUnwrap(PrivateCallCreateRequest(requestId: "fixture-request", lexiconVersion: "fixture-v1"))
+        let known = PrivateCallKnownCall(request: request, callId: "fixture-call", expiresAtMs: 1)
+        let cancel = try XCTUnwrap(PrivateCallCancelRequest(callId: "fixture-call", requestId: "fixture-cancel"))
+        let token = String(repeating: "A", count: 43)
+        let raw = Data("{\"status\":\"waiting\",\"callId\":\"fixture-call\",\"token\":\"\(token)\",\"expiresAtMs\":1}".utf8)
+        guard case .waiting(let waiting)? = PrivateCallWire.decodeCreate(raw, lookup: false) else {
+            return XCTFail("Synthetic waiting receipt")
+        }
+        let reservation = PrivateCallReservation(matchId: "fixture-match", generation: 1, readyDeadlineMs: 1)
+        XCTAssertTrue(PrivateCallStage.permitsIncoming(creatorStage: .idle, creatorBusy: false))
+        XCTAssertTrue(PrivateCallStage.permitsIncoming(creatorStage: .closed, creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .idle, creatorBusy: true))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .closed, creatorBusy: true))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .unavailable, creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .createUnknown(request), creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .recoverKnown(known), creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .recoverToken(known), creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .recoverCancel(known, cancel), creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .waiting(waiting), creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .statusUnknown(waiting), creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .cancelUnknown(waiting, cancel), creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .reserved(callId: "fixture-call", reservation: reservation), creatorBusy: false))
+        XCTAssertFalse(PrivateCallStage.permitsIncoming(creatorStage: .reservedUnknown(callId: "fixture-call", reservation: reservation), creatorBusy: false))
+    }
+
     func testExplicitRawRegistryRequiredInsteadOfFallbackAdult() {
         let adult = owner()
         let profile = LearnerProfile(id: "adult", name: "Fixture", avatar: "x",

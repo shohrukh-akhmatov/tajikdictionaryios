@@ -30,6 +30,10 @@ enum PrivateCallStage: Equatable {
     case recoverCancel(PrivateCallKnownCall, PrivateCallCancelRequest)
     case closed
     case unavailable
+
+    static func permitsIncoming(creatorStage: Self, creatorBusy: Bool) -> Bool {
+        !creatorBusy && (creatorStage == .idle || creatorStage == .closed)
+    }
 }
 
 /// Nonsecret evidence retained only in the original Hub lifetime.
@@ -301,11 +305,26 @@ struct PrivateCallMountedScope: Equatable {
     }
 }
 
-private struct PrivateCallMountedReceipt {
+struct PrivateCallMountedReceipt {
     let scope: PrivateCallMountedScope
     let hubEpoch: UUID
     let visit: UUID
+    let incomingHandoff: PrivateCallIngressHandoff?
     var lexiconVersion: String { scope.lexiconVersion }
+
+    @MainActor
+    func admitsIncoming(_ observed: PrivateCallIngressContext?) -> Bool {
+        guard let incomingHandoff else { return observed == nil }
+        guard let observed, observed.handoff == incomingHandoff,
+              incomingHandoff.invitation.valid else { return false }
+        return observed.parentCurrent()
+    }
+
+    @MainActor
+    func retireInvitation() {
+        // Never revoke a newer environment handoff from the old visit.
+        incomingHandoff?.invitation.retire()
+    }
 }
 
 private struct PrivateCallSharePresentation: Identifiable {
@@ -379,7 +398,9 @@ struct PrivateCallSection: View {
         guard let mounted, let service, let engine = DuelWordEngine.shared,
               scenePhase == .active, UIApplication.shared.applicationState == .active,
               hubCurrent(mounted.hubEpoch), mounted.hubEpoch == hubEpoch,
-              visible, controller.allowsVisit(mounted.visit),
+              visible, controller.allowsVisit(mounted.visit), mounted.admitsIncoming(incoming),
+              mounted.incomingHandoff == nil || PrivateCallStage.permitsIncoming(
+                creatorStage: controller.stage, creatorBusy: controller.busy),
               let owner = observedOwner, owner == mounted.scope.owner,
               Data(owner.owner.profileID.utf8) == mounted.scope.activeProfileID,
               service === mounted.scope.service,
@@ -401,7 +422,7 @@ struct PrivateCallSection: View {
     private func retire() {
         let latestScope = observedScope()
         if let mounted {
-            incoming?.handoff.invitation.retire()
+            mounted.retireInvitation()
             controller.retire(expected: mounted.visit)
             if latestScope != mounted.scope {
                 controller.invalidateIfScopeChanged(latestScope)
@@ -423,12 +444,20 @@ struct PrivateCallSection: View {
               PrivateCallWire.validID(engine.lexiconVersion),
               scenePhase == .active, UIApplication.shared.applicationState == .active,
               hubCurrent(hubEpoch) else { return }
+        if let incoming {
+            // A retained creator call must be resolved before accepting a
+            // different challenge, even after a locally retired visit.
+            guard PrivateCallStage.permitsIncoming(creatorStage: controller.stage, creatorBusy: controller.busy),
+                  incoming.parentCurrent(), incoming.handoff.invitation.valid,
+                  incoming.handoff.owner.origin == owner,
+                  incoming.handoff.owner.profileIDBytes == Data(owner.owner.profileID.utf8) else { return }
+        }
         let scope = PrivateCallMountedScope(owner: owner, activeProfileID: Data(owner.owner.profileID.utf8),
                                             repository: engine, lexiconVersion: engine.lexiconVersion,
                                             service: service)
         let visit = UUID()
         guard controller.mount(scope: scope, visit: visit) else { return }
-        mounted = .init(scope: scope, hubEpoch: hubEpoch, visit: visit)
+        mounted = .init(scope: scope, hubEpoch: hubEpoch, visit: visit, incomingHandoff: incoming?.handoff)
     }
 
     var body: some View {
@@ -460,7 +489,7 @@ struct PrivateCallSection: View {
                 mountVisibleVisit()
             }
             .onDisappear { visible = false; appearedEpoch = nil; retire() }
-            .onChange(of: current) { _, allowed in if !allowed, mounted != nil { retire() } }
+            .onChange(of: current) { _, allowed in if !allowed, !current, mounted != nil { retire() } }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { retire() } else { mountVisibleVisit() }
             }
@@ -473,7 +502,14 @@ struct PrivateCallSection: View {
                 controller.invalidateIfScopeChanged(observedScope())
                 retire()
             }
-            .onChange(of: incoming?.handoff.id) { _, _ in retire() }
+            .onChange(of: incoming?.handoff) { _, expected in
+                guard expected == incoming?.handoff else { return }
+                if let mounted, mounted.incomingHandoff == expected, current { return }
+                // The former invitation may have an unresolved acceptance.
+                // Do not automatically mount the replacement until acceptor
+                // recovery can prove that the earlier offer is reconciled.
+                retire()
+            }
             .background {
                 if let presented = share {
                     PrivateCallShareHost(share: presented, current: {
