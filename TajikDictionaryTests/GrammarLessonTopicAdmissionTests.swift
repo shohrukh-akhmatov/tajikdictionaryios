@@ -12,6 +12,83 @@ final class GrammarLessonTopicAdmissionTests: XCTestCase {
         XCTAssertEqual(GrammarLessonPrimaryAction.choose(mask: 0, practiceCount: 0, hasTest: true), .mastery)
         XCTAssertEqual(GrammarLessonPrimaryAction.choose(mask: 0, practiceCount: 5, hasTest: true), .none)
         XCTAssertEqual(GrammarLessonPrimaryAction.choose(mask: -1, practiceCount: 2, hasTest: true), .none)
+        let p1ThroughP3 = (1 << 4) | (1 << 5) | (1 << 6)
+        XCTAssertEqual(GrammarLessonPrimaryAction.choose(mask: p1ThroughP3, practiceCount: 4, hasTest: true, optionalLockedStage: 3), .mastery)
+        XCTAssertEqual(GrammarLessonPrimaryAction.choose(mask: p1ThroughP3, practiceCount: 4, hasTest: true), .practice(3))
+        XCTAssertEqual(GrammarLessonPrimaryAction.choose(mask: 1 << 4, practiceCount: 4, hasTest: true, optionalLockedStage: 3), .practice(1))
+        XCTAssertEqual(GrammarLessonPrimaryAction.choose(mask: 0, practiceCount: 4, hasTest: true, optionalLockedStage: 0), .practice(0))
+    }
+
+    func testActualSubunitTestIdentityRequiresExactAutoGradedCurrentTest() throws {
+        let url = try PortableXCTestResources.app("grammar_course", ext: "json")
+        let repo = GrammarRepository(courseURL: url)
+        let topic = try XCTUnwrap(try repo.loadTopic(id: "A0-U02-T01"))
+        let test = try XCTUnwrap(topic.test)
+        let identity = try XCTUnwrap(GrammarMasteryTestIdentity.capture(topic))
+        XCTAssertEqual(identity.topicID, Data(topic.id.utf8))
+        XCTAssertEqual(identity.items, test.items)
+        let wrong = GrammarTest(id: test.id, scope: test.scope, targetId: "another", passMark: test.passMark,
+            instruction: test.instruction, items: test.items)
+        XCTAssertNil(GrammarMasteryTestIdentity.capture(.init(index: topic.index, sections: topic.sections, practice: topic.practice, test: wrong)))
+        let writing = GrammarTest(id: test.id, scope: test.scope, targetId: topic.id, passMark: test.passMark,
+            instruction: test.instruction, items: [.init(id: "free", type: .freeWrite, prompt: "Write")])
+        XCTAssertNil(GrammarMasteryTestIdentity.capture(.init(index: topic.index, sections: topic.sections, practice: topic.practice, test: writing)))
+        let changed = GrammarTest(id: test.id, scope: test.scope, targetId: topic.id, passMark: test.passMark,
+            instruction: test.instruction + " changed", items: test.items)
+        XCTAssertNotEqual(GrammarMasteryTestIdentity.capture(.init(index: topic.index, sections: topic.sections, practice: topic.practice, test: changed)), identity)
+        func capture(_ items: [GrammarItem], mark: Double = 0.8) -> GrammarMasteryTestIdentity? {
+            let variant = GrammarTest(id: test.id, scope: test.scope, targetId: topic.id, passMark: mark,
+                instruction: test.instruction, items: items)
+            return GrammarMasteryTestIdentity.capture(.init(index: topic.index, sections: topic.sections, practice: topic.practice, test: variant))
+        }
+        XCTAssertNil(capture(test.items, mark: 0.1))
+        XCTAssertNil(capture(Array(test.items.prefix(1))))
+        XCTAssertNil(capture((0..<6).map { .init(id: "single-\($0)", type: .mcq, prompt: "Choose") }))
+        var duplicates = test.items
+        duplicates[1] = duplicates[0]
+        XCTAssertNil(capture(duplicates))
+    }
+
+    func testMasterySuccessorRequiresExactDismissalAndConsumesOnlyOnce() throws {
+        let url = try PortableXCTestResources.app("grammar_course", ext: "json")
+        let repo = GrammarRepository(courseURL: url)
+        let topic = try XCTUnwrap(try repo.loadTopic(id: "A0-U02-T01"))
+        let stage = try XCTUnwrap(topic.practice.first)
+        let test = try XCTUnwrap(GrammarMasteryTestIdentity.capture(topic))
+        let settings = NSObject(), context = NSObject()
+        let owner = WordGameLaunchOrigin(owner: .init(settingsID: ObjectIdentifier(settings),
+            profileID: "fixture", createdAtMs: 1, kind: .adult, activation: UUID(),
+            contextID: ObjectIdentifier(context), containerID: ObjectIdentifier(context)),
+            practiceSessionID: UUID(), mode: .tjEn)
+        let origin = GrammarLessonVisitOrigin(launch: owner, repositoryID: ObjectIdentifier(repo), topicBytes: Data(topic.id.utf8))
+        let presentation = UUID(), visit = UUID(), retry = UUID()
+        let proof = GrammarPracticeCompletionReceipt(parentPresentationID: presentation,
+            round: .init(route: .init(scope: "practice", target: stage.id, repository: ObjectIdentifier(repo)), seed: 0, id: UUID()),
+            childVisit: UUID(), owner: owner, topicID: topic.id, unitID: topic.index.unitId,
+            levelID: topic.index.level, stageIndex: 0)
+        let request = GrammarMasterySuccessorRequest(parentVisit: visit, retryGeneration: retry, owner: origin, proof: proof, test: test)
+        var gate = GrammarMasterySuccessorGate()
+        XCTAssertFalse(gate.queue(request, activePresentation: nil))
+        XCTAssertFalse(gate.queue(request, activePresentation: UUID()))
+        XCTAssertTrue(gate.queue(request, activePresentation: presentation))
+        XCTAssertFalse(gate.queue(request, activePresentation: presentation))
+        XCTAssertNil(gate.consume(parentVisit: visit, retryGeneration: retry, owner: origin, test: test, ready: true))
+        gate.observeDismissal(UUID())
+        XCTAssertNil(gate.pending)
+        XCTAssertTrue(gate.queue(request, activePresentation: presentation))
+        gate.observeDismissal(presentation)
+        XCTAssertNil(gate.consume(parentVisit: visit, retryGeneration: retry, owner: origin, test: test, ready: false))
+        XCTAssertEqual(gate.pending, request)
+        XCTAssertEqual(gate.consume(parentVisit: visit, retryGeneration: retry, owner: origin, test: test, ready: true), request)
+        XCTAssertNil(gate.consume(parentVisit: visit, retryGeneration: retry, owner: origin, test: test, ready: true))
+        for mismatch in ["visit", "retry", "owner", "test"] {
+            XCTAssertTrue(gate.queue(request, activePresentation: presentation))
+            gate.observeDismissal(presentation)
+            XCTAssertNil(gate.consume(parentVisit: mismatch == "visit" ? UUID() : visit,
+                retryGeneration: mismatch == "retry" ? UUID() : retry,
+                owner: mismatch == "owner" ? nil : origin, test: mismatch == "test" ? nil : test, ready: true))
+            XCTAssertNil(gate.pending)
+        }
     }
 
     func testViewedStageDoesNotInventPracticeCompletion() {

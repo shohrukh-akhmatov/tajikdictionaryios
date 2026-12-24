@@ -197,6 +197,19 @@ struct GrammarExerciseRoundToken: Equatable {
     let id: UUID
 }
 
+/// Only minted after the practice writer and readback have returned true.
+/// This is educational completion, never a mastery result or write permit.
+struct GrammarPracticeCompletionReceipt: Equatable {
+    let parentPresentationID: UUID
+    let round: GrammarExerciseRoundToken
+    let childVisit: UUID
+    let owner: WordGameLaunchOrigin
+    let topicID: String
+    let unitID: String
+    let levelID: String
+    let stageIndex: Int
+}
+
 /// One local coach attempt is authorized by an exact round, visit, input and
 /// language revision. Matching text alone cannot revive an earlier request.
 struct GrammarCoachRequest {
@@ -256,6 +269,9 @@ struct GrammarExercisePlayerView: View {
     let repository: GrammarRepository
     let scopeType: String
     let targetId: String
+    var masteryParentPresentationID: UUID? = nil
+    var masteryAvailable: (@MainActor (GrammarPracticeCompletionReceipt) -> Bool)? = nil
+    var onTakeMasteryTest: (@MainActor (GrammarPracticeCompletionReceipt) -> Bool)? = nil
 
     @Environment(SettingsStore.self) private var settings
     @Environment(\.modelContext) private var modelContext
@@ -295,6 +311,7 @@ struct GrammarExercisePlayerView: View {
     @State private var visible = false
     @State private var completionAttempted = false
     @State private var completionError = false
+    @State private var confirmedPracticeCompletion: GrammarPracticeCompletionReceipt?
     @State private var pendingMistakes: [GrammarMistakeDraft] = []
     @State private var remediationTopic: GrammarTopicLaunch?
 
@@ -400,6 +417,7 @@ struct GrammarExercisePlayerView: View {
         // Retire synchronously before SwiftUI processes the next .task. Old
         // Check/Finish/Retake closures can no longer use this view's state.
         retireCoach()
+        confirmedPracticeCompletion = nil
         session = nil
         visitID = UUID()
         shuffleSeed += 1
@@ -410,6 +428,7 @@ struct GrammarExercisePlayerView: View {
               scenePhase == .active, UIApplication.shared.applicationState == .active else { return }
         if let token = loadAdmission.current { _ = loadAdmission.retire(token) }
         retireCoach()
+        confirmedPracticeCompletion = nil
         session = nil
         visible = false
         visitID = UUID()
@@ -723,6 +742,14 @@ struct GrammarExercisePlayerView: View {
                                         completionAttempted = true
                                         if persistCompletion(session: session, visit: renderedVisit, index: renderedIndex),
                                            finishEntitled(session, visit: renderedVisit, index: renderedIndex) {
+                                            if session.testScope == "practice", !session.isTest,
+                                               let parentID = masteryParentPresentationID, let owner = mountedOwner,
+                                               (0...3).contains(session.practiceStageIndex) {
+                                                confirmedPracticeCompletion = .init(parentPresentationID: parentID,
+                                                    round: token, childVisit: renderedVisit, owner: owner,
+                                                    topicID: session.targetId, unitID: session.unitId, levelID: session.levelId,
+                                                    stageIndex: session.practiceStageIndex)
+                                            }
                                             finished = true
                                         } else {
                                             completionError = true // never auto-retry an uncertain commit
@@ -1119,6 +1146,21 @@ struct GrammarExercisePlayerView: View {
                     }
                 }
 
+                if let proof = confirmedPracticeCompletion, finished, completionAttempted, !completionError,
+                   proof.round == session.round, proof.childVisit == renderedVisit,
+                   proof.owner == mountedOwner, let onTakeMasteryTest,
+                   finishEntitled(session, visit: renderedVisit), masteryAvailable?(proof) == true {
+                    Button(AppLanguage.localized("Take Mastery Test")) {
+                        guard finished, completionAttempted, !completionError,
+                              confirmedPracticeCompletion == proof, proof.childVisit == visitID,
+                              proof.owner == mountedOwner, finishEntitled(session, visit: renderedVisit),
+                              masteryAvailable?(proof) == true, onTakeMasteryTest(proof) else { return }
+                        closeVisit(renderedVisit, route: proof.round.route)
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
+                    .frame(maxWidth: .infinity)
+                }
+
                 // Continue Anyway scheduling remains held until a durable failed
                 // attempt and current fail streak can be admitted together.
                 // Targeted remediation and ordinary Retake/Done stay available.
@@ -1185,6 +1227,7 @@ struct GrammarExercisePlayerView: View {
         finished = false
         completionAttempted = false
         completionError = false
+        confirmedPracticeCompletion = nil
         pendingMistakes = []
 
         func shuffledIfNeeded(_ items: [GrammarItem]) -> [GrammarItem] {

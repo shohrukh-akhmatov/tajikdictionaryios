@@ -10,10 +10,12 @@ enum GrammarLessonPrimaryAction: Equatable {
     case mastery
     case none
 
-    static func choose(mask: Int, practiceCount: Int, hasTest: Bool) -> Self {
+    static func choose(mask: Int, practiceCount: Int, hasTest: Bool, optionalLockedStage: Int? = nil) -> Self {
         // The existing writer uses four practice-stage bits.
         guard mask >= 0, (0...4).contains(practiceCount) else { return .none }
-        if let index = (0..<practiceCount).first(where: { (mask & (1 << (4 + $0))) == 0 }) {
+        if let index = (0..<practiceCount).first(where: {
+            (mask & (1 << (4 + $0))) == 0 && !(optionalLockedStage == 3 && $0 == 3)
+        }) {
             return .practice(index)
         }
         return hasTest ? .mastery : .none
@@ -29,6 +31,68 @@ struct GrammarLessonVisitOrigin: Equatable {
     let launch: WordGameLaunchOrigin
     let repositoryID: ObjectIdentifier
     let topicBytes: Data
+}
+
+/// An exact current, free, all-auto-graded topic test. The identity pins the
+/// complete authored question set, not only the topic's displayed title.
+struct GrammarMasteryTestIdentity: Equatable {
+    let topicID: Data
+    let unitID: Data
+    let levelID: Data
+    let testID: Data
+    let passMark: Double
+    let instruction: Data
+    let prose: Data
+    let items: [GrammarItem]
+
+    static func capture(_ detail: GrammarTopicDetail) -> Self? {
+        guard let test = detail.test, test.scope == "topic", !test.id.isEmpty,
+              test.targetId.utf8.elementsEqual(detail.index.id.utf8), test.passMark == 0.8,
+              test.items.count >= 6, Set(test.items.map(\.type)).count >= 3,
+              test.items.allSatisfy({ $0.type.isAutoGraded && !$0.id.isEmpty }),
+              Set(test.items.map { Data($0.id.utf8) }).count == test.items.count else { return nil }
+        return .init(topicID: Data(detail.index.id.utf8), unitID: Data(detail.index.unitId.utf8),
+                     levelID: Data(detail.index.level.utf8), testID: Data(test.id.utf8), passMark: test.passMark,
+                     instruction: Data(test.instruction.utf8), prose: Data(test.proseMd.utf8), items: test.items)
+    }
+}
+
+struct GrammarMasterySuccessorRequest: Equatable {
+    let parentVisit: UUID
+    let retryGeneration: UUID
+    let owner: GrammarLessonVisitOrigin
+    let proof: GrammarPracticeCompletionReceipt
+    let test: GrammarMasteryTestIdentity
+}
+
+/// The old practice cover must actually dismiss before the parent may mint a
+/// new test cover. One queue/one consume; no implicit pass or score.
+struct GrammarMasterySuccessorGate {
+    private(set) var pending: GrammarMasterySuccessorRequest?
+    private(set) var dismissed = false
+
+    mutating func queue(_ request: GrammarMasterySuccessorRequest, activePresentation: UUID?) -> Bool {
+        guard pending == nil, request.proof.parentPresentationID == activePresentation else { return false }
+        pending = request
+        dismissed = false
+        return true
+    }
+
+    mutating func observeDismissal(_ presentation: UUID?) {
+        guard let pending, pending.proof.parentPresentationID == presentation else { cancel(); return }
+        dismissed = true
+    }
+
+    mutating func consume(parentVisit: UUID, retryGeneration: UUID, owner: GrammarLessonVisitOrigin?,
+                          test: GrammarMasteryTestIdentity?, ready: Bool) -> GrammarMasterySuccessorRequest? {
+        guard ready, dismissed, let request = pending else { return nil }
+        cancel()
+        guard request.parentVisit == parentVisit, request.retryGeneration == retryGeneration,
+              request.owner == owner, request.test == test else { return nil }
+        return request
+    }
+
+    mutating func cancel() { pending = nil; dismissed = false }
 }
 
 struct GrammarLessonVisitFence<Owner: Equatable> {
@@ -123,11 +187,19 @@ struct GrammarTopicLessonView: View {
     @State private var stageWriteUnconfirmed = false
     @State private var activeLookup: LookupToken?
     @State private var activeSession: LessonSessionPresentation?
+    @State private var presentedSessionID: UUID?
+    @State private var parentVisit = UUID()
+    @State private var lessonVisible = false
+    @State private var masterySuccessor = GrammarMasterySuccessorGate()
 
     private struct LessonSessionPresentation: Identifiable {
         let id = UUID()
         let owner: GrammarLessonVisitOrigin
         let launch: GrammarSessionLaunch
+        let parentVisit: UUID
+        let retryGeneration: UUID
+        var practiceStageIndex: Int? = nil
+        var masteryTest: GrammarMasteryTestIdentity? = nil
     }
 
     private struct LoadScope: Equatable {
@@ -411,7 +483,9 @@ struct GrammarTopicLessonView: View {
                         } else if canPresentProgress {
                             switch GrammarLessonPrimaryAction.choose(
                                 mask: topicProgress?.lessonStageMask ?? 0,
-                                practiceCount: detail.practice.count, hasTest: detail.test != nil
+                                practiceCount: detail.practice.count, hasTest: GrammarMasteryTestIdentity.capture(detail) != nil,
+                                optionalLockedStage: !settings.plusActive && detail.practice.indices.contains(3) &&
+                                    detail.practice[3].items.contains(where: { $0.type == .freeWrite }) ? 3 : nil
                             ) {
                             case .practice(let index):
                                 if detail.practice.indices.contains(index) {
@@ -466,13 +540,17 @@ struct GrammarTopicLessonView: View {
         .navigationTitle(detail?.index.title ?? topicId)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            lessonVisible = true
             let firstMount = !visit.hasStarted
             visit.mount(observed: observedOwner, foreground: foreground)
             if firstMount { stepIndex = max(0, min(3, initialStep)) }
             lessonLoad.activate()
+            advanceMasterySuccessorIfReady()
         }
         .onDisappear {
+            lessonVisible = false
             lessonLoad.revoke(scope.mount)
+            if presentedSessionID == nil && activeLookup == nil { masterySuccessor.cancel() }
         }
         .onChange(of: observedOwner) { _, current in
             guard visit.hasStarted, current != visit.owner else { return }
@@ -505,14 +583,20 @@ struct GrammarTopicLessonView: View {
                 }
             }
         }
-        .fullScreenCover(item: $activeSession) { presentation in
-            if activeSession?.id == presentation.id && allowsPresentation(presentation.owner) {
+        .fullScreenCover(item: $activeSession, onDismiss: sessionDismissed) { presentation in
+            if activeSession?.id == presentation.id && presentedSessionID == presentation.id &&
+               presentation.parentVisit == parentVisit && presentation.retryGeneration == retryGeneration &&
+               allowsPresentation(presentation.owner) {
                 // The child exercise writer has its own separate durability gate.
                 GrammarExercisePlayerView(
                     repository: repository,
                     scopeType: presentation.launch.scopeType,
-                    targetId: presentation.launch.targetId
+                    targetId: presentation.launch.targetId,
+                    masteryParentPresentationID: presentation.masteryTest == nil ? nil : presentation.id,
+                    masteryAvailable: { proof in canQueueMastery(proof, from: presentation) },
+                    onTakeMasteryTest: { proof in queueMastery(proof, from: presentation) }
                 )
+                .id(presentation.id)
             } else {
                 VStack(spacing: 12) {
                     Text(AppLanguage.localized("Saved data unavailable"))
@@ -621,7 +705,7 @@ struct GrammarTopicLessonView: View {
                     }
                 }
 
-                if let test = detail.test {
+                if let test = detail.test, GrammarMasteryTestIdentity.capture(detail) != nil {
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 10) {
@@ -671,7 +755,8 @@ struct GrammarTopicLessonView: View {
     private func canAct(_ scope: LoadScope) -> Bool {
         isCurrentLessonScope(scope) && !stageWriteUnconfirmed &&
             visit.allows(scope.owner, observed: observedOwner, foreground: foreground) &&
-            activeLookup == nil && activeSession == nil
+            activeLookup == nil && activeSession == nil && presentedSessionID == nil &&
+            masterySuccessor.pending == nil
     }
 
     private func allowsPresentation(_ owner: GrammarLessonVisitOrigin) -> Bool {
@@ -680,6 +765,8 @@ struct GrammarTopicLessonView: View {
 
     private func retireActions() {
         visit.revoke()
+        parentVisit = UUID()
+        masterySuccessor.cancel()
         activeLookup = nil
         activeSession = nil
     }
@@ -695,13 +782,75 @@ struct GrammarTopicLessonView: View {
 
     private func launchSession(scopeType: String, targetId: String, scope: LoadScope) {
         guard canAct(scope), canPresentProgress, let owner = scope.owner, let detail else { return }
-        let admitted = scopeType == "practice"
-            ? detail.practice.contains(where: { $0.id.utf8.elementsEqual(targetId.utf8) })
-            : (scopeType == "topic_test" && detail.test != nil && detail.index.id.utf8.elementsEqual(targetId.utf8))
+        let index = detail.practice.firstIndex(where: { $0.id.utf8.elementsEqual(targetId.utf8) })
+        let admitted = scopeType == "practice" ? index != nil :
+            (scopeType == "topic_test" && GrammarMasteryTestIdentity.capture(detail) != nil && detail.index.id.utf8.elementsEqual(targetId.utf8))
         guard admitted else { return }
-        activeSession = LessonSessionPresentation(
-            owner: owner, launch: GrammarSessionLaunch(scopeType: scopeType, targetId: targetId)
-        )
+        let presentation = LessonSessionPresentation(owner: owner,
+            launch: GrammarSessionLaunch(scopeType: scopeType, targetId: targetId),
+            parentVisit: parentVisit, retryGeneration: retryGeneration,
+            practiceStageIndex: scopeType == "practice" ? index : nil,
+            masteryTest: scopeType == "practice" ? GrammarMasteryTestIdentity.capture(detail) : nil)
+        presentedSessionID = presentation.id
+        activeSession = presentation
+    }
+
+    private func canQueueMastery(_ proof: GrammarPracticeCompletionReceipt, from presentation: LessonSessionPresentation) -> Bool {
+        guard masterySuccessor.pending == nil, activeSession?.id == presentation.id,
+              presentedSessionID == presentation.id, presentation.parentVisit == parentVisit,
+              presentation.retryGeneration == retryGeneration, allowsPresentation(presentation.owner),
+              activeLookup == nil, presentation.launch.scopeType == "practice",
+              proof.parentPresentationID == presentation.id, proof.round.route.scope == "practice",
+              proof.round.route.target.utf8.elementsEqual(presentation.launch.targetId.utf8),
+              proof.round.route.repository == ObjectIdentifier(repository), proof.owner == presentation.owner.launch,
+              proof.stageIndex == presentation.practiceStageIndex, let test = presentation.masteryTest,
+              Data(proof.topicID.utf8) == test.topicID, Data(proof.unitID.utf8) == test.unitID,
+              Data(proof.levelID.utf8) == test.levelID else { return false }
+        return true
+    }
+
+    private func queueMastery(_ proof: GrammarPracticeCompletionReceipt, from presentation: LessonSessionPresentation) -> Bool {
+        guard canQueueMastery(proof, from: presentation), let test = presentation.masteryTest,
+              let fresh = try? repository.loadTopic(id: topicId),
+              GrammarMasteryTestIdentity.capture(fresh) == test else { return false }
+        return masterySuccessor.queue(.init(parentVisit: parentVisit, retryGeneration: retryGeneration,
+            owner: presentation.owner, proof: proof, test: test), activePresentation: presentedSessionID)
+    }
+
+    private func sessionDismissed() {
+        // SwiftUI clears the presented item before onDismiss. Never let a
+        // delayed duplicate callback clear a newer active successor cover.
+        guard activeSession == nil else { return }
+        let dismissedID = presentedSessionID
+        presentedSessionID = nil
+        masterySuccessor.observeDismissal(dismissedID)
+        advanceMasterySuccessorIfReady()
+    }
+
+    private func advanceMasterySuccessorIfReady() {
+        guard masterySuccessor.dismissed, let request = masterySuccessor.pending,
+              lessonVisible, lessonLoad.mount != nil else { return }
+        guard foreground, activeSession == nil, presentedSessionID == nil, activeLookup == nil,
+              !stageWriteUnconfirmed, visit.allows(request.owner, observed: observedOwner, foreground: foreground),
+              request.parentVisit == parentVisit, request.retryGeneration == retryGeneration,
+              let fresh = try? repository.loadTopic(id: topicId),
+              let test = GrammarMasteryTestIdentity.capture(fresh), test == request.test,
+              fresh.practice.indices.contains(request.proof.stageIndex),
+              fresh.practice[request.proof.stageIndex].id.utf8.elementsEqual(request.proof.round.route.target.utf8),
+              let row = try? GrammarExerciseCompletionStorage.topic(in: ModelContext(modelContext.container),
+                  id: fresh.index.id, unit: fresh.index.unitId, level: fresh.index.level, requireExisting: true),
+              row.topicId.utf8.elementsEqual(fresh.index.id.utf8),
+              row.unitId.utf8.elementsEqual(fresh.index.unitId.utf8),
+              row.levelId.utf8.elementsEqual(fresh.index.level.utf8),
+              row.lessonStageMask >= 0, (row.lessonStageMask & (1 << (4 + request.proof.stageIndex))) != 0
+        else { masterySuccessor.cancel(); return }
+        guard let admitted = masterySuccessor.consume(parentVisit: parentVisit, retryGeneration: retryGeneration,
+            owner: observedOwner, test: test, ready: foreground && lessonVisible) else { return }
+        let next = LessonSessionPresentation(owner: admitted.owner,
+            launch: GrammarSessionLaunch(scopeType: "topic_test", targetId: fresh.index.id),
+            parentVisit: parentVisit, retryGeneration: retryGeneration)
+        presentedSessionID = next.id
+        activeSession = next
     }
 
     private func retryLesson(_ failedRequest: LessonLoad.Request, scope: LoadScope) {
