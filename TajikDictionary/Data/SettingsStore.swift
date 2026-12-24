@@ -1650,6 +1650,23 @@ final class SettingsStore {
             profiles: profiles, active: active)
     }
 
+    /// The legacy default adult can exist before either registry key has been
+    /// persisted. Only actual absence qualifies: a wrong-typed object casts
+    /// to nil but must never be treated as an untouched installation.
+    /// Read-only; the caller separately proves the exact mounted owner/store.
+    func hasUntouchedDefaultAdultProfileRegistry() -> Bool {
+        guard defaults.object(forKey: Keys.profilesData) == nil,
+              defaults.object(forKey: Keys.activeProfileId) == nil,
+              let frame = profileManagementFrame(),
+              frame.rawRegistry == nil, frame.rawActive == nil,
+              frame.profiles == [LearnerProfile.defaultProfile()],
+              frame.active == LearnerProfile.defaultProfile(),
+              frame.active.id.utf8.elementsEqual(LearnerProfile.defaultProfileId.utf8),
+              frame.active.kind == .adult, frame.active.createdAtMs == 0
+        else { return false }
+        return true
+    }
+
     /// Capture once for the mounted editor; no role field is editable.
     func captureProfileEditor(_ target: LearnerProfile?) -> ProfileEditorReceipt? {
         guard let frame = profileManagementFrame() else { return nil }

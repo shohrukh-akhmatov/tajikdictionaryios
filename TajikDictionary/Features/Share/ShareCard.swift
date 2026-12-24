@@ -616,16 +616,27 @@ enum ShareButtonStyle {
 
 /// A local owner witness for external share. This does not authorize a
 /// child's outbound action: the existing generic share sheet has no trusted
-/// ParentGate grant, so it fails closed for child and unregistered/fallback profiles.
+/// ParentGate grant, so it fails closed for child and ambiguous fallback
+/// profiles. An untouched default adult requires actual absence of both raw
+/// registry keys plus the exact mounted owner/store receipt.
 enum ShareCardOwnerAuthority {
     @MainActor
     static func capture(settings: SettingsStore, context: ModelContext,
                         mountedOrigin: SavedWordProfileOrigin?) -> WordGameLaunchOrigin? {
-        guard let origin = WordGameLaunchOrigin.capture(settings: settings, context: context, origin: mountedOrigin),
-              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
-              registry.active.id.utf8.elementsEqual(origin.owner.profileID.utf8),
-              registry.active.role == origin.owner.kind.rawValue,
-              registry.active.createdAtMs == origin.owner.createdAtMs else { return nil }
+        guard let origin = WordGameLaunchOrigin.capture(settings: settings, context: context, origin: mountedOrigin) else { return nil }
+        let observation = settings.qualifiedStoreRegistrationObservation()
+        if let registry = QualifiedStorePathAdmission.registeredIdentities(observation) {
+            guard registry.active.id.utf8.elementsEqual(origin.owner.profileID.utf8),
+                  registry.active.role == origin.owner.kind.rawValue,
+                  registry.active.createdAtMs == origin.owner.createdAtMs else { return nil }
+            return origin
+        }
+        // Match SettingsStore.profileManagementFrame() for an untouched fresh install
+        // where defaults have not yet persisted the default adult profile keys.
+        guard settings.hasUntouchedDefaultAdultProfileRegistry(),
+              origin.owner.profileID.utf8.elementsEqual(LearnerProfile.defaultProfileId.utf8),
+              origin.owner.kind == .adult,
+              origin.owner.createdAtMs == 0 else { return nil }
         return origin
     }
 
