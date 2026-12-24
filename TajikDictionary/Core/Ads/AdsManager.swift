@@ -20,6 +20,32 @@ final class AdsManager {
     private(set) var isPrivacyOptionsRequired = false
     /// A stale physical consent operation drained; Root may re-evaluate the new mounted adult.
     private(set) var consentDrainGeneration = 0
+    private(set) var authorityGeneration = UUID()
+
+    enum StartupStatus: String {
+        case awaitingBrowse, checkingConsent, consentUnavailable, initializing, sdkUnavailable, ready
+    }
+    private(set) var startupStatus: StartupStatus = .awaitingBrowse
+
+    /// Technical diagnostic codes only; no account, device, vendor or error payload.
+    var diagnosticCode: String {
+        guard AdConfig.canLoadBanners else { return "disabled_build" }
+        guard !isAdsSuppressed, !isChildProfileActive else { return "suppressed" }
+        return startupStatus.rawValue
+    }
+
+    func localizedDiagnosticStatus() -> String {
+        guard AdConfig.canLoadBanners else { return AppLanguage.localized("Demo ads disabled in this build") }
+        guard !isAdsSuppressed, !isChildProfileActive else { return AppLanguage.localized("Ads suppressed for this learner") }
+        switch startupStatus {
+        case .awaitingBrowse: return AppLanguage.localized("Open an eligible browse page")
+        case .checkingConsent: return AppLanguage.localized("Checking ad consent")
+        case .consentUnavailable: return AppLanguage.localized("Ad consent unavailable")
+        case .initializing: return AppLanguage.localized("Initializing ad providers")
+        case .sdkUnavailable: return AppLanguage.localized("Ad providers unavailable")
+        case .ready: return AppLanguage.localized("Demo ad providers ready")
+        }
+    }
 
     /// Process-local identity tied to a mounted adult receipt. All callers must recheck the
     /// exact owner/incarnation and active presentation synchronously in this predicate.
@@ -50,6 +76,7 @@ final class AdsManager {
         }
         revokeAdultWork()
         adultAuthority = authority
+        authorityGeneration = UUID()
     }
 
     func releaseAdultAuthority(_ authority: AdultAuthority) {
@@ -68,6 +95,18 @@ final class AdsManager {
     func admitsAdSdkStart(_ authority: AdultAuthority) -> Bool { current(authority) && authority.mayDispatch() }
     func admitsInitialAdStartup(_ authority: AdultAuthority) -> Bool {
         admitsAdSdkStart(authority) && authority.mayStart()
+    }
+
+    // Only a current bound adult may acquire a startup ticket; unlike a
+    // load ticket this does not demand that the SDKs have already started.
+    func captureAdStartupTicket() -> AdultAuthority? {
+        guard let authority = adultAuthority, admitsAdSdkStart(authority),
+              AdConfig.canLoadBanners, !isAdsSuppressed else { return nil }
+        return authority
+    }
+
+    func admitsStartup(_ authority: AdultAuthority, leaf: (@MainActor () -> Bool)?) -> Bool {
+        admitsAdSdkStart(authority) && (leaf?() ?? authority.mayStart())
     }
 
     func captureAdLoadTicket() -> AdultAuthority? {
@@ -100,6 +139,8 @@ final class AdsManager {
     private func revokeAdultWork() {
         adultAuthority?.retired = true
         adultAuthority = nil
+        authorityGeneration = UUID()
+        startupStatus = .awaitingBrowse
         confirmedConsent = nil
         privacyFormShowing = false
         // A physically outstanding UMP operation keeps its own identity until it returns.
@@ -138,16 +179,17 @@ final class AdsManager {
     // MARK: - Consent and SDKs
 
     /// Retry after a fresh mounted adult regains presentation, but never duplicate a UMP call.
-    func start(authority: AdultAuthority? = nil) async {
-        guard let authority, admitsInitialAdStartup(authority), AdConfig.canLoadBanners, !isAdsSuppressed,
+    func start(authority: AdultAuthority? = nil, leaf: (@MainActor () -> Bool)? = nil) async {
+        guard let authority, admitsStartup(authority, leaf: leaf), AdConfig.canLoadBanners, !isAdsSuppressed,
               BannerPlacement.allCases.contains(where: { AdConfig.slot(for: $0).configured }),
               consentAttempt == nil, !privacyFormShowing else { return }
         if let proof = confirmedConsent, proof.authority === authority {
-            if !canShowAds { await finishConsentFlow(proof) }
+            if !canShowAds { await finishConsentFlow(proof, leaf: leaf) }
             return
         }
         let attempt = ConsentAttempt(authority)
         consentAttempt = attempt
+        startupStatus = .checkingConsent
         // Conservative defaults before either SDK can start.
         YandexAds.setLocationTracking(false)
         YandexAds.setUserConsent(false)
@@ -156,10 +198,19 @@ final class AdsManager {
             stillCurrent: { [weak self] in
                 self?.consentAttempt === attempt && self?.current(authority) == true
             },
-            mayPresent: { [weak self] in self?.admitsInitialAdStartup(authority) == true }
+            mayPresent: { [weak self] in self?.admitsStartup(authority, leaf: leaf) == true }
         )
-        guard completeConsentAttempt(attempt, confirmed: confirmed) else { return }
-        await finishConsentFlow(attempt)
+        let stillAdmitted = admitsStartup(authority, leaf: leaf)
+        guard completeConsentAttempt(attempt, confirmed: confirmed) else {
+            if current(authority) {
+                startupStatus = stillAdmitted ? .consentUnavailable : .awaitingBrowse
+                // A physical attempt belongs to its exact route. Other slots
+                // that became eligible while it drained may now try once.
+                if !stillAdmitted { consentDrainGeneration &+= 1 }
+            }
+            return
+        }
+        await finishConsentFlow(attempt, leaf: leaf)
     }
 
     /// Settings → Privacy settings. A missing/error callback never counts as fresh consent.
@@ -182,7 +233,10 @@ final class AdsManager {
             self?.consentAttempt === attempt && self?.current(authority) == true
         }, mayPresent: { [weak self] in self?.admitsAdSdkStart(authority) == true })
         watchdog.cancel()
-        guard completeConsentAttempt(attempt, confirmed: confirmed) else { return }
+        guard completeConsentAttempt(attempt, confirmed: confirmed) else {
+            if current(authority) { startupStatus = .consentUnavailable }
+            return
+        }
         await finishConsentFlow(attempt)
     }
 
@@ -210,22 +264,51 @@ final class AdsManager {
         return TcfConsentSignals.from().allowsStorage(consentNotRequired: ConsentManager.isConsentNotRequired)
     }
 
-    private func consentAllowsInitialization(_ proof: ConsentAttempt) -> Bool {
-        consentAllowsSdk(proof) && admitsInitialAdStartup(proof.authority)
+    private func consentAllowsInitialization(_ proof: ConsentAttempt, leaf: (@MainActor () -> Bool)?) -> Bool {
+        consentAllowsSdk(proof) && admitsStartup(proof.authority, leaf: leaf)
     }
 
-    private func finishConsentFlow(_ proof: ConsentAttempt) async {
-        guard consentAllowsSdk(proof), activeSdkFlow !== proof else { return }
+    private func finishConsentFlow(_ proof: ConsentAttempt, leaf: (@MainActor () -> Bool)? = nil) async {
+        guard activeSdkFlow !== proof else { return }
+        guard consentAllowsSdk(proof) else {
+            if current(proof.authority), confirmedConsent === proof {
+                if !admitsStartup(proof.authority, leaf: leaf) {
+                    startupStatus = .awaitingBrowse
+                    consentDrainGeneration &+= 1
+                } else {
+                    startupStatus = .consentUnavailable
+                }
+            }
+            return
+        }
         activeSdkFlow = proof
         defer { if activeSdkFlow === proof { activeSdkFlow = nil } }
         // An explicit privacy form may have completed on Settings: known
         // initialized providers can resume later, but first startup is deferred
         // until the Root's ordinary browse surface is current.
-        guard consentAllowsInitialization(proof) else { return }
+        guard consentAllowsInitialization(proof, leaf: leaf) else {
+            startupStatus = .awaitingBrowse
+            consentDrainGeneration &+= 1
+            return
+        }
+        startupStatus = .initializing
         applyYandexConsent()
-        await initializeSDKsIfNeeded(proof)
-        guard consentAllowsInitialization(proof), yandexInit.acknowledged || googleInit.acknowledged else { return }
+        await initializeSDKsIfNeeded(proof, leaf: leaf)
+        guard consentAllowsInitialization(proof, leaf: leaf) else {
+            if current(proof.authority), confirmedConsent === proof {
+                startupStatus = .awaitingBrowse
+                consentDrainGeneration &+= 1
+            }
+            return
+        }
+        let yandexAllowedNow = TcfConsentSignals.from()
+            .allowsYandex(consentNotRequired: ConsentManager.isConsentNotRequired)
+        guard googleInit.acknowledged || (yandexInit.acknowledged && yandexAllowedNow) else {
+            startupStatus = .sdkUnavailable
+            return
+        }
         canShowAds = true
+        startupStatus = .ready
     }
 
     /// Yandex takes one boolean, derived from UMP's TCF values (purpose 1 + Additional Consent 1033
@@ -237,10 +320,10 @@ final class AdsManager {
         YandexAds.setUserConsent(allowsYandex && allowsPersonalization)
     }
 
-    private func initializeSDKsIfNeeded(_ proof: ConsentAttempt) async {
+    private func initializeSDKsIfNeeded(_ proof: ConsentAttempt, leaf: (@MainActor () -> Bool)?) async {
         // A failed or denied Yandex initialization must not prevent Google
         // from becoming eligible under the same verified consent proof.
-        _ = await awaitSdkLeg(yandexInit, proof: proof, providerAllowed: {
+        _ = await awaitSdkLeg(yandexInit, proof: proof, leaf: leaf, providerAllowed: {
             TcfConsentSignals.from().allowsYandex(consentNotRequired: ConsentManager.isConsentNotRequired)
         }, operation: {
             let callback = ResumeOnce()
@@ -252,21 +335,22 @@ final class AdsManager {
                 }
             }
         })
-        _ = await awaitSdkLeg(googleInit, proof: proof, operation: {
+        _ = await awaitSdkLeg(googleInit, proof: proof, leaf: leaf, operation: {
             _ = await MobileAds.shared.start()
         })
     }
 
     private func awaitSdkLeg(_ leg: SdkInitLeg, proof: ConsentAttempt,
+                             leaf: (@MainActor () -> Bool)?,
                              providerAllowed: @escaping @MainActor @Sendable () -> Bool = { true },
                              operation: @escaping @MainActor @Sendable () async -> Void) async -> Bool {
-        guard consentAllowsInitialization(proof), providerAllowed() else { return false }
+        guard consentAllowsInitialization(proof, leaf: leaf), providerAllowed() else { return false }
         let window = SdkDispatchWindow()
         let completed = await awaitWithTimeout(Self.sdkInitTimeout, onTimeout: {
             window.open = false
             leg.finish(false)
         }) { [weak self] in
-            guard let self, window.open, self.consentAllowsInitialization(proof),
+            guard let self, window.open, self.consentAllowsInitialization(proof, leaf: leaf),
                   providerAllowed() else { return }
             if leg.begin() {
                 // The process-wide leg is marked dispatched immediately before the actual SDK call.
@@ -277,7 +361,7 @@ final class AdsManager {
             }
         }
         if !completed { Self.log("Ad SDK initialization incomplete; keeping ads unavailable") }
-        return leg.acknowledged && consentAllowsInitialization(proof)
+        return leg.acknowledged && consentAllowsInitialization(proof, leaf: leaf)
     }
 
     // No interstitial requests or presentations. Existing callers can finish

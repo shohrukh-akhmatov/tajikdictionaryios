@@ -704,12 +704,18 @@ struct SettingsView: View {
                             }
                         }
                     }
+                    #if DEBUG
+                    LabeledContent(AppLanguage.localized("Advertisement"),
+                                   value: AdsManager.shared.localizedDiagnosticStatus())
+                    #endif
                     Button {
                         let diagnostics = SupportDiagnostics.buildSummary(extraContext: [
                             ("App language", settings.appLanguage.rawValue),
                             ("Dictionary mode", settings.mode.title),
                             ("Kid mode", settings.activeProfile.isChild ? "true" : "false"),
-                            ("Ads enabled", AdConfig.isEnabled ? "true" : "false"),
+                            ("Production ads enabled", AdConfig.isEnabled ? "true" : "false"),
+                            ("Banner dispatch allowed by build", AdConfig.canLoadBanners ? "true" : "false"),
+                            ("Ads startup status", AdsManager.shared.diagnosticCode),
                         ])
                         supportPayload = SupportEmailPayload(
                             subject: "\(BrandConfig.appDisplayName) Feedback",

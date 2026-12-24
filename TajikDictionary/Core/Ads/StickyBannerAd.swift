@@ -41,17 +41,36 @@ struct InlineBannerAd: View {
     @Environment(\.scenePhase) private var scenePhase
     private let ads = AdsManager.shared
     @State private var keyboardVisible = false
-    @State private var mounted = false
+    @State private var visit: UUID?
+    @State private var startupWidth: CGFloat = 0
+    @State private var lastStartupKey: InlineBannerStartupKey?
 
     @MainActor
-    private var current: Bool {
-        guard AdConfig.canLoadBanners, mounted, !keyboardVisible, scenePhase == .active,
+    private var eligibleBrowse: Bool {
+        guard AdConfig.canLoadBanners, visit != nil, !keyboardVisible, scenePhase == .active,
               UIApplication.shared.applicationState == .active,
               scope?.allows(placement) == true, admitted(),
               let settings, !settings.activeProfile.isChild, !settings.adsRemovedEffective,
-              !settings.plusActive, ads.canShowAds, !ads.isAdsSuppressed,
-              AdsAvailability.shared.isOnline else { return false }
+              !settings.plusActive, !ads.isAdsSuppressed,
+              AdsAvailability.shared.isOnline, AdConfig.slot(for: placement).configured else { return false }
         return true
+    }
+
+    @MainActor
+    private var current: Bool { eligibleBrowse && ads.canShowAds }
+
+    @MainActor
+    private var canStartFromLeaf: Bool {
+        // Never interrupt an active lesson with its first consent form. The
+        // exact mounted anchor must also have room for the actual inline format.
+        placement != .grammarLessonEnd && startupWidth.isFinite && startupWidth >= 300 && eligibleBrowse
+    }
+
+    @MainActor
+    private var startupKey: InlineBannerStartupKey? {
+        guard canStartFromLeaf, !ads.canShowAds, let visit else { return nil }
+        return .init(visit: visit, authorityGeneration: ads.authorityGeneration,
+                     drainGeneration: ads.consentDrainGeneration)
     }
 
     var body: some View {
@@ -68,8 +87,23 @@ struct InlineBannerAd: View {
                 }
             }
         }
-        .onAppear { mounted = true }
-        .onDisappear { mounted = false }
+        .onAppear { if visit == nil { visit = UUID(); lastStartupKey = nil } }
+        .onDisappear { visit = nil; lastStartupKey = nil; startupWidth = 0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { startupWidth = $0 }
+        .onChange(of: canStartFromLeaf) { _, eligible in
+            if !eligible { lastStartupKey = nil }
+        }
+        .task(id: startupKey) { [key = startupKey] in
+            guard let key, startupKey == key, lastStartupKey != key,
+                  let authority = ads.captureAdStartupTicket() else { return }
+            // A mounted eligible browse slot can start consent/SDK startup even
+            // when the Dictionary Explore page was never visited. The live leaf
+            // proof must remain current at each actual asynchronous dispatch.
+            lastStartupKey = key
+            await ads.start(authority: authority, leaf: {
+                visit == key.visit && ads.authorityGeneration == key.authorityGeneration && canStartFromLeaf
+            })
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }
@@ -77,6 +111,12 @@ struct InlineBannerAd: View {
             keyboardVisible = false
         }
     }
+}
+
+private struct InlineBannerStartupKey: Hashable {
+    let visit: UUID
+    let authorityGeneration: UUID
+    let drainGeneration: Int
 }
 
 private struct WaterfallBannerSlot: View {

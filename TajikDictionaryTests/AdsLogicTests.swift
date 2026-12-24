@@ -360,6 +360,31 @@ final class AdultAdsAdmissionTests: XCTestCase {
         XCTAssertFalse(manager.admitsInitialAdStartup(owner))
     }
 
+    func testActualEligibleLeafCanAdmitStartupOutsideDictionaryButNotStaleOwner() {
+        let manager = AdsManager.shared
+        let oldChild = manager.isChildProfileActive
+        var foreground = true
+        var leaf = true
+        let owner = AdsManager.AdultAuthority(stillCurrent: { true },
+            mayDispatch: { foreground }, mayStart: { false })
+        defer {
+            manager.releaseAdultAuthority(owner)
+            manager.isChildProfileActive = oldChild
+        }
+        manager.isChildProfileActive = false
+        manager.bindAdultAuthority(owner)
+        XCTAssertFalse(manager.admitsInitialAdStartup(owner))
+        XCTAssertTrue(manager.admitsStartup(owner, leaf: { leaf }))
+        leaf = false
+        XCTAssertFalse(manager.admitsStartup(owner, leaf: { leaf }))
+        leaf = true
+        foreground = false
+        XCTAssertFalse(manager.admitsStartup(owner, leaf: { leaf }))
+        foreground = true
+        manager.releaseAdultAuthority(owner)
+        XCTAssertFalse(manager.admitsStartup(owner, leaf: { leaf }))
+    }
+
     func testPendingFallbackIsExactProofScopedAndTakenOnlyOnce() {
         let fallback = DeferredGoogleFallback()
         let original = NSObject()
