@@ -538,6 +538,11 @@ final class AudioSessionCoordinator: @unchecked Sendable {
         }
     }
 
+    /// Serialize native player hardware work with audio-session route changes.
+    func performPlaybackWork(_ work: @escaping @Sendable () -> Void) {
+        queue.async(execute: work)
+    }
+
     func deactivate(options: AVAudioSession.SetActiveOptions = .notifyOthersOnDeactivation) {
         queue.async { [self] in
             try? AVAudioSession.sharedInstance().setActive(false, options: options)

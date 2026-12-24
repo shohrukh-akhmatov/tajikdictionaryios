@@ -4,14 +4,14 @@ import Combine
 
 /// Manages audio playback for pre-bundled practice sentence assets using `AVAudioPlayer`.
 @MainActor
-final class SentenceAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
+final class SentenceAudioPlayer: NSObject, ObservableObject {
     static let shared = SentenceAudioPlayer()
 
     @Published private(set) var isPlaying = false
     @Published private(set) var currentAsset: String?
 
-    private var audioPlayer: AVAudioPlayer?
-    private var playToken = 0
+    private let playback = SentencePlaybackWorker()
+    private var playToken = UUID()
     private let catalog = PrebundledAudioCatalog.shared
 
     private override init() {
@@ -47,8 +47,9 @@ final class SentenceAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelega
             return false
         }
 
-        playToken += 1
+        playToken = UUID()
         let token = playToken
+        playback.authorize(token)
         let clampedRate = max(0.5, min(2.0, rate))
         self.currentAsset = assetPath
         self.isPlaying = true
@@ -64,39 +65,115 @@ final class SentenceAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelega
                 self.currentAsset = nil
                 return
             }
-            do {
-                let player = try AVAudioPlayer(contentsOf: url)
-                player.delegate = self
-                player.enableRate = true
-                player.rate = clampedRate
-                player.prepareToPlay()
-                player.play()
-                self.audioPlayer = player
-                self.currentAsset = assetPath
-                self.isPlaying = true
-            } catch {
-                self.audioPlayer = nil
-                self.isPlaying = false
-                self.currentAsset = nil
+            self.playback.start(url: url, rate: clampedRate, token: token) { [weak self] playing in
+                guard let self, self.playToken == token else { return }
+                self.isPlaying = playing
+                self.currentAsset = playing ? assetPath : nil
             }
         }
         return true
     }
 
     func stop() {
-        playToken += 1
-        audioPlayer?.stop()
-        audioPlayer = nil
+        playToken = UUID()
+        playback.cancel()
         isPlaying = false
         currentAsset = nil
     }
+}
 
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor [weak self] in
-            guard let self, self.audioPlayer === player else { return }
-            self.audioPlayer = nil
-            self.isPlaying = false
-            self.currentAsset = nil
+/// AVAudioPlayer preparation, start and stop synchronously acquire/release
+/// audio hardware. Keep every native operation on the session coordinator's
+/// serial background queue; only the published UI state is main-actor bound.
+private final class SentencePlaybackWorker: @unchecked Sendable {
+    private typealias Update = @MainActor @Sendable (Bool) -> Void
+    private let authorization = NSLock()
+    private var authorizedToken: UUID? // protected by authorization
+    private var player: AVAudioPlayer? // session queue only
+    private var delegate: CompletionDelegate? // session queue only
+    private var activeToken: UUID? // session queue only
+
+    func authorize(_ token: UUID) {
+        authorization.withLock { authorizedToken = token }
+    }
+
+    private func isAuthorized(_ token: UUID) -> Bool {
+        authorization.withLock { authorizedToken == token }
+    }
+
+    func cancel() {
+        authorization.withLock { authorizedToken = nil }
+        AudioSessionCoordinator.shared.performPlaybackWork { [self] in
+            stopCurrent()
+        }
+    }
+
+    private func stopCurrent() {
+        player?.delegate = nil
+        player?.stop()
+        player = nil
+        delegate = nil
+        activeToken = nil
+    }
+
+    fileprivate func start(url: URL, rate: Float, token: UUID,
+                           update: @escaping @MainActor @Sendable (Bool) -> Void) {
+        AudioSessionCoordinator.shared.performPlaybackWork { [self] in
+            guard isAuthorized(token) else { return }
+            stopCurrent()
+            do {
+                let native = try AVAudioPlayer(contentsOf: url)
+                native.enableRate = true
+                native.rate = rate
+                let callback = CompletionDelegate { [weak self] in
+                    self?.finished(token: token, update: update)
+                }
+                native.delegate = callback
+                guard isAuthorized(token) else { return }
+                guard native.prepareToPlay(), isAuthorized(token), native.play(),
+                      isAuthorized(token) else {
+                    native.delegate = nil
+                    native.stop()
+                    publish(false, token: token, update: update)
+                    return
+                }
+                player = native
+                delegate = callback
+                activeToken = token
+                publish(true, token: token, update: update)
+            } catch {
+                publish(false, token: token, update: update)
+            }
+        }
+    }
+
+    private func finished(token: UUID, update: @escaping Update) {
+        AudioSessionCoordinator.shared.performPlaybackWork { [self] in
+            guard activeToken == token else { return }
+            stopCurrent()
+            publish(false, token: token, update: update)
+        }
+    }
+
+    private func publish(_ playing: Bool, token: UUID, update: @escaping Update) {
+        DispatchQueue.main.async { [self] in
+            guard isAuthorized(token) else { return }
+            update(playing)
+        }
+    }
+
+    private final class CompletionDelegate: NSObject, AVAudioPlayerDelegate {
+        nonisolated private let completion: @Sendable () -> Void
+        nonisolated init(completion: @escaping @Sendable () -> Void) {
+            self.completion = completion
+        }
+
+        nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+            completion()
+        }
+
+        nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+            completion()
         }
     }
 }
