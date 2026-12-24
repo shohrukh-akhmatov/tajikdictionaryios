@@ -107,7 +107,7 @@ private struct WaterfallBannerSlot: View {
         )
     }
 
-    private static let minWidth = 32
+    private static let minWidth = 300
 
     var body: some View {
         // Capture the native generation for callbacks and timeouts. Width
@@ -152,7 +152,7 @@ private struct WaterfallBannerSlot: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(AppLanguage.localized( "Advertisement"))
         .onGeometryChange(for: Int.self) { proxy in
-            Int(proxy.size.width.rounded())
+            Int(proxy.size.width.rounded(.down))
         } action: { newWidth in
             guard newWidth != width else { return }
             resetGeneration = UUID()
@@ -199,7 +199,7 @@ private struct WaterfallBannerSlot: View {
         switch event {
         case .yandexLoaded where renderedLeg.provider == .yandex,
              .googleLoaded where renderedLeg.provider == .google:
-            guard next.loaded, let height, height.isFinite, height > 0, height <= 150 else { return }
+            guard next.loaded, let height, height.isFinite, height > 0, height <= 250 else { return }
             loadedHeight = height
         default:
             break
@@ -258,13 +258,13 @@ private struct BannerHost: UIViewRepresentable {
         }
         switch provider {
         case .yandex:
-            let view = BannerAdView(adSize: BannerAdSize.inline(width: width, maxHeight: 150))
+            let view = BannerAdView(adSize: BannerAdSize.inline(width: width, maxHeight: 250))
             coordinator.yandexView = view
             view.delegate = coordinator
             install(view, in: container)
             view.loadAd(with: AdRequest(adUnitID: slot.yandex))
         case .google:
-            let view = BannerView(adSize: inlineAdaptiveBanner(width: width, maxHeight: 150))
+            let view = BannerView(adSize: inlineAdaptiveBanner(width: width, maxHeight: 250))
             coordinator.googleView = view
             view.adUnitID = slot.admob
             view.rootViewController = UIApplication.topViewController()
