@@ -18,6 +18,78 @@ final class AdsManager {
     private(set) var canShowAds = false
     /// Drives the "Privacy settings" row in Settings.
     private(set) var isPrivacyOptionsRequired = false
+    /// A stale physical consent operation drained; Root may re-evaluate the new mounted adult.
+    private(set) var consentDrainGeneration = 0
+
+    /// Process-local identity tied to a mounted adult receipt. All callers must recheck the
+    /// exact owner/incarnation and active presentation synchronously in this predicate.
+    @MainActor
+    final class AdultAuthority {
+        let stillCurrent: @MainActor () -> Bool
+        let mayDispatch: @MainActor () -> Bool
+        fileprivate var retired = false
+        init(stillCurrent: @escaping @MainActor () -> Bool, mayDispatch: @escaping @MainActor () -> Bool) {
+            self.stillCurrent = stillCurrent
+            self.mayDispatch = mayDispatch
+        }
+        convenience init(stillCurrent: @escaping @MainActor () -> Bool) {
+            self.init(stillCurrent: stillCurrent, mayDispatch: stillCurrent)
+        }
+    }
+    @ObservationIgnored private var adultAuthority: AdultAuthority?
+
+    func bindAdultAuthority(_ authority: AdultAuthority) {
+        guard adultAuthority !== authority else { _ = current(authority); return }
+        guard !authority.retired, !isChildProfileActive, authority.stillCurrent() else {
+            authority.retired = true
+            return // A stale incoming proof cannot evict an unrelated valid adult.
+        }
+        revokeAdultWork()
+        adultAuthority = authority
+    }
+
+    func releaseAdultAuthority(_ authority: AdultAuthority) {
+        if adultAuthority === authority { revokeAdultWork() }
+    }
+
+    private func current(_ authority: AdultAuthority?) -> Bool {
+        guard let authority, !authority.retired, adultAuthority === authority else { return false }
+        guard !isChildProfileActive, authority.stillCurrent() else {
+            revokeAdultWork()
+            return false
+        }
+        return true
+    }
+
+    func admitsAdSdkStart(_ authority: AdultAuthority) -> Bool { current(authority) && authority.mayDispatch() }
+
+    func captureAdLoadTicket() -> AdultAuthority? {
+        guard let authority = adultAuthority, admitsAdSdkStart(authority), canShowAds, !isAdsSuppressed else { return nil }
+        return authority
+    }
+
+    func isAdLoadCurrent(_ ticket: AdultAuthority) -> Bool {
+        current(ticket) && canShowAds && !isAdsSuppressed
+    }
+
+    func mayDispatchAdLoad(_ ticket: AdultAuthority) -> Bool {
+        isAdLoadCurrent(ticket) && admitsAdSdkStart(ticket)
+    }
+
+    private func revokeAdultWork() {
+        adultAuthority?.retired = true
+        adultAuthority = nil
+        confirmedConsent = nil
+        privacyFormShowing = false
+        // A physically outstanding UMP operation keeps its own identity until it returns.
+        canShowAds = false
+        isPrivacyOptionsRequired = false
+        interstitial = nil
+        deferredGoogleFallback.clear()
+        interstitialLeg += 1
+        isLoadingInterstitial = false
+        yandexLoader = nil
+    }
     /// Word detail screens on screen. While > 0 the tab banner uses the entry ad unit, so the
     /// detail screen gets its own unit without a second banner stacked on top of the tab's.
     var entryScreensVisible = 0
@@ -25,16 +97,14 @@ final class AdsManager {
     var isChildProfileActive = false {
         didSet {
             guard isChildProfileActive else { return }
-            interstitial = nil
-            interstitialLeg += 1
-            isLoadingInterstitial = false
-            yandexLoader = nil
+            revokeAdultWork()
         }
     }
     var isAdsSuppressed = false {
         didSet {
             guard isAdsSuppressed else { return }
             interstitial = nil
+            deferredGoogleFallback.clear()
             interstitialLeg += 1
             isLoadingInterstitial = false
             yandexLoader = nil
@@ -59,11 +129,22 @@ final class AdsManager {
     private static let privacyFormTimeout: Duration = .seconds(5 * 60)
 
     @ObservationIgnored private let availability = AdsAvailability.shared
-    @ObservationIgnored private var isStarting = false
-    @ObservationIgnored private var sdksInitialized = false
+    @MainActor
+    private final class ConsentAttempt {
+        let authority: AdultAuthority
+        var timedOut = false
+        init(_ authority: AdultAuthority) { self.authority = authority }
+    }
+
+    @ObservationIgnored private var consentAttempt: ConsentAttempt?
+    @ObservationIgnored private var confirmedConsent: ConsentAttempt?
+    @ObservationIgnored private var activeSdkFlow: ConsentAttempt?
+    @ObservationIgnored private let yandexInit = SdkInitLeg()
+    @ObservationIgnored private let googleInit = SdkInitLeg()
     @ObservationIgnored private var privacyFormShowing = false
 
     // Interstitial
+    @ObservationIgnored private let deferredGoogleFallback = DeferredGoogleFallback()
     @ObservationIgnored private var interstitial: LoadedInterstitial?
     @ObservationIgnored private var isLoadingInterstitial = false
     /// Bumped on every waterfall leg, so a late callback or timeout from an old leg is ignored.
@@ -89,44 +170,93 @@ final class AdsManager {
 
     // MARK: - Consent and SDKs
 
-    /// Call once the first screen is on screen (after onboarding and the placement test on first launch).
-    func start() async {
-        guard AdConfig.isEnabled, !isStarting, !canShowAds, !privacyFormShowing else { return }
-        isStarting = true
-        defer { isStarting = false }
-
-        // Fail closed until UMP has refreshed this session's consent. Never share device location.
+    /// Retry after a fresh mounted adult regains presentation, but never duplicate a UMP call.
+    func start(authority: AdultAuthority? = nil) async {
+        guard let authority, admitsAdSdkStart(authority), AdConfig.isEnabled,
+              consentAttempt == nil, !privacyFormShowing else { return }
+        if let proof = confirmedConsent, proof.authority === authority {
+            if !canShowAds { await finishConsentFlow(proof) }
+            else { loadInterstitial() } // fresh eligible foreground may resume an undispatched fallback
+            return
+        }
+        let attempt = ConsentAttempt(authority)
+        consentAttempt = attempt
+        // Conservative defaults before either SDK can start.
         YandexAds.setLocationTracking(false)
         YandexAds.setUserConsent(false)
 
-        _ = await ConsentManager.gatherConsent()
-        await finishConsentFlow()
+        let confirmed = await ConsentManager.gatherConsent(
+            stillCurrent: { [weak self] in
+                self?.consentAttempt === attempt && self?.current(authority) == true
+            },
+            mayPresent: { [weak self] in self?.admitsAdSdkStart(authority) == true }
+        )
+        guard completeConsentAttempt(attempt, confirmed: confirmed) else { return }
+        await finishConsentFlow(attempt)
     }
 
-    /// Settings → Privacy settings. Banners are torn down while the form is open, then the
-    /// (possibly changed) choice is applied to both networks.
+    /// Settings → Privacy settings. A missing/error callback never counts as fresh consent.
     func presentPrivacyOptions() async {
-        guard !privacyFormShowing else { return }
+        guard let authority = adultAuthority, admitsAdSdkStart(authority), AdConfig.isEnabled,
+              consentAttempt == nil, !privacyFormShowing else { return }
+        let attempt = ConsentAttempt(authority)
+        consentAttempt = attempt
+        confirmedConsent = nil
         privacyFormShowing = true
         canShowAds = false
-        let completed = await awaitWithTimeout(Self.privacyFormTimeout) {
-            await ConsentManager.presentPrivacyOptions()
+        interstitial = nil
+        deferredGoogleFallback.clear()
+        interstitialLeg += 1
+        isLoadingInterstitial = false
+        yandexLoader = nil
+        let watchdog = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: Self.privacyFormTimeout) } catch { return }
+            guard let self, self.consentAttempt === attempt else { return }
+            attempt.timedOut = true
+            // Keep the physical operation pending and ads unavailable until the exact callback.
+            if self.current(authority) { self.canShowAds = false }
         }
-        if !completed { Self.log("Privacy options form did not report back; resuming ads") }
-        privacyFormShowing = false
-        await finishConsentFlow()
+        let confirmed = await ConsentManager.presentPrivacyOptions(stillCurrent: { [weak self] in
+            self?.consentAttempt === attempt && self?.current(authority) == true
+        }, mayPresent: { [weak self] in self?.admitsAdSdkStart(authority) == true })
+        watchdog.cancel()
+        guard completeConsentAttempt(attempt, confirmed: confirmed) else { return }
+        await finishConsentFlow(attempt)
     }
 
-    private func finishConsentFlow() async {
-        isPrivacyOptionsRequired = ConsentManager.isPrivacyOptionsRequired
-        applyYandexConsent()
-        guard AdConfig.isEnabled, ConsentManager.canRequestAds else {
-            canShowAds = false
-            return
+    private func completeConsentAttempt(_ attempt: ConsentAttempt, confirmed: Bool) -> Bool {
+        guard consentAttempt === attempt else { return false }
+        consentAttempt = nil
+        guard current(attempt.authority) else {
+            if current(adultAuthority) { consentDrainGeneration &+= 1 }
+            return false
         }
-        await initializeSDKsIfNeeded()
-        canShowAds = !privacyFormShowing && ConsentManager.canRequestAds
-        if canShowAds && !isChildProfileActive { loadInterstitial() }
+        privacyFormShowing = false
+        isPrivacyOptionsRequired = ConsentManager.isPrivacyOptionsRequired
+        guard confirmed, !attempt.timedOut, ConsentManager.canRequestAds else {
+            confirmedConsent = nil
+            canShowAds = false
+            return false
+        }
+        confirmedConsent = attempt
+        return true
+    }
+
+    private func consentAllowsSdk(_ proof: ConsentAttempt) -> Bool {
+        guard admitsAdSdkStart(proof.authority), confirmedConsent === proof,
+              !privacyFormShowing, consentAttempt == nil, ConsentManager.canRequestAds else { return false }
+        return TcfConsentSignals.from().allowsStorage(consentNotRequired: ConsentManager.isConsentNotRequired)
+    }
+
+    private func finishConsentFlow(_ proof: ConsentAttempt) async {
+        guard consentAllowsSdk(proof), activeSdkFlow !== proof else { return }
+        activeSdkFlow = proof
+        defer { if activeSdkFlow === proof { activeSdkFlow = nil } }
+        applyYandexConsent()
+        await initializeSDKsIfNeeded(proof)
+        guard consentAllowsSdk(proof), yandexInit.acknowledged, googleInit.acknowledged else { return }
+        canShowAds = true
+        loadInterstitial()
     }
 
     /// Yandex takes one boolean, derived from UMP's TCF values (purpose 1 + Additional Consent 1033
@@ -138,29 +268,41 @@ final class AdsManager {
         YandexAds.setUserConsent(allowsYandex && allowsPersonalization)
     }
 
-    private func initializeSDKsIfNeeded() async {
-        guard !sdksInitialized else { return }
-        sdksInitialized = true
-        let completed = await awaitWithTimeout(Self.sdkInitTimeout) {
-            async let yandex: Void = Self.initializeYandex()
-            async let google: Void = Self.initializeGoogle()
-            _ = await (yandex, google)
-        }
-        // On timeout the SDKs keep starting in the background; requests made meanwhile are queued
-        // or fail into the waterfall, which the breaker handles.
-        if !completed { Self.log("Ad SDK initialization timed out; continuing") }
+    private func initializeSDKsIfNeeded(_ proof: ConsentAttempt) async {
+        guard await awaitSdkLeg(yandexInit, proof: proof, operation: {
+            let callback = ResumeOnce()
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                YandexAds.initializeSDK {
+                    Task { @MainActor in
+                        if callback.claim() { continuation.resume() }
+                    }
+                }
+            }
+        }) else { return }
+        _ = await awaitSdkLeg(googleInit, proof: proof, operation: {
+            _ = await MobileAds.shared.start()
+        })
     }
 
-    private static func initializeYandex() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            YandexAds.initializeSDK {
-                continuation.resume()
+    private func awaitSdkLeg(_ leg: SdkInitLeg, proof: ConsentAttempt,
+                             operation: @escaping @MainActor @Sendable () async -> Void) async -> Bool {
+        guard consentAllowsSdk(proof) else { return false }
+        let window = SdkDispatchWindow()
+        let completed = await awaitWithTimeout(Self.sdkInitTimeout, onTimeout: {
+            window.open = false
+            leg.finish(false)
+        }) { [weak self] in
+            guard let self, window.open, self.consentAllowsSdk(proof) else { return }
+            if leg.begin() {
+                // The process-wide leg is marked dispatched immediately before the actual SDK call.
+                await operation()
+                leg.finish(true)
+            } else if leg.isDispatched {
+                await leg.waitForCompletion()
             }
         }
-    }
-
-    private static func initializeGoogle() async {
-        _ = await MobileAds.shared.start()
+        if !completed { Self.log("Ad SDK initialization incomplete; keeping ads unavailable") }
+        return leg.acknowledged && consentAllowsSdk(proof)
     }
 
     // MARK: - Interstitial
@@ -168,7 +310,7 @@ final class AdsManager {
     /// Counts a finished game round and makes sure a fresh interstitial is ready for "Done".
     func recordFinishedRound() {
         lifetimeRoundsCompleted += 1
-        guard !isChildProfileActive, !isAdsSuppressed else { return }
+        guard captureAdLoadTicket() != nil else { return }
         roundsSinceInterstitial += 1
         loadInterstitial()
     }
@@ -182,9 +324,8 @@ final class AdsManager {
         if lastShownDayIndex != dayIndex { interstitialsShownToday = 0 }
         let daysSinceInstall = installTimestampEpoch > 0 ? max(0, Int((wallNow - installTimestampEpoch) / 86_400)) : AdConfig.newUserGraceDays
 
-        guard canShowAds,
-              !isChildProfileActive,
-              !isAdsSuppressed,
+        guard let authority = captureAdLoadTicket(),
+              interstitialDelegate == nil,
               let loaded = interstitial,
               InterstitialPacing.isFresh(loadedAt: loaded.loadedAt, now: now),
               InterstitialPacing.isDue(
@@ -203,8 +344,10 @@ final class AdsManager {
         let delegate = InterstitialDelegate { [weak self] in
             guard let self else { return }
             self.interstitialDelegate = nil
-            self.loadInterstitial()
-            completion()
+            if self.current(authority) {
+                self.loadInterstitial()
+                completion()
+            }
         }
         interstitialDelegate = delegate
         interstitial = nil
@@ -224,7 +367,7 @@ final class AdsManager {
 
     /// Preloads the next interstitial: Yandex first (unless its breaker is open or unit is empty), then AdMob.
     private func loadInterstitial() {
-        guard canShowAds, !isChildProfileActive, !isAdsSuppressed, !isLoadingInterstitial else { return }
+        guard captureAdLoadTicket() != nil, !isLoadingInterstitial else { return }
         if let interstitial, InterstitialPacing.isFresh(loadedAt: interstitial.loadedAt, now: now) { return }
         interstitial = nil
         guard availability.isOnline, availability.shouldTryAds else { return }
@@ -232,7 +375,9 @@ final class AdsManager {
         let hasGoogle = !AdConfig.interstitial.admob.isEmpty
         guard hasYandex || hasGoogle else { return }
         isLoadingInterstitial = true
-        if hasYandex && availability.shouldTryYandex {
+        if hasGoogle && deferredGoogleFallback.pendingFor(confirmedConsent) {
+            loadGoogleInterstitial()
+        } else if hasYandex && availability.shouldTryYandex {
             loadYandexInterstitial()
         } else if hasGoogle {
             loadGoogleInterstitial()
@@ -242,13 +387,17 @@ final class AdsManager {
     }
 
     private func loadYandexInterstitial() {
+        guard let authority = captureAdLoadTicket() else {
+            isLoadingInterstitial = false
+            return
+        }
         interstitialLeg += 1
         let leg = interstitialLeg
         // Yandex Mobile Ads 8.x: the loader has no delegate; it reports through the completion.
         let loader = InterstitialAdLoader()
         yandexLoader = loader
         loader.loadAd(with: AdRequest(adUnitID: AdConfig.interstitial.yandex)) { [weak self] result in
-            guard let self else { return }
+            guard let self, self.isAdLoadCurrent(authority) else { return }
             switch result {
             case .success(let ad):
                 self.yandexInterstitialLoaded(ad, leg: leg)
@@ -257,7 +406,8 @@ final class AdsManager {
             }
         }
         scheduleLegTimeout(leg: leg) { [weak self] in
-            self?.yandexInterstitialFailed("timed out", leg: leg)
+            guard let self, self.isAdLoadCurrent(authority) else { return }
+            self.yandexInterstitialFailed("timed out", leg: leg)
         }
     }
 
@@ -270,27 +420,36 @@ final class AdsManager {
     private func yandexInterstitialFailed(_ message: String, leg: Int) {
         guard leg == interstitialLeg, isLoadingInterstitial else { return }
         Self.log("Yandex interstitial failed, trying AdMob: \(message)")
+        // Retire the exact failed leg first. A late success/duplicate failure is ignored.
+        interstitialLeg += 1
+        isLoadingInterstitial = false
+        yandexLoader = nil
         availability.recordYandexFailure(isOnline: availability.isOnline)
-        if !AdConfig.interstitial.admob.isEmpty {
-            loadGoogleInterstitial()
-        } else {
-            interstitialLeg += 1
-            isLoadingInterstitial = false
+        if !AdConfig.interstitial.admob.isEmpty, let proof = confirmedConsent,
+           current(proof.authority) {
+            deferredGoogleFallback.deferFor(proof)
+            // Rechecks foreground and ad availability; if denied, retain one undispatched fallback.
+            loadInterstitial()
         }
     }
 
     private func loadGoogleInterstitial() {
+        guard let authority = captureAdLoadTicket() else {
+            isLoadingInterstitial = false
+            return // keep the current deferred fallback until actual admission
+        }
         guard !AdConfig.interstitial.admob.isEmpty else {
             interstitialLeg += 1
             isLoadingInterstitial = false
             return
         }
+        _ = deferredGoogleFallback.takeFor(confirmedConsent)
         interstitialLeg += 1
         let leg = interstitialLeg
         GoogleMobileAds.InterstitialAd.load(with: AdConfig.interstitial.admob, request: Request()) { [weak self] ad, error in
             let message = error?.localizedDescription ?? "no ad"
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.isAdLoadCurrent(authority) else { return }
                 if let ad {
                     self.googleInterstitialLoaded(ad, leg: leg)
                 } else {
@@ -299,7 +458,8 @@ final class AdsManager {
             }
         }
         scheduleLegTimeout(leg: leg) { [weak self] in
-            self?.googleInterstitialFailed("timed out", leg: leg)
+            guard let self, self.isAdLoadCurrent(authority) else { return }
+            self.googleInterstitialFailed("timed out", leg: leg)
         }
     }
 
@@ -338,10 +498,63 @@ final class AdsManager {
     }
 }
 
+/// One fallback is allowed for the exact current consent proof, not for a later profile
+/// or a new consent generation of the same adult.
+@MainActor
+final class DeferredGoogleFallback {
+    private var proof: AnyObject?
+    func deferFor(_ currentProof: AnyObject) { proof = currentProof }
+    func pendingFor(_ currentProof: AnyObject?) -> Bool {
+        guard let currentProof else { return false }
+        return proof === currentProof
+    }
+    func takeFor(_ currentProof: AnyObject?) -> Bool {
+        guard pendingFor(currentProof) else { return false }
+        clear()
+        return true
+    }
+    func clear() { proof = nil }
+}
+
+/// Main-actor process-wide SDK leg. Unknown is terminal for this process; callbacks from
+/// old owner generations can acknowledge actual initialization, but cannot publish ads.
+@MainActor
+final class SdkInitLeg {
+    private enum State { case undispatched, dispatched, acknowledged, unknown }
+    private var state = State.undispatched
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    var acknowledged: Bool { state == .acknowledged }
+    var isDispatched: Bool { state == .dispatched }
+    func begin() -> Bool {
+        guard state == .undispatched else { return false }
+        state = .dispatched
+        return true
+    }
+    func finish(_ acknowledged: Bool) {
+        guard state == .dispatched else { return }
+        state = acknowledged ? .acknowledged : .unknown
+        let completed = waiters
+        waiters.removeAll()
+        completed.forEach { $0.resume() }
+    }
+    func waitForCompletion() async {
+        guard state == .dispatched else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waiters.append(continuation)
+        }
+    }
+}
+
+@MainActor
+private final class SdkDispatchWindow {
+    var open = true
+}
+
 /// Runs `operation` but stops waiting after `timeout`; returns false on timeout.
 /// The operation itself keeps running (SDK callbacks can't be cancelled); its late end is ignored.
 @MainActor
-func awaitWithTimeout(_ timeout: Duration, _ operation: @escaping @MainActor @Sendable () async -> Void) async -> Bool {
+func awaitWithTimeout(_ timeout: Duration, onTimeout: @escaping @MainActor @Sendable () -> Void = {},
+                      _ operation: @escaping @MainActor @Sendable () async -> Void) async -> Bool {
     let gate = ResumeOnce()
     return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
         Task { @MainActor in
@@ -350,7 +563,10 @@ func awaitWithTimeout(_ timeout: Duration, _ operation: @escaping @MainActor @Se
         }
         Task { @MainActor in
             try? await Task.sleep(for: timeout)
-            if gate.claim() { continuation.resume(returning: false) }
+            if gate.claim() {
+                onTimeout()
+                continuation.resume(returning: false)
+            }
         }
     }
 }

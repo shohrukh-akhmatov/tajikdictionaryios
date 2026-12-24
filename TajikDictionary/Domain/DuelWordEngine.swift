@@ -48,6 +48,7 @@ struct DuelInflectionTarget: Sendable {
     let form: String
     let lemmaEntryId: Int64
     let next: String
+    let formId: String
 }
 
 enum DuelValidationResult: Sendable {
@@ -200,6 +201,7 @@ final class DuelWordEngine: @unchecked Sendable {
     private let wordsByLang: [String: [String: DuelLexiconEntry]]
     private let byStartLetter: [String: [String: [DuelLexiconEntry]]]
     private let inflectionsByLang: [String: [String: DuelInflectionTarget]]
+    private let inflectionsByFormId: [String: [String: DuelInflectionTarget]]
     private let entriesById: [String: [Int64: DuelLexiconEntry]]
 
     static let shared: DuelWordEngine? = {
@@ -268,24 +270,33 @@ final class DuelWordEngine: @unchecked Sendable {
         }
 
         var infMapAll: [String: [String: DuelInflectionTarget]] = [:]
+        var infByIdAll: [String: [String: DuelInflectionTarget]] = [:]
         let infObj = root["inflections"] as? [String: Any] ?? [:]
         for (lang, listAny) in infObj {
             guard let rows = listAny as? [[Any]] else { continue }
             var map: [String: DuelInflectionTarget] = [:]
+            var byFormId: [String: DuelInflectionTarget] = [:]
             map.reserveCapacity(rows.count)
-            for row in rows {
+            byFormId.reserveCapacity(rows.count)
+            for (idx, row) in rows.enumerated() {
                 guard row.count >= 3,
                       let form = row[0] as? String,
                       let idNum = row[1] as? NSNumber,
                       let nxt = row[2] as? String else { continue }
-                map[form] = DuelInflectionTarget(form: form, lemmaEntryId: idNum.int64Value, next: nxt)
+                let lemmaId = idNum.int64Value
+                let fid = "\(lang):i:\(lemmaId):\(idx)"
+                let target = DuelInflectionTarget(form: form, lemmaEntryId: lemmaId, next: nxt, formId: fid)
+                map[form] = target
+                byFormId[fid] = target
             }
             infMapAll[lang] = map
+            infByIdAll[lang] = byFormId
         }
 
         self.wordsByLang = wByLang
         self.byStartLetter = sByLang
         self.inflectionsByLang = infMapAll
+        self.inflectionsByFormId = infByIdAll
         self.entriesById = idByLang
     }
 
@@ -299,6 +310,46 @@ final class DuelWordEngine: @unchecked Sendable {
 
     func entry(lang: String, id: Int64) -> DuelLexiconEntry? {
         entriesById[lang]?[id]
+    }
+
+    /// Deterministic opaque form ID matching backend `lexiconIndex.ts` (`§30.18.2` zero raw word wire).
+    func opaqueFormId(lang: String, normWord: String, lemmaEntryId: Int64, isInflectedForm: Bool) -> String {
+        if isInflectedForm, let inf = inflectionsByLang[lang]?[normWord.lowercased()] {
+            return inf.formId
+        }
+        return "\(lang):w:\(lemmaEntryId)"
+    }
+
+    /// Resolves an opaque ID-only wire payload (`<lang>:w:<id>` or `<lang>:i:<id>:<idx>`) locally (`§30.18.2`).
+    func resolveApprovedForm(lang: String, formIdOrText: String, lemmaEntryId: Int64?) -> (normWord: String, displayWord: String)? {
+        let trimmed = formIdOrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.contains(":") {
+            let parts = trimmed.split(separator: ":").map(String.init)
+            let effectiveLang = (parts.first.flatMap { supportsLanguage($0) ? $0 : nil }) ?? lang
+            if parts.count >= 4, parts[1] == "i", let target = inflectionsByFormId[effectiveLang]?[trimmed] {
+                if let claimed = lemmaEntryId, claimed != target.lemmaEntryId {
+                    return nil
+                }
+                return (target.form, target.form)
+            }
+            if parts.count >= 3, parts[1] == "w" {
+                let parsedId = Int64(parts[2]) ?? lemmaEntryId
+                if let lid = parsedId, let entry = entriesById[effectiveLang]?[lid] {
+                    if let claimed = lemmaEntryId, claimed != entry.id {
+                        return nil
+                    }
+                    return (entry.norm, entry.display)
+                }
+            }
+            return nil
+        }
+        if trimmed.isEmpty {
+            if let lid = lemmaEntryId, let entry = entriesById[lang]?[lid] {
+                return (entry.norm, entry.display)
+            }
+            return nil
+        }
+        return (trimmed.lowercased(), trimmed)
     }
 
     func candidatesForLetter(
@@ -367,12 +418,14 @@ final class DuelWordEngine: @unchecked Sendable {
             return .rejected(reason: .unsupportedLang, expectedLetter: requiredLetter, minLength: minLength)
         }
         // Validate committed English input before the legacy transition analyzer normalizes it.
-        if lang == "en" && (rawInput.isEmpty || !rawInput.utf8.allSatisfy({ byte in
+        // Allow at most a single trailing ASCII space (common with mobile keyboards).
+        let candidateInput = lang == "en" ? Self.stripSingleTrailingAsciiSpace(rawInput) : rawInput
+        if lang == "en" && (candidateInput.isEmpty || !candidateInput.utf8.allSatisfy({ byte in
             (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
         })) {
             return .rejected(reason: .invalidScript, expectedLetter: requiredLetter, minLength: minLength)
         }
-        let analysis = LetterTransitionEngine.analyze(lang: lang, raw: rawInput)
+        let analysis = LetterTransitionEngine.analyze(lang: lang, raw: candidateInput)
         guard analysis.valid else {
             return .rejected(reason: analysis.reason ?? .invalidScript, expectedLetter: requiredLetter, minLength: minLength)
         }
@@ -484,6 +537,30 @@ final class DuelWordEngine: @unchecked Sendable {
         case "toefl": return entry.examTag.lowercased() == "toefl"
         case "torfl", "torfl_patent": return entry.examTag.lowercased().hasPrefix("torfl")
         default: return entry.topic.lowercased() == f
+        }
+    }
+
+    /// Removes at most one trailing ASCII space so mobile keyboard auto-space after a word is accepted.
+    static func stripSingleTrailingAsciiSpace(_ raw: String) -> String {
+        if raw.hasSuffix(" ") && !raw.hasSuffix("  ") {
+            return String(raw.dropLast())
+        }
+        return raw
+    }
+
+    /// Resolves turn length in seconds for the given timer policy and format (default: 45s).
+    static func turnDurationSeconds(forTimerPolicy policy: String, matchFormat: String = "classic", turnSeq: Int = 0) -> TimeInterval {
+        if policy == "untimed" { return 0 }
+        if matchFormat == "escalating" && turnSeq >= 24 { return 15 }
+        if matchFormat == "escalating" && turnSeq >= 12 { return 20 }
+        if matchFormat == "three_lives" { return 35 }
+        switch policy {
+        case "per_turn_60s": return 60
+        case "per_turn_45s": return 45
+        case "per_turn_30s": return 30
+        case "per_turn_20s": return 20
+        case "per_turn_15s": return 15
+        default: return 45
         }
     }
 }

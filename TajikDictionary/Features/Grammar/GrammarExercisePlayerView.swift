@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 private struct LoadedGrammarSession {
     let title: String
@@ -16,10 +17,216 @@ private struct LoadedGrammarSession {
     var itemTopicIds: [Int: String] = [:]
     var itemKeyPointsByTopic: [String: String] = [:]
     var fsrsMode: String = ""
-    var priorConsecutiveFails: Int = 0
+    var fsrsTopicSnapshots: [String: GrammarExerciseCompletionStorage.TopicSnapshot] = [:]
+    var round: GrammarExerciseRoundToken? = nil
     let items: [GrammarItem]
 }
 
+/// No evidence for a modality is not a score of 0.5.
+enum GrammarExerciseMastery {
+    static func ratio(indices: [Int], grades: [Int: Bool]) -> Double? {
+        guard !indices.isEmpty, indices.allSatisfy({ grades[$0] != nil }) else { return nil }
+        return Double(indices.filter { grades[$0] == true }.count) / Double(indices.count)
+    }
+    static func practice(_ prior: Double, _ evidence: Double?) -> Double {
+        guard let evidence else { return prior }
+        return max(prior, min(0.75, evidence * 0.75))
+    }
+    static func review(_ prior: Double, _ evidence: Double?) -> Double {
+        guard let evidence else { return prior }
+        return min(1.0, (prior + evidence) * 0.5)
+    }
+    static func test(_ prior: Double, _ evidence: Double?) -> Double {
+        guard let evidence else { return prior }
+        return max(prior, evidence)
+    }
+}
+
+enum GrammarExerciseCompletionStorage {
+    enum Failure: Error { case unavailable, ambiguous, unconfirmed }
+    typealias Readback = @MainActor (ModelContext) throws -> Bool
+
+    @MainActor
+    static func commit(in container: ModelContainer, current: () -> Bool,
+                       change: (ModelContext) throws -> [Readback]) throws {
+        guard current() else { throw Failure.unavailable }
+        let writer = ModelContext(container)
+        writer.autosaveEnabled = false
+        let checks: [Readback]
+        do {
+            checks = try change(writer)
+            guard !checks.isEmpty, current() else { throw Failure.unavailable }
+            try writer.save()
+        } catch {
+            writer.rollback()
+            throw error
+        }
+        let reader = ModelContext(container)
+        for check in checks {
+            guard current(), try check(reader) else { throw Failure.unconfirmed }
+        }
+        guard current() else { throw Failure.unconfirmed }
+    }
+
+    @MainActor
+    static func topic(in context: ModelContext, id: String, unit: String, level: String,
+                      requireExisting: Bool) throws -> GrammarTopicProgressRecord {
+        guard !id.isEmpty else { throw Failure.unavailable }
+        var d = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == id })
+        d.fetchLimit = 2
+        let rows = try context.fetch(d)
+        guard rows.count <= 1 else { throw Failure.ambiguous }
+        if let record = rows.first {
+            guard record.unitId == unit, record.levelId == level else { throw Failure.ambiguous }
+            return record
+        }
+        guard !requireExisting else { throw Failure.unavailable }
+        let record = GrammarTopicProgressRecord(topicId: id, unitId: unit, levelId: level)
+        context.insert(record)
+        return record
+    }
+
+    struct TopicSnapshot: Equatable {
+        let id: String, unit: String, level: String
+        let mask: Int, best: Int, reps: Int, lapses: Int
+        let passed: Bool, testedOut: Bool
+        let receptive: Double, productive: Double, stability: Double, difficulty: Double
+        let reviewed: Date?, next: Date?, updated: Date
+        let weak: String
+        @MainActor init(_ r: GrammarTopicProgressRecord) {
+            id = r.topicId; unit = r.unitId; level = r.levelId
+            mask = r.lessonStageMask; best = r.bestScorePct; reps = r.repetitions; lapses = r.lapses
+            passed = r.passed; testedOut = r.testedOut
+            receptive = r.receptiveMastery; productive = r.productiveMastery
+            stability = r.stabilityDays; difficulty = r.difficulty
+            reviewed = r.lastReviewedAt; next = r.nextReviewAt; updated = r.updatedAt
+            weak = r.weakTargetsJson
+        }
+    }
+
+    @MainActor
+    static func currentDue(_ captured: TopicSnapshot, record: GrammarTopicProgressRecord, now: Date) -> Bool {
+        guard let due = record.nextReviewAt, due <= now else { return false }
+        return captured == TopicSnapshot(record)
+    }
+
+    @MainActor
+    static func verifyTopic(_ record: GrammarTopicProgressRecord) -> Readback {
+        let expected = TopicSnapshot(record)
+        let id = expected.id
+        return { reader in
+            var d = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == id })
+            d.fetchLimit = 2
+            let rows = try reader.fetch(d)
+            return rows.count == 1 && rows.first.map(TopicSnapshot.init) == expected
+        }
+    }
+
+    /// Same day/XP/round rule as the old Settings wrapper, in the same
+    /// completion transaction and with a positive persistent readback.
+    @MainActor
+    static func addDailyXP(_ xp: Int, now: Date, context: ModelContext) throws -> Readback {
+        guard xp >= 0 else { throw Failure.unavailable }
+        let key = WordGameEngine.dateKey(for: now)
+        var d = FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == key })
+        d.fetchLimit = 2
+        let rows = try context.fetch(d)
+        guard rows.count <= 1 else { throw Failure.ambiguous }
+        let row = rows.first ?? DailyStudyLog(dateKey: key)
+        if rows.isEmpty { context.insert(row) }
+        let total = row.xpEarned.addingReportingOverflow(xp)
+        let rounds = row.roundsCompleted.addingReportingOverflow(1)
+        guard !total.overflow, !rounds.overflow else { throw Failure.unavailable }
+        row.xpEarned = total.partialValue
+        row.roundsCompleted = rounds.partialValue
+        let expected = [row.wordsReviewed, row.wordsLearned, row.xpEarned, row.roundsCompleted,
+                        row.studySeconds, row.correctReviews]
+        return { reader in
+            let result = try reader.fetch(d)
+            guard result.count == 1, let r = result.first else { return false }
+            return [r.wordsReviewed, r.wordsLearned, r.xpEarned, r.roundsCompleted,
+                    r.studySeconds, r.correctReviews] == expected
+        }
+    }
+}
+
+private struct GrammarMistakeDraft {
+    let id: String
+    let category: String
+    let source: String
+    let itemId: String
+    let sessionId: String
+    let expectedText: String
+    let actualText: String
+}
+
+struct GrammarExerciseRouteKey: Equatable {
+    let scope: String
+    let target: String
+    let repository: ObjectIdentifier
+}
+
+struct GrammarExerciseRoundToken: Equatable {
+    let route: GrammarExerciseRouteKey
+    let seed: Int
+    let id: UUID
+}
+
+/// One local coach attempt is authorized by an exact round, visit, input and
+/// language revision. Matching text alone cannot revive an earlier request.
+struct GrammarCoachRequest {
+    let id: UUID
+    let round: GrammarExerciseRoundToken
+    let visit: UUID
+    let index: Int
+    let inputRevision: UUID
+    let text: String
+    let language: String
+
+    func matches(activeID: UUID?, round: GrammarExerciseRoundToken?, visit: UUID, index: Int,
+                 inputRevision: UUID, text: String, language: String, entitled: Bool) -> Bool {
+        entitled && activeID == id && round == self.round && visit == self.visit && index == self.index &&
+            inputRevision == self.inputRevision && text.utf8.elementsEqual(self.text.utf8) &&
+            language.utf8.elementsEqual(self.language.utf8)
+    }
+}
+
+/// Prevent SwiftUI task/reappearance reruns from reopening an accepted or
+/// uncertain round. Retiring a token does not make its seed reusable.
+struct GrammarExerciseLoadAdmission {
+    private var latchedRoute: GrammarExerciseRouteKey?
+    private var consumedSeed: Int?
+    private(set) var current: GrammarExerciseRoundToken?
+
+    mutating func consume(_ seed: Int, route: GrammarExerciseRouteKey) -> GrammarExerciseRoundToken? {
+        guard seed >= 0, current == nil, latchedRoute == nil || latchedRoute == route,
+              consumedSeed.map({ seed > $0 }) ?? true else { return nil }
+        latchedRoute = route
+        consumedSeed = seed
+        let token = GrammarExerciseRoundToken(route: route, seed: seed, id: UUID())
+        current = token
+        return token
+    }
+
+    func matchesRoute(_ route: GrammarExerciseRouteKey) -> Bool {
+        latchedRoute == nil || latchedRoute == route
+    }
+
+    func admits(_ token: GrammarExerciseRoundToken, route: GrammarExerciseRouteKey, seed: Int,
+                renderedVisit: UUID, currentVisit: UUID,
+                renderedIndex: Int?, currentIndex: Int) -> Bool {
+        current == token && token.route == route && token.seed == seed &&
+            renderedVisit == currentVisit && (renderedIndex == nil || renderedIndex == currentIndex)
+    }
+
+    mutating func retire(_ token: GrammarExerciseRoundToken) -> Bool {
+        guard current == token else { return false }
+        current = nil
+        return true
+    }
+}
+
+@MainActor
 struct GrammarExercisePlayerView: View {
     let repository: GrammarRepository
     let scopeType: String
@@ -28,10 +235,13 @@ struct GrammarExercisePlayerView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.savedWordProfileOrigin) private var mountedOrigin
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var shuffleSeed = 0
+    @State private var loadAdmission = GrammarExerciseLoadAdmission()
     @State private var session: LoadedGrammarSession?
-    @State private var sessionId = UUID().uuidString
+    @State private var visitID = UUID()
     @State private var currentIndex = 0
     @State private var textAnswer = ""
     @State private var blankAnswers: [String] = []
@@ -44,6 +254,9 @@ struct GrammarExercisePlayerView: View {
     @State private var showModelAnswer = false
     @State private var coachResponse: AiAssistantResponse?
     @State private var coachLoading = false
+    @State private var coachInputRevision = UUID()
+    @State private var coachAttempt: GrammarCoachRequest?
+    @State private var coachTask: Task<Void, Never>?
     @State private var hintTier = 0
     @State private var lastGrade: GrammarGradeResult?
     @State private var gradedItems: [Int: Bool] = [:]
@@ -52,6 +265,12 @@ struct GrammarExercisePlayerView: View {
     @State private var confidenceByIndex: [Int: String] = [:]
     @State private var submittedByIndex: [Int: String] = [:]
     @State private var finished = false
+    @State private var mountedOwner: WordGameLaunchOrigin?
+    @State private var ownerLatched = false
+    @State private var visible = false
+    @State private var completionAttempted = false
+    @State private var completionError = false
+    @State private var pendingMistakes: [GrammarMistakeDraft] = []
     @State private var remediationTopic: GrammarTopicLaunch?
 
 
@@ -66,8 +285,115 @@ struct GrammarExercisePlayerView: View {
         return session.title
     }
 
+    private func friendlyTypeLabel(_ type: GrammarItemType) -> String {
+        switch type {
+        case .mcq: return AppLanguage.localized("Multiple Choice")
+        case .trueFalse: return AppLanguage.localized("True / False")
+        case .match: return AppLanguage.localized("Match Pairs")
+        case .gapFill: return AppLanguage.localized("Fill in the Blank")
+        case .transform: return AppLanguage.localized("Rewrite")
+        case .orderWords: return AppLanguage.localized("Word Order")
+        case .errorCorrection: return AppLanguage.localized("Error Correction")
+        case .freeWrite: return AppLanguage.localized("Free Writing")
+        }
+    }
+
+    private func canCheckAnswer(_ item: GrammarItem) -> Bool {
+        switch item.type {
+        case .freeWrite:
+            return textAnswer.split(whereSeparator: { $0.isWhitespace }).count >= max(1, item.minWords)
+        case .gapFill: return blankAnswers.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        case .match: return matchedPairs.count == item.pairs.count && !item.pairs.isEmpty
+        case .orderWords: return !orderedIndices.isEmpty
+        default: return !textAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    @MainActor
+    private func sessionOwnerCurrent() -> Bool {
+        visible && scenePhase == .active && UIApplication.shared.applicationState == .active &&
+            settings.studyMode.supportsEnglishPractice &&
+            mountedOwner?.isCurrent(settings: settings, context: modelContext, origin: mountedOrigin) == true
+    }
+
+    private var routeKey: GrammarExerciseRouteKey {
+        .init(scope: scopeType, target: targetId, repository: ObjectIdentifier(repository))
+    }
+
+    private func finishEntitled(_ session: LoadedGrammarSession, visit: UUID, index: Int? = nil) -> Bool {
+        guard let token = session.round, self.session?.round == token,
+              loadAdmission.admits(token, route: routeKey, seed: shuffleSeed,
+                  renderedVisit: visit, currentVisit: visitID, renderedIndex: index, currentIndex: currentIndex),
+              remediationTopic == nil else { return false }
+        return sessionOwnerCurrent() && !settings.studyPlan.requiresUpgrade(scope: scopeType,
+            hasWriting: session.items.contains { $0.type == .freeWrite })
+    }
+
+    private func questionCurrent(_ session: LoadedGrammarSession, visit: UUID, index: Int) -> Bool {
+        finishEntitled(session, visit: visit, index: index) && !finished && !completionAttempted &&
+            session.items.indices.contains(index)
+    }
+
+    private var coachEntitled: Bool {
+        !settings.studyPlan.requiresUpgrade(scope: scopeType,
+            hasWriting: session?.items.contains { $0.type == .freeWrite } == true)
+    }
+
+    private func coachCurrent(_ request: GrammarCoachRequest, session: LoadedGrammarSession) -> Bool {
+        request.matches(activeID: coachAttempt?.id, round: self.session?.round,
+            visit: visitID, index: currentIndex, inputRevision: coachInputRevision,
+            text: textAnswer, language: settings.appLanguage.rawValue,
+            entitled: questionCurrent(session, visit: request.visit, index: request.index) && coachEntitled)
+    }
+
+    private func retireCoach() {
+        coachTask?.cancel()
+        coachTask = nil
+        coachAttempt = nil
+        coachResponse = nil
+        coachLoading = false
+        coachInputRevision = UUID()
+    }
+
+    private func editCoachText(_ value: String) {
+        guard !textAnswer.utf8.elementsEqual(value.utf8) else { return }
+        retireCoach() // The A→B→A sequence has two fresh input revisions.
+        textAnswer = value
+    }
+
+    private func loadRequestedSession() {
+        guard sessionOwnerCurrent(), let token = loadAdmission.consume(shuffleSeed, route: routeKey) else { return }
+        loadSession(round: token)
+    }
+
+    private func beginNewRound(retiring token: GrammarExerciseRoundToken, visit: UUID) {
+        guard sessionOwnerCurrent(),
+              loadAdmission.admits(token, route: routeKey, seed: shuffleSeed,
+                  renderedVisit: visit, currentVisit: visitID, renderedIndex: nil, currentIndex: currentIndex),
+              !completionError, shuffleSeed < Int.max, loadAdmission.retire(token) else { return }
+        // Retire synchronously before SwiftUI processes the next .task. Old
+        // Check/Finish/Retake closures can no longer use this view's state.
+        retireCoach()
+        session = nil
+        visitID = UUID()
+        shuffleSeed += 1
+    }
+
+    private func closeVisit(_ renderedVisit: UUID, route: GrammarExerciseRouteKey) {
+        guard renderedVisit == visitID, route == routeKey, visible,
+              scenePhase == .active, UIApplication.shared.applicationState == .active else { return }
+        if let token = loadAdmission.current { _ = loadAdmission.retire(token) }
+        retireCoach()
+        session = nil
+        visible = false
+        visitID = UUID()
+        dismiss()
+    }
+
     var body: some View {
-        NavigationStack {
+        let renderedVisit = visitID
+        let renderedRoute = routeKey
+        return NavigationStack {
             Group {
                 if !settings.studyMode.supportsEnglishPractice {
                     ContentUnavailableView("English grammar only", systemImage: "text.book.closed",
@@ -76,11 +402,27 @@ struct GrammarExercisePlayerView: View {
                     scope: scopeType, hasWriting: session?.items.contains { $0.type == .freeWrite } == true
                 ) {
                     StudyUpgrade("Unlock free writing, unit tests and level exit tests. Topic tests stay free.").padding()
-                } else if let session, !session.items.isEmpty {
+                } else if completionError || !loadAdmission.matchesRoute(routeKey) ||
+                    (ownerLatched && mountedOwner?.isCurrent(settings: settings, context: modelContext, origin: mountedOrigin) != true) {
+                    ContentUnavailableView(AppLanguage.localized("Could not confirm saved practice. Close and reopen the round."),
+                        systemImage: "exclamationmark.triangle")
+                } else if let session, let token = session.round, loadAdmission.current == token,
+                          token.route == routeKey, token.seed == shuffleSeed, !session.items.isEmpty {
                     if finished {
                         summaryView(session: session)
                     } else {
                         exerciseView(session: session)
+                    }
+                } else if ownerLatched {
+                    VStack(spacing: 12) {
+                        Text(AppLanguage.localized("Could not load this practice round"))
+                        if let token = loadAdmission.current, !completionAttempted {
+                            Button(AppLanguage.localized("Retry lesson")) {
+                                guard session == nil || session?.items.isEmpty == true else { return }
+                                beginNewRound(retiring: token, visit: renderedVisit)
+                            }
+                            .buttonStyle(.adaptiveBordered)
+                        }
                     }
                 } else {
                     ProgressView(AppLanguage.localized("Loading exercises…"))
@@ -91,19 +433,61 @@ struct GrammarExercisePlayerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(AppLanguage.localized("Close")) { dismiss() }
+                    Button(AppLanguage.localized("Close")) { closeVisit(renderedVisit, route: renderedRoute) }
                 }
             }
-            .task(id: shuffleSeed) {
-                if settings.studyMode.supportsEnglishPractice { loadSession() }
+            .onAppear {
+                if !visible { visitID = UUID(); retireCoach() }
+                visible = true
+                if !ownerLatched {
+                    ownerLatched = true
+                    mountedOwner = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin)
+                }
+                loadRequestedSession()
             }
-            .sheet(item: $remediationTopic) { launch in
+            .onDisappear {
+                visible = false
+                visitID = UUID()
+                retireCoach()
+            }
+            .task(id: shuffleSeed) {
+                if !ownerLatched {
+                    ownerLatched = true
+                    mountedOwner = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin)
+                }
+                loadRequestedSession()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                visitID = UUID()
+                retireCoach()
+                if phase == .active { loadRequestedSession() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retireCoach()
+            }
+            .onChange(of: settings.appLanguage) { _, _ in retireCoach() }
+            .onChange(of: settings.practiceSessionID) { _, _ in retireCoach() }
+            .onChange(of: settings.activeProfileId) { _, _ in retireCoach() }
+            .onChange(of: routeKey) { _, _ in retireCoach() }
+            .onChange(of: coachEntitled) { _, _ in retireCoach() }
+            .sheet(item: $remediationTopic, onDismiss: { visitID = UUID() }) { launch in
                 NavigationStack {
-                    GrammarTopicLessonView(
-                        topicId: launch.topicId,
-                        repository: repository,
-                        initialStep: launch.step
-                    )
+                    if session?.round == launch.round, loadAdmission.current == launch.round,
+                       launch.round.route == routeKey, launch.round.seed == shuffleSeed,
+                       mountedOwner?.isCurrent(settings: settings, context: modelContext, origin: mountedOrigin) == true {
+                        GrammarTopicLessonView(
+                            topicId: launch.topicId,
+                            repository: repository,
+                            initialStep: launch.step
+                        )
+                    } else {
+                        VStack {
+                            ContentUnavailableView(AppLanguage.localized("Could not load this practice round"),
+                                systemImage: "exclamationmark.triangle")
+                            Button(AppLanguage.localized("Close")) { remediationTopic = nil }
+                                .buttonStyle(.adaptiveBordered)
+                        }
+                    }
                 }
             }
         }
@@ -111,8 +495,10 @@ struct GrammarExercisePlayerView: View {
 
     @ViewBuilder
     private func exerciseView(session: LoadedGrammarSession) -> some View {
-        let item = session.items[currentIndex]
-        let activeTopicId = session.itemTopicIds[currentIndex] ?? session.targetId
+        let renderedIndex = currentIndex
+        let renderedVisit = visitID
+        let item = session.items[renderedIndex]
+        let activeTopicId = session.itemTopicIds[renderedIndex] ?? session.targetId
         let activeKeyPointsMd = (session.itemKeyPointsByTopic[activeTopicId]?.isEmpty == false)
             ? (session.itemKeyPointsByTopic[activeTopicId] ?? "")
             : session.keyPointsMd
@@ -135,10 +521,13 @@ struct GrammarExercisePlayerView: View {
                     Text(
                         session.fsrsMode == "interleaved"
                             ? String(format: AppLanguage.localized("Topic: %@"), activeTopicId)
-                            : item.type.rawValue.replacingOccurrences(of: "_", with: " ").uppercased()
+                            : friendlyTypeLabel(item.type)
                     )
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(AppTheme.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(AppTheme.accentSoft, in: Capsule())
                 }
                 ProgressView(value: Double(currentIndex + 1), total: Double(session.items.count))
 
@@ -169,34 +558,37 @@ struct GrammarExercisePlayerView: View {
                                 .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 8))
                         }
 
-                        itemInputView(item: item, session: session, activeTopicId: activeTopicId, activeKeyPointsMd: activeKeyPointsMd)
+                        itemInputView(item: item, session: session, renderedVisit: renderedVisit,
+                            renderedIndex: renderedIndex, activeTopicId: activeTopicId, activeKeyPointsMd: activeKeyPointsMd)
 
                         if lastGrade == nil && item.type.isAutoGraded {
                             let selectedConf = confidenceByIndex[currentIndex]
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(AppLanguage.localized("How sure are you? (optional)"))
+                            HStack(spacing: 6) {
+                                Text(AppLanguage.localized("Confidence:"))
                                     .font(.caption2)
                                     .foregroundStyle(AppTheme.textSecondary)
-                                HStack(spacing: 8) {
-                                    ForEach([
-                                        ("certain", AppLanguage.localized("Certain")),
-                                        ("unsure", AppLanguage.localized("Unsure")),
-                                        ("guessed", AppLanguage.localized("Guessed")),
-                                    ], id: \.0) { key, label in
-                                        let selected = selectedConf == key
-                                        Button(label) {
-                                            if selected {
-                                                confidenceByIndex.removeValue(forKey: currentIndex)
-                                            } else {
-                                                confidenceByIndex[currentIndex] = key
-                                            }
+                                ForEach([
+                                    ("certain", AppLanguage.localized("Certain")),
+                                    ("unsure", AppLanguage.localized("Unsure")),
+                                    ("guessed", AppLanguage.localized("Guessed")),
+                                ], id: \.0) { key, label in
+                                    let selected = selectedConf == key
+                                    Button(label) {
+                                        guard questionCurrent(session, visit: renderedVisit, index: renderedIndex), lastGrade == nil else { return }
+                                        if selected {
+                                            confidenceByIndex.removeValue(forKey: currentIndex)
+                                        } else {
+                                            confidenceByIndex[currentIndex] = key
                                         }
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
                                     }
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(selected ? AppTheme.onAccentSoft : AppTheme.textSecondary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
+                                    .buttonStyle(.adaptivePlain)
                                 }
+                                Spacer(minLength: 0)
                             }
                         }
 
@@ -229,13 +621,9 @@ struct GrammarExercisePlayerView: View {
                                     Text(fb).font(.caption)
                                 }
                                 if res.isCorrect && currentConf == "guessed" {
-                                    Text(AppLanguage.localized("Marked as guessed — scheduled earlier for spaced review."))
+                                    Text(AppLanguage.localized("Guessed"))
                                         .font(.caption2)
                                         .foregroundStyle(AppTheme.accent)
-                                } else if !res.isCorrect && currentConf == "certain" {
-                                    Text(AppLanguage.localized("High-confidence miss — logged for targeted review."))
-                                        .font(.caption2)
-                                        .foregroundStyle(AppTheme.error)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -249,6 +637,7 @@ struct GrammarExercisePlayerView: View {
                         HStack(spacing: 10) {
                             if lastGrade == nil && hintTier < 2 {
                                 Button(hintTier == 0 ? "Hint" : "More help") {
+                                    guard questionCurrent(session, visit: renderedVisit, index: renderedIndex), lastGrade == nil, hintTier < 2 else { return }
                                     hintTier += 1
                                 }
                                 .buttonStyle(.adaptiveBordered)
@@ -256,6 +645,9 @@ struct GrammarExercisePlayerView: View {
 
                             if lastGrade == nil {
                                 Button(item.type == .freeWrite ? AppLanguage.localized("Self-Check") : AppLanguage.localized("Check")) {
+                                    guard questionCurrent(session, visit: renderedVisit, index: renderedIndex),
+                                          lastGrade == nil, canCheckAnswer(item) else { return }
+                                    if coachLoading { retireCoach() }
                                     let submitted = buildSubmittedAnswer(for: item)
                                     submittedByIndex[currentIndex] = submitted
                                     let res = GrammarGrader.grade(
@@ -274,8 +666,12 @@ struct GrammarExercisePlayerView: View {
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
                                 .frame(maxWidth: .infinity)
+                                .disabled(!canCheckAnswer(item))
                             } else {
                                 Button(currentIndex + 1 < session.items.count ? AppLanguage.localized("Next") : AppLanguage.localized("Finish")) {
+                                    guard questionCurrent(session, visit: renderedVisit, index: renderedIndex),
+                                          lastGrade != nil, let token = session.round else { return }
+                                    let sessionId = token.id.uuidString
                                     let finalWrong = item.type.isAutoGraded &&
                                         (lastGrade?.isCorrect == false) &&
                                         !appealedIndices.contains(currentIndex)
@@ -283,7 +679,8 @@ struct GrammarExercisePlayerView: View {
                                         let conf = confidenceByIndex[currentIndex]
                                         let submitted = submittedByIndex[currentIndex] ?? ""
                                         let actualText = (conf?.isEmpty == false) ? "\(submitted) [\(conf!)]" : submitted
-                                        modelContext.insert(ErrorEventRecord(
+                                        pendingMistakes.append(GrammarMistakeDraft(
+                                            id: "\(sessionId):\(currentIndex)",
                                             category: "grammar:\(session.testScope):\(item.targets ?? activeTopicId)",
                                             source: session.testScope,
                                             itemId: item.id,
@@ -291,18 +688,23 @@ struct GrammarExercisePlayerView: View {
                                             expectedText: lastGrade?.expectedDisplay ?? "",
                                             actualText: actualText
                                         ))
-                                        try? modelContext.save()
                                     }
                                     if currentIndex + 1 < session.items.count {
                                         currentIndex += 1
                                         resetItemState(for: session.items[currentIndex])
                                     } else {
-                                        finished = true
-                                        persistCompletion(session: session)
+                                        completionAttempted = true
+                                        if persistCompletion(session: session, visit: renderedVisit, index: renderedIndex),
+                                           finishEntitled(session, visit: renderedVisit, index: renderedIndex) {
+                                            finished = true
+                                        } else {
+                                            completionError = true // never auto-retry an uncertain commit
+                                        }
                                     }
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
                                 .frame(maxWidth: .infinity)
+                                .disabled(!canCheckAnswer(item))
                             }
                         }
                     }
@@ -317,15 +719,18 @@ struct GrammarExercisePlayerView: View {
     private func itemInputView(
         item: GrammarItem,
         session: LoadedGrammarSession,
+        renderedVisit: UUID,
+        renderedIndex: Int,
         activeTopicId: String,
         activeKeyPointsMd: String
     ) -> some View {
+        let canEdit = { questionCurrent(session, visit: renderedVisit, index: renderedIndex) && lastGrade == nil }
         switch item.type {
         case .mcq:
             VStack(spacing: 8) {
                 ForEach(item.options, id: \.self) { option in
                     Button {
-                        if lastGrade == nil { textAnswer = option }
+                        if canEdit() { textAnswer = option }
                     } label: {
                         HStack {
                             Text(option).foregroundStyle(AppTheme.textPrimary)
@@ -347,47 +752,76 @@ struct GrammarExercisePlayerView: View {
         case .trueFalse:
             HStack(spacing: 10) {
                 ForEach([(AppLanguage.localized("True"), "true"), (AppLanguage.localized("False"), "false")], id: \.1) { label, val in
-                    Button(textAnswer == val ? "● \(label)" : label) {
-                        if lastGrade == nil { textAnswer = val }
+                    let selected = textAnswer == val
+                    Button {
+                        if canEdit() { textAnswer = val }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selected ? AppTheme.accent : AppTheme.textSecondary)
+                            Text(label)
+                                .font(.subheadline.weight(selected ? .bold : .medium))
+                                .foregroundStyle(AppTheme.textPrimary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(selected ? AppTheme.accent : Color.clear, lineWidth: 1.5)
+                        )
                     }
-                    .buttonStyle(.adaptiveBordered)
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.adaptivePlain)
                 }
             }
 
         case .match:
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(AppLanguage.localized("Tap a left item, then tap its matching right item:"))
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(item.pairs, id: \.left) { pair in
-                            let matched = matchedPairs[pair.left]
-                            Button(matched != nil ? "\(pair.left) → \(matched!)" : pair.left) {
-                                guard lastGrade == nil else { return }
-                                if matched != nil {
-                                    matchedPairs.removeValue(forKey: pair.left)
-                                } else {
-                                    selectedLeft = selectedLeft == pair.left ? nil : pair.left
-                                }
+                WrappingHStack(spacing: 8) {
+                    ForEach(item.pairs, id: \.left) { pair in
+                        let matched = matchedPairs[pair.left]
+                        let isSelected = selectedLeft == pair.left
+                        Button {
+                            guard canEdit() else { return }
+                            if matched != nil {
+                                matchedPairs.removeValue(forKey: pair.left)
+                            } else {
+                                selectedLeft = isSelected ? nil : pair.left
                             }
-                            .buttonStyle(.adaptiveBordered)
+                        } label: {
+                            Text(matched != nil ? "\(pair.left) → \(matched!)" : pair.left)
+                                .font(.subheadline.weight(isSelected || matched != nil ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? AppTheme.onAccentSoft : AppTheme.textPrimary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(
+                                    matched != nil ? AppTheme.success.opacity(0.16)
+                                    : (isSelected ? AppTheme.accentSoft : AppTheme.cardSubtle),
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(isSelected ? AppTheme.accent : Color.clear, lineWidth: 1.5)
+                                )
                         }
+                        .buttonStyle(.adaptivePlain)
                     }
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(item.pairs.map(\.right).sorted(), id: \.self) { right in
-                            let used = matchedPairs.values.contains(right)
-                            Button(right) {
-                                guard let left = selectedLeft, lastGrade == nil else { return }
-                                matchedPairs[left] = right
-                                selectedLeft = nil
-                            }
-                            .buttonStyle(.adaptiveBordered)
-                            .disabled(used || selectedLeft == nil || lastGrade != nil)
+                Divider()
+                WrappingHStack(spacing: 8) {
+                    ForEach(item.pairs.map(\.right).sorted(), id: \.self) { right in
+                        let used = matchedPairs.values.contains(right)
+                        Button(right) {
+                            guard canEdit(), let left = selectedLeft, !matchedPairs.values.contains(right) else { return }
+                            matchedPairs[left] = right
+                            selectedLeft = nil
                         }
+                        .buttonStyle(.adaptiveBordered)
+                        .disabled(used || selectedLeft == nil || lastGrade != nil)
+                        .opacity(used ? 0.45 : 1.0)
                     }
                 }
             }
@@ -398,20 +832,21 @@ struct GrammarExercisePlayerView: View {
                     TextField(String(format: AppLanguage.localized("Blank %d"), idx + 1), text: Binding(
                         get: { idx < blankAnswers.count ? blankAnswers[idx] : "" },
                         set: { val in
-                            if lastGrade == nil && idx < blankAnswers.count {
+                            if canEdit() && idx < blankAnswers.count {
                                 blankAnswers[idx] = val
                             }
                         }
                     ))
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled(true)
                     .focused($focusedBlankIndex, equals: idx)
                     .onChange(of: focusedBlankIndex) { _, newVal in
-                        if let newVal { activeBlankIndex = newVal }
+                        if canEdit(), let newVal { activeBlankIndex = newVal }
                     }
                 }
                 apostropheChips { ch in
-                    if lastGrade == nil && !blankAnswers.isEmpty {
+                    if canEdit() && !blankAnswers.isEmpty {
                         let targetIdx = min(max(0, focusedBlankIndex ?? activeBlankIndex), blankAnswers.count - 1)
                         blankAnswers[targetIdx] += ch
                     }
@@ -420,49 +855,51 @@ struct GrammarExercisePlayerView: View {
 
         case .transform, .errorCorrection:
             VStack(alignment: .leading, spacing: 8) {
-                TextField(AppLanguage.localized("Your corrected sentence"), text: $textAnswer)
+                TextField(AppLanguage.localized("Your corrected sentence"), text: Binding(
+                    get: { textAnswer }, set: { if canEdit() { textAnswer = $0 } }))
                     .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled(true)
                     .disabled(lastGrade != nil)
                 apostropheChips { ch in
-                    if lastGrade == nil { textAnswer += ch }
+                    if canEdit() { textAnswer += ch }
                 }
             }
 
         case .orderWords:
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 let built = orderedIndices.map { item.tokens[$0] }.joined(separator: " ")
                 Text(built.isEmpty ? AppLanguage.localized("Tap words below in order…") : built)
                     .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(built.isEmpty ? AppTheme.textSecondary : AppTheme.textPrimary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .padding(12)
                     .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12))
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(item.tokens.enumerated()), id: \.offset) { idx, token in
-                            let used = orderedIndices.contains(idx)
-                            Button(token) {
-                                guard lastGrade == nil else { return }
-                                if let pos = orderedIndices.firstIndex(of: idx) {
-                                    orderedIndices.remove(at: pos)
-                                } else {
-                                    orderedIndices.append(idx)
-                                }
-                                textAnswer = orderedIndices.map { item.tokens[$0] }.joined(separator: " ")
+                WrappingHStack(spacing: 8) {
+                    ForEach(Array(item.tokens.enumerated()), id: \.offset) { idx, token in
+                        let used = orderedIndices.contains(idx)
+                        Button(token) {
+                            guard canEdit() else { return }
+                            if let pos = orderedIndices.firstIndex(of: idx) {
+                                orderedIndices.remove(at: pos)
+                            } else {
+                                orderedIndices.append(idx)
                             }
-                            .buttonStyle(.adaptiveBordered)
-                            .opacity(used ? 0.5 : 1.0)
+                            textAnswer = orderedIndices.map { item.tokens[$0] }.joined(separator: " ")
                         }
+                        .buttonStyle(.adaptiveBordered)
+                        .opacity(used ? 0.45 : 1.0)
                     }
                 }
             }
 
         case .freeWrite:
             VStack(alignment: .leading, spacing: 8) {
-                TextEditor(text: $textAnswer)
+                TextEditor(text: Binding(get: { textAnswer }, set: { if canEdit() { editCoachText($0) } }))
                     .frame(minHeight: 110)
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppTheme.border))
                 let wordCount = textAnswer.split(whereSeparator: { $0.isWhitespace }).count
+                let currentCoachLoading = coachLoading && coachAttempt.map { coachCurrent($0, session: session) } == true
                 Text(String(format: AppLanguage.localized("%d / %d words · Self-check practice (never awards permanent mastery alone)"), wordCount, item.minWords))
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textSecondary)
@@ -470,52 +907,71 @@ struct GrammarExercisePlayerView: View {
                 ForEach(Array(item.rubric.enumerated()), id: \.offset) { idx, criterion in
                     Toggle(criterion, isOn: Binding(
                         get: { rubricChecks[idx] == true },
-                        set: { rubricChecks[idx] = $0 }
+                        set: { if canEdit() { rubricChecks[idx] = $0 } }
                     ))
                     .font(.caption)
                 }
 
                 HStack(spacing: 8) {
                     Button(showModelAnswer ? AppLanguage.localized("Hide Model Answer") : AppLanguage.localized("Show Model Answer")) {
+                        guard questionCurrent(session, visit: renderedVisit, index: renderedIndex) else { return }
                         showModelAnswer.toggle()
                     }
                     .buttonStyle(.adaptiveBordered)
 
                     Button {
+                        guard canEdit(), let round = session.round,
+                              textAnswer.split(whereSeparator: { $0.isWhitespace }).count >= 3 else { return }
+                        if coachLoading, let active = coachAttempt, coachCurrent(active, session: session) { return }
+                        retireCoach()
+                        let request = GrammarCoachRequest(id: UUID(), round: round,
+                            visit: renderedVisit, index: renderedIndex, inputRevision: coachInputRevision,
+                            text: textAnswer, language: settings.appLanguage.rawValue)
+                        coachAttempt = request
                         coachLoading = true
-                        Task {
+                        coachTask = Task { @MainActor in
+                            defer {
+                                // A cancelled/stale attempt must never clear the
+                                // loading state of a successor attempt.
+                                if coachAttempt?.id == request.id && coachLoading { retireCoach() }
+                            }
+                            guard !Task.isCancelled, lastGrade == nil,
+                                  coachCurrent(request, session: session) else { return }
                             let res = await SupabaseSyncClient.shared.offlineStudyFeedback(
                                 action: "grammar_write_coach",
                                 headword: session.title,
                                 targetLang: "en",
-                                baseLang: settings.appLanguage.rawValue,
+                                baseLang: request.language,
                                 pos: nil,
                                 translations: [],
                                 example: item.prompt,
                                 learnerLevel: session.levelId,
                                 learnerGoal: "grammar",
-                                userInput: textAnswer,
+                                userInput: request.text,
                                 grammarTopicId: activeTopicId,
                                 grammarRule: activeKeyPointsMd,
                                 rubric: item.rubric,
                                 modelAnswer: item.modelAnswers.first
                             )
+                            guard !Task.isCancelled, lastGrade == nil,
+                                  coachCurrent(request, session: session) else { return }
                             coachResponse = res
                             coachLoading = false
+                            coachTask = nil
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            if coachLoading {
+                            if currentCoachLoading {
                                 ProgressView()
                                     .controlSize(.small)
                             } else {
                                 Image(systemName: "sparkles")
                             }
-                            Text(coachLoading ? AppLanguage.localized("Getting coach feedback…") : AppLanguage.localized("Check writing offline"))
+                            Text(currentCoachLoading ? AppLanguage.localized("Getting coach feedback…") : AppLanguage.localized("Check writing offline"))
                         }
                     }
                     .buttonStyle(.adaptiveBordered)
-                    .disabled(wordCount < 3 || coachLoading)
+                    .disabled(wordCount < 3 || currentCoachLoading || !canEdit())
                 }
 
                 if showModelAnswer, let model = item.modelAnswers.first {
@@ -525,7 +981,7 @@ struct GrammarExercisePlayerView: View {
                         .background(AppTheme.accentSoft.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
                 }
 
-                if let coachResponse {
+                if let request = coachAttempt, coachCurrent(request, session: session), let coachResponse {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(coachResponse.label)
                             .font(.caption2.weight(.bold))
@@ -559,21 +1015,22 @@ struct GrammarExercisePlayerView: View {
         let autoIndices = session.items.indices.filter { session.items[$0].type.isAutoGraded }
         let totalAuto = max(1, autoIndices.count)
         let correctAuto = autoIndices.filter { gradedItems[$0] == true }.count
-        let pct = autoIndices.isEmpty ? 100 : (correctAuto * 100) / totalAuto
+        let pct = autoIndices.isEmpty ? 0 : (correctAuto * 100) / totalAuto
         let passed = !autoIndices.isEmpty && (Double(correctAuto) / Double(totalAuto)) >= session.passMark
         let uniqueMissed = Array(Set(missedByIndex.values)).sorted()
-        let showContinueAnyway = session.testScope == "topic" && !passed && (session.priorConsecutiveFails + 1) >= 2
+        let renderedVisit = visitID
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                AppCard(backgroundColor: (passed ? AppTheme.success : AppTheme.error).opacity(0.10)) {
+                AppCard(backgroundColor: (autoIndices.isEmpty ? AppTheme.accentSoft : (passed ? AppTheme.success : AppTheme.error)).opacity(0.10)) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(
                             session.testScope == "level" && passed
                                 ? AppLanguage.localized("Course Level Completed!")
                                 : (session.isTest
                                     ? (passed ? String(format: AppLanguage.localized("Test Passed (%d%%)"), pct) : String(format: AppLanguage.localized("Review & Try Again (%d%%)"), pct))
-                                    : String(format: AppLanguage.localized("Practice Complete (%d%%)"), pct))
+                                    : (autoIndices.isEmpty ? AppLanguage.localized("Done")
+                                        : String(format: AppLanguage.localized("Practice Complete (%d%%)"), pct)))
                         )
                         .font(.title3.weight(.bold))
                         if !autoIndices.isEmpty {
@@ -603,11 +1060,15 @@ struct GrammarExercisePlayerView: View {
                             ForEach(targets, id: \.self) { tId in
                                 HStack(spacing: 8) {
                                     Button(String(format: AppLanguage.localized("%@ · Form"), tId)) {
-                                        remediationTopic = GrammarTopicLaunch(topicId: tId, step: 2)
+                                        guard finished, finishEntitled(session, visit: renderedVisit), let token = session.round else { return }
+                                        visitID = UUID()
+                                        remediationTopic = GrammarTopicLaunch(topicId: tId, step: 2, round: token)
                                     }
                                     .buttonStyle(.adaptiveBordered)
                                     Button(String(format: AppLanguage.localized("%@ · Notes & P2"), tId)) {
-                                        remediationTopic = GrammarTopicLaunch(topicId: tId, step: 3)
+                                        guard finished, finishEntitled(session, visit: renderedVisit), let token = session.round else { return }
+                                        visitID = UUID()
+                                        remediationTopic = GrammarTopicLaunch(topicId: tId, step: 3, round: token)
                                     }
                                     .buttonStyle(.adaptiveBordered)
                                 }
@@ -617,32 +1078,23 @@ struct GrammarExercisePlayerView: View {
                     }
                 }
 
-                if showContinueAnyway {
-                    AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.35)) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(AppLanguage.localized("Keep moving forward")).font(.headline)
-                            Text(AppLanguage.localized("Two tough tries are part of learning. Add this topic to your FSRS review queue and continue ahead without getting stuck."))
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
-                            Button(AppLanguage.localized("Add to FSRS Review & Continue")) {
-                                scheduleTopicForFsrsSupport(session: session)
-                                dismiss()
-                            }
-                            .buttonStyle(.adaptiveBordered)
-                            .frame(maxWidth: .infinity)
-                        }
-                        .padding(14)
-                    }
-                }
+                // Continue Anyway scheduling remains held until a durable failed
+                // attempt and current fail streak can be admitted together.
+                // Targeted remediation and ordinary Retake/Done stay available.
 
                 HStack(spacing: 10) {
                     Button(AppLanguage.localized("Retake")) {
-                        shuffleSeed += 1
+                        guard finished, completionAttempted, finishEntitled(session, visit: renderedVisit),
+                              let token = session.round else { return }
+                        beginNewRound(retiring: token, visit: renderedVisit)
                     }
                     .buttonStyle(.adaptiveBordered)
                     .frame(maxWidth: .infinity)
 
-                    Button(AppLanguage.localized("Done")) { dismiss() }
+                    Button(AppLanguage.localized("Done")) {
+                        guard let route = session.round?.route else { return }
+                        closeVisit(renderedVisit, route: route)
+                    }
                         .buttonStyle(.adaptiveBorderedProminent)
                         .frame(maxWidth: .infinity)
                 }
@@ -672,14 +1124,13 @@ struct GrammarExercisePlayerView: View {
         matchedPairs = [:]
         rubricChecks = [:]
         showModelAnswer = false
-        coachResponse = nil
-        coachLoading = false
+        retireCoach()
         hintTier = 0
         lastGrade = nil
     }
 
-    private func loadSession() {
-        sessionId = UUID().uuidString
+    private func loadSession(round: GrammarExerciseRoundToken) {
+        session = nil
         currentIndex = 0
         gradedItems = [:]
         missedByIndex = [:]
@@ -687,23 +1138,12 @@ struct GrammarExercisePlayerView: View {
         confidenceByIndex = [:]
         submittedByIndex = [:]
         finished = false
+        completionAttempted = false
+        completionError = false
+        pendingMistakes = []
 
         func shuffledIfNeeded(_ items: [GrammarItem]) -> [GrammarItem] {
             shuffleSeed == 0 ? items : items.shuffled()
-        }
-
-        func priorFailStreak(scope: String, id: String) -> Int {
-            let desc = FetchDescriptor<GrammarTestAttemptRecord>(
-                predicate: #Predicate { $0.scope == scope && $0.targetId == id },
-                sortBy: [SortDescriptor(\GrammarTestAttemptRecord.createdAt, order: .reverse)]
-            )
-            let existing = (try? modelContext.fetch(desc)) ?? []
-            var count = 0
-            for att in existing {
-                if att.passed { break }
-                count += 1
-            }
-            return count
         }
 
         let loaded: LoadedGrammarSession? = {
@@ -712,8 +1152,8 @@ struct GrammarExercisePlayerView: View {
                 let parts = targetId.split(separator: "-")
                 let topicId = parts.count >= 3 ? parts.prefix(3).joined(separator: "-") : targetId
                 guard let topic = try? repository.loadTopic(id: topicId) else { return nil }
-                let idx = topic.practice.firstIndex(where: { $0.id == targetId }) ?? 0
-                guard idx < topic.practice.count else { return nil }
+                guard let idx = topic.practice.firstIndex(where: { $0.id == targetId }),
+                      (0...3).contains(idx) else { return nil }
                 let ex = topic.practice[idx]
                 return LoadedGrammarSession(
                     title: "\(topic.index.title) · \(ex.stage.uppercased())",
@@ -741,7 +1181,6 @@ struct GrammarExercisePlayerView: View {
                     passMark: test.passMark,
                     keyPointsMd: "",
                     remediationMd: topic.sections["Remediation and Review"] ?? "",
-                    priorConsecutiveFails: priorFailStreak(scope: "topic", id: topic.index.id),
                     items: shuffledIfNeeded(test.items)
                 )
             case "unit_review":
@@ -770,7 +1209,6 @@ struct GrammarExercisePlayerView: View {
                     levelId: unit.index.level,
                     passMark: test.passMark,
                     keyPointsMd: "",
-                    priorConsecutiveFails: priorFailStreak(scope: "unit", id: unit.index.id),
                     items: shuffledIfNeeded(test.items)
                 )
             case "level_test":
@@ -785,7 +1223,6 @@ struct GrammarExercisePlayerView: View {
                     levelId: targetId,
                     passMark: test.passMark,
                     keyPointsMd: "",
-                    priorConsecutiveFails: priorFailStreak(scope: "level", id: targetId),
                     items: shuffledIfNeeded(test.items)
                 )
             case "fsrs_review":
@@ -798,20 +1235,36 @@ struct GrammarExercisePlayerView: View {
                     return unseen + seen
                 }
 
+                // Capture immutable due evidence from the actual mounted store,
+                // not a potentially stale environment-context object.
+                let reviewLoadContext = ModelContext(modelContext.container)
+                let reviewLoadedAt = Date.now
+                @MainActor
+                func dueSnapshot(for detail: GrammarTopicDetail) -> GrammarExerciseCompletionStorage.TopicSnapshot? {
+                    guard let row = try? GrammarExerciseCompletionStorage.topic(in: reviewLoadContext,
+                        id: detail.index.id, unit: detail.index.unitId, level: detail.index.level,
+                        requireExisting: true),
+                        let due = row.nextReviewAt, due <= reviewLoadedAt
+                    else { return nil }
+                    return GrammarExerciseCompletionStorage.TopicSnapshot(row)
+                }
                 if targetId == "interleaved" {
-                    let now = Date.now
-                    let allProgress = (try? modelContext.fetch(FetchDescriptor<GrammarTopicProgressRecord>())) ?? []
+                    let now = reviewLoadedAt
+                    let allProgress = (try? reviewLoadContext.fetch(FetchDescriptor<GrammarTopicProgressRecord>())) ?? []
                     let dueList = allProgress
                         .filter { ($0.passed || $0.nextReviewAt != nil) && ($0.nextReviewAt ?? .distantFuture) <= now }
                         .sorted { ($0.nextReviewAt ?? .distantPast) < ($1.nextReviewAt ?? .distantPast) }
                         .prefix(3)
                     var topicQueues: [(GrammarTopicDetail, [GrammarItem])] = []
                     var kpMap: [String: String] = [:]
+                    var snapshots: [String: GrammarExerciseCompletionStorage.TopicSnapshot] = [:]
                     for rec in dueList {
-                        if let detail = try? repository.loadTopic(id: rec.topicId) {
+                        if let detail = try? repository.loadTopic(id: rec.topicId),
+                           detail.index.id == rec.topicId, let snapshot = dueSnapshot(for: detail) {
                             let q = Array(prioritizedItems(topic: detail).prefix(3))
                             if !q.isEmpty {
                                 topicQueues.append((detail, q))
+                                snapshots[detail.index.id] = snapshot
                                 kpMap[detail.index.id] = detail.sections["Key Points"] ?? ""
                             }
                         }
@@ -842,10 +1295,12 @@ struct GrammarExercisePlayerView: View {
                         itemTopicIds: itemTopicMap,
                         itemKeyPointsByTopic: kpMap,
                         fsrsMode: "interleaved",
+                        fsrsTopicSnapshots: snapshots,
                         items: interleaved
                     )
                 } else {
-                    guard let topic = try? repository.loadTopic(id: targetId) else { return nil }
+                    guard let topic = try? repository.loadTopic(id: targetId), topic.index.id == targetId,
+                          let snapshot = dueSnapshot(for: topic) else { return nil }
                     let pool = Array(prioritizedItems(topic: topic).prefix(6))
                     let kp = topic.sections["Key Points"] ?? ""
                     return LoadedGrammarSession(
@@ -860,6 +1315,7 @@ struct GrammarExercisePlayerView: View {
                         keyPointsMd: kp,
                         itemKeyPointsByTopic: [topic.index.id: kp],
                         fsrsMode: "single",
+                        fsrsTopicSnapshots: [topic.index.id: snapshot],
                         items: pool
                     )
                 }
@@ -868,162 +1324,231 @@ struct GrammarExercisePlayerView: View {
             }
         }()
 
-        session = loaded
-        if let first = loaded?.items.first {
-            resetItemState(for: first)
-        }
+        guard sessionOwnerCurrent(), loadAdmission.current == round,
+              round.route == routeKey, round.seed == shuffleSeed, var bound = loaded else { return }
+        bound.round = round
+        session = bound
+        if let first = bound.items.first { resetItemState(for: first) }
     }
 
-    private func scheduleTopicForFsrsSupport(session: LoadedGrammarSession) {
-        let tid = session.targetId
-        let descriptor = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tid })
-        let existing = (try? modelContext.fetch(descriptor))?.first
-        let record = existing ?? GrammarTopicProgressRecord(topicId: tid, unitId: session.unitId, levelId: session.levelId)
-        let tomorrow = Date.now.addingTimeInterval(86_400)
-        if let cur = record.nextReviewAt, cur <= Date.now {
-            record.nextReviewAt = cur
-        } else {
-            record.nextReviewAt = tomorrow
-        }
-        record.updatedAt = .now
-        if existing == nil { modelContext.insert(record) }
-        try? modelContext.save()
-    }
-
-    private func persistCompletion(session: LoadedGrammarSession) {
+    @MainActor
+    private func persistCompletion(session: LoadedGrammarSession, visit: UUID, index: Int) -> Bool {
+        typealias Storage = GrammarExerciseCompletionStorage
+        guard completionAttempted, finishEntitled(session, visit: visit, index: index),
+              let token = session.round, !session.items.isEmpty,
+              index == session.items.count - 1 else { return false }
+        let sessionId = token.id.uuidString
+        guard pendingMistakes.allSatisfy({ $0.sessionId == sessionId }) else { return false }
         let autoIndices = session.items.indices.filter { session.items[$0].type.isAutoGraded }
+        guard autoIndices.allSatisfy({ gradedItems[$0] != nil }),
+              session.items.indices.filter({ !session.items[$0].type.isAutoGraded }).allSatisfy({
+                  let item = session.items[$0]
+                  guard item.type == .freeWrite else { return false }
+                  return (submittedByIndex[$0] ?? "").split(whereSeparator: { $0.isWhitespace }).count >= max(1, item.minWords)
+              }) else { return false }
 
-        if session.testScope == "practice" {
-            let tid = session.targetId
-            let descriptor = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tid })
-            let existing = (try? modelContext.fetch(descriptor))?.first
-            let record = existing ?? GrammarTopicProgressRecord(topicId: tid, unitId: session.unitId, levelId: session.levelId)
-            let practiceBit = 1 << (4 + min(3, max(0, session.practiceStageIndex)))
-            record.lessonStageMask |= practiceBit
-            let isFreeWrite = autoIndices.isEmpty || session.practiceStageIndex == 3
-            if !isFreeWrite && !autoIndices.isEmpty {
-                let recIndices = autoIndices.filter { session.items[$0].type.isReceptive }
-                let prodIndices = autoIndices.filter { !session.items[$0].type.isReceptive }
-                let recRatio = recIndices.isEmpty ? 0.5 : Double(recIndices.filter { gradedItems[$0] == true }.count) / Double(recIndices.count)
-                let prodRatio = prodIndices.isEmpty ? 0.5 : Double(prodIndices.filter { gradedItems[$0] == true }.count) / Double(prodIndices.count)
-                record.receptiveMastery = max(record.receptiveMastery, min(0.75, recRatio * 0.75))
-                record.productiveMastery = max(record.productiveMastery, min(0.75, prodRatio * 0.75))
+        func evidence(_ indices: [Int], receptive: Bool) -> Double? {
+            GrammarExerciseMastery.ratio(indices: indices.filter {
+                session.items[$0].type.isReceptive == receptive
+            }, grades: gradedItems)
+        }
+
+        let now = Date.now
+        do {
+            try Storage.commit(in: modelContext.container, current: { finishEntitled(session, visit: visit, index: index) }) { writer in
+                var checks: [Storage.Readback] = []
+                let xp: Int
+                switch session.testScope {
+                case "practice":
+                    guard (0...3).contains(session.practiceStageIndex) else { throw Storage.Failure.unavailable }
+                    let record = try Storage.topic(in: writer, id: session.targetId,
+                        unit: session.unitId, level: session.levelId, requireExisting: false)
+                    record.lessonStageMask |= 1 << (4 + session.practiceStageIndex)
+                    let isFreeWrite = autoIndices.isEmpty || session.practiceStageIndex == 3
+                    if !isFreeWrite {
+                        record.receptiveMastery = GrammarExerciseMastery.practice(record.receptiveMastery,
+                            evidence(autoIndices, receptive: true))
+                        record.productiveMastery = GrammarExerciseMastery.practice(record.productiveMastery,
+                            evidence(autoIndices, receptive: false))
+                    }
+                    record.updatedAt = now
+                    checks.append(Storage.verifyTopic(record))
+                    xp = isFreeWrite ? 10 : 12
+                case "unit_review":
+                    guard !autoIndices.isEmpty else { throw Storage.Failure.unavailable }
+                    xp = 15
+                case "fsrs_review":
+                    guard !autoIndices.isEmpty,
+                          session.fsrsMode != "interleaved" || autoIndices.allSatisfy({ session.itemTopicIds[$0] != nil }) else {
+                        throw Storage.Failure.unavailable
+                    }
+                    let grouped = Dictionary(grouping: autoIndices) { session.itemTopicIds[$0] ?? session.targetId }
+                    for (tid, indices) in grouped {
+                        guard let detail = try repository.loadTopic(id: tid),
+                              detail.index.id == tid else { throw Storage.Failure.unavailable }
+                        let record = try Storage.topic(in: writer, id: tid, unit: detail.index.unitId,
+                            level: detail.index.level, requireExisting: true)
+                        guard let captured = session.fsrsTopicSnapshots[tid],
+                              Storage.currentDue(captured, record: record, now: now)
+                        else { throw Storage.Failure.unavailable }
+                        let correctCount = indices.filter { gradedItems[$0] == true }.count
+                        let ratio = Double(correctCount) / Double(indices.count)
+                        let guessedCount = indices.filter { gradedItems[$0] == true && confidenceByIndex[$0] == "guessed" }.count
+                        let anyGuessed = guessedCount > 0 && guessedCount >= correctCount
+                        let rating: FsrsRating = ratio < 0.65 ? .again : ((ratio < 0.85 || anyGuessed) ? .hard : (ratio >= 0.95 ? .easy : .good))
+                        let fsrsState = FsrsState(stabilityDays: record.stabilityDays, difficulty: record.difficulty,
+                            reps: record.repetitions, lapses: record.lapses, vocabState: record.passed ? .review : .learning)
+                        let elapsed = record.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / 86_400.0) } ?? 0.0
+                        let scheduled = FsrsScheduler.review(current: fsrsState, rating: rating, elapsedDays: elapsed,
+                            context: ReviewContext(skill: .production))
+                        record.receptiveMastery = GrammarExerciseMastery.review(record.receptiveMastery,
+                            evidence(indices, receptive: true))
+                        record.productiveMastery = GrammarExerciseMastery.review(record.productiveMastery,
+                            evidence(indices, receptive: false))
+                        record.stabilityDays = scheduled.state.stabilityDays
+                        record.difficulty = scheduled.state.difficulty
+                        record.repetitions = scheduled.state.reps
+                        record.lapses = scheduled.state.lapses
+                        record.lastReviewedAt = now
+                        record.nextReviewAt = scheduled.nextReviewAt
+                        record.updatedAt = now
+                        checks.append(Storage.verifyTopic(record))
+                    }
+                    xp = 15
+                case "topic", "unit", "level":
+                    guard session.isTest, !autoIndices.isEmpty else { throw Storage.Failure.unavailable }
+                    let correctCount = autoIndices.filter { gradedItems[$0] == true }.count
+                    let total = autoIndices.count
+                    let pct = (correctCount * 100) / total
+                    let passed = (Double(correctCount) / Double(total)) >= session.passMark
+                    let missedData = try JSONEncoder().encode(Array(Set(missedByIndex.values)).sorted())
+                    guard let missedJson = String(data: missedData, encoding: .utf8) else { throw Storage.Failure.unavailable }
+                    let attempt = GrammarTestAttemptRecord(id: sessionId, scope: session.testScope, targetId: session.targetId,
+                        scorePct: pct, correctCount: correctCount, totalCount: total, passed: passed,
+                        missedTargetsJson: missedJson)
+                    let attemptId = attempt.id
+                    let createdAt = attempt.createdAt
+                    var attemptQuery = FetchDescriptor<GrammarTestAttemptRecord>(predicate: #Predicate { $0.id == attemptId })
+                    attemptQuery.fetchLimit = 2
+                    guard try writer.fetch(attemptQuery).isEmpty else { throw Storage.Failure.ambiguous }
+                    writer.insert(attempt)
+                    checks.append { reader in
+                        let rows = try reader.fetch(attemptQuery)
+                        guard rows.count == 1, let row = rows.first else { return false }
+                        return row.scope == session.testScope && row.targetId == session.targetId &&
+                            row.scorePct == pct && row.correctCount == correctCount && row.totalCount == total &&
+                            row.passed == passed && row.missedTargetsJson == missedJson && row.createdAt == createdAt
+                    }
+                    if session.testScope == "topic" {
+                        let record = try Storage.topic(in: writer, id: session.targetId,
+                            unit: session.unitId, level: session.levelId, requireExisting: false)
+                        let fsrsState = record.stabilityDays > 0 || record.repetitions > 0
+                            ? FsrsState(stabilityDays: record.stabilityDays, difficulty: record.difficulty,
+                                reps: record.repetitions, lapses: record.lapses, vocabState: record.passed ? .review : .learning)
+                            : FsrsState()
+                        let rating: FsrsRating = !passed ? .again : (pct >= 95 ? .easy : .good)
+                        let elapsed = record.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / 86_400.0) } ?? 0.0
+                        let scheduled = FsrsScheduler.review(current: fsrsState, rating: rating, elapsedDays: elapsed, skill: .production)
+                        record.bestScorePct = max(record.bestScorePct, pct)
+                        record.passed = record.passed || passed
+                        record.receptiveMastery = GrammarExerciseMastery.test(record.receptiveMastery,
+                            evidence(autoIndices, receptive: true))
+                        record.productiveMastery = GrammarExerciseMastery.test(record.productiveMastery,
+                            evidence(autoIndices, receptive: false))
+                        record.stabilityDays = scheduled.state.stabilityDays
+                        record.difficulty = scheduled.state.difficulty
+                        record.repetitions = scheduled.state.reps
+                        record.lapses = scheduled.state.lapses
+                        record.lastReviewedAt = now
+                        if record.passed {
+                            record.nextReviewAt = max(now.addingTimeInterval(86_400), scheduled.nextReviewAt)
+                        }
+                        record.weakTargetsJson = missedJson
+                        record.updatedAt = now
+                        checks.append(Storage.verifyTopic(record))
+                    }
+                    xp = passed ? (session.testScope == "level" ? 60 : (session.testScope == "unit" ? 35 : 20)) : 8
+                default:
+                    throw Storage.Failure.unavailable
+                }
+                for draft in pendingMistakes {
+                    let row = ErrorEventRecord(id: draft.id, category: draft.category, source: draft.source, itemId: draft.itemId,
+                        sessionId: draft.sessionId, expectedText: draft.expectedText, actualText: draft.actualText)
+                    let id = row.id
+                    var d = FetchDescriptor<ErrorEventRecord>(predicate: #Predicate { $0.id == id })
+                    d.fetchLimit = 2
+                    guard try writer.fetch(d).isEmpty else { throw Storage.Failure.ambiguous }
+                    writer.insert(row)
+                    checks.append { reader in
+                        let rows = try reader.fetch(d)
+                        guard rows.count == 1, let stored = rows.first else { return false }
+                        return stored.id == draft.id && stored.category == draft.category && stored.source == draft.source &&
+                            stored.itemId == draft.itemId && stored.sessionId == draft.sessionId &&
+                            stored.expectedText == draft.expectedText && stored.actualText == draft.actualText
+                    }
+                }
+                checks.append(try Storage.addDailyXP(xp, now: now, context: writer))
+                return checks
             }
-            record.updatedAt = .now
-            if existing == nil { modelContext.insert(record) }
-            try? modelContext.save()
-            settings.logGrammarDailyActivity(xpDelta: isFreeWrite ? 10 : 12, context: modelContext)
-            return
-        }
-
-        if session.testScope == "unit_review" {
-            settings.logGrammarDailyActivity(xpDelta: 15, context: modelContext)
-            return
-        }
-
-        guard !autoIndices.isEmpty else { return }
-
-        if session.testScope == "fsrs_review" {
-            let grouped = Dictionary(grouping: autoIndices) { session.itemTopicIds[$0] ?? session.targetId }
-            for (rawTid, indices) in grouped {
-                let correctCount = indices.filter { gradedItems[$0] == true }.count
-                let ratio = Double(correctCount) / Double(indices.count)
-                let guessedCount = indices.filter { gradedItems[$0] == true && confidenceByIndex[$0] == "guessed" }.count
-                let anyGuessed = guessedCount > 0 && guessedCount >= correctCount
-                let rating: FsrsRating = ratio < 0.65 ? .again : ((ratio < 0.85 || anyGuessed) ? .hard : (ratio >= 0.95 ? .easy : .good))
-                let recIndices = indices.filter { session.items[$0].type.isReceptive }
-                let prodIndices = indices.filter { !session.items[$0].type.isReceptive }
-                let recRatio = recIndices.isEmpty ? 0.5 : Double(recIndices.filter { gradedItems[$0] == true }.count) / Double(recIndices.count)
-                let prodRatio = prodIndices.isEmpty ? 0.5 : Double(prodIndices.filter { gradedItems[$0] == true }.count) / Double(prodIndices.count)
-
-                let tid = rawTid
-                let descriptor = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tid })
-                let existing = (try? modelContext.fetch(descriptor))?.first
-                let record = existing ?? GrammarTopicProgressRecord(topicId: tid, unitId: session.unitId, levelId: session.levelId, passed: true)
-                let fsrsState = FsrsState(
-                    stabilityDays: record.stabilityDays,
-                    difficulty: record.difficulty,
-                    reps: record.repetitions,
-                    lapses: record.lapses,
-                    vocabState: .review
-                )
-                let elapsed = record.lastReviewedAt.map { max(0.0, Date.now.timeIntervalSince($0) / 86_400.0) } ?? 0.0
-                let scheduled = FsrsScheduler.review(current: fsrsState, rating: rating, elapsedDays: elapsed, context: ReviewContext(skill: .production))
-                record.receptiveMastery = min(1.0, (record.receptiveMastery + recRatio) * 0.5)
-                record.productiveMastery = min(1.0, (record.productiveMastery + prodRatio) * 0.5)
-                record.stabilityDays = scheduled.state.stabilityDays
-                record.difficulty = scheduled.state.difficulty
-                record.repetitions = scheduled.state.reps
-                record.lapses = scheduled.state.lapses
-                record.lastReviewedAt = .now
-                record.nextReviewAt = scheduled.nextReviewAt
-                record.updatedAt = .now
-                if existing == nil { modelContext.insert(record) }
+            guard finishEntitled(session, visit: visit, index: index) else { return false }
+            if session.testScope == "fsrs_review" {
+                settings.recordGrammarFsrsSeenItems(session.items.map(\.id))
             }
-            try? modelContext.save()
-            settings.recordGrammarFsrsSeenItems(session.items.map(\.id))
-            settings.logGrammarDailyActivity(xpDelta: 15, context: modelContext)
-            return
+            return finishEntitled(session, visit: visit, index: index)
+        } catch {
+            // A save or readback failure may be ambiguous. Do not advertise progress,
+            // retry blindly, or move to the reward/next-stage screen.
+            return false
         }
-
-        let correctCount = autoIndices.filter { gradedItems[$0] == true }.count
-        let total = autoIndices.count
-        let pct = (correctCount * 100) / total
-        let passed = (Double(correctCount) / Double(total)) >= session.passMark
-
-        let recIndices = autoIndices.filter { session.items[$0].type.isReceptive }
-        let prodIndices = autoIndices.filter { !session.items[$0].type.isReceptive }
-        let recRatio = recIndices.isEmpty ? 0.5 : Double(recIndices.filter { gradedItems[$0] == true }.count) / Double(recIndices.count)
-        let prodRatio = prodIndices.isEmpty ? 0.5 : Double(prodIndices.filter { gradedItems[$0] == true }.count) / Double(prodIndices.count)
-
-        guard session.isTest else { return }
-        let missedData = try? JSONEncoder().encode(Array(Set(missedByIndex.values)).sorted())
-        let missedJson = missedData.flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        modelContext.insert(GrammarTestAttemptRecord(
-            scope: session.testScope,
-            targetId: session.targetId,
-            scorePct: pct,
-            correctCount: correctCount,
-            totalCount: total,
-            passed: passed,
-            missedTargetsJson: missedJson
-        ))
-
-        if session.testScope == "topic" {
-            let tid = session.targetId
-            let descriptor = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tid })
-            let existing = (try? modelContext.fetch(descriptor))?.first
-            let record = existing ?? GrammarTopicProgressRecord(topicId: tid, unitId: session.unitId, levelId: session.levelId)
-            let fsrsState = record.stabilityDays > 0 || record.repetitions > 0
-                ? FsrsState(stabilityDays: record.stabilityDays, difficulty: record.difficulty, reps: record.repetitions, lapses: record.lapses, vocabState: record.passed ? .review : .learning)
-                : FsrsState()
-            let rating: FsrsRating = !passed ? .again : (pct >= 95 ? .easy : .good)
-            let elapsed = record.lastReviewedAt.map { max(0.0, Date.now.timeIntervalSince($0) / 86_400.0) } ?? 0.0
-            let scheduled = FsrsScheduler.review(current: fsrsState, rating: rating, elapsedDays: elapsed, skill: .production)
-            record.bestScorePct = max(record.bestScorePct, pct)
-            record.passed = record.passed || passed
-            record.receptiveMastery = max(record.receptiveMastery, recRatio)
-            record.productiveMastery = max(record.productiveMastery, prodRatio)
-            record.stabilityDays = scheduled.state.stabilityDays
-            record.difficulty = scheduled.state.difficulty
-            record.repetitions = scheduled.state.reps
-            record.lapses = scheduled.state.lapses
-            record.lastReviewedAt = .now
-            if passed || record.passed {
-                record.nextReviewAt = max(Date.now.addingTimeInterval(86_400), scheduled.nextReviewAt)
-            }
-            record.weakTargetsJson = missedJson
-            record.updatedAt = .now
-            if existing == nil { modelContext.insert(record) }
-        }
-        try? modelContext.save()
-        let xp = passed ? (session.testScope == "level" ? 60 : (session.testScope == "unit" ? 35 : 20)) : 8
-        settings.logGrammarDailyActivity(xpDelta: xp, context: modelContext)
     }
 }
 
 private struct GrammarTopicLaunch: Identifiable {
     let topicId: String
     let step: Int
-    var id: String { "\(topicId):\(step)" }
+    let round: GrammarExerciseRoundToken
+    var id: String { "\(round.id.uuidString):\(topicId):\(step)" }
+}
+
+private struct WrappingHStack: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var widthUsed: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            x += size.width + spacing
+            widthUsed = max(widthUsed, x - spacing)
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(width: maxWidth.isFinite ? maxWidth : widthUsed, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
 }

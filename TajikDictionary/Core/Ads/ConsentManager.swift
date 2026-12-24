@@ -6,8 +6,10 @@ import UIKit
 @MainActor
 enum ConsentManager {
     /// Refreshes consent info and shows the consent form if the user must answer it.
-    /// Returns whether ads may be requested. Errors fall back to the last known state.
-    static func gatherConsent() async -> Bool {
+    /// Returns a fresh successful result only. Cached consent after an error is not a proof.
+    static func gatherConsent(stillCurrent: @MainActor () -> Bool = { false },
+                              mayPresent: @MainActor () -> Bool = { false }) async -> Bool {
+        guard stillCurrent() else { return false }
         let parameters = RequestParameters()
         #if DEBUG
         if AdConfig.debugForceEEA {
@@ -19,15 +21,16 @@ enum ConsentManager {
 
         do {
             try await ConsentInformation.shared.requestConsentInfoUpdate(with: parameters)
-            if let presenter = UIApplication.topViewController() {
-                try await ConsentForm.loadAndPresentIfRequired(from: presenter)
-            }
+            guard stillCurrent() else { return false }
+            guard let presenter = UIApplication.topViewController(), stillCurrent(), mayPresent() else { return false }
+            try await ConsentForm.loadAndPresentIfRequired(from: presenter)
         } catch {
             #if DEBUG
             print("UMP consent error: \(error.localizedDescription)")
             #endif
+            return false
         }
-        return ConsentInformation.shared.canRequestAds
+        return stillCurrent() && ConsentInformation.shared.canRequestAds
     }
 
     static var canRequestAds: Bool {
@@ -39,15 +42,18 @@ enum ConsentManager {
         ConsentInformation.shared.privacyOptionsRequirementStatus == .required
     }
 
-    static func presentPrivacyOptions() async {
-        guard let presenter = UIApplication.topViewController() else { return }
+    static func presentPrivacyOptions(stillCurrent: @MainActor () -> Bool = { false },
+                                      mayPresent: @MainActor () -> Bool = { false }) async -> Bool {
+        guard stillCurrent(), let presenter = UIApplication.topViewController(), stillCurrent(), mayPresent() else { return false }
         do {
             try await ConsentForm.presentPrivacyOptionsForm(from: presenter)
         } catch {
             #if DEBUG
             print("UMP privacy options error: \(error.localizedDescription)")
             #endif
+            return false
         }
+        return stillCurrent() && ConsentInformation.shared.canRequestAds
     }
 
     /// UMP decided no consent is needed here (outside GDPR regions). Used by `TcfConsentSignals`

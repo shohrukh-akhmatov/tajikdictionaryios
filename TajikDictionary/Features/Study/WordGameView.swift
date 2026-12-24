@@ -304,11 +304,11 @@ struct WordGameRoundReadSnapshot {
     let studiedOrSkippedIDs: Set<Int64>
     let activeIDs: [Int64]
     let weakIDs: [Int64]
-    let favoriteIDs: [Int64]
+    let favorites: [SavedPracticeSource]
     let completedRounds: Int
     let startOffset: Int
 
-    init(progress: [WordProgressSnapshot], favoriteIDs: [Int64], completedRounds: Int,
+    init(progress: [WordProgressSnapshot], favorites: [SavedPracticeSource], completedRounds: Int,
          startOffset: Int) throws {
         var byID: [Int64: WordProgressSnapshot] = [:]
         for row in progress {
@@ -322,7 +322,7 @@ struct WordGameRoundReadSnapshot {
         self.weakIDs = progress.filter {
             !$0.isKnownSkipped && ($0.lapses > 0 || ($0.lastReviewedAt != nil && $0.masteryStage <= 1) || $0.stabilityDays < 2.0)
         }.map(\.entryId)
-        self.favoriteIDs = favoriteIDs
+        self.favorites = favorites
         self.completedRounds = completedRounds
         self.startOffset = startOffset
     }
@@ -420,12 +420,15 @@ enum WordGameOwnedWriter {
             throw WordGameOwnedWriteError.notAttempted
         }
         if requireFavorite {
-            var favorites = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+            let source = card.savedSource ?? SavedPracticeSource(entryID: id, lang: card.language.rawValue,
+                                                               headword: card.headword, preview: card.preview)
+            let favoriteID = source.entryID
+            var favorites = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == favoriteID })
             favorites.fetchLimit = 2
             let matching = try context.fetch(favorites)
             guard matching.count == 1, let favorite = matching.first,
-                  favorite.lang == card.language.rawValue, favorite.headword == card.headword,
-                  favorite.preview == card.preview else { throw WordGameOwnedWriteError.notAttempted }
+                  favorite.lang == source.lang, favorite.headword == source.headword,
+                  favorite.preview == source.preview else { throw WordGameOwnedWriteError.notAttempted }
         }
         return existing
     }
@@ -615,23 +618,22 @@ enum WordGameOwnedWriter {
             if let existing {
                 existing.isKnownSkipped = true
                 existing.masteryStage = 4
-                existing.stabilityDays = 180
-                existing.lastReviewedAt = now
-                existing.nextReviewAt = future
+                existing.stabilityDays = max(existing.stabilityDays, 180)
+                existing.nextReviewAt = max(existing.nextReviewAt, future)
             } else {
                 context.insert(FlashcardProgress(
                     entryId: card.entryId,
                     lang: card.language.rawValue,
                     headword: card.headword,
                     preview: card.preview,
-                    repetitions: 1,
+                    repetitions: 0,
                     intervalDays: 180,
                     easeFactor: 2.5,
                     nextReviewAt: future,
                     masteryStage: 4,
                     stabilityDays: 180,
                     lapses: 0,
-                    lastReviewedAt: now,
+                    lastReviewedAt: nil,
                     isKnownSkipped: true
                 ))
             }
@@ -673,6 +675,15 @@ private struct WordGameDelayedRoundAuthority: Equatable {
     let scope: WordGameRoundLoadScope
     let exercise: UUID
     let rewardID: UUID
+}
+
+/// Reporting needs a separately approved owner-bound transport and actual
+/// acknowledgement. While that boundary is held, show only a local status.
+enum WordGameAnswerReportPresentation {
+    static func showsUnavailable(kind: ProfileKind?, current: Bool,
+                                 hasAttempt: Bool, answering: Bool) -> Bool {
+        kind == .adult && current && hasAttempt && !answering
+    }
 }
 
 struct WordGameView: View {
@@ -722,7 +733,6 @@ struct WordGameView: View {
     @State private var categoryHintExercise = UUID()
     @State private var categoryHintViewVisible = false
     @State private var categoryHintRoundLearner: BasicCategoryHintScope.Learner?
-    @State private var appealSent: Bool = false
     @State private var consecutiveMisses: Int = 0
     @State private var mistakeExplanation: String? = nil
     @State private var mistakeAiLoading: Bool = false
@@ -789,14 +799,14 @@ struct WordGameView: View {
         let readContext = ModelContext(modelContext.container)
         readContext.autosaveEnabled = false
         let cards = try readContext.fetch(FetchDescriptor<FlashcardProgress>()).map(\.snapshot)
-        let savedIDs = try readContext.fetch(FetchDescriptor<FavoriteItem>(
+        let saved = try readContext.fetch(FetchDescriptor<FavoriteItem>(
             sortBy: [SortDescriptor(\FavoriteItem.addedAt, order: .reverse)]
-        )).map(\.entryId)
+        )).map { SavedPracticeSource(entryID: $0.entryId, lang: $0.lang, headword: $0.headword, preview: $0.preview) }
         let completed = try readContext.fetch(FetchDescriptor<DailyStudyLog>())
             .reduce(0) { $0 + $1.roundsCompleted }
         let offset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
         guard roundLoadScope == scope else { throw WordGameRoundReadError.staleOwner }
-        return try .init(progress: cards, favoriteIDs: savedIDs, completedRounds: completed,
+        return try .init(progress: cards, favorites: saved, completedRounds: completed,
                          startOffset: offset)
     }
 
@@ -1573,27 +1583,14 @@ struct WordGameView: View {
                     mistakeDiagnosisSection(item: item, attempt: lastAttempt, renderedAuthority: renderedAuthority)
                 }
 
-                if renderedAuthority?.scope.owner.mount.kind == .adult &&
-                    !lastAttempt.isEmpty && cardPhase != .answering && !appealSent {
-                    Button("Report answer") {
-                        guard let authority = renderedAuthority, authority.scope.owner.mount.kind == .adult,
-                              canUseRenderedRoundAction(authority, item: item) else { return }
-                        appealSent = true
-                        let typed = lastAttempt
-                        let installID = settings.installId
-                        Task {
-                            guard canDispatchDelayedRoundAction(authority), currentItem?.id == item.id else { return }
-                            _ = await SupabaseSyncClient.shared.submitContentFeedback(
-                                installId: installID,
-                                entryId: item.card.entryId,
-                                headword: item.card.headword,
-                                feedbackType: "answer_appeal",
-                                payload: ["typed": typed, "expected": item.buildTarget]
-                            )
-                        }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.adaptiveBorderless)
+                if WordGameAnswerReportPresentation.showsUnavailable(
+                    kind: renderedAuthority?.scope.owner.mount.kind,
+                    current: canUseRenderedRoundAction(renderedAuthority, item: item),
+                    hasAttempt: !lastAttempt.isEmpty, answering: cardPhase == .answering
+                ) {
+                    Text(AppLanguage.localized("Answer reporting is unavailable right now."))
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
                 }
 
                 let canHint = cardPhase == .answering && WordGameEngine.canUseHint(
@@ -2081,8 +2078,7 @@ struct WordGameView: View {
                     priorityHeadwords: focusHeadwords
                 )
             case .saved:
-                let ids = inputs.favoriteIDs
-                pool = try await repository.learningCandidates(forEntryIds: ids, mode: mode, canonicalizeToTajik: true)
+                pool = try await repository.savedPracticeCandidates(inputs.favorites, mode: mode)
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 selected = WordGameEngine.buildRoundQueue(
                     candidates: pool,
@@ -2435,10 +2431,18 @@ struct WordGameView: View {
             writeFailure = .notAttempted
             return nil
         }
+        let retried = wasRetriedOverride ?? item.hadMistakeInRound
+        let assisted = progressiveHintProgress.assistanceForGrade(isCorrect: isCorrect, existingAssistance: usedHintOrNearMiss)
+        let mode: RecallAttemptMode = switch item.challengeKind {
+        case .typing: .typedFirstAttemptUnaided
+        case .wordBuilder: .wordBuilder
+        case .multipleChoice: .multipleChoice
+        }
+        let evidence = RecallEvidenceClassifier.classify(mode: mode, usedHint: assisted, isRetry: retried)
         let request = WordGameGradeRequest(
             card: item.card, isCorrect: isCorrect,
-            usedHintOrNearMiss: progressiveHintProgress.assistanceForGrade(isCorrect: isCorrect, existingAssistance: usedHintOrNearMiss),
-            responseMs: elapsedMs(), wasRetriedInRound: wasRetriedOverride ?? item.hadMistakeInRound,
+            usedHintOrNearMiss: assisted || evidence?.kind == .assistedProduction,
+            responseMs: elapsedMs(), wasRetriedInRound: retried,
             skill: skillForItem(item), confidence: selectedConfidence,
             isCollocation: (item.clozePrompt?.isCollocation ?? false) || (item.clozePrompt != nil && item.challengeKind == .typing),
             isFormPrompt: item.challengeKind == .typing || item.challengeKind == .wordBuilder,
@@ -2525,7 +2529,6 @@ struct WordGameView: View {
         progressiveHintText = nil
         progressiveHintProgress = WordGameProgressiveHintProgress()
         categoryHintExercise = UUID()
-        appealSent = false
         mistakeExplanation = nil
         mistakeAiLoading = false
         pendingMcGuessWindow = false

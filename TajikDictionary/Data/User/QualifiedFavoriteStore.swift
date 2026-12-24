@@ -540,7 +540,7 @@ enum QualifiedFavoriteStoreWriter {
                 // This local transaction writes exactly the proposed new op,
                 // not another target, a divergent import, or a discarded tip.
                 guard chain.last == proposed, byID[proposed.operationId] == nil,
-                      chain.count == localOperations.filter { $0.identity == proposed.identity }.count + 1
+                      chain.count == localOperations.filter({ $0.identity == proposed.identity }).count + 1
                 else { return .refused }
             }
 

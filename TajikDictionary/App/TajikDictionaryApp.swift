@@ -24,6 +24,35 @@ private enum AppTab: Hashable {
     case duels
 }
 
+/// Root-owned stable mount identity is distinct from eligibility to dispatch
+/// a new SDK call. A native consent/interstitial modal may temporarily remove focus.
+@MainActor
+final class RootAdsMount {
+    var visible = false
+    var presentationReady = false
+    var owner: WordGameMountedOwner?
+    var authority: AdsManager.AdultAuthority?
+
+    func owns(_ expected: WordGameMountedOwner, observed: WordGameMountedOwner?) -> Bool {
+        visible && expected.kind == .adult && owner == expected && observed == expected
+    }
+
+    /// The cached root presentation flag alone is not an SDK dispatch permit.
+    /// An exact live check is supplied by the mounted SwiftUI root.
+    func permitsPresentation(liveReady: Bool, connectedSceneCount: Int,
+                             foregroundScene: Bool, keyWindowCount: Int) -> Bool {
+        visible && presentationReady && liveReady && connectedSceneCount == 1 &&
+            foregroundScene && keyWindowCount == 1
+    }
+
+    func release() {
+        if let authority { AdsManager.shared.releaseAdultAuthority(authority) }
+        authority = nil
+        owner = nil
+        presentationReady = false
+    }
+}
+
 struct RootView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -35,15 +64,22 @@ struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
     @State private var showOnboarding = false
+    @State private var onboardingLaunch: OnboardingLaunchReceipt?
     @State private var placementLaunch: SettingsStore.PracticeCheckLaunchReceipt?
     @State private var pendingGrammarPlacement: SettingsStore.PracticeCheckLaunchReceipt?
     private var showPlacementTest: Bool { placementLaunch != nil }
     @State private var defaultTabApplied = false
-    @State private var quickLookupQuery: String? = nil
+    @State private var quickLookupLaunch: GlobalQuickLookupLaunch?
+    @State private var quickLookupRootVisit: UUID?
+    @State private var quickLookupRouteGeneration = UUID()
     @State private var quickPractice: WordGameLaunchReceipt?
     @State private var showListening = false
     @State private var showReader = false
     @State private var showGradedReader = false
+    @State private var gradedPresentationID: UUID?
+    @State private var gradedLaunchReceipt: GradedReaderLaunchReceipt?
+    @State private var gradedPublicReceipt: GradedReaderPublicLaunchReceipt?
+    @State private var gradedPublicMountedID: UUID?
     @State private var showWritingStudio = false
     @State private var showPronunciationLab = false
     @State private var showFluencySprint = false
@@ -53,61 +89,60 @@ struct RootView: View {
     @State private var requestedMediaId: MediaSheetTarget?
     @State private var pendingDuelInviteCode = ""
     @State private var privateCallIngress = PrivateCallIngressState()
+    @State private var rootAdsMount = RootAdsMount()
+    @State private var reminderRootVisit: UUID?
+    @State private var reminderForegroundRevision = UUID()
     @Environment(\.privateCallService) private var privateService
 
-    private var quickLookupBinding: Binding<String?> { $quickLookupQuery }
-
-    var body: some View {
+    private var tabs: some View {
         let renderedPractice = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: savedWordOrigin)
         let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext,
                                                                            mountedOrigin: savedWordOrigin)
-        let registeredPrivateOwner = privateRegisteredOwner
-        let renderedPrivateVisit = privateCallIngress.rootVisit
-        let renderedPrivateEpoch = privateCallIngress.routeEpoch
         let privateCopy = PrivateCallIngressCopy.forLanguage(settings.appLanguage)
-        TabView(selection: Binding(get: { selectedTab }, set: { tab in
+        let renderedGradedScope = rootGradedParentScope
+        return TabView(selection: Binding(get: { selectedTab }, set: { tab in
             if tab != selectedTab {
-                privateCallIngress.revokeRoute()
+                revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
                 selectedTab = tab
             }
         })) {
             SearchView(
                 deepLinkEntryId: $deepLinkEntryId,
                 requestedSegment: $requestedSearchSegment,
-                onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true },
+                onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true },
                 todayDashboard: settings.activeProfile.isChild ? nil : {
                     AnyView(
                         TodayView(
                             onContinuePractice: { count, starter in
                                 guard quickPractice == nil, let renderedPractice,
                                       renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
-                                privateCallIngress.revokeRoute()
+                                revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
                                 quickPractice = renderedPractice.receipt(source: .smartMix, roundSize: count, isStarterRound: starter)
                             },
                             onStartComeback: { ids in
                                 guard quickPractice == nil, let renderedPractice, !ids.isEmpty,
                                       renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
-                                privateCallIngress.revokeRoute()
+                                revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
                                 quickPractice = renderedPractice.receipt(source: .smartMix, roundSize: ids.count, priorityCardIds: ids)
                             },
                             onOpenSearch: {},
-                            onOpenListening: { privateCallIngress.revokeRoute(); showListening = true },
-                            onOpenReader: { privateCallIngress.revokeRoute(); showReader = true },
-                            onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true },
-                            onOpenGrammarFsrsReview: { privateCallIngress.revokeRoute(); showGrammarFsrsReview = true },
+                            onOpenListening: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showListening = true },
+                            onOpenReader: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showReader = true },
+                            onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true },
+                            onOpenGrammarFsrsReview: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showGrammarFsrsReview = true },
                             onOpenGrammarUnit: { unitId in
                                 guard !settings.activeProfile.isChild else { return }
                                 let receipt = renderedPlacement.flatMap {
                                     settings.isCurrentPracticeCheckLaunch($0, owningContext: modelContext, mountedOrigin: savedWordOrigin) ? $0 : nil
                                 }
-                                privateCallIngress.revokeRoute()
+                                revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
                                 requestedGrammarUnit = GrammarUnitSheetTarget(id: unitId, placementReceipt: receipt)
                             },
-                            onOpenGradedReader: { privateCallIngress.revokeRoute(); showGradedReader = true },
-                            onOpenWritingStudio: { privateCallIngress.revokeRoute(); showWritingStudio = true },
-                            onOpenPronunciationLab: { privateCallIngress.revokeRoute(); showPronunciationLab = true },
-                            onOpenFluencySprint: { privateCallIngress.revokeRoute(); showFluencySprint = true },
-                            onOpenGrammarTopic: { topicId in privateCallIngress.revokeRoute(); requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) },
+                            onOpenGradedReader: { openRootGradedReader(renderedGradedScope) },
+                            onOpenWritingStudio: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showWritingStudio = true },
+                            onOpenPronunciationLab: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showPronunciationLab = true },
+                            onOpenFluencySprint: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showFluencySprint = true },
+                            onOpenGrammarTopic: { topicId in revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) },
                             embeddedInDictionary: true
                         )
                     )
@@ -120,7 +155,7 @@ struct RootView: View {
                 }
                 .tag(AppTab.dictionary)
 
-            LearnView(onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true })
+            LearnView(onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true })
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
@@ -134,14 +169,14 @@ struct RootView: View {
                         guard placementLaunch == nil, !settings.activeProfile.isChild, let renderedPlacement,
                               settings.isCurrentPracticeCheckLaunch(renderedPlacement, owningContext: modelContext,
                                                                     mountedOrigin: savedWordOrigin) else { return }
-                        privateCallIngress.revokeRoute()
+                        revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
                         placementLaunch = renderedPlacement
                     })
                         .navigationTitle(AppLanguage.localized("Grammar"))
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItemGroup(placement: .topBarTrailing) {
-                                HeaderProfileActions(onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true })
+                                HeaderProfileActions(onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true })
                             }
                         }
                 }
@@ -153,7 +188,7 @@ struct RootView: View {
                 .tag(AppTab.grammar)
             }
 
-            WatchHubView(onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true })
+            WatchHubView(onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true })
                 .id(settings.activeProfileId)
                 .stickyBannerAd(isActive: selectedTab == .watch && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
                 .tabItem {
@@ -162,7 +197,7 @@ struct RootView: View {
                 .tag(AppTab.watch)
 
             if !settings.activeProfile.isChild {
-                DuelsHubView(onOpenYou: { privateCallIngress.revokeRoute(); showYouSheet = true }, pendingInviteCode: $pendingDuelInviteCode)
+                DuelsHubView(onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true }, pendingInviteCode: $pendingDuelInviteCode)
                     .environment(\.privateCallIngressHandoff, privateCallHandoffContext)
                     .id(settings.activeProfileId)
                     .stickyBannerAd(isActive: selectedTab == .duels && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
@@ -181,6 +216,7 @@ struct RootView: View {
                     HStack {
                         Button {
                             guard privateCallIngress.transfer(offer, observedOwner: privateRouteOwner) else { return }
+                            revokeQuickLookupRoute()
                             selectedTab = .duels
                         } label: {
                             Text(verbatim: privateCopy.open)
@@ -206,6 +242,11 @@ struct RootView: View {
                 .background(AppTheme.card)
             }
         }
+    }
+
+    private var observedTabs: some View {
+        let registeredPrivateOwner = privateRegisteredOwner
+        return tabs
         .onAppear {
             privateCallIngress.appear(privateRegisteredOwner)
             attemptBindColdOffer()
@@ -251,34 +292,75 @@ struct RootView: View {
         .preferredColorScheme(settings.theme.colorScheme)
         .environment(\.locale, settings.appLanguage.locale)
         .id(settings.appLanguage)
+    }
+
+    private var profileContent: some View {
+        observedTabs
+        .safeAreaInset(edge: .top) {
+            if settings.onboardingRecoveryRequired {
+                Text(AppLanguage.localized("Setup could not be confirmed. Dictionary remains available."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(AppTheme.card)
+            }
+        }
+        .onAppear {
+            rootAdsMount.visible = true
+            if reminderRootVisit == nil { reminderRootVisit = UUID() }
+            checkOnboarding()
+            reconcileRootAds()
+        }
+        .onDisappear {
+            rootAdsMount.visible = false
+            rootAdsMount.release()
+            if let visit = reminderRootVisit {
+                reminderRootVisit = nil
+                AmbientNotificationManager.shared.revokeLessonImmediately(rootVisit: visit)
+            }
+        }
+        .onChange(of: rootAdsOwner) { _, _ in reconcileRootAds() }
+        .onChange(of: rootAdsPresentationReady) { _, _ in reconcileRootAds() }
+        .onChange(of: AdsManager.shared.consentDrainGeneration) { _, _ in reconcileRootAds() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            reminderForegroundRevision = UUID()
+            checkOnboarding()
+            reconcileRootAds()
+        }
+        .onChange(of: settings.savedWordActivation) { _, _ in checkOnboarding() }
         .task(id: settings.activeProfileId) {
             AmbientNotificationManager.shared.registerCategoryAndDelegate()
             StoreKitManager.shared.startTransactionUpdatesListener(settings: settings)
             await StoreKitManager.shared.recomputeEntitlements(settings: settings)
-            AdsManager.shared.isChildProfileActive = settings.activeProfile.isChild
+            guard !Task.isCancelled else { return }
             AdsManager.shared.isAdsSuppressed = settings.adsRemovedEffective || settings.plusActive
             AdsManager.shared.installTimestampEpoch = settings.installTimestampEpoch
             // Preserve saved data until a dictionary upgrade can prove sense identity.
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
-            settings.replayPendingPracticeReceipts {
-                settings.activeProfile.kind == .adult &&
-                    settings.profiles.contains { $0.id == settings.activeProfileId && $0.kind == .adult }
-            }
+            replayAdultPractice()
             checkOnboarding()
             applyAdaptiveDefaultTab()
-            _ = await SupabaseSyncClient.shared.fetchRemoteConfigCached(settings: settings)
-            // On first launch the consent form waits until onboarding (and the optional test) is done.
-            if !showOnboarding { await AdsManager.shared.start() }
+            reconcileRootAds()
         }
-        .task(id: "\(settings.notificationsEnabled)-\(settings.routineAnchor.rawValue)-\(settings.lockScreenPrivate)-\(settings.studyMode.rawValue)-\(repository != nil)") {
-            guard let repository else { return }
+        .task(id: reminderTaskKey) { [key = reminderTaskKey] in
+            // No guard on repository: OFF, unknown owner or missing data
+            // must cancel previously accepted neutral requests.
             await AmbientNotificationManager.shared.scheduleDailyLesson(
-                enabled: settings.notificationsEnabled,
-                anchor: settings.routineAnchor,
-                cadence: settings.notificationCadence,
-                lockScreenPrivate: settings.lockScreenPrivate,
-                repository: repository,
-                studyMode: settings.studyMode
+                key: key,
+                stillCurrent: {
+                    !Task.isCancelled && reminderTaskKey == key &&
+                        (!key.foreground || AmbientReminderForeground.isCurrent(sceneActive: scenePhase == .active))
+                },
+                onAuthorizationUnavailable: {
+                    guard !Task.isCancelled, reminderTaskKey == key else { return }
+                    settings.disableReminderForUnavailablePermission(expected: key.authority.preferences)
+                }
+            )
+            guard !Task.isCancelled, reminderTaskKey == key else { return }
+            PushNotificationManager.shared.syncPreferences(
+                notificationsOptIn: settings.notificationsEnabled
             )
         }
         .onChange(of: settings.adsRemovedEffective) { _, removed in
@@ -287,37 +369,208 @@ struct RootView: View {
         .onChange(of: scenePhase) { oldPhase, phase in
             if oldPhase == .active && phase != .active { privateCallIngress.revokeRoute() }
             if phase == .active {
+                checkOnboarding()
                 attemptBindColdOffer()
-                settings.replayPendingPracticeReceipts {
-                    settings.activeProfile.kind == .adult &&
-                        settings.profiles.contains { $0.id == settings.activeProfileId && $0.kind == .adult }
-                }
+                replayAdultPractice()
                 Task { await StoreKitManager.shared.recomputeEntitlements(settings: settings) }
             }
+            reconcileRootAds()
         }
         .onChange(of: settings.activeProfile.kind) { _, newKind in
-            AdsManager.shared.isChildProfileActive = (newKind == .child)
+            reconcileRootAds()
             if newKind == .child && (selectedTab == .grammar || selectedTab == .duels) {
                 selectedTab = .learn
             }
         }
         .fullScreenCover(isPresented: $showOnboarding, onDismiss: {
-            Task { await AdsManager.shared.start() }
+            reconcileRootAds()
         }) {
-            // Current onboarding finishes into the app; its compatibility bool
-            // has no true-producing action. Do not infer a placement opt-in.
-            OnboardingView { _ in
-                settings.hasCompletedOnboarding = true
-                showOnboarding = false
+            // Completion is acknowledged by the original mounted setup
+            // after its synchronous setters and persisted marker readback.
+            // Never infer placement opt-in.
+            if let receipt = onboardingLaunch {
+                OnboardingView(launch: receipt, onFinish: {
+                    guard showOnboarding, onboardingLaunch == receipt, onboardingOwnerCurrent(receipt),
+                          settings.hasCompletedOnboarding, settings.onboardingPersistenceMarker == .completed
+                    else { return false }
+                    onboardingLaunch = nil
+                    showOnboarding = false
+                    return true
+                }, onRetry: {
+                    guard showOnboarding, onboardingLaunch == receipt, onboardingOwnerCurrent(receipt),
+                          settings.onboardingPersistenceMarker == .pending else { return }
+                    // Explicit retry only: preserve any previously written
+                    // choices as the fresh local baseline, not a completed setup.
+                    settings.hasCompletedOnboarding = false
+                    guard settings.onboardingPersistenceMarker == .pending, onboardingOwnerCurrent(receipt) else { return }
+                    guard let renewed = OnboardingLaunchReceipt.capture(
+                        settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
+                    onboardingLaunch = renewed
+                })
+                .id(receipt.id)
+                .environment(settings)
+            } else {
+                ContentUnavailableView(AppLanguage.localized("Could not save this change."),
+                                       systemImage: "exclamationmark.circle")
+                    .interactiveDismissDisabled()
             }
-            .environment(settings)
         }
         .fullScreenCover(item: $placementLaunch, onDismiss: {
-            Task { await AdsManager.shared.start() }
+            reconcileRootAds()
         }) { receipt in
             PracticeCheckLaunchPresentation(receipt: receipt)
                 .id(receipt.id)
                 .environment(settings)
+        }
+    }
+
+    /// Reads only the exact existing registry and mounted ModelContext; never
+    /// opens a replacement container or treats the fallback profile as consent.
+    @MainActor
+    private static func captureRootAdsOwner(settings: SettingsStore, context: ModelContext,
+                                            origin: SavedWordProfileOrigin?) -> WordGameMountedOwner? {
+        guard let owner = WordGameMountedOwner.capture(settings: settings, context: context, origin: origin),
+              owner.kind == .adult,
+              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
+              registry.active.id.utf8.elementsEqual(owner.profileID.utf8),
+              registry.active.role == owner.kind.rawValue,
+              registry.active.createdAtMs == owner.createdAtMs else { return nil }
+        return owner
+    }
+
+    @MainActor
+    private var reminderTaskKey: AmbientReminderTaskKey {
+        let owner: WordGameMountedOwner? = {
+            guard let origin = savedWordOrigin,
+                  let owner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: origin),
+                  let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
+                  registry.active.id.utf8.elementsEqual(owner.profileID.utf8),
+                  registry.active.role == owner.kind.rawValue,
+                  registry.active.createdAtMs == owner.createdAtMs else { return nil }
+            return owner
+        }()
+        return .init(
+            authority: .init(preferences: settings.reminderPreferences, owner: owner,
+                             repository: repository.map { ObjectIdentifier($0) },
+                             rootVisit: reminderRootVisit, language: settings.appLanguage),
+            foreground: AmbientReminderForeground.isCurrent(sceneActive: scenePhase == .active),
+            foregroundRevision: reminderForegroundRevision
+        )
+    }
+
+    @MainActor
+    private var rootAdsOwner: WordGameMountedOwner? {
+        Self.captureRootAdsOwner(settings: settings, context: modelContext, origin: savedWordOrigin)
+    }
+
+    private var rootAdsPresentationReady: Bool {
+        defaultTabApplied && settings.onboardingReleaseReady && !showOnboarding && !showPlacementTest &&
+        scenePhase == .active
+    }
+
+    /// A live check, separate from the root's settled captured presentation.
+    /// In a multi-scene ambiguity do not choose a different scene's presenter.
+    @MainActor
+    private static func rootAdsForeground(_ mount: RootAdsMount, liveReady: Bool) -> Bool {
+        guard UIApplication.shared.applicationState == .active else { return false }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        // Count all connected window scenes, even background ones. Otherwise
+        // an older background root could adopt another scene's sole active window.
+        guard scenes.count == 1, let scene = scenes.first else { return false }
+        return mount.permitsPresentation(liveReady: liveReady, connectedSceneCount: scenes.count,
+            foregroundScene: scene.activationState == .foregroundActive,
+            keyWindowCount: scene.windows.filter(\.isKeyWindow).count)
+    }
+
+    @MainActor
+    private func reconcileRootAds() {
+        let mount = rootAdsMount
+        let manager = AdsManager.shared
+        guard mount.visible else { mount.release(); return }
+        guard let expected = rootAdsOwner else {
+            mount.release()
+            // No authority is bound for unknown or child. Set the global
+            // child guard only for an actually registered mounted child, not
+            // a fallback profile or a disappearing older root.
+            if let child = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: savedWordOrigin),
+               child.kind == .child,
+               let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
+               registry.active.id.utf8.elementsEqual(child.profileID.utf8),
+               registry.active.role == child.kind.rawValue,
+               registry.active.createdAtMs == child.createdAtMs {
+                manager.isChildProfileActive = true
+            }
+            return
+        }
+
+        if mount.owner != expected || mount.authority == nil {
+            mount.release()
+            mount.owner = expected
+            let capturedSettings = settings
+            let capturedContext = modelContext
+            let capturedOrigin = savedWordOrigin
+            let stable: @MainActor () -> Bool = { [weak mount] in
+                guard let mount else { return false }
+                let current = Self.captureRootAdsOwner(settings: capturedSettings, context: capturedContext,
+                                                        origin: capturedOrigin)
+                return mount.owns(expected, observed: current)
+            }
+            // Re-read the mounted SwiftUI State cells synchronously at every
+            // dispatch, not just the cached value assigned by onChange.
+            let livePresentationReady: @MainActor () -> Bool = {
+                defaultTabApplied && capturedSettings.onboardingReleaseReady &&
+                !showOnboarding && placementLaunch == nil
+            }
+            let authority = AdsManager.AdultAuthority(stillCurrent: stable, mayDispatch: { [weak mount] in
+                guard let mount, stable() else { return false }
+                return Self.rootAdsForeground(mount, liveReady: livePresentationReady())
+            })
+            guard stable() else { mount.release(); return }
+            manager.isChildProfileActive = false
+            manager.bindAdultAuthority(authority)
+            mount.authority = authority
+        }
+        mount.presentationReady = rootAdsPresentationReady
+        manager.isAdsSuppressed = settings.adsRemovedEffective || settings.plusActive
+        guard let authority = mount.authority, manager.admitsAdSdkStart(authority) else { return }
+        // Existing manager serializes exact UMP operations and actual SDK-leg
+        // state. Only foreground/owner/modal/drain events retry, not a polling loop.
+        Task { @MainActor [weak mount] in
+            guard mount?.authority === authority, manager.admitsAdSdkStart(authority) else { return }
+            await manager.start(authority: authority)
+        }
+    }
+
+    private var linkedContent: some View {
+        let renderedPrivateVisit = privateCallIngress.rootVisit
+        let renderedPrivateEpoch = privateCallIngress.routeEpoch
+        let renderedLookupRoot = currentQuickLookupRootFrame
+        let lookupOwner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: savedWordOrigin)
+        return profileContent
+        .onAppear {
+            if quickLookupRootVisit == nil {
+                quickLookupRootVisit = UUID()
+                quickLookupRouteGeneration = UUID()
+            }
+        }
+        .onDisappear {
+            retireUnmountedPublicGraded()
+            quickLookupRootVisit = nil
+            revokeQuickLookupRoute()
+        }
+        .onChange(of: lookupOwner) { _, _ in retireUnmountedPublicGraded(); revokeQuickLookupRoute() }
+        .onChange(of: settings.dictionaryModeActivation) { _, _ in retireUnmountedPublicGraded(); revokeQuickLookupRoute() }
+        .onChange(of: repository.map { ObjectIdentifier($0) }) { _, _ in retireUnmountedPublicGraded(); revokeQuickLookupRoute() }
+        .onChange(of: selectedTab) { _, _ in retireUnmountedPublicGraded(); revokeQuickLookupRoute() }
+        .onChange(of: quickLookupOtherModal) { _, _ in revokeQuickLookupRoute() }
+        .onChange(of: gradedOtherPresentation) { _, _ in retireUnmountedPublicGraded() }
+        .onChange(of: pendingDuelInviteCode) { _, _ in retireUnmountedPublicGraded(); revokeQuickLookupRoute() }
+        .onChange(of: scenePhase) { _, _ in retireUnmountedPublicGraded(); revokeQuickLookupRoute() }
+        .onChange(of: settings.appLanguage) { _, _ in revokeQuickLookupRoute() }
+        .onChange(of: settings.onboardingReleaseReady) { _, _ in retireUnmountedPublicGraded(); revokeQuickLookupRoute() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            retireUnmountedPublicGraded()
+            revokeQuickLookupRoute()
         }
         .task {
             if let top = try? await repository?.spotlightEntries(mode: settings.mode, limit: 250) {
@@ -326,29 +579,39 @@ struct RootView: View {
         }
         .onContinueUserActivity(CSSearchableItemActionType) { activity in
             if let id = SpotlightIndexer.entryId(from: activity) {
+                revokeQuickLookupRoute()
                 privateCallIngress.revokeRoute()
                 selectedTab = .dictionary
                 deepLinkEntryId = id
             }
         }
         .onOpenURL { url in
-            handleIncomingURL(url, renderedPrivateVisit: renderedPrivateVisit, renderedPrivateEpoch: renderedPrivateEpoch)
+            handleIncomingURL(url, renderedPrivateVisit: renderedPrivateVisit, renderedPrivateEpoch: renderedPrivateEpoch,
+                                  renderedLookupRoot: renderedLookupRoot)
         }
         .onReceive(NotificationCenter.default.publisher(for: .zabonomuzDeepLink)) { note in
             if let url = note.object as? URL {
-                handleIncomingURL(url, renderedPrivateVisit: renderedPrivateVisit, renderedPrivateEpoch: renderedPrivateEpoch)
+                handleIncomingURL(url, renderedPrivateVisit: renderedPrivateVisit, renderedPrivateEpoch: renderedPrivateEpoch,
+                                  renderedLookupRoot: renderedLookupRoot)
             }
         }
-        .sheet(isPresented: Binding(
-            get: { quickLookupQuery != nil },
-            set: { if !$0 { quickLookupQuery = nil } }
-        )) {
-            if let q = quickLookupQuery {
-                QuickLookupSheetView(query: q) { entryId in
-                    selectedTab = .dictionary
-                    deepLinkEntryId = entryId
-                }
-                .environment(settings)
+    }
+
+    var body: some View {
+        linkedContent
+        .sheet(item: Binding<GlobalQuickLookupLaunch?>(
+            get: { quickLookupLaunch },
+            set: { if $0 == nil, quickLookupLaunch != nil { revokeQuickLookupRoute() } }
+        )) { launch in
+            if quickLookupParentCurrent(launch) {
+                // Existing dictionary destination accepts only a raw numeric ID.
+                // The admitted preview is read-only; no unqualified route transfer.
+                QuickLookupSheetView(query: launch.query, globalLaunch: launch,
+                    globalParentCurrent: { quickLookupParentCurrent(launch) }) { _ in }
+                    .id(launch.id)
+                    .environment(settings)
+            } else {
+                ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
             }
         }
         .fullScreenCover(item: $quickPractice) { receipt in
@@ -414,9 +677,25 @@ struct RootView: View {
             ReaderView()
                 .environment(settings)
         }
-        .fullScreenCover(isPresented: $showGradedReader) {
-            GradedReaderView()
-                .environment(settings)
+        .fullScreenCover(isPresented: $showGradedReader, onDismiss: {
+            gradedLaunchReceipt = nil
+            gradedPublicReceipt = nil
+            gradedPublicMountedID = nil
+            gradedPresentationID = nil
+        }) {
+            if let receipt = gradedLaunchReceipt, receipt.id == gradedPresentationID,
+               receipt.admits(owner: GradedReaderParentScope.registeredOwner(settings: settings, context: modelContext, mountedOrigin: savedWordOrigin),
+                              repositoryID: repository.map { ObjectIdentifier($0) }) {
+                GradedReaderView(launchReceipt: receipt).id(receipt.id).environment(settings)
+            } else if let receipt = gradedPublicReceipt, receipt.id == gradedPresentationID,
+                      receipt.admits(owner: WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: savedWordOrigin),
+                                    repositoryID: repository.map { ObjectIdentifier($0) }) {
+                GradedReaderView(publicLaunchReceipt: receipt,
+                                 publicMountAdmission: { admitPublicGradedMount(receipt) }).id(receipt.id).environment(settings)
+            } else {
+                ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
+                Button(AppLanguage.localized("Close")) { showGradedReader = false }
+            }
         }
         .fullScreenCover(isPresented: $showWritingStudio) {
             WritingStudioView()
@@ -444,19 +723,107 @@ struct RootView: View {
         PrivateCallIngressOwner.capture(settings: settings, context: modelContext, mountedOrigin: savedWordOrigin)
     }
 
-    private var privateCompetingModal: Bool {
+    @MainActor
+    private var rootGradedParentScope: GradedReaderParentScope? {
+        guard quickLookupRootVisit != nil else { return nil }
+        // Reuse the Root visit and generation already rotated by modal/tab,
+        // owner, foreground and repository changes. The child cannot mint its own.
+        return GradedReaderParentScope.capture(settings: settings, context: modelContext, mountedOrigin: savedWordOrigin,
+            repository: repository, visit: quickLookupRouteGeneration,
+            eligible: selectedTab == .dictionary && rootAdsMount.visible && settings.onboardingReleaseReady &&
+                !settings.activeProfile.isChild && scenePhase == .active && UIApplication.shared.applicationState == .active &&
+                pendingDuelInviteCode.isEmpty && !privateCompetingModal && gradedPresentationID == nil)
+    }
+
+    @MainActor
+    private func retireUnmountedPublicGraded() {
+        if let receipt = gradedPublicReceipt, gradedPublicMountedID != receipt.id {
+            gradedPublicReceipt = nil
+        }
+    }
+
+    @MainActor
+    private func admitPublicGradedMount(_ receipt: GradedReaderPublicLaunchReceipt) -> Bool {
+        guard receipt.admitsInitialMount(pending: gradedPublicReceipt, presentationID: gradedPresentationID,
+              mountedID: gradedPublicMountedID, parentVisit: quickLookupRootVisit,
+              owner: WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: savedWordOrigin),
+              repositoryID: repository.map { ObjectIdentifier($0) },
+              foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
+              ownCoverPresented: showGradedReader,
+              otherPresentation: gradedOtherPresentation || selectedTab != .dictionary ||
+                  !rootAdsMount.visible || !settings.onboardingReleaseReady ||
+                  settings.activeProfile.isChild || !pendingDuelInviteCode.isEmpty) else { return false }
+        gradedPublicMountedID = receipt.id
+        return true
+    }
+
+    @MainActor
+    private func openRootGradedReader(_ rendered: GradedReaderParentScope?) {
+        let current = rootGradedParentScope
+        guard let rendered, rendered == current, gradedPresentationID == nil,
+              let parentVisit = quickLookupRootVisit else { return }
+        let id = UUID()
+        gradedLaunchReceipt = rendered.receipt(current: current, id: id)
+        gradedPublicReceipt = rendered.publicReceipt(current: current, id: id, parentVisit: parentVisit)
+        gradedPresentationID = id
+        revokeQuickLookupRoute()
+        privateCallIngress.revokeRoute()
+        showGradedReader = true
+    }
+
+    private var gradedOtherPresentation: Bool {
+        quickLookupLaunch != nil || gradedOtherModal
+    }
+
+    private var quickLookupOtherModal: Bool { showGradedReader || gradedOtherModal }
+
+    private var gradedOtherModal: Bool {
         showOnboarding || showPlacementTest || pendingGrammarPlacement != nil ||
-        showYouSheet || quickLookupQuery != nil || quickPractice != nil ||
-        showListening || showReader || showGradedReader || showWritingStudio ||
+        showYouSheet || quickPractice != nil ||
+        showListening || showReader || showWritingStudio ||
         showPronunciationLab || showFluencySprint || showGrammarFsrsReview ||
         requestedGrammarUnit != nil || requestedGrammarTopic != nil || requestedMediaId != nil
+    }
+
+    private var privateCompetingModal: Bool {
+        quickLookupLaunch != nil || quickLookupOtherModal
+    }
+
+    @MainActor
+    private var currentQuickLookupRootFrame: GlobalQuickLookupRootFrame? {
+        guard let rootVisit = quickLookupRootVisit, rootAdsMount.visible,
+              defaultTabApplied, settings.onboardingReleaseReady, !quickLookupOtherModal,
+              pendingDuelInviteCode.isEmpty, scenePhase == .active,
+              UIApplication.shared.applicationState == .active,
+              let owner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: savedWordOrigin),
+              let repository else { return nil }
+        // Do not adopt a different scene's sole active window or infer a cold
+        // default owner. The original observed scene is part of the receipt.
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard scenes.count == 1, let scene = scenes.first, scene.activationState == .foregroundActive,
+              scene.windows.filter(\.isKeyWindow).count == 1 else { return nil }
+        return .init(rootVisit: rootVisit, routeGeneration: quickLookupRouteGeneration,
+            route: String(describing: selectedTab), sceneID: ObjectIdentifier(scene), owner: owner,
+            repositoryID: ObjectIdentifier(repository), mode: settings.mode,
+            modeActivation: settings.dictionaryModeActivation)
+    }
+
+    @MainActor
+    private func quickLookupParentCurrent(_ launch: GlobalQuickLookupLaunch) -> Bool {
+        launch.matches(quickLookupLaunch, observed: currentQuickLookupRootFrame)
+    }
+
+    @MainActor
+    private func revokeQuickLookupRoute() {
+        quickLookupLaunch = nil
+        quickLookupRouteGeneration = UUID()
     }
 
     @MainActor
     private var privateRouteOwner: PrivateCallIngressOwner? {
         // Cold or not-yet-mounted arrivals are deliberately held; no
         // delayed startup binding to an arbitrary default learner.
-        guard defaultTabApplied, settings.hasCompletedOnboarding, !privateCompetingModal,
+        guard defaultTabApplied, settings.onboardingReleaseReady, !privateCompetingModal,
               scenePhase == .active, UIApplication.shared.applicationState == .active,
               pendingDuelInviteCode.isEmpty else { return nil }
         return privateRegisteredOwner
@@ -481,10 +848,18 @@ struct RootView: View {
     }
 
     @MainActor
+    private func replayAdultPractice() {
+        let activation = settings.savedWordActivation
+        // SettingsStore also requires a unique adult profile for the journal key.
+        settings.replayPendingPracticeReceipts {
+            settings.savedWordActivation == activation && settings.activeProfile.kind == .adult
+        }
+    }
+
     private func attemptBindColdOffer() {
         privateCallIngress.bindColdOffer(
             defaultTabApplied: defaultTabApplied,
-            hasCompletedOnboarding: settings.hasCompletedOnboarding,
+            hasCompletedOnboarding: settings.onboardingReleaseReady,
             competingModal: privateCompetingModal,
             sceneActive: scenePhase == .active && UIApplication.shared.applicationState == .active,
             observedOwner: pendingDuelInviteCode.isEmpty ? privateRegisteredOwner : nil
@@ -492,10 +867,28 @@ struct RootView: View {
     }
 
     @MainActor
-    private func handleIncomingURL(_ url: URL, renderedPrivateVisit: UUID?, renderedPrivateEpoch: UUID) {
+    private func handleIncomingURL(_ url: URL, renderedPrivateVisit: UUID?, renderedPrivateEpoch: UUID,
+                                   renderedLookupRoot: GlobalQuickLookupRootFrame?) {
         let parsed = StrictAppLinks.parse(url)
+        if case .lookup(let query)? = parsed {
+            // The existing private route epoch also notices root interactions
+            // before an old rendered ingress callback can run. Verify it before
+            // the normal competing-link revocation below.
+            let admitted: GlobalQuickLookupLaunch?
+            if quickLookupLaunch == nil, renderedPrivateVisit == privateCallIngress.rootVisit,
+               renderedPrivateEpoch == privateCallIngress.routeEpoch {
+                admitted = GlobalQuickLookupLaunch.admit(query: query, rendered: renderedLookupRoot,
+                    observed: currentQuickLookupRootFrame)
+            } else { admitted = nil }
+            privateCallIngress.revokeRoute()
+            if let admitted { quickLookupLaunch = admitted }
+            else { revokeQuickLookupRoute() }
+            // Cold/unregistered/stale ingress is discarded, not saved for the
+            // next owner or displayed as an unbound query.
+            return
+        }
         if case .privateCall(let capability)? = parsed {
-            let isColdStartup = !defaultTabApplied || !settings.hasCompletedOnboarding ||
+            let isColdStartup = !defaultTabApplied || !settings.onboardingReleaseReady ||
                 privateRegisteredOwner == nil || renderedPrivateVisit == nil
             if isColdStartup {
                 privateCallIngress.captureColdOffer(capability)
@@ -503,8 +896,12 @@ struct RootView: View {
                 privateCallIngress.receive(capability, renderedVisit: renderedPrivateVisit,
                                            renderedEpoch: renderedPrivateEpoch, observedOwner: privateRouteOwner)
             }
+            // Preserve the existing private-call admission above, which saw
+            // the actual competing lookup state, then retire the lookup.
+            revokeQuickLookupRoute()
             return
         }
+        revokeQuickLookupRoute()
         // Even malformed or competing VIEW deliveries retire the prior
         // ephemeral capability; no behavior change for existing valid routes.
         privateCallIngress.revokeRoute()
@@ -513,8 +910,8 @@ struct RootView: View {
         case .dictionaryEntry(let id):
             selectedTab = .dictionary
             deepLinkEntryId = id
-        case .lookup(let query):
-            quickLookupQuery = query
+        case .lookup:
+            return // handled only by the original warm-root admission above
         case .grammar(let id):
             guard canOpenAdultLinkRoute else { return }
             selectedTab = .grammar
@@ -549,18 +946,42 @@ struct RootView: View {
         }
     }
 
-    /// Shows onboarding on a true first launch. Users who already have saved words, history or study
-    /// progress (from before onboarding existed) are marked done silently.
+    @MainActor
+    private func onboardingOwnerCurrent(_ receipt: OnboardingLaunchReceipt) -> Bool {
+        scenePhase == .active && UIApplication.shared.applicationState == .active &&
+            receipt.matchesOwner(settings: settings, context: modelContext, origin: savedWordOrigin)
+    }
+
+    /// Legacy usage is a one-time fallback only while the marker is absent.
+    /// Once pending was written, interrupted setup must never bypass itself.
+    @MainActor
     private func checkOnboarding() {
-        guard !settings.hasCompletedOnboarding else { return }
-        let hasData = ((try? modelContext.fetchCount(FetchDescriptor<HistoryItem>())) ?? 0) > 0
-            || ((try? modelContext.fetchCount(FetchDescriptor<FavoriteItem>())) ?? 0) > 0
-            || ((try? modelContext.fetchCount(FetchDescriptor<FlashcardProgress>())) ?? 0) > 0
-        if hasData {
-            settings.hasCompletedOnboarding = true
-        } else {
-            showOnboarding = true
+        guard !settings.hasCompletedOnboarding, !settings.onboardingRecoveryRequired,
+              scenePhase == .active,
+              UIApplication.shared.applicationState == .active,
+              let initial = OnboardingLaunchReceipt.capture(
+                settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
+        if showOnboarding, let previous = onboardingLaunch, previous.owner == initial.owner { return }
+        if settings.allowsLegacyOnboardingDiscovery {
+            // No swallowed fetch failure may be mistaken for positive legacy evidence.
+            let counts = [try? modelContext.fetchCount(FetchDescriptor<HistoryItem>()),
+                          try? modelContext.fetchCount(FetchDescriptor<FavoriteItem>()),
+                          try? modelContext.fetchCount(FetchDescriptor<FlashcardProgress>())]
+            if counts.contains(where: { ($0 ?? 0) > 0 }), onboardingOwnerCurrent(initial) {
+                settings.hasCompletedOnboarding = true
+                if settings.onboardingPersistenceMarker == .completed && onboardingOwnerCurrent(initial) { return }
+                // A failed legacy acknowledgement cannot enable the next route.
+                settings.hasCompletedOnboarding = false
+            }
         }
+        guard onboardingOwnerCurrent(initial) else { return }
+        // Explicitly persist pending before opening the first-run cover.
+        settings.hasCompletedOnboarding = false
+        guard settings.onboardingPersistenceMarker == .pending, onboardingOwnerCurrent(initial),
+              let launch = OnboardingLaunchReceipt.capture(
+                settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
+        onboardingLaunch = launch
+        showOnboarding = true
     }
 
     /// Re-links saved Favorites, History, and Flashcards by `(lang, headword)` whenever `dictionary.sqlite`
@@ -706,8 +1127,26 @@ private struct MediaSheetTarget: Identifiable {
     let id: String
 }
 
+private final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        PushNotificationManager.shared.configure()
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        PushNotificationManager.shared.handleAPNsDeviceToken(deviceToken)
+    }
+}
+
 @main
 struct TajikDictionaryApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var settings: SettingsStore
     private let repository = try? DictionaryRepository()
 

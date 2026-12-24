@@ -242,3 +242,111 @@ final class AppLanguageTests: XCTestCase {
         XCTAssertEqual(AppLanguage.defaultLanguage(from: ["tg-TJ", "en-US"]), .russian)
     }
 }
+
+@MainActor
+final class AdultAdsAdmissionTests: XCTestCase {
+    func testUnknownChildAndRetiredAuthorityAreDenied() {
+        let manager = AdsManager.shared
+        let oldChild = manager.isChildProfileActive
+        let unknown = AdsManager.AdultAuthority { false }
+        let first = AdsManager.AdultAuthority { true }
+        let replacement = AdsManager.AdultAuthority { true }
+        defer {
+            manager.releaseAdultAuthority(first)
+            manager.releaseAdultAuthority(replacement)
+            manager.isChildProfileActive = oldChild
+        }
+        manager.isChildProfileActive = false
+        manager.bindAdultAuthority(unknown)
+        XCTAssertFalse(manager.admitsAdSdkStart(unknown))
+        manager.bindAdultAuthority(first)
+        XCTAssertTrue(manager.admitsAdSdkStart(first))
+        manager.isChildProfileActive = true
+        XCTAssertFalse(manager.admitsAdSdkStart(first))
+        manager.isChildProfileActive = false
+        manager.bindAdultAuthority(first)
+        XCTAssertFalse(manager.admitsAdSdkStart(first))
+        manager.bindAdultAuthority(replacement)
+        XCTAssertTrue(manager.admitsAdSdkStart(replacement))
+        manager.releaseAdultAuthority(first)
+        XCTAssertTrue(manager.admitsAdSdkStart(replacement))
+    }
+
+    func testStaleBindCannotRevokeCurrentAdultAndFocusIsNotIdentity() {
+        let manager = AdsManager.shared
+        let oldChild = manager.isChildProfileActive
+        var firstCurrent = true
+        var focused = true
+        let a = AdsManager.AdultAuthority { firstCurrent }
+        let b = AdsManager.AdultAuthority(stillCurrent: { true }, mayDispatch: { focused })
+        let unknown = AdsManager.AdultAuthority { false }
+        defer {
+            manager.releaseAdultAuthority(a)
+            manager.releaseAdultAuthority(b)
+            manager.isChildProfileActive = oldChild
+        }
+        manager.isChildProfileActive = false
+        manager.bindAdultAuthority(a)
+        firstCurrent = false
+        manager.bindAdultAuthority(b)
+        manager.bindAdultAuthority(a)
+        manager.bindAdultAuthority(unknown)
+        XCTAssertTrue(manager.admitsAdSdkStart(b))
+        focused = false
+        XCTAssertFalse(manager.admitsAdSdkStart(b))
+        focused = true
+        XCTAssertTrue(manager.admitsAdSdkStart(b))
+    }
+
+    func testPendingFallbackIsExactProofScopedAndTakenOnlyOnce() {
+        let fallback = DeferredGoogleFallback()
+        let original = NSObject()
+        let newConsent = NSObject()
+        fallback.deferFor(original)
+        XCTAssertTrue(fallback.pendingFor(original))
+        XCTAssertFalse(fallback.pendingFor(nil))
+        XCTAssertFalse(fallback.takeFor(newConsent))
+        XCTAssertTrue(fallback.pendingFor(original))
+        XCTAssertTrue(fallback.takeFor(original))
+        XCTAssertFalse(fallback.takeFor(original))
+        fallback.deferFor(original)
+        fallback.clear()
+        XCTAssertFalse(fallback.pendingFor(original))
+    }
+
+    func testSDKLegDoesNotRetryUnknownOrAcceptLateAcknowledgement() {
+        let unknown = SdkInitLeg()
+        XCTAssertFalse(unknown.isDispatched)
+        XCTAssertTrue(unknown.begin())
+        XCTAssertTrue(unknown.isDispatched)
+        unknown.finish(false)
+        unknown.finish(true)
+        XCTAssertFalse(unknown.acknowledged)
+        XCTAssertFalse(unknown.begin())
+        let other = SdkInitLeg()
+        XCTAssertTrue(other.begin())
+        other.finish(true)
+        other.finish(false)
+        XCTAssertTrue(other.acknowledged)
+        XCTAssertFalse(other.begin())
+    }
+
+    func testPredicateMustStillBeTrueAtAdmission() {
+        let manager = AdsManager.shared
+        let oldChild = manager.isChildProfileActive
+        var current = true
+        let owner = AdsManager.AdultAuthority { current }
+        defer {
+            manager.releaseAdultAuthority(owner)
+            manager.isChildProfileActive = oldChild
+        }
+        manager.isChildProfileActive = false
+        manager.bindAdultAuthority(owner)
+        XCTAssertTrue(manager.admitsAdSdkStart(owner))
+        current = false
+        XCTAssertFalse(manager.admitsAdSdkStart(owner))
+        current = true
+        manager.bindAdultAuthority(owner)
+        XCTAssertFalse(manager.admitsAdSdkStart(owner))
+    }
+}

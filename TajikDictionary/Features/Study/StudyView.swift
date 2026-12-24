@@ -1,13 +1,21 @@
+import Foundation
 import SwiftData
 import SwiftUI
+import UIKit
 
-struct StudyCard: Identifiable {
+struct StudyCard: Identifiable, Equatable {
     var id: Int64 { entryId }
     let entryId: Int64
     let language: Language
     let headword: String
     let preview: String
     let imageKey: String?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.entryId == rhs.entryId && lhs.language == rhs.language &&
+            lhs.headword.utf8.elementsEqual(rhs.headword.utf8) &&
+            lhs.preview.utf8.elementsEqual(rhs.preview.utf8) && lhs.imageKey == rhs.imageKey
+    }
 
     init(entryId: Int64, language: Language, headword: String, preview: String, imageKey: String? = nil) {
         self.entryId = entryId
@@ -18,6 +26,242 @@ struct StudyCard: Identifiable {
     }
 }
 
+/// Full stored row preimage, not just an integer ID or current dictionary text.
+struct StudyProgressEvidence: Equatable {
+    let entryID: Int64
+    let lang: Data
+    let headword: Data
+    let preview: Data
+    let state: String
+    let numbers: [Int]
+    let realNumbers: [Double]
+    let nextReviewAt: Date
+    let lastReviewedAt: Date?
+    let known: Bool
+    let suspended: Bool
+
+    init(_ row: FlashcardProgress) {
+        entryID = row.entryId
+        lang = Data(row.lang.utf8)
+        headword = Data(row.headword.utf8)
+        preview = Data(row.preview.utf8)
+        state = row.vocabState
+        numbers = [row.repetitions, row.intervalDays, row.masteryStage, row.lapses,
+                   row.recognitionReps, row.productionReps, row.contextReps, row.listeningReps,
+                   row.formReps, row.collocationReps, row.calibratedGuesses, row.overconfidentErrors]
+        realNumbers = [row.easeFactor, row.stabilityDays, row.difficulty]
+        nextReviewAt = row.nextReviewAt
+        lastReviewedAt = row.lastReviewedAt
+        known = row.isKnownSkipped
+        suspended = row.isSuspended
+    }
+
+    func matches(_ card: StudyCard, now: Date) -> Bool {
+        entryID == card.entryId && lang == Data(card.language.rawValue.utf8) &&
+            headword == Data(card.headword.utf8) && preview == Data(card.preview.utf8) &&
+            !known && !suspended && state != VocabState.known.rawValue &&
+            state != VocabState.suspended.rawValue && VocabState(rawValue: state) != nil &&
+            numbers.allSatisfy { $0 >= 0 && $0 < Int.max / 4 } && (0...4).contains(numbers[2]) &&
+            realNumbers.allSatisfy { $0.isFinite && $0 >= 0 } &&
+            nextReviewAt.timeIntervalSinceReferenceDate.isFinite &&
+            (lastReviewedAt.map { $0.timeIntervalSinceReferenceDate.isFinite && $0 <= now } ?? true)
+    }
+}
+
+struct StudyStoredProgress: Equatable {
+    let rowID: PersistentIdentifier
+    let evidence: StudyProgressEvidence
+    init(_ row: FlashcardProgress) {
+        rowID = row.persistentModelID
+        evidence = StudyProgressEvidence(row)
+    }
+}
+
+struct StudyStoredFavorite: Equatable {
+    let rowID: PersistentIdentifier
+    let entryID: Int64
+    let lang: Data
+    let headword: Data
+    let preview: Data
+    let addedAt: Date
+
+    init(_ row: FavoriteItem) {
+        rowID = row.persistentModelID
+        entryID = row.entryId
+        lang = Data(row.lang.utf8)
+        headword = Data(row.headword.utf8)
+        preview = Data(row.preview.utf8)
+        addedAt = row.addedAt
+    }
+
+    func matches(_ card: StudyCard) -> Bool {
+        entryID == card.entryId && lang == Data(card.language.rawValue.utf8) &&
+            headword == Data(card.headword.utf8) && preview == Data(card.preview.utf8) &&
+            addedAt.timeIntervalSinceReferenceDate.isFinite
+    }
+}
+
+struct StudyOwnedDeckCard: Equatable {
+    let card: StudyCard
+    let preimage: StudyStoredProgress?
+    let favorite: StudyStoredFavorite?
+
+    init(card: StudyCard, preimage: StudyStoredProgress?, favorite: StudyStoredFavorite? = nil) {
+        self.card = card
+        self.preimage = preimage
+        self.favorite = favorite
+    }
+}
+
+struct StudyReviewToken: Equatable {
+    let visit: UUID
+    let generation: UUID
+    let index: Int
+    let card: StudyCard
+
+    func matches(visit: UUID?, generation: UUID, index: Int, card: StudyCard?) -> Bool {
+        self.visit == visit && self.generation == generation && self.index == index && self.card == card
+    }
+}
+
+private struct StudyDayEvidence: Equatable {
+    let key: String
+    let numbers: [Int]
+    init(_ row: DailyStudyLog) {
+        key = row.dateKey
+        numbers = [row.wordsReviewed, row.wordsLearned, row.xpEarned, row.roundsCompleted,
+                   row.studySeconds, row.correctReviews]
+    }
+}
+
+/// Classic recognition scheduling, not a numeric lookup or ambient-context write.
+/// Every eligible action stages one exact row and one daily log in an isolated
+/// writer. A separate fresh context confirms both after the throwing save.
+@MainActor
+enum StudyClassicOwnedWriter {
+    static func commit(_ item: StudyOwnedDeckCard, proof: QualifiedFavoriteSnapshotProof,
+                       rating: ReviewRating, responseMs: Int64,
+                       now: Date, container: ModelContainer, authorize: () -> Bool,
+                       beforeSave: () throws -> Void = {}) throws {
+        let card = item.card
+        guard proof.identity.entryID == card.entryId, card.language == proof.mode.base,
+              proof.previewTarget == proof.mode.translationTarget(for: card.language).rawValue,
+              proof.lang.utf8.elementsEqual(card.language.rawValue.utf8),
+              proof.headword.utf8.elementsEqual(card.headword.utf8),
+              proof.preview.utf8.elementsEqual(card.preview.utf8),
+              FavoriteEntryFingerprint.isValidID(card.entryId),
+              QualifiedFavoriteSnapshotFields.validRequiredText(card.headword),
+              QualifiedFavoriteSnapshotFields.validRequiredText(card.preview),
+              responseMs >= 0, now.timeIntervalSinceReferenceDate.isFinite else {
+            throw WordGameOwnedWriteError.notAttempted
+        }
+        let key = WordGameEngine.dateKey(for: now)
+        let id = card.entryId
+        var cardQuery = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
+        cardQuery.fetchLimit = 2
+        var dayQuery = FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == key })
+        dayQuery.fetchLimit = 2
+        var favoriteQuery = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+        favoriteQuery.fetchLimit = 2
+
+        let expected = try WordGameOwnedWriter.transaction(
+            container: container, authorize: authorize, beforeSave: beforeSave
+        ) { context -> (StudyProgressEvidence, StudyDayEvidence) in
+            let rows = try context.fetch(cardQuery)
+            guard rows.count <= 1, rows.first.map(StudyStoredProgress.init) == item.preimage,
+                  item.preimage?.evidence.matches(card, now: now) ?? true else {
+                throw WordGameOwnedWriteError.notAttempted
+            }
+            // Even a fresh practice row cannot adopt a legacy ID with a
+            // conflicting or changed historical favorite. Never update it.
+            let favorites = try context.fetch(favoriteQuery)
+            guard favorites.count <= 1, favorites.first.map(StudyStoredFavorite.init) == item.favorite,
+                  item.favorite?.matches(card) ?? true else { throw WordGameOwnedWriteError.notAttempted }
+            let existing = rows.first
+            let daily = try context.fetch(dayQuery)
+            guard daily.count <= 1 else { throw WordGameOwnedWriteError.notAttempted }
+            let currentFsrs = existing.map {
+                FsrsState(stabilityDays: $0.stabilityDays, difficulty: $0.difficulty,
+                    reps: $0.repetitions, lapses: $0.lapses,
+                    vocabState: VocabState(rawValue: $0.vocabState) ?? .learning,
+                    recognitionReps: $0.recognitionReps, productionReps: $0.productionReps,
+                    contextReps: $0.contextReps, listeningReps: $0.listeningReps,
+                    formReps: $0.formReps, collocationReps: $0.collocationReps,
+                    calibratedGuesses: $0.calibratedGuesses, overconfidentErrors: $0.overconfidentErrors)
+            } ?? FsrsState()
+            let fsrsRating: FsrsRating = switch rating {
+            case .again: .again
+            case .good: .good
+            case .easy: .easy
+            }
+            let elapsedDays = existing?.lastReviewedAt.map {
+                max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds)
+            } ?? 0.0
+            let result = FsrsScheduler.review(current: currentFsrs, rating: fsrsRating,
+                elapsedDays: elapsedDays, now: now, context: ReviewContext(skill: .recognition))
+            let eval = WordGameEngine.evaluateClassicFlashcard(existing: existing?.snapshot,
+                entryId: id, rating: rating, intervalDays: max(1, result.intervalDays),
+                nextDue: result.nextReviewAt, now: now)
+            let row = existing ?? FlashcardProgress(entryId: id, lang: card.language.rawValue,
+                                                     headword: card.headword, preview: card.preview)
+            if existing == nil { context.insert(row) }
+            row.repetitions = result.state.reps
+            row.intervalDays = max(1, result.intervalDays)
+            row.nextReviewAt = result.nextReviewAt
+            row.masteryStage = eval.updated.masteryStage
+            row.stabilityDays = result.state.stabilityDays
+            row.lapses = result.state.lapses
+            row.lastReviewedAt = now
+            row.isKnownSkipped = false
+            row.difficulty = result.state.difficulty
+            row.vocabState = result.state.vocabState.rawValue
+            row.recognitionReps = result.state.recognitionReps
+            row.productionReps = result.state.productionReps
+            row.contextReps = result.state.contextReps
+            row.listeningReps = result.state.listeningReps
+            row.formReps = result.state.formReps
+            row.collocationReps = result.state.collocationReps
+            row.calibratedGuesses = result.state.calibratedGuesses
+            row.overconfidentErrors = result.state.overconfidentErrors
+            // Keep the stored raw text, ease and flags not changed by this
+            // classic scheduler. A failed first review is not learned.
+            let today = daily.first ?? DailyStudyLog(dateKey: key)
+            if daily.isEmpty { context.insert(today) }
+            let old = StudyDayEvidence(today)
+            guard old.numbers.allSatisfy({ $0 >= 0 && $0 < Int.max - 120 }),
+                  eval.xpAwarded >= 0 && eval.xpAwarded <= 120 else {
+                throw WordGameOwnedWriteError.notAttempted
+            }
+            today.wordsReviewed += 1
+            if eval.newlyLearned && eval.isCorrect { today.wordsLearned += 1 }
+            today.xpEarned += eval.xpAwarded
+            today.studySeconds += Int(min(60, max(1, responseMs / 1000 + (responseMs % 1000 >= 500 ? 1 : 0))))
+            if eval.isCorrect { today.correctReviews += 1 }
+            let progress = StudyProgressEvidence(row)
+            guard progress.realNumbers.allSatisfy({ $0.isFinite && $0 >= 0 }),
+                  progress.nextReviewAt.timeIntervalSinceReferenceDate.isFinite else {
+                throw WordGameOwnedWriteError.notAttempted
+            }
+            return (progress, StudyDayEvidence(today))
+        }
+        // A thrown or mismatched post-save readback is an unconfirmed commit,
+        // never permission to replay a grade or show XP.
+        guard authorize() else { throw WordGameOwnedWriteError.saveUnconfirmed }
+        let read = ModelContext(container)
+        read.autosaveEnabled = false
+        do {
+            let rows = try read.fetch(cardQuery), days = try read.fetch(dayQuery)
+            let favorites = try read.fetch(favoriteQuery)
+            guard rows.count == 1, days.count == 1, favorites.count <= 1,
+                  favorites.first.map(StudyStoredFavorite.init) == item.favorite,
+                  StudyProgressEvidence(rows[0]) == expected.0,
+                  StudyDayEvidence(days[0]) == expected.1,
+                  item.preimage.map({ $0.rowID == rows[0].persistentModelID }) ?? true,
+                  !read.hasChanges, authorize() else { throw WordGameOwnedWriteError.saveUnconfirmed }
+        } catch { throw WordGameOwnedWriteError.saveUnconfirmed }
+    }
+}
+
 private enum StudyDeck: Hashable {
     case frequency
     case illustrated
@@ -25,6 +269,7 @@ private enum StudyDeck: Hashable {
     case topic(String)
 }
 
+@MainActor
 struct StudyView: View {
     @ScaledMetric(relativeTo: .title) private var textSize34: CGFloat = 34
     var initialTopic: String? = nil
@@ -33,18 +278,29 @@ struct StudyView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
 
-    @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
-    @Query private var progress: [FlashcardProgress]
+    @Environment(\.savedWordProfileOrigin) private var mountedOrigin
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedDeck: StudyDeck
     @State private var topics: [TopicCount] = []
-    @State private var cards: [StudyCard] = []
+    @State private var cards: [StudyOwnedDeckCard] = []
     @State private var currentIndex = 0
     @State private var flipped = false
     @State private var reviewedCount = 0
     @State private var cardPresentedAt: Date = .now
     @State private var dragOffset: CGFloat = 0
     @State private var isFlyingOut = false
+    @State private var originalOwner: WordGameMountedOwner?
+    @State private var capturedInitialOwner = false
+    @State private var visible = false
+    @State private var visit: UUID?
+    @State private var generation = UUID()
+    @State private var loadedOrigin: WordGameLaunchOrigin?
+    @State private var loadedRepository: ObjectIdentifier?
+    @State private var loading = true
+    @State private var unavailable = false
+    @State private var writeUnconfirmed = false
+    @State private var pendingGrade: StudyReviewToken?
 
     /// Horizontal distance after which releasing the card counts as a swipe.
     private let swipeThreshold: CGFloat = 110
@@ -60,23 +316,25 @@ struct StudyView: View {
     }
 
     var body: some View {
+        let renderedGeneration = generation
+        let renderedVisit = visit
         VStack(spacing: 12) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     deckPill(title: AppLanguage.localized( "Most Common"), active: selectedDeck == .frequency) {
-                        selectedDeck = .frequency
+                        selectDeck(.frequency, generation: renderedGeneration, visit: renderedVisit)
                     }
                     if !WordImageCatalog.shared.dailyPool.isEmpty {
                         deckPill(title: AppLanguage.localized( "Picture Cards"), active: selectedDeck == .illustrated) {
-                            selectedDeck = .illustrated
+                            selectDeck(.illustrated, generation: renderedGeneration, visit: renderedVisit)
                         }
                     }
                     deckPill(title: AppLanguage.localized( "Saved"), active: selectedDeck == .saved) {
-                        selectedDeck = .saved
+                        selectDeck(.saved, generation: renderedGeneration, visit: renderedVisit)
                     }
                     ForEach(topics) { item in
                         deckPill(title: TopicLocalization.displayName(for: item.topic), active: selectedDeck == .topic(item.topic)) {
-                            selectedDeck = .topic(item.topic)
+                            selectDeck(.topic(item.topic), generation: renderedGeneration, visit: renderedVisit)
                         }
                     }
                 }
@@ -84,7 +342,21 @@ struct StudyView: View {
             }
             .padding(.top, 8)
 
-            if cards.isEmpty {
+            if writeUnconfirmed {
+                ContentUnavailableView(AppLanguage.localized("Could not confirm saved practice. Close and reopen the round."),
+                                       systemImage: "exclamationmark.circle")
+            } else if loading && acceptingCurrentMount() != nil {
+                ProgressView()
+            } else if unavailable || !loadedCurrent() {
+                ContentUnavailableView {
+                    Label(AppLanguage.localized("Could not load this practice round"), systemImage: "exclamationmark.circle")
+                } actions: {
+                    if acceptingCurrentMount() != nil && selectedDeck != .saved {
+                        Button(AppLanguage.localized("Study Again")) { requestReload(renderedGeneration, renderedVisit) }
+                            .buttonStyle(.adaptiveBordered)
+                    }
+                }
+            } else if cards.isEmpty {
                 ContentUnavailableView(
                     AppLanguage.localized( "Nothing to study yet"),
                     systemImage: "graduationcap",
@@ -97,12 +369,14 @@ struct StudyView: View {
                     Text(AppLanguage.localized("You reviewed \(reviewedCount) cards."))
                 } actions: {
                     Button(AppLanguage.localized( "Study Again")) {
-                        Task { await reloadCards() }
+                        requestReload(renderedGeneration, renderedVisit)
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
                 }
             } else {
-                let card = cards[currentIndex]
+                let card = cards[currentIndex].card
+                let token = StudyReviewToken(visit: visit ?? UUID(), generation: generation,
+                                             index: currentIndex, card: card)
                 ProgressView(value: Double(currentIndex), total: Double(cards.count))
                     .padding(.horizontal)
 
@@ -156,30 +430,30 @@ struct StudyView: View {
                 .padding(.horizontal)
                 .offset(x: dragOffset)
                 .rotationEffect(.degrees(Double(dragOffset) / 25), anchor: .bottom)
-                .id(card.id)
+                .id("\(token.generation)-\(token.index)")
                 .onTapGesture {
-                    guard !isFlyingOut else { return }
+                    guard current(token), pendingGrade == nil else { return }
                     flipped.toggle()
                 }
                 // Works on every card, the last one included: swiping it opens "Session complete".
                 .gesture(
                     DragGesture(minimumDistance: 15)
                         .onChanged { value in
-                            guard !isFlyingOut else { return }
+                            guard current(token), pendingGrade == nil else { return }
                             dragOffset = value.translation.width
                         }
                         .onEnded { value in
-                            guard !isFlyingOut else { return }
+                            guard current(token), pendingGrade == nil else { return }
                             let width = value.predictedEndTranslation.width
                             if abs(width) > swipeThreshold {
-                                swipe(card, right: width > 0)
+                                swipe(token, right: width > 0)
                             } else {
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { dragOffset = 0 }
                             }
                         }
                 )
-                .accessibilityAction(named: Text(AppLanguage.localized( "Good"))) { grade(card, .good) }
-                .accessibilityAction(named: Text(AppLanguage.localized( "Again"))) { grade(card, .again) }
+                .accessibilityAction(named: Text(AppLanguage.localized( "Good"))) { startGrade(token, .good) }
+                .accessibilityAction(named: Text(AppLanguage.localized( "Again"))) { startGrade(token, .again) }
 
                 Text(AppLanguage.localized( "Swipe right if you know it, left to repeat"))
                     .font(.caption)
@@ -189,6 +463,7 @@ struct StudyView: View {
 
                 if !flipped {
                     Button {
+                        guard current(token), pendingGrade == nil else { return }
                         flipped = true
                     } label: {
                         Text(AppLanguage.localized( "Show Answer"))
@@ -199,7 +474,7 @@ struct StudyView: View {
                     .padding(.horizontal)
                 } else {
                     HStack(spacing: 10) {
-                        Button(role: .destructive) { grade(card, .again) } label: {
+                        Button(role: .destructive) { startGrade(token, .again) } label: {
                             Text(AppLanguage.localized( "Again"))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
@@ -207,7 +482,7 @@ struct StudyView: View {
                         }
                         .buttonStyle(.adaptiveBordered)
 
-                        Button { grade(card, .good) } label: {
+                        Button { startGrade(token, .good) } label: {
                             Text(AppLanguage.localized( "Good"))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
@@ -215,7 +490,7 @@ struct StudyView: View {
                         }
                         .buttonStyle(.adaptiveBordered)
 
-                        Button { grade(card, .easy) } label: {
+                        Button { startGrade(token, .easy) } label: {
                             Text(AppLanguage.localized( "Easy"))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
@@ -225,6 +500,7 @@ struct StudyView: View {
                     }
                     .controlSize(.large)
                     .padding(.horizontal)
+                    .disabled(pendingGrade != nil)
                 }
             }
         }
@@ -239,15 +515,28 @@ struct StudyView: View {
                 )
             }
         }
-        .task {
-            topics = (try? await repository?.topics()) ?? []
-            await reloadCards()
+        .onAppear {
+            visible = true
+            if !capturedInitialOwner {
+                capturedInitialOwner = true
+                originalOwner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: mountedOrigin)
+            }
+            visit = UUID()
+            beginReload()
         }
-        .onChange(of: selectedDeck) { _, _ in
-            Task { await reloadCards() }
+        .task(id: renderedGeneration) { await reloadCards(renderedGeneration) }
+        .onChange(of: settings.studyMode) { _, _ in beginReload() }
+        .onChange(of: settings.practiceSessionID) { _, _ in beginReload() }
+        .onChange(of: settings.savedWordActivation) { _, _ in beginReload() }
+        .onChange(of: settings.activeProfileId) { _, _ in beginReload() }
+        .onChange(of: scenePhase) { _, phase in
+            visit = phase == .active && visible ? UUID() : nil
+            beginReload()
         }
-        .onChange(of: settings.studyMode) { _, _ in
-            Task { await reloadCards() }
+        .onDisappear {
+            visible = false
+            visit = nil
+            beginReload()
         }
     }
 
@@ -275,16 +564,24 @@ struct StudyView: View {
         }
     }
 
-    /// Flies the card off screen, then grades it. The next card (or the completion screen) appears unmoved.
-    private func swipe(_ card: StudyCard, right: Bool) {
+    /// A swipe owns this exact rendered card before any animation delay.
+    private func swipe(_ token: StudyReviewToken, right: Bool) {
+        guard current(token), pendingGrade == nil else { return }
+        pendingGrade = token
         isFlyingOut = true
         withAnimation(.easeIn(duration: 0.2)) { dragOffset = right ? 700 : -700 }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(200))
-            grade(card, right ? .good : .again)
-            dragOffset = 0
-            isFlyingOut = false
+            do { try await Task.sleep(for: .milliseconds(200)) }
+            catch { return }
+            guard !Task.isCancelled, current(token), pendingGrade == token else { return }
+            await grade(token, right ? .good : .again)
         }
+    }
+
+    private func startGrade(_ token: StudyReviewToken, _ rating: ReviewRating) {
+        guard current(token), pendingGrade == nil else { return }
+        pendingGrade = token
+        Task { @MainActor in await grade(token, rating) }
     }
 
     @ViewBuilder
@@ -299,221 +596,224 @@ struct StudyView: View {
         .buttonStyle(.adaptivePlain)
     }
 
-    private func reloadCards() async {
-        let now = Date.now
-        let progressById = Dictionary(uniqueKeysWithValues: progress.map { ($0.entryId, $0) })
-        let raw: [StudyCard]
-        switch selectedDeck {
-        case .frequency:
-            let startOffset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
-            let rows = (try? await repository?.learningCandidates(
-                topic: nil,
-                mode: settings.studyMode,
-                startOffset: startOffset,
-                limit: 100
-            )) ?? []
-            raw = rows.map {
-                StudyCard(
-                    entryId: $0.entryId,
-                    language: $0.language,
-                    headword: $0.headword,
-                    preview: $0.preview,
-                    imageKey: WordImageCatalog.shared.imageKey(for: $0.language, headword: $0.headword)
-                )
-            }
-        case .illustrated:
-            let rows = (try? await repository?.illustratedCandidates(
-                mode: settings.studyMode,
-                limit: 450
-            )) ?? []
-            raw = rows.compactMap { cand in
-                guard let key = WordImageCatalog.shared.imageKey(for: cand.language, headword: cand.headword) else {
-                    return nil
-                }
-                return StudyCard(
-                    entryId: cand.entryId,
-                    language: cand.language,
-                    headword: cand.headword,
-                    preview: cand.preview,
-                    imageKey: key
-                )
-            }
-        case .topic(let topic):
-            let rows = (try? await repository?.learningCandidates(
-                topic: topic,
-                mode: settings.studyMode,
-                limit: 200
-            )) ?? []
-            raw = rows.map {
-                StudyCard(
-                    entryId: $0.entryId,
-                    language: $0.language,
-                    headword: $0.headword,
-                    preview: $0.preview,
-                    imageKey: WordImageCatalog.shared.imageKey(for: $0.language, headword: $0.headword)
-                )
-            }
-        case .saved:
-            let resolved = (try? await repository?.learningCandidates(
-                forEntryIds: favorites.map(\.entryId),
-                mode: settings.studyMode,
-                canonicalizeToTajik: true
-            )) ?? []
-            let resolvedById = Dictionary(uniqueKeysWithValues: resolved.map { ($0.entryId, $0) })
-            var list: [StudyCard] = []
-            var seen = Set<Int64>()
-            for cand in resolved where seen.insert(cand.entryId).inserted {
-                list.append(
-                    StudyCard(
-                        entryId: cand.entryId,
-                        language: cand.language,
-                        headword: cand.headword,
-                        preview: cand.preview,
-                        imageKey: WordImageCatalog.shared.imageKey(for: cand.language, headword: cand.headword)
-                    )
-                )
-            }
-            for fav in favorites where !seen.contains(fav.entryId) && resolvedById[fav.entryId] == nil {
-                let fresh = (try? await repository?.preview(id: fav.entryId, mode: settings.studyMode)) ?? ""
-                let p = fresh.isEmpty ? fav.preview : fresh
-                if !p.isEmpty, seen.insert(fav.entryId).inserted {
-                    list.append(
-                        StudyCard(
-                            entryId: fav.entryId,
-                            language: fav.language,
-                            headword: fav.headword,
-                            preview: p,
-                            imageKey: WordImageCatalog.shared.imageKey(for: fav.language, headword: fav.headword)
-                        )
-                    )
-                }
-            }
-            raw = list
-        }
-        // Preserve frequency-list order among cards that are equally due (or not yet studied).
-        let indexed = Array(raw.enumerated())
-        let dueOnly = indexed.filter { _, card in
-            let item = progressById[card.entryId]
-            return item?.isKnownSkipped != true && (item?.nextReviewAt ?? .distantPast) <= now
-        }
-        let chosen = dueOnly.isEmpty ? indexed : dueOnly
-        cards = chosen.sorted { lhs, rhs in
-            let dl = progressById[lhs.element.entryId]?.nextReviewAt ?? .distantPast
-            let dr = progressById[rhs.element.entryId]?.nextReviewAt ?? .distantPast
-            if dl != dr { return dl < dr }
-            return lhs.offset < rhs.offset
-        }.map(\.element)
+    private func acceptingCurrentMount() -> WordGameLaunchOrigin? {
+        guard visible, visit != nil, scenePhase == .active, UIApplication.shared.applicationState == .active,
+              !writeUnconfirmed, !modelContext.hasChanges, let originalOwner,
+              let observed = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
+              observed.owner == originalOwner else { return nil }
+        return observed
+    }
+
+    private func loadedCurrent() -> Bool {
+        guard let origin = loadedOrigin, let repository, let loadedRepository,
+              ObjectIdentifier(repository) == loadedRepository else { return false }
+        return acceptingCurrentMount() == origin
+    }
+
+    private func current(_ token: StudyReviewToken) -> Bool {
+        !unavailable && !loading && loadedCurrent() && cards.indices.contains(currentIndex) &&
+            token.matches(visit: visit, generation: generation, index: currentIndex, card: cards[currentIndex].card)
+    }
+
+    private func selectDeck(_ deck: StudyDeck, generation expected: UUID, visit expectedVisit: UUID?) {
+        guard expected == generation, expectedVisit == visit,
+              deck != selectedDeck, acceptingCurrentMount() != nil else { return }
+        selectedDeck = deck
+        beginReload()
+    }
+
+    private func requestReload(_ expected: UUID, _ expectedVisit: UUID?) {
+        guard expected == generation, expectedVisit == visit,
+              acceptingCurrentMount() != nil else { return }
+        beginReload()
+    }
+
+    /// Retire every old card/action before any asynchronous replacement.
+    private func beginReload() {
+        generation = UUID()
+        loadedOrigin = nil
+        loadedRepository = nil
+        cards = []
         currentIndex = 0
-        flipped = false
         reviewedCount = 0
+        flipped = false
+        dragOffset = 0
+        isFlyingOut = false
+        pendingGrade = nil
+        unavailable = false
+        loading = true
+    }
+
+    private func readProgress() throws -> (progress: [Int64: StudyStoredProgress], favorites: [Int64: StudyStoredFavorite]) {
+        let read = ModelContext(modelContext.container)
+        read.autosaveEnabled = false
+        var query = FetchDescriptor<FlashcardProgress>()
+        query.fetchLimit = 65_537
+        var favoriteQuery = FetchDescriptor<FavoriteItem>()
+        favoriteQuery.fetchLimit = 65_537
+        let rows = try read.fetch(query), favorites = try read.fetch(favoriteQuery)
+        guard rows.count <= 65_536, favorites.count <= 65_536 else { throw WordGameOwnedWriteError.notAttempted }
+        var copies: [Int64: StudyStoredProgress] = [:]
+        for row in rows {
+            guard row.entryId > 0, copies.updateValue(StudyStoredProgress(row), forKey: row.entryId) == nil
+            else { throw WordGameOwnedWriteError.notAttempted }
+        }
+        var favoriteCopies: [Int64: StudyStoredFavorite] = [:]
+        for row in favorites {
+            guard row.entryId > 0, favoriteCopies.updateValue(StudyStoredFavorite(row), forKey: row.entryId) == nil
+            else { throw WordGameOwnedWriteError.notAttempted }
+        }
+        return (copies, favoriteCopies)
+    }
+
+    private func reloadCards(_ requestedGeneration: UUID) async {
+        guard !Task.isCancelled, requestedGeneration == generation,
+              let originalVisit = visit, let origin = acceptingCurrentMount(), let repository else { return }
+        let deck = selectedDeck
+        let repoID = ObjectIdentifier(repository)
+        let mode = origin.mode
+        let startOffset = settings.hasCompletedPlacement ? max(0, settings.placementBaselineWords) : 0
+        let now = Date.now
+        func admitsLoad() -> Bool {
+            !Task.isCancelled && generation == requestedGeneration && visit == originalVisit &&
+                selectedDeck == deck && acceptingCurrentMount() == origin &&
+                self.repository.map { ObjectIdentifier($0) } == repoID
+        }
+        defer { if admitsLoad() { loading = false } }
+        // Saved rows in this actual route have only legacy numeric identity.
+        // No qualified saved mount/writer was supplied. Hold rather than remap.
+        if deck == .saved { unavailable = true; return }
+
+        // The fresh context and model references stay inside this synchronous
+        // read helper. Only immutable copies survive the first suspension.
+        guard let stored = try? readProgress(), admitsLoad() else {
+            if admitsLoad() { unavailable = true }
+            return
+        }
+
+        if topics.isEmpty {
+            let availableTopics = (try? await repository.topics()) ?? []
+            guard admitsLoad() else { return }
+            topics = availableTopics
+        }
+
+        let candidates: [WordCardCandidate]
+        do {
+            switch deck {
+            case .frequency:
+                candidates = try await repository.learningCandidates(topic: nil, mode: mode,
+                    startOffset: startOffset, limit: 100)
+            case .illustrated:
+                candidates = try await repository.illustratedCandidates(mode: mode, limit: 450)
+            case .topic(let topic):
+                candidates = try await repository.learningCandidates(topic: topic, mode: mode, limit: 200)
+            case .saved:
+                return
+            }
+        } catch {
+            if admitsLoad() { unavailable = true }
+            return
+        }
+        guard admitsLoad() else { return }
+        // Only unambiguous direct current-language candidates are eligible.
+        let counts = Dictionary(grouping: candidates, by: \.entryId)
+        let raw: [StudyOwnedDeckCard] = candidates.compactMap { candidate in
+            guard counts[candidate.entryId]?.count == 1, candidate.language == mode.base,
+                  FavoriteEntryFingerprint.isValidID(candidate.entryId),
+                  QualifiedFavoriteSnapshotFields.validRequiredText(candidate.headword),
+                  QualifiedFavoriteSnapshotFields.validRequiredText(candidate.preview) else { return nil }
+            let image = WordImageCatalog.shared.imageKey(for: candidate.language, headword: candidate.headword)
+            if deck == .illustrated && image == nil { return nil }
+            let card = StudyCard(entryId: candidate.entryId, language: candidate.language,
+                headword: candidate.headword, preview: candidate.preview, imageKey: image)
+            let preimage = stored.progress[card.entryId]
+            let favorite = stored.favorites[card.entryId]
+            // Existing legacy stores can only be reviewed as their exact
+            // frozen visible row; any conflicting favorite also blocks the ID.
+            guard preimage?.evidence.matches(card, now: now) ?? true,
+                  favorite?.matches(card) ?? true else { return nil }
+            return .init(card: card, preimage: preimage, favorite: favorite)
+        }
+        let indexed = Array(raw.enumerated())
+        let due = indexed.filter { _, item in
+            (item.preimage?.evidence.nextReviewAt ?? .distantPast) <= now
+        }
+        // Free study may repeat a future card; known/suspended remain excluded.
+        let chosen = due.isEmpty ? indexed : due
+        guard admitsLoad() else { return }
+        cards = chosen.sorted { lhs, rhs in
+            let dl = lhs.element.preimage?.evidence.nextReviewAt ?? .distantPast
+            let dr = rhs.element.preimage?.evidence.nextReviewAt ?? .distantPast
+            return dl == dr ? lhs.offset < rhs.offset : dl < dr
+        }.map(\.element)
+        loadedOrigin = origin
+        loadedRepository = repoID
         cardPresentedAt = .now
     }
 
-    private func grade(_ card: StudyCard, _ rating: ReviewRating) {
+    private func grade(_ token: StudyReviewToken, _ rating: ReviewRating) async {
+        guard !Task.isCancelled, current(token), pendingGrade == token,
+              let repository, let origin = loadedOrigin else { return }
+        let item = cards[token.index]
+        let card = item.card
+        let container = modelContext.container
         let now = Date.now
-        let responseMs = Int64(max(0, now.timeIntervalSince(cardPresentedAt) * 1000))
-        let existing = progress.first { $0.entryId == card.entryId }
-        let currentFsrs = existing.map {
-            FsrsState(
-                stabilityDays: $0.stabilityDays,
-                difficulty: $0.difficulty,
-                reps: $0.repetitions,
-                lapses: $0.lapses,
-                vocabState: VocabState(rawValue: $0.vocabState) ?? .learning,
-                recognitionReps: $0.recognitionReps,
-                productionReps: $0.productionReps,
-                contextReps: $0.contextReps,
-                listeningReps: $0.listeningReps,
-                formReps: $0.formReps,
-                collocationReps: $0.collocationReps,
-                calibratedGuesses: $0.calibratedGuesses,
-                overconfidentErrors: $0.overconfidentErrors
-            )
-        } ?? FsrsState()
-        let fsrsRating: FsrsRating = switch rating {
-        case .again: .again
-        case .good: .good
-        case .easy: .easy
+        let elapsed = now.timeIntervalSince(cardPresentedAt)
+        let responseMs = Int64(min(60_000, max(0, elapsed.isFinite ? elapsed * 1000 : 0)))
+        // Verify immutable current package/row and the exact rendered canonical
+        // preview before touching learning data; never remap a saved ID.
+        let proof = try? await repository.qualifiedFavoriteSnapshot(
+            entryID: card.entryId, mode: origin.mode,
+            previewTarget: origin.mode.translationTarget(for: card.language),
+            displayedLang: card.language.rawValue, displayedHeadword: card.headword,
+            displayedPreview: card.preview)
+        guard !Task.isCancelled, current(token), pendingGrade == token else { return }
+        guard let proof, proof.identity.entryID == card.entryId, proof.mode == origin.mode,
+              proof.lang.utf8.elementsEqual(card.language.rawValue.utf8),
+              proof.headword.utf8.elementsEqual(card.headword.utf8),
+              proof.preview.utf8.elementsEqual(card.preview.utf8) else {
+            pendingGrade = nil
+            isFlyingOut = false
+            dragOffset = 0
+            unavailable = true
+            return
         }
-        let elapsedDays = existing?.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / FsrsScheduler.daySeconds) } ?? 0.0
-        let fsrsResult = FsrsScheduler.review(
-            current: currentFsrs,
-            rating: fsrsRating,
-            elapsedDays: elapsedDays,
-            now: now,
-            context: ReviewContext(skill: .recognition)
-        )
-        let eval = WordGameEngine.evaluateClassicFlashcard(
-            existing: existing?.snapshot,
-            entryId: card.entryId,
-            rating: rating,
-            intervalDays: max(1, fsrsResult.intervalDays),
-            nextDue: fsrsResult.nextReviewAt,
-            now: now
-        )
-
-        if let existing {
-            existing.repetitions = fsrsResult.state.reps
-            existing.intervalDays = max(1, fsrsResult.intervalDays)
-            existing.nextReviewAt = fsrsResult.nextReviewAt
-            existing.masteryStage = eval.updated.masteryStage
-            existing.stabilityDays = fsrsResult.state.stabilityDays
-            existing.lapses = fsrsResult.state.lapses
-            existing.lastReviewedAt = now
-            existing.isKnownSkipped = false
-            existing.preview = card.preview
-            existing.difficulty = fsrsResult.state.difficulty
-            existing.vocabState = fsrsResult.state.vocabState.rawValue
-            existing.recognitionReps = fsrsResult.state.recognitionReps
-            existing.productionReps = fsrsResult.state.productionReps
-            existing.contextReps = fsrsResult.state.contextReps
-            existing.listeningReps = fsrsResult.state.listeningReps
-            existing.formReps = fsrsResult.state.formReps
-            existing.collocationReps = fsrsResult.state.collocationReps
-            existing.calibratedGuesses = fsrsResult.state.calibratedGuesses
-            existing.overconfidentErrors = fsrsResult.state.overconfidentErrors
-        } else {
-            modelContext.insert(FlashcardProgress(
-                entryId: card.entryId,
-                lang: card.language.rawValue,
-                headword: card.headword,
-                preview: card.preview,
-                repetitions: fsrsResult.state.reps,
-                intervalDays: max(1, fsrsResult.intervalDays),
-                easeFactor: 2.5,
-                nextReviewAt: fsrsResult.nextReviewAt,
-                masteryStage: eval.updated.masteryStage,
-                stabilityDays: fsrsResult.state.stabilityDays,
-                lapses: fsrsResult.state.lapses,
-                lastReviewedAt: now,
-                isKnownSkipped: false,
-                difficulty: fsrsResult.state.difficulty,
-                vocabState: fsrsResult.state.vocabState.rawValue,
-                recognitionReps: fsrsResult.state.recognitionReps,
-                productionReps: fsrsResult.state.productionReps,
-                contextReps: fsrsResult.state.contextReps,
-                listeningReps: fsrsResult.state.listeningReps,
-                formReps: fsrsResult.state.formReps,
-                collocationReps: fsrsResult.state.collocationReps,
-                calibratedGuesses: fsrsResult.state.calibratedGuesses,
-                overconfidentErrors: fsrsResult.state.overconfidentErrors
-            ))
+        func authorize() -> Bool {
+            !Task.isCancelled && pendingGrade == token && current(token) &&
+                ObjectIdentifier(modelContext.container) == ObjectIdentifier(container)
         }
-
-        let key = WordGameEngine.dateKey(for: now)
-        let activeSecs = Int(min(60, max(1, (responseMs + 500) / 1000)))
-        if let today = try? DailyStudyLog.forDay(key, in: modelContext) {
-            today.wordsReviewed += 1
-            if eval.newlyLearned { today.wordsLearned += 1 }
-            today.xpEarned += eval.xpAwarded
-            today.studySeconds += activeSecs
-            if eval.isCorrect { today.correctReviews += 1 }
+        do {
+            try StudyClassicOwnedWriter.commit(item, proof: proof, rating: rating, responseMs: responseMs,
+                now: now, container: container, authorize: authorize)
+        } catch WordGameOwnedWriteError.saveUnconfirmed {
+            if pendingGrade == token {
+                writeUnconfirmed = true
+                pendingGrade = nil
+                isFlyingOut = false
+                dragOffset = 0
+            }
+            return
+        } catch {
+            if pendingGrade == token {
+                unavailable = true
+                pendingGrade = nil
+                isFlyingOut = false
+                dragOffset = 0
+            }
+            return
         }
-        try? modelContext.save()
-
+        guard authorize() else {
+            // A durable commit may have succeeded but presentation is stale.
+            // Never replay or advance a replacement visit.
+            if pendingGrade == token { writeUnconfirmed = true; pendingGrade = nil }
+            return
+        }
+        pendingGrade = nil
         reviewedCount += 1
         currentIndex += 1
         flipped = false
+        isFlyingOut = false
+        dragOffset = 0
         cardPresentedAt = .now
     }
 }

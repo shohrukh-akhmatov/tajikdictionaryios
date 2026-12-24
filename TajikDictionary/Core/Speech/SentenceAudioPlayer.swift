@@ -11,6 +11,7 @@ final class SentenceAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelega
     @Published private(set) var currentAsset: String?
 
     private var audioPlayer: AVAudioPlayer?
+    private var playToken = 0
     private let catalog = PrebundledAudioCatalog.shared
 
     private override init() {
@@ -46,28 +47,44 @@ final class SentenceAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelega
             return false
         }
 
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-            try AVAudioSession.sharedInstance().setActive(true)
+        playToken += 1
+        let token = playToken
+        let clampedRate = max(0.5, min(2.0, rate))
+        self.currentAsset = assetPath
+        self.isPlaying = true
 
-            let player = try AVAudioPlayer(contentsOf: url)
-            player.delegate = self
-            player.enableRate = true
-            player.rate = max(0.5, min(2.0, rate))
-            player.play()
-
-            self.audioPlayer = player
-            self.currentAsset = assetPath
-            self.isPlaying = true
-            return true
-        } catch {
-            self.isPlaying = false
-            self.currentAsset = nil
-            return false
+        AudioSessionCoordinator.shared.activate(
+            category: .playback,
+            mode: .default,
+            options: []
+        ) { [weak self] error in
+            guard let self, self.playToken == token else { return }
+            guard error == nil else {
+                self.isPlaying = false
+                self.currentAsset = nil
+                return
+            }
+            do {
+                let player = try AVAudioPlayer(contentsOf: url)
+                player.delegate = self
+                player.enableRate = true
+                player.rate = clampedRate
+                player.prepareToPlay()
+                player.play()
+                self.audioPlayer = player
+                self.currentAsset = assetPath
+                self.isPlaying = true
+            } catch {
+                self.audioPlayer = nil
+                self.isPlaying = false
+                self.currentAsset = nil
+            }
         }
+        return true
     }
 
     func stop() {
+        playToken += 1
         audioPlayer?.stop()
         audioPlayer = nil
         isPlaying = false
@@ -76,8 +93,10 @@ final class SentenceAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelega
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
-            self?.isPlaying = false
-            self?.currentAsset = nil
+            guard let self, self.audioPlayer === player else { return }
+            self.audioPlayer = nil
+            self.isPlaying = false
+            self.currentAsset = nil
         }
     }
 }

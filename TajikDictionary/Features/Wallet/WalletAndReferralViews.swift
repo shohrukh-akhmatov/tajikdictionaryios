@@ -10,7 +10,6 @@ struct PlusPaywallSheetView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var mountedOrigin
-    @Environment(\.referralService) private var referralService
     @State private var store = StoreKitManager.shared
     @State private var didMount = false
     @State private var presentationID: UUID?
@@ -78,17 +77,8 @@ struct PlusPaywallSheetView: View {
                     Section("Free access") {
                         Text("Dictionary, basic lessons and vocabulary practice. Each day includes 3 English sentence checks and 20 reader translations.")
                     }
-                    // Informational only when referralService is nil (default);
-                    // actions remain strictly gated behind ReferralConsentGate.
+                    // No live referral service is configured. Never offer a share or grant here.
                     let referral = Self.referralTerms(settings.appLanguage)
-                    let _ = ReferralConsentGate.canShareOrAccept(
-                        serviceAvailable: referralService != nil,
-                        ownerRegistered: true,
-                        profileKind: settings.activeProfile.kind,
-                        termsShownBeforeAction: true,
-                        explicitConsentConfirmed: false,
-                        termsVersion: ReferralWire.termsVersion
-                    )
                     Section {
                         Text(verbatim: referral.detail)
                             .font(.footnote)

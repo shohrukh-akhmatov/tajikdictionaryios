@@ -1,4 +1,4 @@
-import Compression
+import zlib
 import Darwin
 import Foundation
 import PDFKit
@@ -450,7 +450,8 @@ enum DocumentTextExtractor {
     }
 
     /// Validate the exact compressed stream and CRC even if its payload is not
-    /// retained. Apple COMPRESSION_ZLIB decodes raw DEFLATE (RFC 1951).
+    /// retained. Use raw zlib inflate so trailing bytes remain visible in avail_in.
+    /// Compression.framework can read ahead beyond the end of the stream.
     private static func processEntry(_ entry: ZipEntry, from zip: Data, retain: Bool) throws -> Data {
         let expected = entry.central.uncompressedSize
         if retain && expected > maxEpubFileBytes { throw ReaderDocumentError.tooLarge }
@@ -467,12 +468,11 @@ enum DocumentTextExtractor {
             return retain ? zip.subdata(in: entry.payload) : Data()
         }
 
-        let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
-        defer { stream.deallocate() }
-        guard compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+        var stream = z_stream()
+        guard inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else {
             throw ReaderDocumentError.invalidFormat
         }
-        defer { _ = compression_stream_destroy(stream) }
+        defer { inflateEnd(&stream) }
         var output = Data()
         if retain { output.reserveCapacity(expected) }
         var buffer = [UInt8](repeating: 0, count: 65_536)
@@ -481,35 +481,28 @@ enum DocumentTextExtractor {
             guard let base = source.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
                 throw ReaderDocumentError.invalidFormat
             }
-            stream.pointee.src_ptr = base.advanced(by: entry.payload.lowerBound)
-            stream.pointee.src_size = entry.payload.count
+            stream.next_in = UnsafeMutablePointer(mutating: base.advanced(by: entry.payload.lowerBound))
+            stream.avail_in = uInt(entry.payload.count)
             while true {
-                let before = stream.pointee.src_size
+                let before = stream.avail_in
                 let capacity = min(buffer.count, expected - total + 1)
-                let status = buffer.withUnsafeMutableBytes { (destination: UnsafeMutableRawBufferPointer) in
-                    guard let pointer = destination.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
-                        return COMPRESSION_STATUS_ERROR
-                    }
-                    stream.pointee.dst_ptr = pointer
-                    stream.pointee.dst_size = capacity
-                    return compression_stream_process(stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let status = buffer.withUnsafeMutableBufferPointer { destination in
+                    stream.next_out = destination.baseAddress
+                    stream.avail_out = uInt(capacity)
+                    return inflate(&stream, Z_NO_FLUSH)
                 }
-                guard stream.pointee.dst_size >= 0, stream.pointee.dst_size <= capacity,
-                      stream.pointee.src_size >= 0, stream.pointee.src_size <= before else {
-                    throw ReaderDocumentError.invalidFormat
-                }
-                let count = capacity - stream.pointee.dst_size
+                let count = capacity - Int(stream.avail_out)
                 guard count <= expected - total else { throw ReaderDocumentError.invalidFormat }
                 total += count
                 buffer.withUnsafeBufferPointer { raw in
                     crc.update(UnsafeBufferPointer(start: raw.baseAddress, count: count))
                 }
                 if retain { output.append(contentsOf: buffer.prefix(count)) }
-                if status == COMPRESSION_STATUS_END {
-                    guard stream.pointee.src_size == 0, total == expected else { throw ReaderDocumentError.invalidFormat }
+                if status == Z_STREAM_END {
+                    guard stream.avail_in == 0, total == expected else { throw ReaderDocumentError.invalidFormat }
                     break
                 }
-                guard status == COMPRESSION_STATUS_OK, count > 0 || stream.pointee.src_size < before else {
+                guard status == Z_OK, count > 0 || stream.avail_in < before else {
                     throw ReaderDocumentError.invalidFormat
                 }
             }

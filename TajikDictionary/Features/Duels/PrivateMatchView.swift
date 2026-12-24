@@ -635,19 +635,31 @@ struct PrivateMatchView: View {
                 } else {
                     if controller.isMyTurn {
                         HStack {
-                            TextField(AppLanguage.localized("Enter English word"), text: $draftWord)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .textFieldStyle(.roundedBorder)
+                            NoSuggestionsTextField(
+                                placeholder: AppLanguage.localized("Enter English word"),
+                                text: $draftWord,
+                                asciiOnly: true,
+                                isEnabled: true,
+                                onSubmit: {
+                                    let candidate = DuelWordEngine.stripSingleTrailingAsciiSpace(draftWord)
+                                    guard !candidate.isEmpty else { return }
+                                    draftWord = ""
+                                    Task { @MainActor in
+                                        await controller.submitLocalInput(candidate, rendered: rev, service: service, current: { current })
+                                    }
+                                }
+                            )
+                            .frame(minHeight: 36)
                             Button(AppLanguage.localized("Submit")) {
-                                let candidate = draftWord
+                                let candidate = DuelWordEngine.stripSingleTrailingAsciiSpace(draftWord)
+                                guard !candidate.isEmpty else { return }
                                 draftWord = ""
                                 Task { @MainActor in
                                     await controller.submitLocalInput(candidate, rendered: rev, service: service, current: { current })
                                 }
                             }
                             .buttonStyle(.adaptiveBorderedProminent)
-                            .disabled(draftWord.isEmpty)
+                            .disabled(draftWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
                     HStack {

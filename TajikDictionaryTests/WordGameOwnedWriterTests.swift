@@ -255,6 +255,8 @@ final class WordGameOwnedWriterTests: XCTestCase {
         let fresh = reader(container)
         let known = try XCTUnwrap(try fresh.fetch(FetchDescriptor<FlashcardProgress>()).first)
         XCTAssertTrue(known.isKnownSkipped)
+        XCTAssertEqual(known.repetitions, 0)
+        XCTAssertNil(known.lastReviewedAt)
         XCTAssertEqual(known.masteryStage, 4)
         XCTAssertTrue(try fresh.fetch(FetchDescriptor<DailyStudyLog>()).isEmpty)
         XCTAssertTrue(try fresh.fetch(FetchDescriptor<ErrorEventRecord>()).isEmpty)

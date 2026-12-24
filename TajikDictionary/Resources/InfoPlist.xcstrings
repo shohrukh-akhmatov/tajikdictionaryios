@@ -1,64 +1,124 @@
 {
-  "sourceLanguage": "en",
-  "strings": {
-    "CFBundleDisplayName": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+  "sourceLanguage" : "en",
+  "strings" : {
+    "CFBundleDisplayName" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         }
       }
     },
-    "CFBundleName": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+    "CFBundleName" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
           }
         },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Jahon"
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "comment" : "Privacy - Microphone Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Used for optional voice search and to record pronunciation practice."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используется для голосового поиска и записи произношения по вашему запросу."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Барои ҷустуҷӯи овозӣ ва сабти машқи талаффуз бо хоҳиши шумо истифода мешавад."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ixtiyoriy ovozli qidiruv va talaffuz mashqlarini yozib olish uchun ishlatiladi."
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription" : {
+      "comment" : "Privacy - Speech Recognition Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Used to recognize speech on your device for optional voice search."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используется для распознавания речи на устройстве при голосовом поиске."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Барои шинохтани нутқ дар дастгоҳ ҳангоми ҷустуҷӯи овозӣ истифода мешавад."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ixtiyoriy ovozli qidiruvda nutqni qurilmangizda tanib olish uchun ishlatiladi."
           }
         }
       }
     }
   },
-  "version": "1.0"
+  "version" : "1.0"
 }

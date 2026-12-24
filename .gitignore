@@ -22,5 +22,5 @@ xcuserdata/
 __pycache__/
 *.pyc
 
-# Built offline Harper binary framework (rebuild via tools/harper-bridge/build.sh --ios)
+# Built offline Harper binary framework (rebuild via tools/build_harper_ios.sh)
 Packages/HarperBridge/HarperBridge.xcframework/

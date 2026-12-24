@@ -1,4 +1,6 @@
 import SwiftUI
+import SwiftData
+import UIKit
 
 struct AiFeedbackReportContext: Equatable {
     let activation: UUID
@@ -7,6 +9,8 @@ struct AiFeedbackReportContext: Equatable {
     let action: String
 }
 
+// Historical pure acknowledgement model retained for existing regression tests.
+// The production view no longer binds or invokes this untrusted report flow.
 struct AiFeedbackReportState {
     enum Status: Equatable { case ready, sending, sent, failed }
 
@@ -36,18 +40,36 @@ struct AiFeedbackReportState {
     }
 }
 
+/// Only a non-actionable local notice. It neither accepts a disclosure nor
+/// establishes a reporting provider or durable acknowledgement.
+struct AiFeedbackUnavailableReceipt: Equatable {
+    let owner: EntryDetailActionReceipt
+    let action: String
+
+    func isVisible(current: EntryDetailActionReceipt?, action: String,
+                   hasResponse: Bool, foreground: Bool) -> Bool {
+        foreground && hasResponse && owner.role == .adult && current == owner &&
+            self.action == action && (action == "explain" || action == "compare")
+    }
+}
+
+@MainActor
 struct AiExplainSheet: View {
     let detail: EntryDetail
     let preferredLanguage: Language
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var mountedOrigin
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(SettingsStore.self) private var settings
     @State private var selectedAction = "explain"
     @State private var compareWith = ""
     @State private var response: AiAssistantResponse?
     @State private var isLoading = false
-    @State private var feedbackState = AiFeedbackReportState()
-    @State private var responseReportContext: AiFeedbackReportContext?
+    @State private var reportVisit: UUID?
+    @State private var originalReportOwner: EntryDetailActionReceipt?
+    @State private var unavailableNotice: AiFeedbackUnavailableReceipt?
     @State private var scenario = "cafe"
     @State private var turnIndex = 0
     @State private var roleplayInput = ""
@@ -107,7 +129,20 @@ struct AiExplainSheet: View {
         .task(id: detail.entry.id) {
             await runQuery("explain")
         }
-        .onDisappear { responseReportContext = nil }
+        .onAppear {
+            guard reportVisit == nil else { return }
+            let visit = UUID()
+            reportVisit = visit
+            originalReportOwner = EntryDetailActionReceipt.capture(
+                settings: settings, context: modelContext, mountedOrigin: mountedOrigin,
+                routeEntryID: detail.entry.id, routeVisitID: visit
+            )
+        }
+        .onDisappear {
+            reportVisit = nil
+            originalReportOwner = nil
+            unavailableNotice = nil
+        }
     }
 
     @ViewBuilder
@@ -127,7 +162,7 @@ struct AiExplainSheet: View {
         }
         .onChange(of: selectedAction) { _, next in
             response = nil
-            responseReportContext = nil
+            unavailableNotice = nil
             if next == "explain" {
                 Task { await runQuery("explain") }
             } else if next == "roleplay" && settings.plusActive {
@@ -230,57 +265,27 @@ struct AiExplainSheet: View {
         }
     }
 
-    private var currentReportContext: AiFeedbackReportContext? {
-        guard !settings.activeProfile.isChild, response != nil, let context = responseReportContext,
-              context.activation == settings.savedWordActivation,
-              context.entryID == detail.entry.id,
-              context.action == selectedAction else { return nil }
-        return context
+    private var currentReportOwner: EntryDetailActionReceipt? {
+        guard let reportVisit else { return nil }
+        return EntryDetailActionReceipt.capture(
+            settings: settings, context: modelContext, mountedOrigin: mountedOrigin,
+            routeEntryID: detail.entry.id, routeVisitID: reportVisit
+        )
+    }
+
+    private var reportForeground: Bool {
+        reportVisit != nil && scenePhase == .active && UIApplication.shared.applicationState == .active
     }
 
     @ViewBuilder
     private var feedbackSection: some View {
-        if let context = currentReportContext {
-            let status = feedbackState.status(for: context)
-            HStack {
-                Button(action: reportFeedback) {
-                    Label(status == .sent ? AppLanguage.localized("Reported — thank you") : AppLanguage.localized("Report issue"), systemImage: "flag")
-                        .font(.caption.weight(.medium))
-                }
-                .disabled(status == .sending || status == .sent)
-                if status == .sending {
-                    ProgressView()
-                } else if status == .failed {
-                    Text(AppLanguage.localized("Couldn't confirm report — try again"))
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-                Spacer()
-            }
-        }
-    }
-
-    @MainActor
-    private func reportFeedback() {
-        guard let context = currentReportContext, let response,
-              feedbackState.begin(context, isChild: settings.activeProfile.isChild) else { return }
-        let installId = settings.installId
-        let entryId = detail.entry.id
-        let headword = detail.entry.headword
-        let text = response.text
-        Task { @MainActor in
-            guard !Task.isCancelled, currentReportContext == context else {
-                feedbackState.finish(context, success: false, current: nil,
-                                     isChild: settings.activeProfile.isChild)
-                return
-            }
-            let success = await SupabaseSyncClient.shared.submitContentFeedback(
-                installId: installId, entryId: entryId, headword: headword,
-                feedbackType: "ai_report", payload: ["action": context.action, "text": text]
-            )
-            feedbackState.finish(context, success: success,
-                                 current: Task.isCancelled ? nil : currentReportContext,
-                                 isChild: settings.activeProfile.isChild)
+        if let unavailableNotice, unavailableNotice.isVisible(
+            current: currentReportOwner, action: selectedAction,
+            hasResponse: response != nil && !isLoading, foreground: reportForeground
+        ) {
+            Label(AppLanguage.localized("Explanation reporting is unavailable right now."), systemImage: "info.circle")
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
         }
     }
 
@@ -288,6 +293,7 @@ struct AiExplainSheet: View {
     private func runQuery(_ action: String) async {
         guard action == selectedAction, action != "correct",
               action != "roleplay" || settings.plusActive else { return }
+        unavailableNotice = nil
         let isRoleplay = action == "roleplay"
         let goal = settings.aiMemoryEnabled ? (settings.learnerGoalTag.isEmpty ? "everyday" : settings.learnerGoalTag) : "general"
         if action == "explain" || action == "compare" {
@@ -304,9 +310,10 @@ struct AiExplainSheet: View {
                 compareWith: action == "compare" ? compareWith : nil,
                 targetLang: detail.entry.language.rawValue
             )
-            responseReportContext = settings.activeProfile.isChild ? nil : AiFeedbackReportContext(
-                activation: settings.savedWordActivation, responseID: UUID(), entryID: detail.entry.id, action: action
-            )
+            if reportForeground, let owner = originalReportOwner, owner.role == .adult,
+               currentReportOwner == owner {
+                unavailableNotice = .init(owner: owner, action: action)
+            }
             isLoading = false
             return
         }

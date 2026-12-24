@@ -139,4 +139,53 @@ final class WatchQuizAdmissionTests: XCTestCase {
         XCTAssertFalse(owns(current, adopted: current, observed: current, currentRevision: UUID()))
         XCTAssertFalse(owns(current, adopted: current, observed: current, renderedRevision: UUID()))
     }
+    func testOnlyDisplayedOptionsAndExactQuestionKeysCanSubmit() throws {
+        let qs = try questions()
+        XCTAssertFalse(WatchQuizAdmission.canSubmit(questions: qs,
+            answers: ["choice": "Not an option", "typed": "quiet"], alreadySubmitted: false))
+        XCTAssertFalse(WatchQuizAdmission.canSubmit(questions: qs,
+            answers: ["choice": "Open", "typed": "quiet", "extra": "ignored"], alreadySubmitted: false))
+        let malformed = try JSONDecoder().decode([MediaQuestion].self, from: Data("""
+            [{"id":"q","sequence_no":1,"skill_focus":"meaning","question_type":"multiple_choice",
+              "segment_start_ms":0,"segment_end_ms":1000,"prompt":"Choose",
+              "options":["Open","OPEN"],"answer":"Open"}]
+            """.utf8))
+        XCTAssertFalse(WatchQuizAdmission.validShape(malformed[0]))
+        XCTAssertFalse(WatchQuizAdmission.canSubmit(questions: malformed, answers: ["q":"Open"], alreadySubmitted: false))
+    }
+
+    func testFrozenQuizDraftRejectsChangedAnswersGenerationAndLesson() throws {
+        let qs = try questions()
+        let lesson = MediaLesson(id: "watch", seriesId: "series", sequenceNo: 1, kind: "audio", title: "Title",
+                                 objective: "Objective", cefrLevel: "A2", durationSec: 9, hlsUrl: nil,
+                                 audioOnlyUrl: "offline.mp3", cues: [], questions: qs)
+        let replacement = MediaLesson(id: "watch", seriesId: "series", sequenceNo: 1, kind: "audio", title: "Changed",
+                                      objective: "Objective", cefrLevel: "A2", durationSec: 9, hlsUrl: nil,
+                                      audioOnlyUrl: "offline.mp3", cues: [], questions: qs)
+        let generation = UUID()
+        let answers = ["choice":"Open", "typed":"quiet"]
+        let draft = WatchQuizDraft(lesson: lesson, generation: generation, answers: answers)
+        XCTAssertTrue(draft.matches(lesson: lesson, generation: generation, answers: answers))
+        XCTAssertFalse(draft.matches(lesson: lesson, generation: generation, answers: ["choice":"Closed", "typed":"quiet"]))
+        XCTAssertFalse(draft.matches(lesson: lesson, generation: UUID(), answers: answers))
+        XCTAssertFalse(draft.matches(lesson: replacement, generation: generation, answers: answers))
+    }
+    func testApprovedSeedQuestionTypesAndBlankOrUnknownShapes() throws {
+        func question(_ type: String, prompt: String = "Choose", options: [String]? = nil, answer: Any) throws -> MediaQuestion {
+            var object: [String: Any] = ["id":"fixture", "sequence_no":1, "skill_focus":"meaning",
+                "question_type":type, "segment_start_ms":0, "segment_end_ms":1000, "prompt":prompt, "answer":answer]
+            if let options { object["options"] = options }
+            return try JSONDecoder().decode(MediaQuestion.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        XCTAssertTrue(WatchQuizAdmission.validShape(try question("mcq", options: ["Open","Closed"], answer: "Open")))
+        XCTAssertTrue(WatchQuizAdmission.validShape(try question("multiple_choice", options: ["Open","Closed"], answer: "Open")))
+        XCTAssertTrue(WatchQuizAdmission.validShape(try question("true_false", answer: true)))
+        XCTAssertTrue(WatchQuizAdmission.validShape(try question("gap_fill", prompt: "It is ___.", answer: ["quiet","silent"])))
+        XCTAssertFalse(WatchQuizAdmission.validShape(try question("matching", options: ["Open","Closed"], answer: "Open")))
+        XCTAssertFalse(WatchQuizAdmission.validShape(try question("ordering", answer: "Open")))
+        XCTAssertFalse(WatchQuizAdmission.validShape(try question("", answer: "Open")))
+        XCTAssertFalse(WatchQuizAdmission.validShape(try question("mcq", options: ["Open","Closed"], answer: ["Open"," "])))
+        XCTAssertFalse(WatchQuizAdmission.validShape(try question("gap_fill", prompt: "It is ___.", answer: ["quiet"," "])))
+        XCTAssertFalse(WatchQuizAdmission.validShape(try question("true_false", answer: "True")))
+    }
 }

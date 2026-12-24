@@ -2,14 +2,8 @@ import XCTest
 @testable import TajikDictionary
 
 final class DiagnosticPlacementEngineTests: XCTestCase {
-    private static var repoRootURL: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     private func loadPayload() throws -> DiagnosticPayload {
-        try DiagnosticLoader.load(from: Self.repoRootURL.appendingPathComponent("shared/dist/placement_diagnostic.json"))
+        try DiagnosticLoader.loadBundled()
     }
 
     func testOnlyEnglishTargetsSupportTheCheck() {

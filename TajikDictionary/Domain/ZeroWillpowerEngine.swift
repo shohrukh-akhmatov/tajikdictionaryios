@@ -111,7 +111,6 @@ enum ZeroWillpowerEngine {
     static let maxVisibleDueCap = 50
     static let post50RestThreshold = 50
     static let comebackThresholdDays = 3
-    static let defaultDailyCoinCap = 50
     static let restWeeksPerQuarter = 2
     static let quietStartHour = 22
     static let quietEndHour = 8

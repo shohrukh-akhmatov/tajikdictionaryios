@@ -13,8 +13,22 @@ struct YouBackupAdultReceipt: Equatable {
               let owner = WordGameLaunchOrigin.capture(settings: settings, context: context, origin: mountedOrigin),
               owner.owner.kind == .adult,
               owner.owner.profileID.utf8.elementsEqual(settings.activeProfileId.utf8),
-              owner.owner.profileID.utf8.elementsEqual(mountedOrigin.profileID.utf8) else { return nil }
+              owner.owner.profileID.utf8.elementsEqual(mountedOrigin.profileID.utf8),
+              registeredAdult(owner: owner.owner, observation: settings.qualifiedStoreRegistrationObservation())
+        else { return nil }
         return .init(owner: owner, mount: mount)
+    }
+
+    /// Local accountless summaries do not require this raw registry. Sensitive
+    /// backup credentials do: never trust a synthesized in-memory adult.
+    static func registeredAdult(owner: WordGameMountedOwner,
+                                observation: QualifiedStoreRegistrationObservation) -> Bool {
+        guard owner.kind == .adult, observation.settingsID == owner.settingsID,
+              observation.activation == owner.activation,
+              let registry = QualifiedStorePathAdmission.registeredIdentities(observation) else { return false }
+        return registry.active.id.utf8.elementsEqual(owner.profileID.utf8) &&
+            registry.active.role == ProfileKind.adult.rawValue &&
+            registry.active.createdAtMs == owner.createdAtMs
     }
 
     // Swift String equality allows canonically equivalent byte sequences. A profile
@@ -38,6 +52,130 @@ struct YouBackupAdultReceipt: Equatable {
     }
 }
 
+/// A value projection of local stored practice evidence. No CEFR inference,
+/// vocabulary placement baseline, manual Known mark or raw repetition total
+/// can manufacture an observed modality.
+struct YouPracticeEvidenceRow {
+    let entryID: Int64
+    let language: String
+    let headword: String
+    let isSuspended: Bool
+    let isMarkedKnown: Bool
+    let hasRawKnownState: Bool
+    let reviewStage: Int
+    let reviewedAt: Date?
+    let form: Int
+    let recognition: Int
+    let context: Int
+    let collocation: Int
+    let listening: Int
+    let production: Int
+}
+
+struct YouPracticeEvidence: Equatable {
+    let markedKnown: Int
+    let reviewed: Int
+    let higherReviewStage: Int
+    let form: Int
+    let recognition: Int
+    let context: Int
+    let collocation: Int
+    let listening: Int
+    let production: Int
+    let milestoneWords: Int
+
+    static func compute(_ rows: [YouPracticeEvidenceRow], now: Date = .now) -> Self {
+        // Numeric IDs are unique in the normal store. Exclude ambiguous groups
+        // rather than inventing a count from invalid/duplicate word identity.
+        let unique = Dictionary(grouping: rows.filter { $0.entryID > 0 }, by: \.entryID)
+            .values.compactMap { group -> YouPracticeEvidenceRow? in
+                guard group.count == 1, let row = group.first, Language(rawValue: row.language) != nil,
+                      !row.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return row
+            }
+        let reviewed = unique.filter { row in
+            guard let date = row.reviewedAt,
+                  date.timeIntervalSince1970.isFinite, date.timeIntervalSince1970 > 0,
+                  date <= now else { return false }
+            return row.form > 0 || row.recognition > 0 || row.context > 0 ||
+                row.collocation > 0 || row.listening > 0 || row.production > 0
+        }
+        // Recorded historical activity can remain visible on a subsequently
+        // self-marked or suspended word; active higher-stage goals cannot.
+        let higherStage = reviewed.filter {
+            !$0.isMarkedKnown && !$0.hasRawKnownState && !$0.isSuspended && $0.reviewStage >= 4
+        }
+        return Self(markedKnown: unique.filter { $0.isMarkedKnown }.count,
+                    reviewed: reviewed.count, higherReviewStage: higherStage.count,
+                    form: reviewed.filter { $0.form > 0 }.count,
+                    recognition: reviewed.filter { $0.recognition > 0 }.count,
+                    context: reviewed.filter { $0.context > 0 }.count,
+                    collocation: reviewed.filter { $0.collocation > 0 }.count,
+                    listening: reviewed.filter { $0.listening > 0 }.count,
+                    production: reviewed.filter { $0.production > 0 }.count,
+                    milestoneWords: higherStage.filter { $0.production > 0 }.count)
+    }
+}
+
+/// Local summaries and actions belong to the actual first mounted learner,
+/// not a fallback profile or a replacement context delivered to an older sheet.
+struct YouMountedActionReceipt: Equatable {
+    let origin: WordGameLaunchOrigin
+    let mount: UUID
+
+    @MainActor
+    static func capture(settings: SettingsStore, context: ModelContext,
+                        mountedOrigin: SavedWordProfileOrigin?, expectedOwner: WordGameMountedOwner?,
+                        mount: UUID?) -> Self? {
+        guard let mount, let expectedOwner,
+              let observed = ProgressSummaryReceipt.currentOrigin(settings: settings, context: context,
+                                                                  mountedOrigin: mountedOrigin),
+              ProgressSummaryReceipt.sameOwner(expectedOwner, observed.owner) else { return nil }
+        return .init(origin: observed, mount: mount)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.mount == rhs.mount && ProgressSummaryReceipt.matches(lhs.origin, rhs.origin)
+    }
+
+    func matches(observedOwner: WordGameLaunchOrigin?, currentMount: UUID?) -> Bool {
+        currentMount == mount && ProgressSummaryReceipt.matches(origin, observedOwner)
+    }
+}
+
+/// The existing shared preference may be turned off while this transport
+/// is held. A local true write could activate an unrelated legacy sender.
+enum YouLocalMetricsPreference {
+    static func canDisable(expected: YouMountedActionReceipt, current: YouMountedActionReceipt?,
+                           currentlyEnabled: Bool, requested: Bool) -> Bool {
+        current == expected && expected.origin.owner.kind == .adult && currentlyEnabled && !requested
+    }
+}
+
+enum YouLocalAction: Equatable {
+    case profiles, plans, settings
+}
+
+struct YouPendingParentAction: Equatable {
+    let id = UUID()
+    let receipt: YouMountedActionReceipt
+    let action: YouLocalAction
+
+    func canComplete(current: YouMountedActionReceipt?) -> Bool {
+        current == receipt && receipt.origin.owner.kind == .child
+    }
+
+    func canApprove(presented: Self?, current: YouMountedActionReceipt?) -> Bool {
+        presented == self && canComplete(current: current)
+    }
+}
+
+private struct YouWidgetProjection: Equatable {
+    let receipt: YouMountedActionReceipt
+    let completedDays: Int
+    let goalDays: Int
+}
+
 private struct YouBackupCopiedCode {
     let receipt: YouBackupAdultReceipt
     let code: String
@@ -58,7 +196,8 @@ struct YouView: View {
     @State private var showHistory = false
     @State private var showSettings = false
     @State private var showParentGate = false
-    @State private var gatedAction: (() -> Void)?
+    @State private var gatedAction: YouPendingParentAction?
+    @State private var approvedParentAction: YouPendingParentAction?
     @State private var backupMount: UUID?
     @State private var copiedBackupCode: YouBackupCopiedCode?
     // The @Query rows belong to this first mounted You owner, not a later
@@ -82,27 +221,46 @@ struct YouView: View {
         )
     }
 
-    private var knownCount: Int {
-        flashcards.filter { $0.isKnownSkipped || $0.vocabState == VocabState.known.rawValue || $0.masteryStage >= 4 }.count
+    private var mountedReceipt: YouMountedActionReceipt? {
+        YouMountedActionReceipt.capture(settings: settings, context: modelContext,
+                                        mountedOrigin: backupMountedOrigin, expectedOwner: progressMountedOwner,
+                                        mount: backupMount)
     }
 
-    private var milestones: [RealWorldMilestone] {
-        let est = max(knownCount, settings.profileStats[settings.activeProfile.id]?.knownWordsCount ?? 0)
-        return ZeroWillpowerEngine.realWorldMilestones(estimatedKnownWords: est)
+    private func owns(_ receipt: YouMountedActionReceipt) -> Bool {
+        mountedReceipt == receipt
     }
 
     var body: some View {
-        @Bindable var settings = settings
-        let renderedBackupReceipt = YouBackupAdultReceipt.capture(
-            settings: settings, context: modelContext, mountedOrigin: backupMountedOrigin, mount: backupMount
-        )
-        let renderedProgressReceipt = progressMountedOwner.flatMap { mounted in
+        let renderedMount = mountedReceipt
+        let renderedBackupReceipt = renderedMount.flatMap { _ in
+            YouBackupAdultReceipt.capture(settings: settings, context: modelContext,
+                                          mountedOrigin: backupMountedOrigin, mount: backupMount)
+        }
+        let renderedProgressReceipt = renderedMount.flatMap { mounted in
             ProgressSummaryReceipt.capture(settings: settings, context: modelContext,
-                                           mountedOrigin: backupMountedOrigin, expectedMountedOwner: mounted,
+                                           mountedOrigin: backupMountedOrigin, expectedMountedOwner: mounted.origin.owner,
                                            summary: { summary }, vocabularyCount: { flashcards.count })
+        }
+        let widgetProjection = renderedMount.map { receipt in
+            let current = habit
+            return YouWidgetProjection(receipt: receipt, completedDays: current.completedDaysThisWeek,
+                                       goalDays: current.goalDays)
         }
         NavigationStack {
             List {
+                if let currentMount = renderedMount, let progressReceipt = renderedProgressReceipt {
+                let evidence = YouPracticeEvidence.compute(flashcards.map {
+                    YouPracticeEvidenceRow(entryID: $0.entryId, language: $0.lang, headword: $0.headword,
+                                           isSuspended: $0.isSuspended || $0.vocabState == VocabState.suspended.rawValue,
+                                           isMarkedKnown: $0.isKnownSkipped,
+                                           hasRawKnownState: $0.vocabState == VocabState.known.rawValue,
+                                           reviewStage: $0.masteryStage,
+                                           reviewedAt: $0.lastReviewedAt, form: $0.formReps,
+                                           recognition: $0.recognitionReps, context: $0.contextReps,
+                                           collocation: $0.collocationReps, listening: $0.listeningReps,
+                                           production: $0.productionReps)
+                })
                 Section {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
@@ -114,7 +272,7 @@ struct YouView: View {
                         }
                         Spacer()
                         ProfileHeaderChip(activeProfile: settings.activeProfile, profileCount: min(settings.studyPlan.profileLimit, settings.profiles.count)) {
-                            runGuarded { showProfileSwitcher = true }
+                            runGuarded(.profiles, rendered: currentMount)
                         }
                     }
                     VStack(alignment: .leading, spacing: 6) {
@@ -131,70 +289,80 @@ struct YouView: View {
                     }
                 }
 
-                Section("Skills & Real-World Progress") {
-                    HStack {
-                        skillStat("Recognition", flashcards.filter { $0.recognitionReps > 0 || $0.repetitions > 0 }.count)
-                        Spacer()
-                        skillStat("Context", flashcards.filter { $0.contextReps > 0 || $0.masteryStage >= 2 }.count)
-                        Spacer()
-                        skillStat("Production", flashcards.filter { $0.productionReps > 0 || $0.vocabState == VocabState.known.rawValue }.count)
+                Section(AppLanguage.localized("you_evidence_title")) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) { skillCounts(evidence) }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 12) { skillCounts(evidence) }
                     }
                     .padding(.vertical, 4)
+                }
 
-                    ForEach(milestones) { m in
+                Section(AppLanguage.localized("you_evidence_skills")) {
+                    Text(AppLanguage.localized("you_evidence_skills_note"))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    let dimensions: [(String, String, Int)] = [
+                        ("form", AppLanguage.localized("you_evidence_form"), evidence.form),
+                        ("recognition", AppLanguage.localized("you_evidence_recognition"), evidence.recognition),
+                        ("context", AppLanguage.localized("you_evidence_context"), evidence.context),
+                        ("collocation", AppLanguage.localized("you_evidence_collocation"), evidence.collocation),
+                        ("listening", AppLanguage.localized("you_evidence_listening"), evidence.listening),
+                        ("production", AppLanguage.localized("you_evidence_production"), evidence.production)
+                    ]
+                    ForEach(dimensions, id: \.0) { dim in
+                        HStack {
+                            Text(dim.1)
+                                .font(.subheadline)
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Spacer()
+                            Text(String(format: AppLanguage.localized("you_evidence_word_count"), Int64(dim.2)))
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+
+                Section(AppLanguage.localized("you_evidence_milestones")) {
+                    Text(AppLanguage.localized("you_evidence_milestones_note"))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    ForEach(ZeroWillpowerEngine.realWorldMilestones(estimatedKnownWords: evidence.milestoneWords)) { m in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text((m.unlocked ? "✓ " : "") + milestoneTitle(m.id))
-                                    .font(.subheadline.weight(m.unlocked ? .semibold : .regular))
-                                    .foregroundStyle(m.unlocked ? AppTheme.success : AppTheme.textPrimary)
+                                Text(milestoneTitle(m.id))
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.textPrimary)
                                 Spacer()
                                 Text("\(min(m.currentKnownWords, m.targetKnownWords))/\(m.targetKnownWords)")
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textSecondary)
                             }
+                            // A vocabulary count toward an estimate, not a
+                            // demonstrated real-world proficiency percentage.
                             ProgressView(value: m.progress)
-                                .tint(m.unlocked ? AppTheme.success : AppTheme.accent)
-                        }
-                    }
-                }
-
-                Section("6-Dimension Language Mastery") {
-                    let formRepsSum = flashcards.reduce(0) { $0 + $1.formReps }
-                    let meaningRepsSum = flashcards.reduce(0) { $0 + $1.recognitionReps }
-                    let contextRepsSum = flashcards.reduce(0) { $0 + $1.contextReps }
-                    let collocationRepsSum = flashcards.reduce(0) { $0 + $1.collocationReps }
-                    let receptiveRepsSum = flashcards.reduce(0) { $0 + $1.recognitionReps + $1.listeningReps }
-                    let productiveRepsSum = flashcards.reduce(0) { $0 + $1.productionReps }
-
-                    let dimensions: [(String, Int)] = [
-                        ("Form & Spelling", formRepsSum),
-                        ("Meaning Recognition", meaningRepsSum),
-                        ("Context & Cloze", contextRepsSum),
-                        ("Collocation & Grammar", collocationRepsSum),
-                        ("Receptive (Reading/Audio)", receptiveRepsSum),
-                        ("Productive (Typing/Spoken)", productiveRepsSum)
-                    ]
-
-                    ForEach(dimensions, id: \.0) { dim in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(dim.0)
-                                    .font(.subheadline)
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                Spacer()
-                                Text("\(dim.1) reps")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(AppTheme.textSecondary)
-                            }
-                            ProgressView(value: min(1.0, Double(dim.1) / 50.0))
                                 .tint(AppTheme.accent)
                         }
+                        .accessibilityElement(children: .combine)
                     }
                 }
 
                 Section("Subscriptions") {
+                    if let record = settings.practiceMilestones, record.until > .distantPast {
+                        TimelineView(.explicit([Date.now, record.until])) { timeline in
+                            if record.isGrantActive(nowEpochMs: Int64(timeline.date.timeIntervalSince1970 * 1000)) {
+                                Label {
+                                    VStack(alignment: .leading) {
+                                        Text(AppLanguage.localized("Practice reward · Ad-free until"))
+                                        Text(record.until, format: .dateTime.month().day().hour().minute())
+                                    }
+                                } icon: { Image(systemName: "checkmark.seal") }
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                    }
                     Button {
-                        runGuarded { showPlus = true }
+                        runGuarded(.plans, rendered: currentMount)
                     } label: {
                         HStack {
                             Label(settings.studyPlan == .free ? "Jahon plans" : settings.studyPlan.title, systemImage: "crown.fill")
@@ -221,7 +389,7 @@ struct YouView: View {
                                         .font(.system(.subheadline, design: .monospaced).bold())
                                     Spacer()
                                     Button(AppLanguage.localized("Copy")) {
-                                        guard let currentReceipt = YouBackupAdultReceipt.capture(
+                                        guard owns(currentMount), let currentReceipt = YouBackupAdultReceipt.capture(
                                             settings: settings, context: modelContext,
                                             mountedOrigin: backupMountedOrigin, mount: backupMount
                                         ), currentReceipt == renderedBackupReceipt,
@@ -261,9 +429,16 @@ struct YouView: View {
                     Text(AppLanguage.localized("Optional implementation intention (e.g. \"After dinner, I will review 5 words\")."))
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
-                    TextField(AppLanguage.localized("After dinner, I will review 5 words"), text: $settings.ifThenPlan)
+                    TextField(AppLanguage.localized("After dinner, I will review 5 words"), text: Binding(
+                        get: { owns(currentMount) ? settings.ifThenPlan : "" },
+                        set: { value in
+                            guard owns(currentMount) else { return }
+                            settings.ifThenPlan = value
+                        }
+                    ))
                     if !settings.ifThenPlan.isEmpty {
                         Button(AppLanguage.localized("Clear"), role: .destructive) {
+                            guard owns(currentMount) else { return }
                             settings.ifThenPlan = ""
                         }
                     }
@@ -283,40 +458,43 @@ struct YouView: View {
                 Section {
                     if !settings.activeProfile.isChild {
                         VStack(alignment: .leading, spacing: 4) {
-                            Toggle(AppLanguage.localized("Anonymous Progress Metrics"), isOn: $settings.analyticsOptIn)
-                                .onChange(of: settings.analyticsOptIn) { _, enabled in
-                                    if enabled {
-                                        let inst = settings.installId
-                                        Task {
-                                            _ = await SupabaseSyncClient.shared.logAnonymousFunnelEvent(
-                                                installId: inst,
-                                                eventName: "analytics_opt_in_enabled",
-                                                props: ["platform": "ios"]
-                                            )
-                                        }
-                                    }
+                            Toggle(AppLanguage.localized("Anonymous Progress Metrics"), isOn: Binding(
+                                get: { owns(currentMount) && settings.analyticsOptIn },
+                                set: { enabled in
+                                    guard YouLocalMetricsPreference.canDisable(expected: currentMount,
+                                        current: mountedReceipt, currentlyEnabled: settings.analyticsOptIn,
+                                        requested: enabled) else { return }
+                                    settings.analyticsOptIn = false
                                 }
-                            Text(AppLanguage.localized("Optional zero-PII study funnel telemetry"))
+                            ))
+                            .disabled(!settings.analyticsOptIn || !owns(currentMount))
+                            Text(AppLanguage.localized("Online metrics are unavailable. You can turn off an existing preference."))
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
                     }
-                    if let receipt = renderedProgressReceipt {
-                        NavigationLink {
-                            LearnProgressView(receipt: receipt)
-                        } label: {
-                            Label(AppLanguage.localized("Detailed Progress"), systemImage: "chart.bar.fill")
-                        }
+                    NavigationLink {
+                        LearnProgressView(receipt: progressReceipt)
+                    } label: {
+                        Label(AppLanguage.localized("Detailed Progress"), systemImage: "chart.bar.fill")
                     }
                     Button {
+                        guard owns(currentMount) else { return }
                         showHistory = true
                     } label: {
                         Label(AppLanguage.localized("History"), systemImage: "clock")
                     }
                     Button {
-                        runGuarded { showSettings = true }
+                        runGuarded(.settings, rendered: currentMount)
                     } label: {
                         Label(AppLanguage.localized("Settings"), systemImage: "gearshape")
+                    }
+                }
+                } else {
+                    Section {
+                        Text(AppLanguage.localized("Close this screen and try again."))
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
                     }
                 }
             }
@@ -330,11 +508,15 @@ struct YouView: View {
                 }
             }
             .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
-            .task {
-                lexiconStats = (try? await repository?.lexiconStats()) ?? .fallback
+            .task(id: renderedMount) {
+                guard let renderedMount, owns(renderedMount) else { return }
+                let loaded = (try? await repository?.lexiconStats()) ?? .fallback
+                guard !Task.isCancelled, owns(renderedMount) else { return }
+                lexiconStats = loaded
             }
-            .task(id: "\(habit.completedDaysThisWeek)-\(settings.weeklyGoalDays)-\(settings.activeProfile.name)") {
-                settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
+            .task(id: widgetProjection) {
+                guard !Task.isCancelled, let widgetProjection, owns(widgetProjection.receipt) else { return }
+                settings.syncWidgetWeeklyProgress(completedDays: widgetProjection.completedDays, goalDays: widgetProjection.goalDays)
             }
 
             .onAppear {
@@ -349,6 +531,23 @@ struct YouView: View {
             .onDisappear {
                 backupMount = nil
                 copiedBackupCode = nil
+                gatedAction = nil
+                approvedParentAction = nil
+            }
+            .onChange(of: renderedMount) { _, observed in
+                if let pending = gatedAction, pending.receipt != observed {
+                    gatedAction = nil
+                    showParentGate = false
+                }
+                if let approved = approvedParentAction, approved.receipt != observed {
+                    approvedParentAction = nil
+                }
+                if observed == nil {
+                    showProfileSwitcher = false
+                    showPlus = false
+                    showHistory = false
+                    showSettings = false
+                }
             }
             .onChange(of: renderedBackupReceipt) { _, _ in
                 let current = YouBackupAdultReceipt.capture(
@@ -368,22 +567,50 @@ struct YouView: View {
             .sheet(isPresented: $showPlus) { PlusPaywallSheetView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(isPresented: $showParentGate) {
-                ParentGateSheet {
-                    gatedAction?()
-                    gatedAction = nil
+            .sheet(isPresented: $showParentGate, onDismiss: {
+                // Open the next sheet only after this presentation is dismissed.
+                // A cancelled gate or an intervening owner change has no action.
+                let approved = approvedParentAction
+                gatedAction = nil
+                approvedParentAction = nil
+                guard let approved, approved.canComplete(current: mountedReceipt) else { return }
+                perform(approved.action, rendered: approved.receipt)
+            }) {
+                if let presented = gatedAction {
+                    ParentGateSheet {
+                        guard presented.canApprove(presented: gatedAction, current: mountedReceipt) else { return }
+                        gatedAction = nil
+                        approvedParentAction = presented
+                    }
                 }
             }
         }
     }
 
-    private func runGuarded(_ action: @escaping () -> Void) {
-        if settings.activeProfile.isChild {
-            gatedAction = action
+    private func runGuarded(_ action: YouLocalAction, rendered: YouMountedActionReceipt) {
+        guard owns(rendered), !showParentGate, gatedAction == nil, approvedParentAction == nil else { return }
+        if rendered.origin.owner.kind == .child {
+            approvedParentAction = nil
+            gatedAction = .init(receipt: rendered, action: action)
             showParentGate = true
         } else {
-            action()
+            perform(action, rendered: rendered)
         }
+    }
+
+    private func perform(_ action: YouLocalAction, rendered: YouMountedActionReceipt) {
+        guard owns(rendered) else { return }
+        switch action {
+        case .profiles: showProfileSwitcher = true
+        case .plans: showPlus = true
+        case .settings: showSettings = true
+        }
+    }
+
+    @ViewBuilder private func skillCounts(_ evidence: YouPracticeEvidence) -> some View {
+        skillStat(AppLanguage.localized("you_evidence_marked_known"), evidence.markedKnown)
+        skillStat(AppLanguage.localized("you_evidence_reviewed"), evidence.reviewed)
+        skillStat(AppLanguage.localized("you_evidence_high_review_stage"), evidence.higherReviewStage)
     }
 
     private func skillStat(_ title: String, _ count: Int) -> some View {
@@ -395,6 +622,7 @@ struct YouView: View {
                 .font(.caption2)
                 .foregroundStyle(AppTheme.textSecondary)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private func milestoneTitle(_ id: String) -> String {

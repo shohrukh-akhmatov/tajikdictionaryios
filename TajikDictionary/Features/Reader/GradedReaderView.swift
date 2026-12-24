@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import SwiftUI
 import SwiftData
+import UIKit
 
 struct GradedStoryQuestion: Codable, Identifiable {
     var id: String
@@ -63,6 +64,42 @@ struct GradedStoryNarrationOrigin: Equatable {
     let prose: [UInt8]
 }
 
+/// Frozen only by the original admitted Reader Browse tap. The child
+/// cannot substitute its newly sampled owner for this launch.
+struct GradedReaderLaunchReceipt: Equatable {
+    let id: UUID
+    let owner: WordGameLaunchOrigin
+    let readerVisit: UUID
+    let repositoryID: ObjectIdentifier
+
+    func admits(owner observed: WordGameLaunchOrigin?, repositoryID observedRepository: ObjectIdentifier?) -> Bool {
+        owner == observed && repositoryID == observedRepository
+    }
+}
+
+struct GradedStoryLookupSource: Equatable {
+    let launchID: UUID
+    let owner: WordGameLaunchOrigin
+    let storyVisit: UUID
+    let generation: UUID
+    let storyID: [UInt8]
+    let prose: [UInt8]
+    let word: [UInt8]
+    let repositoryID: ObjectIdentifier
+    let mode: DictionaryMode
+
+    func matches(launchID: UUID?, owner: WordGameLaunchOrigin?, storyVisit: UUID, generation: UUID,
+                 storyID: String?, prose: String?, word: String?, repositoryID: ObjectIdentifier?,
+                 mode: DictionaryMode, foreground: Bool, phraseMode: Bool) -> Bool {
+        foreground && !phraseMode && self.launchID == launchID && self.owner == owner &&
+            self.storyVisit == storyVisit && self.generation == generation &&
+            storyID.map { Array($0.utf8) == self.storyID } == true &&
+            prose.map { Array($0.utf8) == self.prose } == true &&
+            word.map { Array($0.utf8) == self.word } == true &&
+            self.repositoryID == repositoryID && self.mode == mode
+    }
+}
+
 private struct GradedReadersEnvelope: Codable {
     var stories: [GradedStory]
 }
@@ -118,7 +155,11 @@ struct KnownCoverageCalculator {
     }
 }
 
+@MainActor
 struct GradedReaderView: View {
+    var launchReceipt: GradedReaderLaunchReceipt? = nil
+    var publicLaunchReceipt: GradedReaderPublicLaunchReceipt? = nil
+    var publicMountAdmission: (@MainActor () -> Bool)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.savedWordProfileOrigin) private var narrationMountedOrigin
@@ -139,18 +180,88 @@ struct GradedReaderView: View {
     @State private var selectedAnswers: [String: Int] = [:]
     @State private var quizSubmitted = false
     @State private var quizScore = 0
+    @State private var quizAnswerRevision = UUID()
+    @State private var quizWriteOutcome: GradedReaderWriteOutcome?
+    @State private var quizUnconfirmedStories: Set<[UInt8]> = []
+    @State private var phraseSelectionGeneration = UUID()
+    @State private var phraseWriteUnconfirmed = false
+    @State private var statusBannerConfirmed = false
     @State private var lookupTarget: ReadingTarget?
     @State private var statusBanner: String?
     @State private var storyNarrator: AVSpeechSynthesizer?
     @State private var narrationVisit: UUID?
     @State private var narrationCatalogConfirmed = false
+    @State private var lookupOwnerLatched = false
+    @State private var mountedStoryOwner: WordGameLaunchOrigin?
+    @State private var mountedLaunchReceipt: GradedReaderLaunchReceipt?
+    @State private var mountedPublicReceipt: GradedReaderPublicLaunchReceipt?
+    @State private var publicRouteLatched = false
+    @ScaledMetric(relativeTo: .body) private var publicProseSize: CGFloat = 18
+    @State private var gradedReaderVisible = false
+    @State private var lookupStoryVisit = UUID()
+    @State private var lookupGeneration = UUID()
+    @State private var lookupSource: GradedStoryLookupSource?
 
     private var narrationOwner: WordGameLaunchOrigin? {
         WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: narrationMountedOrigin)
     }
 
+    private var publicRouteRequested: Bool { publicRouteLatched || publicLaunchReceipt != nil }
+
+    private var canShowOwnedStoryState: Bool {
+        if publicRouteRequested {
+            guard let publicLaunchReceipt else { return false }
+            // Public text/local quiz only; never show ambient learner state or
+            // adopt a different owner if the original local mount was replaced.
+            return launchReceipt == nil && mountedPublicReceipt == publicLaunchReceipt &&
+                publicLaunchReceipt.admits(owner: narrationOwner, repositoryID: repository.map { ObjectIdentifier($0) })
+        }
+        guard let mountedStoryOwner else { return true } // existing public unsaved reading/quiz
+        return WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: narrationMountedOrigin)
+            == mountedStoryOwner.owner
+    }
+
+    private func mountedStoryCurrent() -> Bool {
+        gradedReaderVisible && scenePhase == .active && UIApplication.shared.applicationState == .active &&
+            mountedStoryOwner != nil && narrationOwner == mountedStoryOwner
+    }
+
+    private func lookupAuthorityCurrent() -> Bool {
+        guard mountedStoryCurrent(), let receipt = mountedLaunchReceipt, let mountedStoryOwner,
+              receipt == launchReceipt, receipt.owner == mountedStoryOwner,
+              receipt.admits(owner: narrationOwner, repositoryID: repository.map { ObjectIdentifier($0) })
+        else { return false }
+        return narrationCatalogConfirmed && settings.studyMode == mountedStoryOwner.mode
+    }
+
+    private func exactCurrentStory(_ story: GradedStory) -> Bool {
+        guard let selectedStory, selectedStory.id.utf8.elementsEqual(story.id.utf8),
+              selectedStory.text.utf8.elementsEqual(story.text.utf8) else { return false }
+        let matches = stories.filter { $0.id.utf8.elementsEqual(story.id.utf8) }
+        return matches.count == 1 && matches.first?.text.utf8.elementsEqual(story.text.utf8) == true
+    }
+
+    private func gradedLookupCurrent(_ source: GradedStoryLookupSource) -> Bool {
+        guard lookupAuthorityCurrent(), lookupSource == source, let story = selectedStory,
+              exactCurrentStory(story), let lookupTarget else { return false }
+        return source.matches(launchID: mountedLaunchReceipt?.id, owner: narrationOwner,
+            storyVisit: lookupStoryVisit, generation: lookupGeneration,
+            storyID: story.id, prose: story.text, word: lookupTarget.word,
+            repositoryID: repository.map { ObjectIdentifier($0) }, mode: settings.studyMode,
+            foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
+            phraseMode: phraseMode)
+    }
+
+    private func retireGradedLookup(rotateStory: Bool = false) {
+        if rotateStory { lookupStoryVisit = UUID() }
+        lookupGeneration = UUID()
+        lookupSource = nil
+        lookupTarget = nil
+    }
+
     private func narrationOrigin(for story: GradedStory) -> GradedStoryNarrationOrigin? {
-        guard narrationCatalogConfirmed, let owner = narrationOwner, let visit = narrationVisit, scenePhase == .active,
+        guard narrationCatalogConfirmed, mountedStoryCurrent(), let owner = mountedStoryOwner,
+              let visit = narrationVisit,
               lookupTarget == nil, let selectedStory,
               selectedStory.id.utf8.elementsEqual(story.id.utf8),
               selectedStory.text.utf8.elementsEqual(story.text.utf8),
@@ -166,14 +277,20 @@ struct GradedReaderView: View {
     }
 
     private var knownKeys: Set<String> {
-        KnownCoverageCalculator.knownKeys(from: flashcards)
+        mountedStoryCurrent() ? KnownCoverageCalculator.knownKeys(from: flashcards) : []
     }
 
     private var progressByStory: [String: GradedStoryProgressRecord] {
-        Dictionary(uniqueKeysWithValues: storyProgress.map { ($0.storyId, $0) })
+        guard mountedStoryCurrent() else { return [:] }
+        return Dictionary(grouping: storyProgress, by: \.storyId).compactMapValues { rows in
+            rows.count == 1 ? rows.first : nil
+        }
     }
 
     private var rankedStories: [(story: GradedStory, knownPct: Int, isIdeal: Bool)] {
+        guard mountedStoryCurrent() else {
+            return stories.sorted { $0.id < $1.id }.map { (story: $0, knownPct: 0, isIdeal: false) }
+        }
         let floorRank = settings.diagnosticVocabFloorRank
         let mapped = stories.map { story in
             let pct = KnownCoverageCalculator.estimateCoverage(story: story, knownKeys: knownKeys, vocabFloorRank: floorRank)
@@ -191,22 +308,28 @@ struct GradedReaderView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let story = selectedStory {
+                if publicRouteRequested && !canShowOwnedStoryState {
+                    ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."),
+                                           systemImage: "exclamationmark.triangle")
+                } else if let story = selectedStory {
                     storyDetailView(story)
                 } else {
                     storyListView
                 }
             }
             .background(AppTheme.background)
-            .navigationTitle(selectedStory?.title ?? AppLanguage.localized("Graded Stories"))
+            .navigationTitle(publicRouteRequested && !canShowOwnedStoryState
+                             ? AppLanguage.localized("Graded Stories")
+                             : selectedStory?.title ?? AppLanguage.localized("Graded Stories"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if selectedStory != nil {
+                if selectedStory != nil && (!publicRouteRequested || canShowOwnedStoryState) {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Catalog") {
                             retireStoryNarrationVisit()
+                            retireGradedLookup(rotateStory: true)
                             selectedStory = nil
-                            SpeechSpeaker.shared.stop()
+                            if !publicRouteRequested { SpeechSpeaker.shared.stop() }
                         }
                     }
                 } else {
@@ -214,24 +337,94 @@ struct GradedReaderView: View {
                         Button("Close") {
                             stopStoryNarration()
                             narrationVisit = nil
+                            gradedReaderVisible = false
+                            retireGradedLookup(rotateStory: true)
                             dismiss()
                         }
                     }
                 }
             }
-            .sheet(item: $lookupTarget) { target in
-                QuickLookupSheetView(query: target.word, readerMode: settings.studyMode) { _ in }
+            .sheet(item: $lookupTarget, onDismiss: { retireGradedLookup() }) { target in
+                if let source = lookupSource, gradedLookupCurrent(source) {
+                    QuickLookupSheetView(query: target.word, readerMode: source.mode,
+                        readerParentCurrent: { gradedLookupCurrent(source) }, readerExpectedOwner: source.owner.owner) { _ in }
+                        .id(source.generation)
+                } else {
+                    ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
+                }
             }
             .onAppear {
+                gradedReaderVisible = true
+                if !lookupOwnerLatched {
+                    lookupOwnerLatched = true
+                    let observed = narrationOwner
+                    if let publicReceipt = publicLaunchReceipt {
+                        publicRouteLatched = true
+                        if launchReceipt == nil, scenePhase == .active, UIApplication.shared.applicationState == .active,
+                           publicReceipt.admits(owner: observed, repositoryID: repository.map { ObjectIdentifier($0) }),
+                           publicMountAdmission?() == true {
+                            mountedPublicReceipt = publicReceipt
+                        }
+                        // Never set mountedStoryOwner or mountedLaunchReceipt for
+                        // this route: no personal counts, narration, lookup or writes.
+                    } else if let receipt = launchReceipt {
+                        if receipt.admits(owner: observed, repositoryID: repository.map { ObjectIdentifier($0) }) {
+                            mountedStoryOwner = receipt.owner
+                            mountedLaunchReceipt = receipt
+                        }
+                    } else {
+                        // Legacy public catalog/narration can use its mounted
+                        // owner; no allowance-consuming lookup can mint a launch.
+                        mountedStoryOwner = observed
+                    }
+                }
                 narrationVisit = UUID()
-                loadBundledStories()
+                if !publicRouteRequested || canShowOwnedStoryState { loadBundledStories() }
             }
-            .onChange(of: narrationOwner) { _, _ in retireStoryNarrationVisit() }
-            .onChange(of: scenePhase) { _, _ in retireStoryNarrationVisit() }
+            .onChange(of: narrationOwner) { _, observed in
+                if let publicReceipt = mountedPublicReceipt, publicReceipt.owner != observed {
+                    mountedPublicReceipt = nil
+                }
+                retireStoryNarrationVisit()
+                retireGradedLookup(rotateStory: true)
+                // Unknown authority masks earlier UI state. Confirmed physical
+                // replacement discards local answers and selection, never persisted rows.
+                if let mountedStoryOwner, let observed, observed.owner != mountedStoryOwner.owner {
+                    spanStart = nil
+                    spanEnd = nil
+                    phraseSelectionGeneration = UUID()
+                    selectedAnswers = [:]
+                    quizAnswerRevision = UUID()
+                    quizSubmitted = false
+                    quizScore = 0
+                    quizWriteOutcome = nil
+                    statusBanner = nil
+                    statusBannerConfirmed = false
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retireStoryNarrationVisit()
+                retireGradedLookup(rotateStory: true)
+            }
+            .onChange(of: scenePhase) { _, _ in
+                retireStoryNarrationVisit()
+                retireGradedLookup(rotateStory: true)
+            }
+            .onChange(of: repository.map { ObjectIdentifier($0) }) { _, observed in
+                if let publicReceipt = mountedPublicReceipt, publicReceipt.repositoryID != observed {
+                    mountedPublicReceipt = nil
+                }
+                retireGradedLookup(rotateStory: true)
+            }
+            .onChange(of: publicLaunchReceipt) { _, observed in
+                if mountedPublicReceipt != observed { mountedPublicReceipt = nil }
+            }
             .onChange(of: lookupTarget?.id) { _, _ in retireStoryNarrationVisit() }
             .onDisappear {
                 stopStoryNarration()
                 narrationVisit = nil
+                gradedReaderVisible = false
+                retireGradedLookup(rotateStory: true)
             }
         }
     }
@@ -261,7 +454,7 @@ struct GradedReaderView: View {
                     }
                 }
 
-                if !chunkCards.isEmpty {
+                if mountedStoryCurrent(), !chunkCards.isEmpty {
                     AppCard(cornerRadius: 14, backgroundColor: AppTheme.accentSoft.opacity(0.45)) {
                         HStack {
                             Text("Mined FSRS Phrase Chunks")
@@ -278,14 +471,27 @@ struct GradedReaderView: View {
                     let prog = progressByStory[story.id]
 
                     Button {
+                        if publicRouteRequested {
+                            guard canShowOwnedStoryState, gradedReaderVisible, scenePhase == .active,
+                                  UIApplication.shared.applicationState == .active,
+                                  stories.filter({ $0.id.utf8.elementsEqual(story.id.utf8) }).count == 1,
+                                  stories.contains(where: { $0.id.utf8.elementsEqual(story.id.utf8) &&
+                                      $0.text.utf8.elementsEqual(story.text.utf8) }) else { return }
+                        }
                         phraseMode = false
                         spanStart = nil
                         spanEnd = nil
                         showSpeechNotes = false
                         selectedAnswers = [:]
+                        quizAnswerRevision = UUID()
                         quizSubmitted = false
+                        quizWriteOutcome = nil
+                        quizScore = 0
+                        phraseSelectionGeneration = UUID()
                         statusBanner = nil
+                        statusBannerConfirmed = false
                         retireStoryNarrationVisit()
+                        retireGradedLookup(rotateStory: true)
                         selectedStory = story
                     } label: {
                         AppCard(cornerRadius: 16, borderColor: item.isIdeal ? Color.green.opacity(0.45) : AppTheme.border) {
@@ -293,7 +499,7 @@ struct GradedReaderView: View {
                                 HStack(spacing: 6) {
                                     PosBadge(label: story.level)
                                     PosBadge(label: story.genre)
-                                    if item.isIdeal {
+                                    if mountedStoryCurrent() && item.isIdeal {
                                         Text("Ideal i+1 Match")
                                             .font(.caption2.bold())
                                             .padding(.horizontal, 8)
@@ -302,9 +508,11 @@ struct GradedReaderView: View {
                                             .foregroundStyle(.green)
                                     }
                                     Spacer()
-                                    Text("\(item.knownPct)% known")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(item.knownPct >= 95 ? .green : AppTheme.accent)
+                                    if mountedStoryCurrent() {
+                                        Text("\(item.knownPct)% known")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(item.knownPct >= 95 ? .green : AppTheme.accent)
+                                    }
                                 }
 
                                 Text(story.title)
@@ -322,8 +530,9 @@ struct GradedReaderView: View {
                                         .font(.caption2)
                                         .foregroundStyle(AppTheme.textSecondary)
                                     Spacer()
-                                    if prog?.completed == true {
-                                        Text("✓ \(prog?.comprehensionScore ?? 100)%")
+                                    if let prog, prog.completed, prog.storyId.utf8.elementsEqual(story.id.utf8),
+                                       (0...100).contains(prog.comprehensionScore) {
+                                        Text("✓ \(prog.comprehensionScore)%")
                                             .font(.caption2.bold())
                                             .foregroundStyle(.green)
                                     }
@@ -342,16 +551,21 @@ struct GradedReaderView: View {
     @ViewBuilder
     private func storyDetailView(_ story: GradedStory) -> some View {
         let renderedOrigin = narrationOrigin(for: story)
-        let hasNarrationInput = bundledNarrationText(for: story, voice: Self.narrationVoice()) != nil
+        let renderedLookupOwner = mountedStoryOwner
+        let renderedLookupLaunch = mountedLaunchReceipt
+        let renderedLookupVisit = lookupStoryVisit
+        let renderedLookupGeneration = lookupGeneration
+        let renderedLookupMode = settings.studyMode
+        let canLookup = lookupAuthorityCurrent() && exactCurrentStory(story)
+        let hasNarrationInput = !publicRouteRequested &&
+            bundledNarrationText(for: story, voice: Self.narrationVoice()) != nil
         let canListen = hasNarrationInput && renderedOrigin != nil
-        let storyWords = story.text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
-        let selectedPhrase: String = {
-            guard let s = spanStart, let e = spanEnd, !storyWords.isEmpty else { return "" }
-            let lo = min(s, e)
-            let hi = min(max(s, e), storyWords.count - 1)
-            return storyWords[lo...hi].joined(separator: " ")
-                .trimmingCharacters(in: CharacterSet(charactersIn: ",.!?;:\"'"))
-        }()
+        let phraseSelection = canShowOwnedStoryState ? GradedPhraseSelection.capture(storyID: story.id, prose: story.text,
+            start: spanStart, end: spanEnd) : nil
+        let renderedPhraseGeneration = phraseSelectionGeneration
+        let renderedQuizRevision = quizAnswerRevision
+        let renderedAnswers = selectedAnswers
+        let quizEvidence = GradedQuizEvidence.calculate(questions: story.questions, answers: renderedAnswers)
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -388,74 +602,124 @@ struct GradedReaderView: View {
                             }
                         }
 
-                        if !hasNarrationInput {
+                        if !publicRouteRequested && !hasNarrationInput {
                             Label(AppLanguage.localized("Story audio unavailable"), systemImage: "speaker.slash")
                                 .font(.subheadline)
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
 
-                        if !phraseMode { ReaderAllowanceLabel() }
-                        Picker("Tap Mode", selection: $phraseMode) {
-                            Text("Tap Word Lookup").tag(false)
-                            Text("Mine Phrase (2–5w)").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .onChange(of: phraseMode) { _, _ in
-                            spanStart = nil
-                            spanEnd = nil
-                        }
-
-                        if phraseMode {
-                            Text(selectedPhrase.isEmpty ? "Tap the first word, then the last word (2–5 words)." : "Selected: \"\(selectedPhrase)\"")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.accent)
-                            if !selectedPhrase.isEmpty {
-                                Button {
-                                    Task { await savePhraseChunk(selectedPhrase, story: story) }
-                                } label: {
-                                    Label("Save Phrase to FSRS", systemImage: "bookmark.fill")
-                                        .frame(maxWidth: .infinity)
+                        if !publicRouteRequested {
+                            if !phraseMode {
+                                if canLookup { ReaderAllowanceLabel() }
+                                else {
+                                    Text(AppLanguage.localized("Dictionary lookup unavailable."))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textSecondary)
                                 }
-                                .buttonStyle(.adaptiveBorderedProminent)
                             }
-                        }
+                            Picker("Tap Mode", selection: Binding(get: { phraseMode }, set: { value in
+                                if phraseMode != value {
+                                    retireGradedLookup(rotateStory: true)
+                                    spanStart = nil
+                                    spanEnd = nil
+                                    phraseSelectionGeneration = UUID()
+                                }
+                                phraseMode = value
+                            })) {
+                                Text("Tap Word Lookup").tag(false)
+                                Text("Mine Phrase (2–5w)").tag(true)
+                            }
+                            .pickerStyle(.segmented)
 
-                        if let statusBanner {
-                            Text(statusBanner)
-                                .font(.caption.bold())
-                                .foregroundStyle(.green)
+                            if phraseMode {
+                                Text(phraseSelection.map { "Selected: \"\($0.phrase)\"" } ??
+                                    AppLanguage.localized("Tap the first word, then the last word (2–5 words)."))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.accent)
+                                if let phraseSelection, canLookup && !phraseWriteUnconfirmed {
+                                    Button {
+                                        savePhraseChunk(phraseSelection, story: story, owner: renderedLookupOwner,
+                                            launch: renderedLookupLaunch, visit: renderedLookupVisit,
+                                            generation: renderedPhraseGeneration)
+                                    } label: {
+                                        Label("Save Phrase to FSRS", systemImage: "bookmark.fill")
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.adaptiveBorderedProminent)
+                                } else if phraseWriteUnconfirmed {
+                                    Text(AppLanguage.localized("Could not confirm saved practice. Close and reopen the round."))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.error)
+                                } else if !canLookup {
+                                    Text(AppLanguage.localized("Could not save this practice"))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                            }
+
+                            if canShowOwnedStoryState, let statusBanner {
+                                Text(statusBanner)
+                                    .font(.caption.bold())
+                                    .foregroundStyle(statusBannerConfirmed ? .green : AppTheme.error)
+                            }
                         }
                     }
                     .padding(14)
                 }
 
                 AppCard(cornerRadius: 18) {
-                    BookProseTextView(
-                        rawText: story.text,
-                        spanStart: spanStart,
-                        spanEnd: spanEnd,
-                        fontScale: settings.fontScale.multiplier,
-                        onTokenTap: { idx, raw in
-                            if phraseMode {
-                                if spanStart == nil || spanEnd != nil {
-                                    spanStart = idx
-                                    spanEnd = nil
-                                } else if let s = spanStart {
-                                    let lo = min(s, idx)
-                                    let hi = min(max(s, idx), lo + 4)
-                                    spanStart = lo
-                                    spanEnd = hi
-                                }
-                            } else {
-                                let lookup = raw.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                                if !lookup.isEmpty {
-                                    retireStoryNarrationVisit()
+                    if publicRouteRequested {
+                        Text(story.text)
+                            .font(.system(size: publicProseSize * settings.fontScale.multiplier, design: .serif))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .lineSpacing(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(18)
+                    } else {
+                        BookProseTextView(
+                            rawText: story.text,
+                            spanStart: canShowOwnedStoryState ? spanStart : nil,
+                            spanEnd: canShowOwnedStoryState ? spanEnd : nil,
+                            fontScale: settings.fontScale.multiplier,
+                            onTokenTap: { idx, raw in
+                                guard !publicRouteRequested else { return }
+                                if phraseMode {
+                                    guard canShowOwnedStoryState, gradedReaderVisible, scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                          renderedLookupVisit == lookupStoryVisit, renderedPhraseGeneration == phraseSelectionGeneration,
+                                          exactCurrentStory(story), GradedPhraseSelection.tokenMatches(prose: story.text, index: idx, raw: raw)
+                                    else { return }
+                                    phraseSelectionGeneration = UUID()
+                                    if !phraseWriteUnconfirmed { statusBanner = nil; statusBannerConfirmed = false }
+                                    if spanStart == nil || spanEnd != nil {
+                                        spanStart = idx
+                                        spanEnd = nil
+                                    } else if let s = spanStart {
+                                        let lo = min(s, idx)
+                                        let hi = min(max(s, idx), lo + 4)
+                                        spanStart = lo
+                                        spanEnd = hi
+                                    }
+                                } else {
+                                    let lookup = raw.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+                                    guard !lookup.isEmpty, lookupTarget == nil,
+                                          let owner = renderedLookupOwner, let receipt = renderedLookupLaunch,
+                                          receipt == mountedLaunchReceipt, owner == mountedStoryOwner,
+                                          renderedLookupVisit == lookupStoryVisit, renderedLookupGeneration == lookupGeneration,
+                                          renderedLookupMode == settings.studyMode, lookupAuthorityCurrent(),
+                                          exactCurrentStory(story), !phraseMode else { return }
+                                    retireStoryNarrationVisit() // existing stop-before-lookup behavior
+                                    let generation = UUID()
+                                    lookupGeneration = generation
+                                    lookupSource = GradedStoryLookupSource(launchID: receipt.id, owner: owner,
+                                        storyVisit: renderedLookupVisit, generation: generation,
+                                        storyID: Array(story.id.utf8), prose: Array(story.text.utf8), word: Array(lookup.utf8),
+                                        repositoryID: receipt.repositoryID, mode: renderedLookupMode)
                                     lookupTarget = ReadingTarget(word: lookup)
                                 }
                             }
-                        }
-                    )
-                    .padding(18)
+                        )
+                        .padding(18)
+                    }
                 }
 
                 if !story.connectedSpeechNotes.isEmpty {
@@ -473,7 +737,11 @@ struct GradedReaderView: View {
                     .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 14))
                 }
 
-                if !story.questions.isEmpty {
+                if !story.questions.isEmpty && !canShowOwnedStoryState {
+                    Text(AppLanguage.localized("Could not save this practice"))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                } else if !story.questions.isEmpty {
                     Text("Comprehension Check")
                         .font(.headline)
 
@@ -485,8 +753,11 @@ struct GradedReaderView: View {
                                 ForEach(Array(q.options.enumerated()), id: \.offset) { oIdx, opt in
                                     let picked = selectedAnswers[q.id] == oIdx
                                     Button {
-                                        guard !quizSubmitted else { return }
+                                        guard canShowOwnedStoryState, !quizSubmitted, renderedLookupVisit == lookupStoryVisit,
+                                              gradedReaderVisible, scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                              exactCurrentQuizStory(story), q.options.indices.contains(oIdx) else { return }
                                         selectedAnswers[q.id] = oIdx
+                                        quizAnswerRevision = UUID()
                                     } label: {
                                         HStack {
                                             Image(systemName: picked ? "largecircle.fill.circle" : "circle")
@@ -512,29 +783,38 @@ struct GradedReaderView: View {
                     }
 
                     if quizSubmitted {
-                        AppCard(backgroundColor: Color.green.opacity(0.12)) {
-                            HStack {
-                                Text("Comprehension Score: \(quizScore)%")
+                        AppCard(backgroundColor: quizWriteOutcome?.confirmed == true ? Color.green.opacity(0.12) : AppTheme.cardSubtle) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(String(format: AppLanguage.localized("Comprehension Score: %lld%%"), Int64(quizScore)))
                                     .font(.headline)
-                                Spacer()
-                                Image(systemName: "checkmark.seal.fill")
-                                    .foregroundStyle(.green)
+                                if publicRouteRequested {
+                                    Text(AppLanguage.localized("Local comprehension feedback. No progress saved."))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                } else if quizWriteOutcome?.confirmed == true {
+                                    Label(AppLanguage.localized("Saved"), systemImage: "checkmark.seal.fill")
+                                        .foregroundStyle(.green)
+                                } else {
+                                    Text(AppLanguage.localized(quizWriteOutcome == .unconfirmed
+                                        ? "Could not confirm saved practice. Close and reopen the round." : "Could not save this practice"))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.error)
+                                }
                             }
                             .padding(14)
                         }
                     } else {
                         Button {
-                            let correct = story.questions.filter { selectedAnswers[$0.id] == $0.answerIndex }.count
-                            let pct = Int((Double(correct) / Double(max(1, story.questions.count)) * 100.0).rounded())
-                            quizScore = pct
-                            quizSubmitted = true
-                            settings.saveGradedStoryProgress(context: modelContext, storyId: story.id, completed: true, comprehensionScore: pct)
+                            guard let quizEvidence else { return }
+                            submitQuiz(story: story, evidence: quizEvidence, answers: renderedAnswers,
+                                owner: renderedLookupOwner, launch: renderedLookupLaunch, visit: renderedLookupVisit,
+                                revision: renderedQuizRevision)
                         } label: {
-                            Text("Check Answers")
+                            Text(AppLanguage.localized("Check Answers"))
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.adaptiveBorderedProminent)
-                        .disabled(selectedAnswers.count < story.questions.count)
+                        .disabled(quizEvidence == nil)
                     }
                 }
             }
@@ -542,7 +822,7 @@ struct GradedReaderView: View {
         }
         .onDisappear {
             retireStoryNarrationVisit()
-            SpeechSpeaker.shared.stop()
+            if !publicRouteRequested { SpeechSpeaker.shared.stop() }
         }
     }
 
@@ -571,28 +851,76 @@ struct GradedReaderView: View {
         storyNarrator = nil
     }
 
-    @MainActor
-    private func savePhraseChunk(_ phrase: String, story: GradedStory) async {
-        let hit = try? await repository?.search(query: phrase, mode: settings.studyMode, limit: 1).results.first
-        let sentence = story.text.components(separatedBy: CharacterSet(charactersIn: ".!?"))
-            .first { $0.localizedCaseInsensitiveContains(phrase) }?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        settings.saveChunkCard(
-            context: modelContext,
-            phrase: phrase,
-            baseEntryId: hit?.id,
-            contextSentence: sentence,
-            translationL1: hit?.preview ?? "",
-            sourceType: "graded_reader",
-            sourceId: story.id
-        )
-        statusBanner = "Saved phrase '\(phrase)' to FSRS"
-        spanStart = nil
-        spanEnd = nil
+    private func exactCurrentQuizStory(_ story: GradedStory) -> Bool {
+        guard exactCurrentStory(story), let selectedStory else { return false }
+        let matches = stories.filter { $0.id.utf8.elementsEqual(story.id.utf8) }
+        return matches.count == 1 &&
+            GradedQuizEvidence.sameQuestions(selectedStory.questions, story.questions) &&
+            matches.first.map { GradedQuizEvidence.sameQuestions($0.questions, story.questions) } == true
+    }
+
+    private func savePhraseChunk(_ selection: GradedPhraseSelection, story: GradedStory,
+                                 owner: WordGameLaunchOrigin?, launch: GradedReaderLaunchReceipt?,
+                                 visit: UUID, generation: UUID) {
+        guard !phraseWriteUnconfirmed else { return }
+        func current() -> Bool {
+            lookupAuthorityCurrent() && owner == mountedStoryOwner && launch == mountedLaunchReceipt &&
+                visit == lookupStoryVisit && generation == phraseSelectionGeneration && phraseMode &&
+                lookupTarget == nil && exactCurrentStory(story) &&
+                GradedPhraseSelection.capture(storyID: story.id, prose: story.text, start: spanStart, end: spanEnd) == selection
+        }
+        guard current() else { return }
+        let outcome = GradedReaderOwnedStorage.savePhrase(selection, in: modelContext.container, current: current)
+        if outcome == .unconfirmed { phraseWriteUnconfirmed = true }
+        guard current() else { return }
+        statusBannerConfirmed = outcome.confirmed
+        if outcome.confirmed {
+            statusBanner = AppLanguage.localized("Saved phrase practice")
+            spanStart = nil
+            spanEnd = nil
+            phraseSelectionGeneration = UUID()
+        } else {
+            statusBanner = AppLanguage.localized(outcome == .unconfirmed
+                ? "Could not confirm saved practice. Close and reopen the round." : "Could not save this practice")
+        }
+    }
+
+    private func submitQuiz(story: GradedStory, evidence: GradedQuizEvidence, answers: [String: Int],
+                            owner: WordGameLaunchOrigin?, launch: GradedReaderLaunchReceipt?,
+                            visit: UUID, revision: UUID) {
+        guard canShowOwnedStoryState, !quizSubmitted, gradedReaderVisible, scenePhase == .active,
+              UIApplication.shared.applicationState == .active, visit == lookupStoryVisit,
+              revision == quizAnswerRevision, selectedAnswers == answers, exactCurrentQuizStory(story),
+              GradedQuizEvidence.calculate(questions: story.questions, answers: answers) == evidence else { return }
+        // Local educational feedback is valid without persistence. Never
+        // equate a score on screen with a saved completion.
+        quizScore = evidence.score
+        quizSubmitted = true
+        if publicRouteRequested {
+            quizWriteOutcome = nil
+            return
+        }
+        let storyKey = Array(story.id.utf8)
+        quizWriteOutcome = .unavailable
+        if quizUnconfirmedStories.contains(storyKey) {
+            quizWriteOutcome = .unconfirmed
+            return
+        }
+        func current() -> Bool {
+            lookupAuthorityCurrent() && owner == mountedStoryOwner && launch == mountedLaunchReceipt &&
+                visit == lookupStoryVisit && revision == quizAnswerRevision && selectedAnswers == answers &&
+                quizSubmitted && lookupTarget == nil && exactCurrentQuizStory(story)
+        }
+        guard current() else { return } // public reading/quiz remains useful offline
+        let outcome = GradedReaderOwnedStorage.saveQuiz(storyID: story.id, questions: story.questions,
+            answers: answers, in: modelContext.container, current: current)
+        if outcome == .unconfirmed { quizUnconfirmedStories.insert(storyKey) }
+        if current() { quizWriteOutcome = outcome }
     }
 
     private func loadBundledStories() {
         retireStoryNarrationVisit()
+        retireGradedLookup(rotateStory: true)
         narrationCatalogConfirmed = false
         if let url = Bundle.main.url(forResource: "graded_readers", withExtension: "json"),
            let data = try? Data(contentsOf: url),

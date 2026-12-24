@@ -281,12 +281,12 @@ enum KeyboardDismisser {
 }
 
 extension View {
-    /// Closes the keyboard when the user taps anywhere inside this view, without blocking
-    /// buttons/links inside it, and when the user starts scrolling it.
+    /// Closes the keyboard when the user taps empty space inside this view, without stealing
+    /// button/navigation gestures or fighting push/sheet transitions, and when scrolling.
     /// Don't apply it to an ancestor of `TajikLettersBar`: tapping a letter must keep the keyboard open.
     func dismissesKeyboardOnTap() -> some View {
         contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { KeyboardDismisser.dismiss() })
+            .onTapGesture { KeyboardDismisser.dismiss() }
             .scrollDismissesKeyboard(.immediately)
     }
 }
@@ -464,25 +464,102 @@ struct FlowLayout: Layout {
     }
 }
 
-private final class AudioSessionActivator: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "tj.tajikdictionary.audio-session", qos: .userInitiated)
-    private var configured = false
+struct AudioSessionRouteState: Equatable {
+    private(set) var appliedCategory: AVAudioSession.Category?
+    private(set) var appliedMode: AVAudioSession.Mode?
+    private(set) var appliedOptions: AVAudioSession.CategoryOptions?
+    private(set) var isActive: Bool = false
 
-    func activateAndThen(_ onMainReady: @escaping @MainActor () -> Void) {
+    func needsCategoryUpdate(
+        category: AVAudioSession.Category,
+        mode: AVAudioSession.Mode,
+        options: AVAudioSession.CategoryOptions
+    ) -> Bool {
+        appliedCategory != category || appliedMode != mode || appliedOptions != options
+    }
+
+    mutating func markApplied(
+        category: AVAudioSession.Category,
+        mode: AVAudioSession.Mode,
+        options: AVAudioSession.CategoryOptions,
+        active: Bool
+    ) {
+        appliedCategory = category
+        appliedMode = mode
+        appliedOptions = options
+        isActive = active
+    }
+
+    mutating func markInactive() {
+        isActive = false
+    }
+}
+
+final class AudioSessionCoordinator: @unchecked Sendable {
+    static let shared = AudioSessionCoordinator()
+
+    private let queue = DispatchQueue(label: "tj.tajikdictionary.audio-session", qos: .userInitiated)
+    private var routeState = AudioSessionRouteState()
+
+    private init() {}
+
+    func activate(
+        category: AVAudioSession.Category,
+        mode: AVAudioSession.Mode,
+        options: AVAudioSession.CategoryOptions = [],
+        onMainReady: @escaping @MainActor (Error?) -> Void
+    ) {
         queue.async { [self] in
-            if !configured {
-                try? AVAudioSession.sharedInstance().setCategory(
-                    .playback,
-                    mode: .spokenAudio,
-                    options: [.mixWithOthers, .duckOthers]
-                )
-                configured = true
+            var activationError: Error?
+            let session = AVAudioSession.sharedInstance()
+            let needsCategory = routeState.needsCategoryUpdate(category: category, mode: mode, options: options)
+            if needsCategory {
+                do {
+                    try session.setCategory(category, mode: mode, options: options)
+                } catch {
+                    activationError = error
+                }
             }
-            try? AVAudioSession.sharedInstance().setActive(true)
-            Task { @MainActor in
-                onMainReady()
+            if activationError == nil && (needsCategory || !routeState.isActive) {
+                do {
+                    try session.setActive(true)
+                    routeState.markApplied(category: category, mode: mode, options: options, active: true)
+                } catch {
+                    activationError = error
+                }
+            }
+            // Dispatch via GCD instead of `Task { @MainActor in }` so AVSpeechSynthesizer
+            // is never invoked inside a Swift Concurrency task context.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    onMainReady(activationError)
+                }
             }
         }
+    }
+
+    func deactivate(options: AVAudioSession.SetActiveOptions = .notifyOthersOnDeactivation) {
+        queue.async { [self] in
+            try? AVAudioSession.sharedInstance().setActive(false, options: options)
+            routeState.markInactive()
+        }
+    }
+}
+
+// AVSpeechSynthesizer.speak queues an utterance; it does not acknowledge
+// actual audible playback. A submission receipt is deliberately not progress.
+enum SpeechSubmissionOutcome: Equatable, Sendable {
+    case submitted
+    case unavailable
+    case revoked
+}
+
+enum DeferredSpeechAdmission {
+    static func denial(tokenMatches: Bool, ownerCurrent: Bool,
+                       activationSucceeded: Bool, voiceAvailable: Bool) -> SpeechSubmissionOutcome? {
+        guard tokenMatches, ownerCurrent else { return .revoked }
+        guard activationSucceeded, voiceAvailable else { return .unavailable }
+        return nil
     }
 }
 
@@ -491,7 +568,6 @@ final class SpeechSpeaker {
     static let shared = SpeechSpeaker()
 
     private let synthesizer = AVSpeechSynthesizer()
-    private let audioSessionActivator = AudioSessionActivator()
     private var speakToken = 0
 
     private init() {}
@@ -515,8 +591,14 @@ final class SpeechSpeaker {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let playbackRate: Float = rate < 0.42 ? 0.75 : 1.0
-        if SentenceAudioPlayer.shared.playSentence(language: language, text: trimmed, rate: playbackRate) {
-            return
+        if SentenceAudioPlayer.shared.hasAudio(for: language, text: trimmed) {
+            speakToken += 1
+            if synthesizer.isSpeaking {
+                synthesizer.stopSpeaking(at: .immediate)
+            }
+            if SentenceAudioPlayer.shared.playSentence(language: language, text: trimmed, rate: playbackRate) {
+                return
+            }
         }
         let localeId: String
         switch language {
@@ -533,29 +615,76 @@ final class SpeechSpeaker {
             } else if AVSpeechSynthesisVoice(language: "tr-TR") != nil {
                 localeId = "tr-TR"
             } else {
-                localeId = "en-US"
+                return
             }
         }
         speak(text, localeIdentifier: localeId, rate: rate)
     }
 
     func speak(_ text: String, localeIdentifier: String, rate: Float = AVSpeechUtteranceDefaultSpeechRate) {
+        speak(text, localeIdentifier: localeIdentifier, rate: rate, admit: nil, onSubmission: nil)
+    }
+
+    func speak(_ text: String, localeIdentifier: String, rate: Float,
+               admit: (@MainActor () -> Bool)?,
+               onSubmission: (@MainActor (SpeechSubmissionOutcome) -> Void)?) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        // An invalid stale request cannot stop a newer caller's audio.
+        guard admit?() != false else { onSubmission?(.revoked); return }
+        guard !trimmed.isEmpty else { onSubmission?(.unavailable); return }
+        SentenceAudioPlayer.shared.stop()
         speakToken += 1
         let token = speakToken
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
-        audioSessionActivator.activateAndThen { [weak self] in
-            guard let self, self.speakToken == token else { return }
+        AudioSessionCoordinator.shared.activate(
+            category: .playback,
+            mode: .spokenAudio,
+            options: [.mixWithOthers, .duckOthers]
+        ) { [weak self] error in
+            guard let self, self.speakToken == token else { onSubmission?(.revoked); return }
+            let ownerCurrent = admit?() ?? true
+            // Recheck after the injected read-only admission as well. An
+            // activation failure is never a successful speech submission.
+            if let denial = DeferredSpeechAdmission.denial(
+                tokenMatches: self.speakToken == token, ownerCurrent: ownerCurrent,
+                activationSucceeded: error == nil, voiceAvailable: true
+            ) {
+                onSubmission?(denial)
+                return
+            }
+            let voice = AVSpeechSynthesisVoice(language: localeIdentifier)
+            // Preserve the legacy default caller's voice fallback. An explicitly
+            // owner-bound request must have a real requested-language voice.
+            let stillCurrent = admit?() ?? true
+            if let denial = DeferredSpeechAdmission.denial(
+                tokenMatches: self.speakToken == token, ownerCurrent: stillCurrent,
+                activationSucceeded: true, voiceAvailable: admit == nil || voice != nil
+            ) {
+                onSubmission?(denial)
+                return
+            }
             if self.synthesizer.isSpeaking {
                 self.synthesizer.stopSpeaking(at: .immediate)
             }
             let utterance = AVSpeechUtterance(string: trimmed)
-            utterance.voice = AVSpeechSynthesisVoice(language: localeIdentifier)
+            utterance.voice = voice
             utterance.rate = rate
+            guard self.speakToken == token, admit?() != false,
+                  self.speakToken == token else {
+                onSubmission?(.revoked)
+                return
+            }
             self.synthesizer.speak(utterance)
+            guard self.speakToken == token, admit?() != false, self.speakToken == token else {
+                // A re-entrant callback cannot publish a stale submission or
+                // stop a replacement generation.
+                if self.speakToken == token { self.synthesizer.stopSpeaking(at: .immediate) }
+                onSubmission?(.revoked)
+                return
+            }
+            onSubmission?(.submitted)
         }
     }
 
@@ -564,6 +693,7 @@ final class SpeechSpeaker {
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
+        SentenceAudioPlayer.shared.stop()
     }
 }
 
@@ -612,5 +742,84 @@ enum StudyDurationFormatter {
         let hours = minutes / 60
         let remMin = minutes % 60
         return AppLanguage.localized( "\(hours) h \(remMin) m")
+    }
+}
+
+/// UIKit text field wrapper that disables predictive word suggestions, autocorrection,
+/// spell checking, smart quotes/dashes, inline predictions, and the QuickType bar.
+struct NoSuggestionsTextField: UIViewRepresentable {
+    var placeholder: String
+    @Binding var text: String
+    var asciiOnly: Bool = false
+    var isEnabled: Bool = true
+    var returnKeyType: UIReturnKeyType = .send
+    var onSubmit: () -> Void = {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.borderStyle = .roundedRect
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.smartQuotesType = .no
+        field.smartDashesType = .no
+        field.smartInsertDeleteType = .no
+        field.autocapitalizationType = .none
+        field.returnKeyType = returnKeyType
+        field.enablesReturnKeyAutomatically = true
+        if #available(iOS 17.0, *) {
+            field.inlinePredictionType = .no
+        }
+        field.inputAssistantItem.leadingBarButtonGroups = []
+        field.inputAssistantItem.trailingBarButtonGroups = []
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.addTarget(context.coordinator, action: #selector(Coordinator.textDidChange(_:)), for: .editingChanged)
+        field.delegate = context.coordinator
+        configure(field)
+        return field
+    }
+
+    func updateUIView(_ uiView: UITextField, context: Context) {
+        context.coordinator.parent = self
+        configure(uiView)
+        if uiView.text != text {
+            uiView.text = text
+        }
+    }
+
+    private func configure(_ field: UITextField) {
+        if field.placeholder != placeholder {
+            field.placeholder = placeholder
+        }
+        if field.isEnabled != isEnabled {
+            field.isEnabled = isEnabled
+        }
+        let targetType: UIKeyboardType = asciiOnly ? .asciiCapable : .default
+        if field.keyboardType != targetType {
+            field.keyboardType = targetType
+            if field.isFirstResponder {
+                field.reloadInputViews()
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: NoSuggestionsTextField
+
+        init(_ parent: NoSuggestionsTextField) {
+            self.parent = parent
+        }
+
+        @objc func textDidChange(_ sender: UITextField) {
+            parent.text = sender.text ?? ""
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            parent.onSubmit()
+            return false
+        }
     }
 }

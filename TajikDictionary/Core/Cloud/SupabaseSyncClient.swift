@@ -1,28 +1,6 @@
 import CryptoKit
 import Foundation
 
-struct RemoteEconomyConfig: Codable, Sendable {
-    var inviterRewardCoins: Int = 30
-    var inviteeRewardCoins: Int = 30
-    var monthlyReferralCap: Int = 5
-    var attributionWindowDays: Int = 14
-    var dailyCoinCap: Int = 50
-    var hintCostCoins: Int = 5
-    var referralEnabled: Bool = true
-    var dailyDueCap: Int = 25
-    var newUserAdGraceDays: Int = 3
-    var newUserAdGraceSessions: Int = 5
-    var interstitialMaxPerDay: Int = 4
-    var duelLeaguesEnabled: Bool = false
-}
-
-struct ReferralSummary: Sendable {
-    let code: String
-    let balance: Int
-    let qualifiedCount: Int
-    let pendingCount: Int
-}
-
 struct StudyBuddyStatus: Sendable {
     var buddyCode: String
     var displayAlias: String = ""
@@ -43,14 +21,181 @@ struct AiAssistantResponse: Sendable {
     let text: String
 }
 
-/// Zero-PII HTTP client for ZABONOMUZ's Supabase project (`ieefeasxkdnvbjdhqbzz`).
+struct RemoteEconomyConfig: Sendable, Equatable {
+    var duelsBackend: String = "firebase"
+    var duelLeaguesEnabled: Bool = false
+    var championshipEnabled: Bool = true
+    var referralsEnabled: Bool = false
+    var cloudSyncEnabled: Bool = false
+    var studyBuddyEnabled: Bool = false
+    var functionsBaseUrl: String = ""
+    var rtdbUrl: String = ""
+    var interstitialsEnabled: Bool = false
+    var interstitialMaxPerDay: Int = 3
+}
+
+struct ChampionshipStatus: Sendable {
+    let weekKey: String
+    let enrolled: Bool
+    let points: Int
+    let wins: Int
+    let matchesPlayed: Int
+    let bestChain: Int
+}
+
+/// Current owner policy admits only a fresh, exact Firebase callable route
+/// with a trusted mounted account receipt. Missing/unknown/expired config or
+/// admission is unavailable, never permission to select a legacy transport.
+enum FirebaseCallableRouteAdmission {
+    static func allows(backend: String, callableBase: String, configFresh: Bool, trustedAdmission: Bool) -> Bool {
+        trustedAdmission && configFresh && backend == "firebase" &&
+            FirebaseProjectConfig.approvedCallableBase(callableBase)
+    }
+}
+
+/// Zero-PII HTTP client. Legacy Supabase calls are retired behind `legacySupabaseEnabled`
+/// while static configuration is loaded from Firebase Hosting CDN.
 actor SupabaseSyncClient {
     static let shared = SupabaseSyncClient()
+    static let firebaseRemoteConfigURL = "https://jahon.web.app/config/remote_config.json"
+    static let legacySupabaseEnabled = false
     static let supabaseURL = "https://ieefeasxkdnvbjdhqbzz.supabase.co"
     static let supabaseAnonKey =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImllZWZlYXN4a2RudmJqZGhxYnp6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5MTYyMjQsImV4cCI6MjExMjQ5MjIyNH0.doCiXqjMkItcsPrcyfMNNMrUtXNW6QDsHlfnAAEwL4k"
 
-    private(set) var cachedConfig = RemoteEconomyConfig()
+    private static let remoteConfigCacheKey = "firebase_remote_config_json_v1"
+    private static let remoteConfigFetchedAtKey = "firebase_remote_config_fetched_at_v1"
+    private static let remoteConfigTTLSeconds: TimeInterval = 24 * 60 * 60
+
+    private var firebaseConfigGeneration = UUID()
+    private var firebaseConfigValidUntil: TimeInterval = 0
+    private var firebaseConfigPermit = FirebaseConfigPermit(expiresAt: 0)
+    private var remoteConfigFetchID = UUID()
+    private(set) var cachedConfig = RemoteEconomyConfig() {
+        didSet {
+            if oldValue != cachedConfig { rotateFirebaseConfigPermit() }
+        }
+    }
+
+    private func rotateFirebaseConfigPermit() {
+        firebaseConfigPermit.revoke()
+        firebaseConfigPermit = FirebaseConfigPermit(expiresAt: firebaseConfigValidUntil)
+        firebaseConfigGeneration = UUID()
+    }
+
+    private func setFirebaseConfigExpiry(_ expiration: TimeInterval) {
+        if firebaseConfigValidUntil != expiration {
+            firebaseConfigValidUntil = expiration
+            rotateFirebaseConfigPermit()
+        }
+    }
+    private var registeredDuelTokens: Set<String> = []
+    private var lastSyncedBuddySig: String = ""
+    private var lastCachedBuddyStatus: StudyBuddyStatus?
+    private var lastSyncedSnapshotSig: String = ""
+    private var matchMoveCache: [String: [Int: RemoteDuelMove]] = [:]
+
+    private var isLegacySupabaseActive: Bool {
+        Self.legacySupabaseEnabled && cachedConfig.duelsBackend == "supabase"
+    }
+
+    private var isFirebaseFunctionsActive: Bool {
+        cachedConfig.duelsBackend == "firebase" &&
+            firebaseConfigPermit.admits() &&
+            FirebaseProjectConfig.approvedCallableBase(cachedConfig.functionsBaseUrl)
+    }
+
+    // Existing public callsites do not carry a trusted mounted account receipt.
+    // Deny before payload construction, caches, hashing or legacy registration.
+    // A future provider must explicitly forward its exact receipt; a config
+    // flag alone cannot make any private operation eligible.
+    private func permitsPrivateCallable(admission: FirebaseCallableAdmission?) -> Bool {
+        guard !Task.isCancelled, let admission, admission.isAdmitted else { return false }
+        return FirebaseCallableRouteAdmission.allows(
+            backend: cachedConfig.duelsBackend, callableBase: cachedConfig.functionsBaseUrl,
+            configFresh: firebaseConfigPermit.admits(), trustedAdmission: true
+        )
+    }
+
+    /// Nonsecret counters for deterministic unbound-call regression tests only.
+    func privateTransportStateCountForTesting() -> Int {
+        registeredDuelTokens.count + (lastSyncedBuddySig.isEmpty ? 0 : 1) +
+            (lastCachedBuddyStatus == nil ? 0 : 1) + (lastSyncedSnapshotSig.isEmpty ? 0 : 1) +
+            matchMoveCache.count
+    }
+
+    static func parseFirebaseRemoteConfig(_ data: Data, base: RemoteEconomyConfig = RemoteEconomyConfig()) -> RemoteEconomyConfig? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        var cfg = base
+        if let backend = obj["duelsBackend"] as? String, !backend.isEmpty {
+            cfg.duelsBackend = backend.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        if let leagues = obj["duelLeaguesEnabled"] as? Bool {
+            cfg.duelLeaguesEnabled = leagues
+        }
+        if let championship = obj["championshipEnabled"] as? Bool {
+            cfg.championshipEnabled = championship
+        }
+        if let referrals = obj["referralsEnabled"] as? Bool {
+            cfg.referralsEnabled = referrals
+        }
+        if let cloudSync = obj["cloudSyncEnabled"] as? Bool {
+            cfg.cloudSyncEnabled = cloudSync
+        }
+        if let buddy = obj["studyBuddyEnabled"] as? Bool {
+            cfg.studyBuddyEnabled = buddy
+        }
+        if let fnUrl = obj["functionsBaseUrl"] as? String {
+            cfg.functionsBaseUrl = fnUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let rtdbUrl = obj["rtdbUrl"] as? String {
+            cfg.rtdbUrl = rtdbUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let interstitials = obj["interstitialsEnabled"] as? Bool {
+            cfg.interstitialsEnabled = interstitials
+        }
+        if let maxPerDay = obj["maxInterstitialsPerDay"] as? Int {
+            cfg.interstitialMaxPerDay = maxPerDay
+        } else if let maxPerDayNum = obj["maxInterstitialsPerDay"] as? NSNumber {
+            cfg.interstitialMaxPerDay = maxPerDayNum.intValue
+        }
+        return cfg
+    }
+
+    func fetchRemoteConfigCached(defaults: UserDefaults = .standard) async -> RemoteEconomyConfig {
+        let fetchID = UUID()
+        remoteConfigFetchID = fetchID
+        let now = Date().timeIntervalSince1970
+        let cachedRaw = defaults.string(forKey: Self.remoteConfigCacheKey)
+        let fetchedAt = defaults.double(forKey: Self.remoteConfigFetchedAtKey)
+        if let cachedRaw, let data = cachedRaw.data(using: .utf8),
+           let parsed = Self.parseFirebaseRemoteConfig(data) {
+            cachedConfig = parsed
+            if fetchedAt.isFinite, now - fetchedAt >= 0, now - fetchedAt < Self.remoteConfigTTLSeconds {
+                setFirebaseConfigExpiry(fetchedAt + Self.remoteConfigTTLSeconds)
+                return cachedConfig
+            }
+        }
+        // Keep offline settings, but an expired/unknown network authorization is
+        // never usable while refresh is in flight or after a refresh failure.
+        setFirebaseConfigExpiry(0)
+        guard let url = URL(string: Self.firebaseRemoteConfigURL) else { return cachedConfig }
+        var req = URLRequest(url: url, timeoutInterval: 6)
+        req.httpMethod = "GET"
+        guard let data = await FirebaseHTTPTransport.data(for: req),
+              remoteConfigFetchID == fetchID,
+              let parsed = Self.parseFirebaseRemoteConfig(data) else {
+            return cachedConfig
+        }
+        let completedAt = Date().timeIntervalSince1970
+        cachedConfig = parsed
+        setFirebaseConfigExpiry(completedAt + Self.remoteConfigTTLSeconds)
+        if let raw = String(data: data, encoding: .utf8) {
+            defaults.set(raw, forKey: Self.remoteConfigCacheKey)
+            defaults.set(completedAt, forKey: Self.remoteConfigFetchedAtKey)
+        }
+        return cachedConfig
+    }
 
     static func sha256Hex(_ raw: String) -> String {
         let data = Data(raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().utf8)
@@ -63,179 +208,18 @@ actor SupabaseSyncClient {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    func fetchRemoteConfigCached(settings: SettingsStore) async -> RemoteEconomyConfig {
-        let now = Date().timeIntervalSince1970
-        let (cachedRaw, fetchedAt) = await MainActor.run {
-            (settings.remoteConfigCacheJson, settings.remoteConfigFetchedAtEpoch)
-        }
-        if !cachedRaw.isEmpty, let data = cachedRaw.data(using: .utf8),
-           let parsed = parseRemoteConfigData(data) {
-            cachedConfig = parsed
-            if now - fetchedAt < 86_400 {
-                return parsed
-            }
-        }
-        guard let fresh = await get(path: "/rest/v1/remote_config?select=key,value_json"),
-              let parsed = parseRemoteConfigData(fresh),
-              let rawStr = String(data: fresh, encoding: .utf8) else {
-            return cachedConfig
-        }
-        cachedConfig = parsed
-        await MainActor.run {
-            settings.remoteConfigCacheJson = rawStr
-            settings.remoteConfigFetchedAtEpoch = now
-        }
-        return parsed
-    }
-
-    private func parseRemoteConfigData(_ data: Data) -> RemoteEconomyConfig? {
-        guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return nil
-        }
-        var cfg = cachedConfig
-        for item in arr {
-            guard let key = item["key"] as? String else { continue }
-            if key == "duel_leagues_enabled" {
-                if let enabled = item["value_json"] as? Bool {
-                    cfg.duelLeaguesEnabled = enabled
-                }
-                continue
-            }
-            guard let v = item["value_json"] as? [String: Any] else { continue }
-            switch key {
-            case "economy":
-                cfg.inviterRewardCoins = (v["inviter_reward_coins"] as? Int) ?? cfg.inviterRewardCoins
-                cfg.inviteeRewardCoins = (v["invitee_reward_coins"] as? Int) ?? cfg.inviteeRewardCoins
-                cfg.monthlyReferralCap = (v["monthly_referral_cap"] as? Int) ?? cfg.monthlyReferralCap
-                cfg.attributionWindowDays = (v["attribution_window_days"] as? Int) ?? cfg.attributionWindowDays
-                cfg.dailyCoinCap = (v["daily_coin_cap"] as? Int) ?? cfg.dailyCoinCap
-                cfg.hintCostCoins = (v["hint_cost_coins"] as? Int) ?? cfg.hintCostCoins
-                cfg.referralEnabled = (v["referral_enabled"] as? Bool) ?? cfg.referralEnabled
-            case "learning":
-                cfg.dailyDueCap = (v["daily_due_cap"] as? Int) ?? cfg.dailyDueCap
-            case "ads":
-                cfg.newUserAdGraceDays = (v["new_user_ad_grace_days"] as? Int) ?? cfg.newUserAdGraceDays
-                cfg.newUserAdGraceSessions = (v["new_user_ad_grace_sessions"] as? Int) ?? cfg.newUserAdGraceSessions
-                cfg.interstitialMaxPerDay = (v["interstitial_max_per_day"] as? Int) ?? cfg.interstitialMaxPerDay
-            default: break
-            }
-        }
-        return cfg
-    }
-
-    func fetchRemoteConfig() async -> RemoteEconomyConfig {
-        guard let data = await get(path: "/rest/v1/remote_config?select=key,value_json"),
-              let cfg = parseRemoteConfigData(data) else {
-            return cachedConfig
-        }
-        cachedConfig = cfg
-        return cfg
-    }
-
-    func getOrCreateReferralCode(installId: String) async -> ReferralSummary? {
-        guard let data = await post(path: "/rest/v1/rpc/get_or_create_referral_code", body: ["p_install_id": installId]),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-              let first = arr.first else { return nil }
-        return ReferralSummary(
-            code: (first["code"] as? String) ?? "",
-            balance: (first["balance"] as? Int) ?? 0,
-            qualifiedCount: (first["qualified_count"] as? Int) ?? 0,
-            pendingCount: (first["pending_count"] as? Int) ?? 0
-        )
-    }
-
-    func trackReferralEvent(code: String, actorInstallId: String?, eventType: String) async -> Bool {
-        var body: [String: Any] = ["p_code": code, "p_event_type": eventType]
-        body["p_actor_install_id"] = actorInstallId ?? NSNull()
-        return await post(path: "/rest/v1/rpc/track_referral_event", body: body) != nil
-    }
-
-    func activateQualifiedReferral(inviteeInstallId: String, code: String, promptsCompleted: Int) async -> Bool {
-        let body: [String: Any] = [
-            "p_invitee_install_id": inviteeInstallId,
-            "p_code": code,
-            "p_prompts_completed": promptsCompleted,
-        ]
-        guard let data = await post(path: "/rest/v1/rpc/activate_qualified_referral", body: body),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        return (obj["credited"] as? Bool) ?? false
-    }
-
-    struct CoinRpcResult: Sendable {
-        let reachable: Bool
-        let ok: Bool
-        let reason: String?
-    }
-
-    func recordCoinTransactionDetailed(
-        installId: String,
-        amount: Int,
-        kind: String,
-        reason: String,
-        idempotencyKey: String
-    ) async -> CoinRpcResult {
-        let body: [String: Any] = [
-            "p_install_id": installId,
-            "p_amount": amount,
-            "p_kind": kind,
-            "p_reason": reason,
-            "p_idempotency_key": idempotencyKey,
-        ]
-        guard let data = await post(path: "/rest/v1/rpc/record_coin_transaction", body: body),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return CoinRpcResult(reachable: false, ok: false, reason: nil)
-        }
-        return CoinRpcResult(
-            reachable: true,
-            ok: (obj["ok"] as? Bool) ?? false,
-            reason: obj["reason"] as? String
-        )
-    }
-
-    struct BatchCoinItem: Sendable {
-        let idempotencyKey: String
-        let amount: Int
-        let kind: String
-        let reason: String
-    }
-
-    func recordCoinTransactionsBatch(installId: String, items: [BatchCoinItem]) async -> [String: Bool]? {
-        if items.isEmpty { return [:] }
-        let payloadItems: [[String: Any]] = items.map {
-            [
-                "idempotency_key": $0.idempotencyKey,
-                "amount": $0.amount,
-                "kind": $0.kind,
-                "reason": $0.reason,
-            ]
-        }
-        let body: [String: Any] = ["p_install_id": installId, "p_items": payloadItems]
-        guard let data = await post(path: "/rest/v1/rpc/record_coin_transactions_batch", body: body),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              (obj["ok"] as? Bool) == true,
-              let results = obj["results"] as? [[String: Any]] else {
-            return nil
-        }
-        var out: [String: Bool] = [:]
-        for r in results {
-            if let k = r["idempotency_key"] as? String, !k.isEmpty {
-                out[k] = (r["ok"] as? Bool) ?? false
-            }
-        }
-        return out
-    }
-
-    func recordCoinTransaction(installId: String, amount: Int, kind: String, reason: String, idempotencyKey: String) async -> Bool {
-        await recordCoinTransactionDetailed(
-            installId: installId,
-            amount: amount,
-            kind: kind,
-            reason: reason,
-            idempotencyKey: idempotencyKey
-        ).ok
-    }
-
     func submitContentFeedback(installId: String?, entryId: Int64?, headword: String?, feedbackType: String, payload: [String: Any]) async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        if isFirebaseFunctionsActive {
+            var fbBody: [String: Any] = ["feedbackType": feedbackType, "payload": payload]
+            if let installId { fbBody["installId"] = installId }
+            if let entryId { fbBody["entryId"] = entryId }
+            if let headword { fbBody["headword"] = headword }
+            guard let data = await postFirebaseFunction(name: "submitContentFeedback", body: fbBody),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            return (obj["ok"] as? Bool) ?? false
+        }
+        guard isLegacySupabaseActive else { return false }
         var body: [String: Any] = ["p_feedback_type": feedbackType, "p_payload": payload]
         body["p_install_id"] = installId ?? NSNull()
         body["p_entry_id"] = entryId ?? NSNull()
@@ -243,7 +227,25 @@ actor SupabaseSyncClient {
         return await post(path: "/rest/v1/rpc/submit_content_feedback", body: body) != nil
     }
 
-    func pushSyncSnapshot(syncCode: String, payloadJson: [String: Any]) async -> Bool {
+    func pushSyncSnapshot(syncCode: String, payloadJson: [String: Any], consentConfirmed: Bool = true) async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        if isFirebaseFunctionsActive {
+            let hash = Self.sha256Hex(syncCode)
+            let serialized = (try? JSONSerialization.data(withJSONObject: payloadJson)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            let sig = "\(hash)|\(Self.sha256RawHex(serialized))"
+            if sig == lastSyncedSnapshotSig { return true }
+            let fbBody: [String: Any] = [
+                "syncCodeHash": hash,
+                "payloadJson": serialized,
+                "consentConfirmed": consentConfirmed,
+            ]
+            guard let data = await postFirebaseFunction(name: "pushSyncSnapshot", body: fbBody),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            let ok = (obj["ok"] as? Bool) ?? false
+            if ok { lastSyncedSnapshotSig = sig }
+            return ok
+        }
+        guard isLegacySupabaseActive else { return false }
         let body: [String: Any] = [
             "p_sync_code_hash": Self.sha256Hex(syncCode),
             "p_payload_json": payloadJson,
@@ -252,6 +254,7 @@ actor SupabaseSyncClient {
     }
 
     func pushSyncSnapshot(syncCode: String, payloadData: Data) async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
         guard let payloadJson = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
             return false
         }
@@ -265,6 +268,21 @@ actor SupabaseSyncClient {
     }
 
     func pullSyncSnapshot(syncCode: String) async -> PullResult {
+        guard permitsPrivateCallable(admission: nil) else { return .unreachable }
+        if isFirebaseFunctionsActive {
+            let fbBody: [String: Any] = ["syncCodeHash": Self.sha256Hex(syncCode)]
+            guard let data = await postFirebaseFunction(name: "pullSyncSnapshot", body: fbBody) else {
+                return .unreachable
+            }
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (obj["found"] as? Bool) == true,
+                  let payload = obj["payload"],
+                  let payloadData = try? JSONSerialization.data(withJSONObject: payload) else {
+                return .notFound
+            }
+            return .success(payloadData)
+        }
+        guard isLegacySupabaseActive else { return .unreachable }
         let body: [String: Any] = ["p_sync_code_hash": Self.sha256Hex(syncCode)]
         guard let data = await post(path: "/rest/v1/rpc/pull_sync_snapshot", body: body) else {
             return .unreachable
@@ -338,6 +356,32 @@ actor SupabaseSyncClient {
         weeklyGoalDays: Int,
         lastActiveDay: String?
     ) async -> StudyBuddyStatus? {
+        guard permitsPrivateCallable(admission: nil) else { return nil }
+        let sig = "\(installId)|\(buddyCode)|\(displayAlias)|\(weeklyActiveDays)|\(weeklyGoalDays)|\(lastActiveDay ?? "")"
+        if sig == lastSyncedBuddySig, let cached = lastCachedBuddyStatus {
+            return cached
+        }
+        if isFirebaseFunctionsActive {
+            let fbBody: [String: Any] = [
+                "buddyCode": buddyCode,
+                "displayAlias": displayAlias,
+                "weeklyActiveDays": weeklyActiveDays,
+                "weeklyGoalDays": weeklyGoalDays,
+                "lastActiveDay": lastActiveDay ?? NSNull(),
+            ]
+            guard let data = await postFirebaseFunction(name: "upsertStudyBuddyProfile", body: fbBody),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            let status = StudyBuddyStatus(
+                buddyCode: (o["buddy_code"] as? String) ?? buddyCode,
+                displayAlias: (o["display_alias"] as? String) ?? displayAlias,
+                weeklyActiveDays: (o["weekly_active_days"] as? Int) ?? weeklyActiveDays,
+                weeklyGoalDays: (o["weekly_goal_days"] as? Int) ?? weeklyGoalDays
+            )
+            lastSyncedBuddySig = sig
+            lastCachedBuddyStatus = status
+            return status
+        }
+        guard isLegacySupabaseActive else { return nil }
         let body: [String: Any] = [
             "p_install_id": installId,
             "p_buddy_code": buddyCode,
@@ -358,6 +402,23 @@ actor SupabaseSyncClient {
     }
 
     func linkStudyBuddy(myInstallId: String, partnerBuddyCode: String) async -> StudyBuddyStatus? {
+        guard permitsPrivateCallable(admission: nil) else { return nil }
+        if isFirebaseFunctionsActive {
+            let fbBody: [String: Any] = ["partnerBuddyCode": partnerBuddyCode]
+            guard let data = await postFirebaseFunction(name: "linkStudyBuddy", body: fbBody),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            return StudyBuddyStatus(
+                buddyCode: partnerBuddyCode,
+                partnerInstallId: "",
+                partnerCode: (o["partner_code"] as? String) ?? "",
+                partnerAlias: (o["partner_alias"] as? String) ?? "Buddy",
+                partnerActiveDays: (o["partner_active_days"] as? Int) ?? 0,
+                partnerGoalDays: (o["partner_goal_days"] as? Int) ?? 3,
+                lastNudgeNote: (o["last_nudge_note"] as? String) ?? "",
+                canNudgeToday: (o["can_nudge_today"] as? Bool) ?? true
+            )
+        }
+        guard isLegacySupabaseActive else { return nil }
         let body: [String: Any] = [
             "p_my_install_id": myInstallId,
             "p_partner_buddy_code": partnerBuddyCode,
@@ -378,6 +439,14 @@ actor SupabaseSyncClient {
     }
 
     func sendBuddyNudge(fromInstallId: String, toInstallId: String, note: String = "Keep going — 1 card today!") async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        if isFirebaseFunctionsActive {
+            let fbBody: [String: Any] = ["partnerBuddyCode": toInstallId, "note": note]
+            guard let data = await postFirebaseFunction(name: "sendBuddyNudge", body: fbBody),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            return (obj["sent"] as? Bool) ?? false
+        }
+        guard isLegacySupabaseActive else { return false }
         let body: [String: Any] = [
             "p_from_install_id": fromInstallId,
             "p_to_install_id": toInstallId,
@@ -390,6 +459,7 @@ actor SupabaseSyncClient {
 
     /// Opt-in, aggregate-only funnel event (hashed install id, no PII).
     func logAnonymousFunnelEvent(installId: String, eventName: String, props: [String: String] = [:]) async -> Bool {
+        guard isLegacySupabaseActive else { return false }
         let body: [String: Any] = [
             "install_hash": String(Self.sha256Hex(installId).prefix(24)),
             "event_name": eventName,
@@ -547,33 +617,76 @@ actor SupabaseSyncClient {
         return fmt.date(from: iso)?.timeIntervalSince1970
     }
 
-    private func parseMatch(_ o: [String: Any]?) -> RemoteDuelMatch? {
-        guard let o, let id = o["id"] as? String, !id.isEmpty else { return nil }
+    nonisolated static func parseMatchDict(_ o: [String: Any]?, fallbackId: String = "") -> RemoteDuelMatch? {
+        guard let o else { return nil }
+        let rawId = (o["id"] as? String) ?? (o["matchId"] as? String) ?? fallbackId
+        let id = rawId.isEmpty ? fallbackId : rawId
+        guard !id.isEmpty else { return nil }
+
+        let deadlineEpoch: TimeInterval?
+        if let dlMs = (o["dl"] as? NSNumber)?.doubleValue, dlMs > 0 {
+            deadlineEpoch = dlMs / 1000.0
+        } else if let iso = o["turn_deadline_at"] as? String, !iso.isEmpty {
+            let fmt = ISO8601DateFormatter()
+            fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let d = fmt.date(from: iso) {
+                deadlineEpoch = d.timeIntervalSince1970
+            } else {
+                fmt.formatOptions = [.withInternetDateTime]
+                deadlineEpoch = fmt.date(from: iso)?.timeIntervalSince1970
+            }
+        } else {
+            deadlineEpoch = nil
+        }
+
         return RemoteDuelMatch(
             id: id,
-            language: (o["language"] as? String) ?? "en",
+            language: (o["l"] as? String) ?? (o["language"] as? String) ?? "en",
             mode: (o["mode"] as? String) ?? "ranked_classic",
-            timerPolicy: (o["timer_policy"] as? String) ?? "per_turn_30s",
-            matchFormat: (o["match_format"] as? String) ?? "escalating",
+            timerPolicy: (o["tp"] as? String) ?? (o["timer_policy"] as? String) ?? "per_turn_45s",
+            matchFormat: (o["f"] as? String) ?? (o["match_format"] as? String) ?? "classic",
             topicFilter: (o["topic_filter"] as? String) ?? "",
-            player1Id: (o["player1_id"] as? String) ?? "",
-            player2Id: o["player2_id"] as? String,
-            status: (o["status"] as? String) ?? "waiting",
-            currentTurnPlayer: o["current_turn_player"] as? String,
-            requiredLetter: (o["required_letter"] as? String) ?? "a",
-            turnSeq: (o["turn_seq"] as? Int) ?? 0,
-            turnDeadlineEpoch: parseIsoEpoch(o["turn_deadline_at"] as? String),
+            player1Id: (o["p1"] as? String) ?? (o["player1_id"] as? String) ?? "",
+            player2Id: (o["p2"] as? String) ?? (o["player2_id"] as? String),
+            status: (o["st"] as? String) ?? (o["status"] as? String) ?? "waiting",
+            currentTurnPlayer: (o["turn"] as? String) ?? (o["current_turn_player"] as? String),
+            requiredLetter: (o["req"] as? String) ?? (o["required_letter"] as? String) ?? "a",
+            turnSeq: (o["seq"] as? Int) ?? (o["turn_seq"] as? Int) ?? 0,
+            turnDeadlineEpoch: deadlineEpoch,
             p1BankMs: (o["p1_bank_ms"] as? Int) ?? 180_000,
             p2BankMs: (o["p2_bank_ms"] as? Int) ?? 180_000,
-            p1Lives: (o["p1_lives"] as? Int) ?? 3,
-            p2Lives: (o["p2_lives"] as? Int) ?? 3,
-            minWordLength: (o["min_word_length"] as? Int) ?? 2,
-            winnerId: o["winner_id"] as? String,
-            endReason: o["end_reason"] as? String,
+            p1Lives: (o["l1"] as? Int) ?? (o["p1_lives"] as? Int) ?? 3,
+            p2Lives: (o["l2"] as? Int) ?? (o["p2_lives"] as? Int) ?? 3,
+            minWordLength: (o["minL"] as? Int) ?? (o["min_word_length"] as? Int) ?? 2,
+            winnerId: (o["winner"] as? String) ?? (o["winner_id"] as? String),
+            endReason: (o["endReason"] as? String) ?? (o["end_reason"] as? String),
             disputeReason: o["dispute_reason"] as? String,
-            p1Reaction: o["p1_reaction"] as? String,
-            p2Reaction: o["p2_reaction"] as? String
+            p1Reaction: (o["rx1"] as? String) ?? (o["p1_reaction"] as? String),
+            p2Reaction: (o["rx2"] as? String) ?? (o["p2_reaction"] as? String)
         )
+    }
+
+    nonisolated static func parseCompactLastMove(match: RemoteDuelMatch, last: [String: Any]?) -> RemoteDuelMove? {
+        guard let last, let seq = (last["s"] as? NSNumber)?.intValue, seq > 0 else { return nil }
+        let lemmaId = (last["i"] as? NSNumber)?.int64Value
+        let pSlot = (last["p"] as? NSNumber)?.intValue ?? 1
+        let moverId = pSlot == 1 ? match.player1Id : (match.player2Id ?? "")
+        let formId = (last["f"] as? String) ?? ""
+        let nextLetter = (last["n"] as? String) ?? ""
+        return RemoteDuelMove(
+            id: "\(match.id):\(seq)",
+            turnSeq: seq,
+            playerId: moverId,
+            submittedText: formId,
+            canonicalWord: formId,
+            lemmaEntryId: lemmaId,
+            nextLetter: nextLetter,
+            accepted: true
+        )
+    }
+
+    private func parseMatch(_ o: [String: Any]?, fallbackId: String = "") -> RemoteDuelMatch? {
+        Self.parseMatchDict(o, fallbackId: fallbackId)
     }
 
     private func parseMove(_ o: [String: Any]?) -> RemoteDuelMove? {
@@ -592,7 +705,17 @@ actor SupabaseSyncClient {
         )
     }
 
+    private func ensureDuelTokenRegistered(installId: String, secretToken: String) async -> Bool {
+        guard isLegacySupabaseActive else { return false }
+        let key = "\(installId)|\(Self.sha256RawHex(secretToken))"
+        if registeredDuelTokens.contains(key) { return true }
+        let ok = await duelRegisterToken(installId: installId, secretToken: secretToken)
+        if ok { registeredDuelTokens.insert(key) }
+        return ok
+    }
+
     func duelRegisterToken(installId: String, secretToken: String) async -> Bool {
+        guard isLegacySupabaseActive else { return false }
         let body: [String: Any] = [
             "p_install_id": installId,
             "p_token_hash": Self.sha256RawHex(secretToken),
@@ -609,12 +732,38 @@ actor SupabaseSyncClient {
         secretToken: String,
         action: String,
         language: String = "en",
-        timerPolicy: String = "per_turn_30s",
+        timerPolicy: String = "per_turn_45s",
         matchFormat: String = "escalating",
         topicFilter: String = "",
         code: String? = nil
     ) async -> DuelMatchmakeResult {
-        _ = await duelRegisterToken(installId: installId, secretToken: secretToken)
+        guard permitsPrivateCallable(admission: nil) else { return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE") }
+        if isFirebaseFunctionsActive {
+            var fbBody: [String: Any] = [
+                "action": action,
+                "language": language,
+                "timerPolicy": timerPolicy,
+                "matchFormat": matchFormat,
+            ]
+            fbBody["code"] = code ?? NSNull()
+            guard let data = await postFirebaseFunction(name: "duelMatchmake", body: fbBody),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE")
+            }
+            if let err = o["error"] as? String, !err.isEmpty {
+                return DuelMatchmakeResult(status: "error", code: "", match: nil, error: err)
+            }
+            return DuelMatchmakeResult(
+                status: (o["status"] as? String) ?? "queued",
+                code: (o["code"] as? String) ?? "",
+                match: parseMatch((o["match"] ?? o["header"]) as? [String: Any], fallbackId: (o["matchId"] as? String) ?? ""),
+                error: nil
+            )
+        }
+        guard isLegacySupabaseActive else { return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE") }
+        guard await ensureDuelTokenRegistered(installId: installId, secretToken: secretToken) else {
+            return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE")
+        }
         var body: [String: Any] = [
             "p_install_id": installId,
             "p_token": secretToken,
@@ -650,8 +799,50 @@ actor SupabaseSyncClient {
         displayWord: String,
         lemmaEntryId: Int64,
         nextLetter: String,
-        idempotencyKey: String
+        idempotencyKey: String,
+        language: String = "en",
+        formId: String? = nil
     ) async -> DuelSubmitResult {
+        guard permitsPrivateCallable(admission: nil) else { return DuelSubmitResult(outcome: "SERVICE_UNAVAILABLE", move: nil, match: nil) }
+        if isFirebaseFunctionsActive {
+            // §30.18.2 ID-only wire: send opaque formId + lemmaEntryId + opId; never send raw word text!
+            let wireFormId = (formId?.isEmpty == false) ? formId! : "\(language):w:\(lemmaEntryId)"
+            let fbBody: [String: Any] = [
+                "matchId": matchId,
+                "expectedTurnSeq": expectedTurnSeq,
+                "opId": idempotencyKey,
+                "formId": wireFormId,
+                "lemmaEntryId": lemmaEntryId,
+            ]
+            guard let data = await postFirebaseFunction(name: "duelSubmitMove", body: fbBody),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return DuelSubmitResult(outcome: "SERVICE_UNAVAILABLE", move: nil, match: nil)
+            }
+            let updated = parseMatch((o["header"] ?? o["match"]) as? [String: Any], fallbackId: matchId)
+            var move: RemoteDuelMove?
+            if let updated {
+                let mv = RemoteDuelMove(
+                    id: "\(matchId):\(expectedTurnSeq + 1)",
+                    turnSeq: expectedTurnSeq + 1,
+                    playerId: playerId,
+                    submittedText: normWord,
+                    canonicalWord: displayWord,
+                    lemmaEntryId: lemmaEntryId,
+                    nextLetter: updated.requiredLetter,
+                    accepted: true
+                )
+                var dict = matchMoveCache[matchId] ?? [:]
+                dict[mv.turnSeq] = mv
+                matchMoveCache[matchId] = dict
+                move = mv
+            }
+            return DuelSubmitResult(
+                outcome: (o["outcome"] as? String) ?? "SERVICE_UNAVAILABLE",
+                move: move,
+                match: updated
+            )
+        }
+        guard isLegacySupabaseActive else { return DuelSubmitResult(outcome: "SERVICE_UNAVAILABLE", move: nil, match: nil) }
         let body: [String: Any] = [
             "p_match_id": matchId,
             "p_player_id": playerId,
@@ -676,6 +867,17 @@ actor SupabaseSyncClient {
     }
 
     func duelPeerDispute(matchId: String, reporterId: String, secretToken: String, turnSeq: Int, reason: String) async -> RemoteDuelMatch? {
+        guard permitsPrivateCallable(admission: nil) else { return nil }
+        if isFirebaseFunctionsActive {
+            let fbBody: [String: Any] = [
+                "matchId": matchId,
+                "turnSeq": turnSeq,
+                "reason": "invalid_lexicon_entry",
+            ]
+            _ = await postFirebaseFunction(name: "duelReportContent", body: fbBody)
+            return nil
+        }
+        guard isLegacySupabaseActive else { return nil }
         let body: [String: Any] = [
             "p_match_id": matchId,
             "p_reporter_id": reporterId,
@@ -689,6 +891,18 @@ actor SupabaseSyncClient {
     }
 
     func duelFinishOrClaim(matchId: String, actorId: String, secretToken: String, action: String) async -> RemoteDuelMatch? {
+        guard permitsPrivateCallable(admission: nil) else { return nil }
+        if isFirebaseFunctionsActive {
+            let fbBody: [String: Any] = ["matchId": matchId, "action": action]
+            guard let data = await postFirebaseFunction(name: "duelFinishOrClaim", body: fbBody),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            let parsed = parseMatch((o["header"] ?? o["match"]) as? [String: Any], fallbackId: matchId)
+            if parsed?.status == "finished" || parsed?.status == "voided" {
+                matchMoveCache.removeValue(forKey: matchId)
+            }
+            return parsed
+        }
+        guard isLegacySupabaseActive else { return nil }
         let body: [String: Any] = [
             "p_match_id": matchId,
             "p_actor_id": actorId,
@@ -701,6 +915,14 @@ actor SupabaseSyncClient {
     }
 
     func duelSendReaction(matchId: String, actorId: String, secretToken: String, reaction: String) async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        if isFirebaseFunctionsActive {
+            let fbBody: [String: Any] = ["matchId": matchId, "reaction": reaction]
+            guard let data = await postFirebaseFunction(name: "duelSendReaction", body: fbBody),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            return (o["ok"] as? Bool) ?? false
+        }
+        guard isLegacySupabaseActive else { return false }
         let body: [String: Any] = [
             "p_match_id": matchId,
             "p_actor_id": actorId,
@@ -712,7 +934,32 @@ actor SupabaseSyncClient {
         return (o["ok"] as? Bool) ?? false
     }
 
+    func duelRematchPropose(prevMatchId: String) async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        guard let data = await postFirebaseFunction(name: "duelRematchPropose", body: ["matchId": prevMatchId]),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (o["ok"] as? Bool) ?? false
+    }
+
+    func duelRematchAccept(prevMatchId: String, language: String = "en", timerPolicy: String = "per_turn_45s") async -> RemoteDuelMatch? {
+        guard permitsPrivateCallable(admission: nil) else { return nil }
+        let fbBody: [String: Any] = ["matchId": prevMatchId, "language": language, "timerPolicy": timerPolicy]
+        guard let data = await postFirebaseFunction(name: "duelRematchAccept", body: fbBody),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return parseMatch(o["header"] as? [String: Any], fallbackId: (o["matchId"] as? String) ?? "")
+    }
+
     func duelRematch(prevMatchId: String, actorId: String, secretToken: String) async -> RemoteDuelMatch? {
+        guard permitsPrivateCallable(admission: nil) else { return nil }
+        if isFirebaseFunctionsActive {
+            // §2.4 & §43.1: Consent-based 2-step rematch — never start a unilateral ticking clock!
+            if let accepted = await duelRematchAccept(prevMatchId: prevMatchId) {
+                return accepted
+            }
+            _ = await duelRematchPropose(prevMatchId: prevMatchId)
+            return nil
+        }
+        guard isLegacySupabaseActive else { return nil }
         let body: [String: Any] = [
             "p_prev_match_id": prevMatchId,
             "p_actor_id": actorId,
@@ -724,6 +971,15 @@ actor SupabaseSyncClient {
     }
 
     func duelBlockOrReport(actorId: String, secretToken: String, targetId: String, action: String, matchId: String? = nil, reason: String = "") async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        if isFirebaseFunctionsActive {
+            var fbBody: [String: Any] = ["targetUid": targetId, "action": action, "reason": reason]
+            fbBody["matchId"] = matchId ?? NSNull()
+            guard let data = await postFirebaseFunction(name: "duelBlockOrReport", body: fbBody),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            return (o["ok"] as? Bool) ?? false
+        }
+        guard isLegacySupabaseActive else { return false }
         var body: [String: Any] = [
             "p_actor_id": actorId,
             "p_token": secretToken,
@@ -738,7 +994,17 @@ actor SupabaseSyncClient {
     }
 
     func duelSetLeagueOptOut(installId: String, secretToken: String, language: String, optOut: Bool) async -> Bool {
-        _ = await duelRegisterToken(installId: installId, secretToken: secretToken)
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        if isFirebaseFunctionsActive {
+            let fbBody: [String: Any] = ["language": language, "optOut": optOut]
+            guard let data = await postFirebaseFunction(name: "duelSetLeagueOptOut", body: fbBody),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            return (o["ok"] as? Bool) ?? false
+        }
+        guard isLegacySupabaseActive else { return false }
+        guard await ensureDuelTokenRegistered(installId: installId, secretToken: secretToken) else {
+            return false
+        }
         let body: [String: Any] = [
             "p_install_id": installId,
             "p_token": secretToken,
@@ -751,6 +1017,32 @@ actor SupabaseSyncClient {
     }
 
     func duelGetLeagueCohort(installId: String, language: String) async -> DuelLeagueCohort? {
+        guard permitsPrivateCallable(admission: nil) else { return nil }
+        if isFirebaseFunctionsActive {
+            guard let data = await postFirebaseFunction(name: "duelGetLeagueCohort", body: ["language": language]),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            let arr = o["cohort"] as? [[String: Any]] ?? []
+            let entries = arr.map { item in
+                DuelLeagueEntry(
+                    aliasTag: (item["alias"] as? String) ?? (item["alias_tag"] as? String) ?? "------",
+                    isMe: (item["is_me"] as? Bool) ?? false,
+                    rating: (item["rating"] as? Double) ?? 1500.0,
+                    matchesPlayed: (item["matches"] as? Int) ?? (item["matches_played"] as? Int) ?? 0,
+                    wins: (item["wins"] as? Int) ?? 0,
+                    division: (item["division"] as? String) ?? "bronze"
+                )
+            }
+            return DuelLeagueCohort(
+                seasonId: (o["season_id"] as? String) ?? "",
+                myRating: (o["my_rating"] as? Double) ?? 1500.0,
+                myDivision: (o["my_division"] as? String) ?? "bronze",
+                myMatches: (o["my_matches"] as? Int) ?? 0,
+                myWins: (o["my_wins"] as? Int) ?? 0,
+                leagueOptOut: (o["league_opt_out"] as? Bool) ?? false,
+                cohort: entries
+            )
+        }
+        guard isLegacySupabaseActive else { return nil }
         let body: [String: Any] = ["p_install_id": installId, "p_language": language]
         guard let data = await post(path: "/rest/v1/rpc/duel_get_league_cohort", body: body),
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
@@ -776,16 +1068,50 @@ actor SupabaseSyncClient {
         )
     }
 
-    func duelGetActiveMatches(installId: String, secretToken: String) async -> [RemoteDuelMatch] {
-        _ = await duelRegisterToken(installId: installId, secretToken: secretToken)
+    func duelFetchActiveMatchesResult(installId: String, secretToken: String) async -> [RemoteDuelMatch]? {
+        guard permitsPrivateCallable(admission: nil) else { return nil }
+        if isFirebaseFunctionsActive {
+            guard let data = await postFirebaseFunction(name: "duelGetActiveMatches", body: [:]),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let arr = o["matches"] as? [[String: Any]] else { return nil }
+            return arr.compactMap { parseMatch($0) }
+        }
+        guard isLegacySupabaseActive else { return nil }
+        guard await ensureDuelTokenRegistered(installId: installId, secretToken: secretToken) else {
+            return nil
+        }
         let body: [String: Any] = ["p_install_id": installId, "p_token": secretToken]
         guard let data = await post(path: "/rest/v1/rpc/duel_get_active_matches", body: body),
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let arr = o["matches"] as? [[String: Any]] else { return [] }
+              let arr = o["matches"] as? [[String: Any]] else { return nil }
         return arr.compactMap { parseMatch($0) }
     }
 
+    func duelGetActiveMatches(installId: String, secretToken: String) async -> [RemoteDuelMatch] {
+        await duelFetchActiveMatchesResult(installId: installId, secretToken: secretToken) ?? []
+    }
+
     func duelFetchMatchAndMoves(matchId: String) async -> (RemoteDuelMatch?, [RemoteDuelMove]) {
+        guard permitsPrivateCallable(admission: nil) else { return (nil, []) }
+        if isFirebaseFunctionsActive {
+            guard let data = await postFirebaseFunction(name: "duelFetchMatchState", body: ["matchId": matchId]),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let match = parseMatch(o["match"] as? [String: Any], fallbackId: matchId) else {
+                return (nil, [])
+            }
+            var cache = matchMoveCache[matchId] ?? [:]
+            if let lastMove = Self.parseCompactLastMove(match: match, last: o["last"] as? [String: Any]),
+               cache[lastMove.turnSeq] == nil {
+                cache[lastMove.turnSeq] = lastMove
+                matchMoveCache[matchId] = cache
+            }
+            let moves = cache.values.sorted { $0.turnSeq < $1.turnSeq }
+            if match.status == "finished" || match.status == "voided" {
+                matchMoveCache.removeValue(forKey: matchId)
+            }
+            return (match, moves)
+        }
+        guard isLegacySupabaseActive else { return (nil, []) }
         async let mData = get(path: "/rest/v1/duel_matches?id=eq.\(matchId)&select=*")
         async let mvData = get(path: "/rest/v1/duel_moves?match_id=eq.\(matchId)&accepted=eq.true&order=turn_seq.asc&select=*")
         let matchArr = (await mData).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }
@@ -793,8 +1119,139 @@ actor SupabaseSyncClient {
         return (parseMatch(matchArr?.first), moveArr.compactMap { parseMove($0) })
     }
 
+    func duelChampionshipEnroll(
+        installId: String,
+        secretToken: String,
+        weekKey: String,
+        alias: String,
+        language: String = "en"
+    ) async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        let body: [String: Any] = [
+            "installId": installId,
+            "weekKey": weekKey,
+            "alias": alias,
+            "language": language,
+        ]
+        guard let data = await postFirebaseFunction(name: "duelChampionshipEnroll", body: body),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (obj["ok"] as? Bool) ?? false
+    }
+
+    func duelChampionshipWithdraw(
+        installId: String,
+        secretToken: String,
+        weekKey: String,
+        language: String = "en"
+    ) async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        let body: [String: Any] = [
+            "installId": installId,
+            "weekKey": weekKey,
+            "language": language,
+        ]
+        guard let data = await postFirebaseFunction(name: "duelChampionshipWithdraw", body: body),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (obj["ok"] as? Bool) ?? false
+    }
+
+    func duelChampionshipStatus(
+        installId: String,
+        weekKey: String,
+        language: String = "en"
+    ) async -> ChampionshipStatus? {
+        guard permitsPrivateCallable(admission: nil) else { return nil }
+        let body: [String: Any] = [
+            "installId": installId,
+            "weekKey": weekKey,
+            "language": language,
+        ]
+        guard let data = await postFirebaseFunction(name: "duelChampionshipStatus", body: body),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let my = o["myStats"] as? [String: Any]
+        return ChampionshipStatus(
+            weekKey: (o["weekKey"] as? String) ?? weekKey,
+            enrolled: (o["enrolled"] as? Bool) ?? false,
+            points: (my?["points"] as? Int) ?? 0,
+            wins: (my?["wins"] as? Int) ?? 0,
+            matchesPlayed: (my?["matchesPlayed"] as? Int) ?? 0,
+            bestChain: (my?["bestChain"] as? Int) ?? 0
+        )
+    }
+
+    func duelCallForChallenge(
+        installId: String,
+        secretToken: String,
+        targetUid: String,
+        language: String = "en",
+        timerPolicy: String = "per_turn_45s"
+    ) async -> Bool {
+        guard permitsPrivateCallable(admission: nil) else { return false }
+        let body: [String: Any] = [
+            "installId": installId,
+            "targetUid": targetUid,
+            "language": language,
+            "timerPolicy": timerPolicy,
+        ]
+        guard let data = await postFirebaseFunction(name: "duelCallForChallenge", body: body),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (obj["ok"] as? Bool) ?? false
+    }
+
+    // Remote push remains held until current adult/installation authority and
+    // revisioned server registration/revocation are bound at the actual caller.
+    func upsertFcmToken(
+        token: String,
+        platform: String = "ios",
+        quietStartHour: Int = 22,
+        quietEndHour: Int = 8,
+        notificationsOptIn: Bool
+    ) async -> Bool {
+        return false
+    }
+
+    // Existing callsites have no trusted mounted account/owner provider.
+    // They intentionally remain unavailable rather than silently creating a
+    // Firebase account or transmitting a credential on an assumed identity.
+    private func postFirebaseFunction(name: String, body: [String: Any],
+                                      admission: FirebaseCallableAdmission? = nil) async -> Data? {
+        guard !Task.isCancelled, let admission, permitsPrivateCallable(admission: admission),
+              let url = FirebaseProjectConfig.approvedCallableURL(base: cachedConfig.functionsBaseUrl, name: name),
+              let envelope = try? JSONSerialization.data(withJSONObject: ["data": body]) else { return nil }
+        let generation = firebaseConfigGeneration
+        let permit = firebaseConfigPermit
+        let scoped = FirebaseCallableAdmission(
+            binding: admission.binding, refreshToken: admission.refreshToken,
+            isCurrent: { permit.admits() && admission.isCurrent() },
+            persistRefreshToken: { value in
+                permit.admits() && admission.isCurrent() && admission.persistRefreshToken(value)
+            }
+        )
+        guard let receipt = await FirebaseAuthSession.shared.validSession(admission: scoped),
+              !Task.isCancelled, admission.isAdmitted, receipt.binding == admission.binding,
+              generation == firebaseConfigGeneration, isFirebaseFunctionsActive,
+              FirebaseProjectConfig.approvedCallableURL(base: cachedConfig.functionsBaseUrl, name: name) == url
+        else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        req.httpMethod = "POST"
+        req.httpBody = envelope
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(receipt.idToken)", forHTTPHeaderField: "Authorization")
+        guard let data = await FirebaseHTTPTransport.data(for: req, admit: scoped.isCurrent),
+              !Task.isCancelled, admission.isAdmitted,
+              generation == firebaseConfigGeneration, isFirebaseFunctionsActive,
+              FirebaseProjectConfig.approvedCallableURL(base: cachedConfig.functionsBaseUrl, name: name) == url,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(root.keys) == Set(["result"]),
+              let result = root["result"], JSONSerialization.isValidJSONObject(result),
+              let unwrapped = try? JSONSerialization.data(withJSONObject: result)
+        else { return nil }
+        return unwrapped
+    }
+
     private func get(path: String) async -> Data? {
-        guard let url = URL(string: Self.supabaseURL + path) else { return nil }
+        guard isLegacySupabaseActive,
+              let url = URL(string: Self.supabaseURL + path) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 6)
         req.httpMethod = "GET"
         req.setValue(Self.supabaseAnonKey, forHTTPHeaderField: "apikey")
@@ -805,7 +1262,8 @@ actor SupabaseSyncClient {
     }
 
     private func post(path: String, body: [String: Any]) async -> Data? {
-        guard let url = URL(string: Self.supabaseURL + path),
+        guard isLegacySupabaseActive,
+              let url = URL(string: Self.supabaseURL + path),
               let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 8)
         req.httpMethod = "POST"

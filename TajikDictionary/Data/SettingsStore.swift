@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import Observation
 import SwiftData
 import SwiftUI
@@ -67,6 +68,11 @@ enum ImmersionMode: String, CaseIterable, Identifiable {
 @Observable
 final class SettingsStore {
     private let defaults: UserDefaults
+    // Legacy admission belongs to the original marker-absent launch, never
+    // a later explicit marker that disappeared. Explicit writes retire it.
+    private var onboardingLegacyDiscoveryAllowed: Bool
+    private var onboardingInitialLegacyKeys: [String]
+    private let legacyWidgetDefaults: UserDefaults?
     let preOpenInventory: PreOpenStorageInventory
     private var containersByProfile: [String: ModelContainer] = [:]
     private var isReloadingProfileSettings = false
@@ -130,9 +136,6 @@ final class SettingsStore {
         static let aiMemoryEnabled = "ai_memory_enabled_v2"
         static let learnerGoalTag = "learner_goal_tag_v2"
         static let adFreeUntilEpoch = "ad_free_until_epoch_v2"
-        static let referralCode = "referral_code_v2"
-        static let referredByCode = "referred_by_code_v2"
-        static let referralPromptCount = "referral_prompt_count_v2"
         static let syncCode = "sync_code_v2"
         static let sprinterExamTag = "sprinter_exam_tag_v2"
         static let sprinterTargetEpochDay = "sprinter_target_epoch_day_v2"
@@ -141,10 +144,9 @@ final class SettingsStore {
         static let ifThenPlan = "if_then_plan_v2"
         static let recurringMistakes = "recurring_mistakes_v2"
         static let duelSessionSecret = "duel_session_secret_v1"
-        static let remoteConfigCacheJson = "remote_config_cache_json_v1"
-        static let remoteConfigFetchedAtEpoch = "remote_config_fetched_at_epoch_v1"
         static let lastSyncedBuddySig = "last_synced_buddy_sig_v1"
         static let duelLeagueOptOut = "duel_league_opt_out_v1"
+        static func championshipEnrolledWeek(for profileId: String) -> String { "championship_enrolled_week_\(profileId)" }
         static func deletedFavoriteIds(for profileId: String) -> String { "deleted_fav_ids_\(profileId)" }
     }
 
@@ -178,19 +180,101 @@ final class SettingsStore {
         set { defaults.set(max(1, min(7, newValue)), forKey: Keys.weeklyGoalDays) }
     }
 
+    private(set) var reminderPreferenceRevision = UUID()
+    private(set) var reminderPermissionGate = AmbientReminderPermissionGate<AmbientReminderPermissionScope>()
+    private(set) var reminderPermissionUnconfirmed = false
+    private var reminderLocalOptOut = false
+
+    var reminderPreferences: AmbientReminderPreferences {
+        .init(revision: reminderPreferenceRevision, enabled: notificationsEnabled,
+              anchor: routineAnchor, cadence: notificationCadence, lockScreenPrivate: lockScreenPrivate)
+    }
+
+    private func advanceReminderPreferenceRevision() {
+        reminderPreferenceRevision = UUID()
+        reminderPermissionGate.retire()
+    }
+
     var routineAnchor: RoutineAnchor {
         get { RoutineAnchor(rawValue: defaults.string(forKey: Keys.routineAnchor) ?? "") ?? .evening }
-        set { defaults.set(newValue.rawValue, forKey: Keys.routineAnchor) }
+        set {
+            let changed = newValue != routineAnchor
+            defaults.set(newValue.rawValue, forKey: Keys.routineAnchor)
+            if changed { advanceReminderPreferenceRevision() }
+        }
     }
 
     var notificationsEnabled: Bool {
-        get { defaults.bool(forKey: Keys.notificationsEnabled) }
-        set { defaults.set(newValue, forKey: Keys.notificationsEnabled) }
+        !reminderLocalOptOut && (defaults.object(forKey: Keys.notificationsEnabled) as? Bool == true)
+    }
+
+    private func persistReminderPreference(_ enabled: Bool) -> Bool {
+        // OFF remains locally blocked even if persistence cannot be read back.
+        if !enabled { reminderLocalOptOut = true }
+        defaults.set(enabled, forKey: Keys.notificationsEnabled)
+        let confirmed = defaults.object(forKey: Keys.notificationsEnabled) as? Bool == enabled
+        if enabled { reminderLocalOptOut = !confirmed }
+        return confirmed
     }
 
     var notificationCadence: NotificationCadence {
         get { NotificationCadence(rawValue: defaults.string(forKey: Keys.notificationCadence) ?? "") ?? .daily }
-        set { defaults.set(newValue.rawValue, forKey: Keys.notificationCadence) }
+        set {
+            let changed = newValue != notificationCadence
+            defaults.set(newValue.rawValue, forKey: Keys.notificationCadence)
+            if changed { advanceReminderPreferenceRevision() }
+        }
+    }
+
+    typealias ReminderPermissionRequest = AmbientReminderPermissionGate<AmbientReminderPermissionScope>.Request
+
+    func beginReminderPermission(rendered: AmbientReminderPermissionScope?,
+                                 current: AmbientReminderPermissionScope?,
+                                 foreground: Bool) -> ReminderPermissionRequest? {
+        guard !notificationsEnabled, current?.preferenceRevision == reminderPreferenceRevision else { return nil }
+        let request = reminderPermissionGate.begin(rendered: rendered, current: current, foreground: foreground)
+        if request != nil { reminderPermissionUnconfirmed = false }
+        return request
+    }
+
+    func permitsReminderPermission(_ request: ReminderPermissionRequest,
+                                   current: AmbientReminderPermissionScope?, foreground: Bool) -> Bool {
+        !notificationsEnabled && request.scope.preferenceRevision == reminderPreferenceRevision &&
+            reminderPermissionGate.permits(request, current: current, foreground: foreground)
+    }
+
+    /// A retired request remains outstanding until its own OS result drains.
+    func retireReminderPermission(showRetry: Bool = false) {
+        if showRetry, reminderPermissionGate.authorizedRequest != nil { reminderPermissionUnconfirmed = true }
+        reminderPermissionGate.retire()
+    }
+
+    func finishReminderPermission(_ request: ReminderPermissionRequest,
+                                  current: AmbientReminderPermissionScope?,
+                                  foreground: Bool, granted: Bool) {
+        let currentRequest = permitsReminderPermission(request, current: current, foreground: foreground)
+        let accepted = reminderPermissionGate.finish(request, current: current, foreground: foreground,
+                                                     granted: currentRequest && granted)
+        guard currentRequest else { return }
+        if accepted {
+            // A failed local preference readback is not an enabled state.
+            reminderPermissionUnconfirmed = !persistReminderPreference(true)
+            advanceReminderPreferenceRevision()
+        } else {
+            reminderPermissionUnconfirmed = true
+        }
+    }
+
+    func disableReminderExplicitly() {
+        reminderPermissionUnconfirmed = !persistReminderPreference(false)
+        advanceReminderPreferenceRevision()
+    }
+
+    func disableReminderForUnavailablePermission(expected: AmbientReminderPreferences) {
+        guard reminderPreferences == expected, notificationsEnabled else { return }
+        _ = persistReminderPreference(false)
+        reminderPermissionUnconfirmed = true
+        advanceReminderPreferenceRevision()
     }
 
     var ignoredNotificationCount: Int {
@@ -200,7 +284,11 @@ final class SettingsStore {
 
     var lockScreenPrivate: Bool {
         get { defaults.object(forKey: Keys.lockScreenPrivate) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Keys.lockScreenPrivate) }
+        set {
+            let changed = newValue != lockScreenPrivate
+            defaults.set(newValue, forKey: Keys.lockScreenPrivate)
+            if changed { advanceReminderPreferenceRevision() }
+        }
     }
 
     var autoLearnAllLookups: Bool {
@@ -416,19 +504,27 @@ final class SettingsStore {
 
     var practiceMilestones: PracticeMilestones? {
         _ = milestoneRevision
-        guard let key = milestoneKey, let data = defaults.data(forKey: key), data.count <= 16_384,
-              let state = try? JSONDecoder().decode(PracticeMilestones.self, from: data), state.valid
+        guard let key = milestoneKey, let data = defaults.object(forKey: key) as? Data
         else { return nil }
-        return state
+        return PracticeMilestones.decodeStrict(data, ownerID: activeProfileId)
     }
 
-    // One owner-specific value contains the grant receipt, expiry, and pending replay journal.
-    // Never recover an unknown grant by inspecting imported or legacy totals.
-    func recordCompletedItem(id: Int64, unaided: Bool, at now: Date, current: () -> Bool) {
-        guard current(), let key = milestoneKey else { return }
-        let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded(.down))
+    private var pendingMilestoneKey: String? {
+        milestoneKey.map { "pending_\($0)" }
+    }
+
+    private func matchesMilestoneBytes(_ expected: Data?, key: String) -> Bool {
+        if let expected { return (defaults.object(forKey: key) as? Data) == expected }
+        return defaults.object(forKey: key) == nil
+    }
+
+    // Called only after the existing mounted grade acknowledgement. Local
+    // journal confirmation is not a grade, grant, or disk-atomic two-key receipt.
+    @discardableResult
+    func recordCompletedItem(id: Int64, unaided: Bool, at now: Date, current: () -> Bool) -> PracticeJournalWrite {
+        guard current(), milestoneKey != nil,
+              let nowMs = PracticeMilestones.epochMilliseconds(now) else { return .held }
         let dayKey = PracticeMilestones.localDayKey(now)
-        let weekKey = PracticeMilestones.isoWeekKey(now)
         let receipt = QualifiedPracticeReceipt(
             receiptID: "wg_\(dayKey)_\(id)_\(unaided ? 1 : 0)",
             activityKind: .wordGame,
@@ -437,71 +533,133 @@ final class SettingsStore {
             unaided: unaided,
             completedAtEpochMs: nowMs,
             localDayKey: dayKey,
-            isoWeekKey: weekKey,
+            isoWeekKey: PracticeMilestones.isoWeekKey(now),
             verifiedDurable: true
         )
-        recordQualifiedPracticeReceipt(receipt, at: now, current: current)
-        _ = key
+        return recordQualifiedPracticeReceipt(receipt, at: now, current: current)
     }
 
-    private var pendingMilestoneKey: String? {
-        milestoneKey.map { "pending_\($0)" }
-    }
+    /// Persist the exact pending receipt before attempting projection. A
+    /// malformed existing value is never an empty queue or migration advice.
+    @discardableResult
+    func recordQualifiedPracticeReceipt(_ receipt: QualifiedPracticeReceipt, at now: Date = Date(),
+                                        current: () -> Bool) -> PracticeJournalWrite {
+        guard current(), let key = milestoneKey, let pendingKey = pendingMilestoneKey else { return .held }
+        let owner = activeProfileId
+        let activation = savedWordActivation
+        func admits() -> Bool {
+            current() && activeProfileId.utf8.elementsEqual(owner.utf8) &&
+                savedWordActivation == activation && milestoneKey == key && pendingMilestoneKey == pendingKey
+        }
+        guard receipt.isValid(for: owner) else { return .invalid }
 
-    /// Two-phase crash-safe persistence: persist pending receipt BEFORE projecting onto milestones.
-    func recordQualifiedPracticeReceipt(_ receipt: QualifiedPracticeReceipt, at now: Date = Date(), current: () -> Bool) {
-        guard current(), let key = milestoneKey, let pendingKey = pendingMilestoneKey,
-              receipt.isValid(for: activeProfileId) else { return }
-        var pendingQueue = loadPendingReceipts(forKey: pendingKey)
-        if !pendingQueue.contains(where: { $0.receiptID == receipt.receiptID }),
-           practiceMilestones?.appliedReceiptIDs.contains(receipt.receiptID) != true {
-            pendingQueue.append(receipt)
-            if pendingQueue.count > PracticeMilestones.maxPendingReceipts {
-                pendingQueue.removeFirst(pendingQueue.count - PracticeMilestones.maxPendingReceipts)
-            }
-            guard let pendingData = try? JSONEncoder().encode(pendingQueue),
-                  current(), pendingKey == pendingMilestoneKey else { return }
+        let rawObject = defaults.object(forKey: pendingKey)
+        let raw = rawObject as? Data
+        let journal: PendingPracticeReceiptJournal
+        if rawObject == nil { journal = .init(pending: []) }
+        else if let raw, let decoded = PendingPracticeReceiptJournal.decode(raw, ownerID: owner) { journal = decoded }
+        else { return .malformed }
+
+        // If legacy embedded rows are readable, include them in capacity and
+        // full-payload conflict checks without dropping or overwriting them.
+        // An unreadable milestone remains untouched; its separately admitted
+        // receipt can still be kept pending for recovery.
+        var admissionJournal = journal
+        if let old = defaults.object(forKey: key) as? Data,
+           let milestone = PracticeMilestones.decodeStrict(old, ownerID: owner) {
+            guard let merged = journal.merged(with: milestone.pendingReceipts, ownerID: owner) else { return .held }
+            admissionJournal = merged
+        }
+        let admission = admissionJournal.admit(receipt, ownerID: owner)
+        switch admission.disposition {
+        case .full: return .full
+        case .conflict: return .conflict
+        case .invalid: return .invalid
+        case .exactAlreadyPending: break
+        case .added:
+            // Write only the separate queue, not a destructive migration of
+            // the legacy embedded receipt representation.
+            let separate = journal.admit(receipt, ownerID: owner)
+            guard separate.disposition == .added,
+                  let pendingData = separate.journal.encoded(ownerID: owner),
+                  admits(), matchesMilestoneBytes(raw, key: pendingKey) else { return .unconfirmed }
             defaults.set(pendingData, forKey: pendingKey)
+            guard admits(), matchesMilestoneBytes(pendingData, key: pendingKey) else { return .unconfirmed }
         }
-        replayPendingPracticeReceipts(at: now, current: current)
-        _ = key
+        guard admits() else { return .unconfirmed }
+        return replayPendingPracticeReceipts(at: now, current: admits)
     }
 
-    private func loadPendingReceipts(forKey pendingKey: String) -> [QualifiedPracticeReceipt] {
-        guard let data = defaults.data(forKey: pendingKey), data.count <= 32_768,
-              let list = try? JSONDecoder().decode([QualifiedPracticeReceipt].self, from: data)
-        else { return [] }
-        return list
-    }
-
-    /// Replays any persisted pending receipts on launch/resume without double-counting.
-    func replayPendingPracticeReceipts(at now: Date = Date(), current: () -> Bool) {
-        guard current(), let key = milestoneKey, let pendingKey = pendingMilestoneKey else { return }
-        var pendingQueue = loadPendingReceipts(forKey: pendingKey)
-        let legacyPending = practiceMilestones?.pendingReceipts ?? []
-        if pendingQueue.isEmpty && legacyPending.isEmpty { return }
-        for item in legacyPending where !pendingQueue.contains(where: { $0.receiptID == item.receiptID }) {
-            pendingQueue.append(item)
+    /// Projects only newly positive exact receipts. Read back the projection
+    /// before removing those rows from the still-exact separate journal.
+    /// UserDefaults cannot establish an atomic two-key crash-safe transaction.
+    @discardableResult
+    func replayPendingPracticeReceipts(at now: Date = Date(), current: () -> Bool) -> PracticeJournalWrite {
+        guard current(), let key = milestoneKey, let pendingKey = pendingMilestoneKey,
+              PracticeMilestones.epochMilliseconds(now) != nil else { return .held }
+        let owner = activeProfileId
+        let activation = savedWordActivation
+        func admits() -> Bool {
+            current() && activeProfileId.utf8.elementsEqual(owner.utf8) &&
+                savedWordActivation == activation && milestoneKey == key && pendingMilestoneKey == pendingKey
         }
+
+        let rawObject = defaults.object(forKey: pendingKey)
+        let raw = rawObject as? Data
+        let journal: PendingPracticeReceiptJournal
+        if rawObject == nil { journal = .init(pending: []) }
+        else if let raw, let decoded = PendingPracticeReceiptJournal.decode(raw, ownerID: owner) { journal = decoded }
+        else { return .malformed }
+
+        let originalObject = defaults.object(forKey: key)
+        let original = originalObject as? Data
         var record: PracticeMilestones
-        if defaults.object(forKey: key) == nil {
-            let seedDay = pendingQueue.first.map {
-                PracticeMilestones.localDay(Date(timeIntervalSince1970: Double($0.completedAtEpochMs) / 1000.0))
-            } ?? PracticeMilestones.localDay(now)
-            record = PracticeMilestones(day: seedDay, goal: dailyGoal)
-        } else {
-            guard let stored = practiceMilestones else { return }
-            record = stored
+        if originalObject == nil { record = .init(day: PracticeMilestones.localDay(now), goal: dailyGoal) }
+        else if let original, let decoded = PracticeMilestones.decodeStrict(original, ownerID: owner) { record = decoded }
+        else { return .malformed }
+
+        let legacy = record.pendingReceipts
+        guard let merged = journal.merged(with: legacy, ownerID: owner) else { return .held }
+        var applied = Set<String>()
+        for receipt in merged.pending {
+            if record.applyQualifiedReceipt(receipt, expectedOwnerID: owner, target: dailyGoal, observedAt: now) {
+                applied.insert(receipt.receiptID)
+            }
         }
-        record.pendingReceipts = pendingQueue
-        record.replayPendingReceipts(expectedOwnerID: activeProfileId, target: dailyGoal)
+        // Historic ID-only markers, wrong day, rollback, future time, capped
+        // or ambiguous items are held verbatim. An unchanged projection is
+        // never permission to consume an exact receipt.
+        guard !applied.isEmpty else { return merged.pending.isEmpty ? .confirmedLocal : .held }
+
+        record.pendingReceipts = legacy.filter { !applied.contains($0.receiptID) }
+        let remaining = journal.pending.filter { !applied.contains($0.receiptID) }
+        let remainingData: Data?
+        if remaining == journal.pending { remainingData = raw }
+        else if remaining.isEmpty { remainingData = nil }
+        else {
+            guard let encoded = PendingPracticeReceiptJournal(pending: remaining).encoded(ownerID: owner)
+            else { return .unconfirmed }
+            remainingData = encoded
+        }
         guard record.valid, let data = try? JSONEncoder().encode(record),
-              current(), key == milestoneKey else { return }
+              PracticeMilestones.decodeStrict(data, ownerID: owner) == record,
+              admits(), matchesMilestoneBytes(original, key: key), matchesMilestoneBytes(raw, key: pendingKey)
+        else { return .unconfirmed }
+
         defaults.set(data, forKey: key)
-        if defaults.data(forKey: key) == data {
-            defaults.removeObject(forKey: pendingKey)
-            milestoneRevision = UUID()
+        guard admits(), matchesMilestoneBytes(data, key: key), matchesMilestoneBytes(raw, key: pendingKey)
+        else { return .unconfirmed }
+        if remainingData != raw {
+            // Exact committed projection is visible before removing only its
+            // positively applied rows. A crash between keys retains ambiguous
+            // receipts; an old ID-only marker cannot prove full-payload application.
+            if let remainingData { defaults.set(remainingData, forKey: pendingKey) }
+            else { defaults.removeObject(forKey: pendingKey) }
         }
+        guard admits(), matchesMilestoneBytes(data, key: key), matchesMilestoneBytes(remainingData, key: pendingKey)
+        else { return .unconfirmed }
+        milestoneRevision = UUID()
+        return .confirmedLocal
     }
 
     var adsRemovedEffective: Bool {
@@ -547,25 +705,22 @@ final class SettingsStore {
         }
     }
 
-    func syncWidgetWeeklyProgress(completedDays: Int, goalDays: Int) {
-        let shared = UserDefaults(suiteName: "group.com.shohlabs.langlearn") ?? defaults
-        shared.set(max(0, completedDays), forKey: "widget_weekly_completed")
-        shared.set(max(1, goalDays), forKey: "widget_weekly_goal")
+    // The extension cannot prove its current mounted learner. It intentionally
+    // shows neutral Practice, so never persist another learner's counts to it.
+    @available(*, deprecated, message: "The widget is neutral; do not publish learner progress.")
+    func syncWidgetWeeklyProgress(completedDays _: Int, goalDays _: Int) {}
+
+    static func clearLegacyWidgetWeeklyProgress(appDefaults: UserDefaults, widgetDefaults: UserDefaults?) {
+        // Prior builds fell back to app defaults if the group was unavailable.
+        // Clear only those two keys in both locations, never unrelated settings.
+        for key in ["widget_weekly_completed", "widget_weekly_goal"] {
+            appDefaults.removeObject(forKey: key)
+            widgetDefaults?.removeObject(forKey: key)
+        }
     }
 
-    var referralCode: String {
-        get { defaults.string(forKey: Keys.referralCode) ?? "" }
-        set { defaults.set(newValue, forKey: Keys.referralCode) }
-    }
-
-    var referredByCode: String {
-        get { defaults.string(forKey: Keys.referredByCode) ?? "" }
-        set { defaults.set(newValue, forKey: Keys.referredByCode) }
-    }
-
-    var referralPromptCount: Int {
-        get { defaults.integer(forKey: Keys.referralPromptCount) }
-        set { defaults.set(max(0, newValue), forKey: Keys.referralPromptCount) }
+    private func clearLegacyWidgetWeeklyProgress() {
+        Self.clearLegacyWidgetWeeklyProgress(appDefaults: defaults, widgetDefaults: legacyWidgetDefaults)
     }
 
     var syncCode: String {
@@ -582,16 +737,6 @@ final class SettingsStore {
         return fresh
     }
 
-    var remoteConfigCacheJson: String {
-        get { defaults.string(forKey: Keys.remoteConfigCacheJson) ?? "" }
-        set { defaults.set(newValue, forKey: Keys.remoteConfigCacheJson) }
-    }
-
-    var remoteConfigFetchedAtEpoch: TimeInterval {
-        get { defaults.double(forKey: Keys.remoteConfigFetchedAtEpoch) }
-        set { defaults.set(newValue, forKey: Keys.remoteConfigFetchedAtEpoch) }
-    }
-
     var lastSyncedBuddySignature: String {
         get { defaults.string(forKey: Keys.lastSyncedBuddySig) ?? "" }
         set { defaults.set(newValue, forKey: Keys.lastSyncedBuddySig) }
@@ -602,74 +747,17 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.duelLeagueOptOut) }
     }
 
-    @discardableResult
-    func grantLearningCoins(
-        amount: Int,
-        kind: String,
-        reason: String,
-        idempotencyKey: String,
-        context: ModelContext
-    ) -> Bool {
-        guard amount > 0 else { return false }
-        let existing = (try? context.fetch(FetchDescriptor<CoinTransactionRecord>(predicate: #Predicate { $0.id == idempotencyKey })))?.first
-        if existing != nil { return false }
-        context.insert(CoinTransactionRecord(id: idempotencyKey, amount: amount, kind: kind, reason: reason, status: "pending", synced: false))
-        try? context.save()
-        return true
+    var championshipEnrolledWeek: String {
+        get { defaults.string(forKey: Keys.championshipEnrolledWeek(for: activeProfileId)) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.championshipEnrolledWeek(for: activeProfileId)) }
     }
 
-    @MainActor
-    @discardableResult
-    func syncPendingCoinTransactions(context: ModelContext) async -> Int {
-        let descriptor = FetchDescriptor<CoinTransactionRecord>(
-            predicate: #Predicate { $0.synced == false },
-            sortBy: [SortDescriptor(\.createdAt, order: .forward)]
-        )
-        let pending = (try? context.fetch(descriptor)) ?? []
-        guard !pending.isEmpty else { return 0 }
-        let inst = installId
-        let batch = pending.map {
-            SupabaseSyncClient.BatchCoinItem(idempotencyKey: $0.id, amount: $0.amount, kind: $0.kind, reason: $0.reason)
-        }
-        if let batchMap = await SupabaseSyncClient.shared.recordCoinTransactionsBatch(installId: inst, items: batch) {
-            var settled = 0
-            for tx in pending {
-                guard let ok = batchMap[tx.id] else { continue }
-                tx.status = ok ? "credited" : "rejected"
-                tx.synced = true
-                settled += 1
-            }
-            try? context.save()
-            return settled
-        }
-        var settled = 0
-        for tx in pending {
-            let res = await SupabaseSyncClient.shared.recordCoinTransactionDetailed(
-                installId: inst,
-                amount: tx.amount,
-                kind: tx.kind,
-                reason: tx.reason,
-                idempotencyKey: tx.id
-            )
-            if !res.reachable { break }
-            tx.status = res.ok ? "credited" : "rejected"
-            tx.synced = true
-            settled += 1
-        }
-        try? context.save()
-        return settled
-    }
-
-    @discardableResult
-    func spendCoins(amount: Int, kind: String, reason: String, context: ModelContext) -> Bool {
-        guard amount > 0 else { return false }
-        let all = (try? context.fetch(FetchDescriptor<CoinTransactionRecord>())) ?? []
-        let balance = all.filter { $0.status != "reversed" && $0.status != "rejected" }.reduce(0) { $0 + $1.amount }
-        guard balance >= amount else { return false }
-        let id = "spend_\(Int(Date().timeIntervalSince1970 * 1000))_\(kind)"
-        context.insert(CoinTransactionRecord(id: id, amount: -amount, kind: kind, reason: reason, status: "pending", synced: false))
-        try? context.save()
-        return true
+    static func currentUtcIsoWeekKey(date: Date = Date()) -> String {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = .gmt
+        let year = calendar.component(.yearForWeekOfYear, from: date)
+        let week = calendar.component(.weekOfYear, from: date)
+        return String(format: "%04d-W%02d", year, week)
     }
 
     func recordAmbientReview(
@@ -815,6 +903,10 @@ final class SettingsStore {
     /// Invalidate old row callbacks and open saved snapshots, including when restore keeps the same profile.
     func invalidateSavedWordRoutes() {
         savedWordActivation = UUID()
+        retireReminderPermission()
+        reminderPermissionUnconfirmed = false
+        // Includes owner changes, same-ID role/incarnation edits and restores.
+        clearLegacyWidgetWeeklyProgress()
     }
 
     var activeProfile: LearnerProfile {
@@ -843,7 +935,71 @@ final class SettingsStore {
 
     /// First-launch welcome flow (language, daily goal, level) has been finished or skipped.
     var hasCompletedOnboarding: Bool {
-        didSet { defaults.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding) }
+        didSet {
+            onboardingLegacyDiscoveryAllowed = false
+            onboardingInitialLegacyKeys.removeAll()
+            defaults.set(hasCompletedOnboarding, forKey: Keys.hasCompletedOnboarding)
+        }
+    }
+
+    enum OnboardingPersistenceMarker: Equatable {
+        case absent, pending, completed, unconfirmed
+    }
+
+    /// Explicit false is different from absence: an interrupted new setup
+    /// must not be mistaken for a legacy user after other settings appear.
+    var onboardingPersistenceMarker: OnboardingPersistenceMarker {
+        Self.decodeOnboardingMarker(defaults.object(forKey: Keys.hasCompletedOnboarding))
+    }
+
+    private static func decodeOnboardingMarker(_ raw: Any?) -> OnboardingPersistenceMarker {
+        guard let raw else { return .absent }
+        // UserDefaults returns bridged values; an arbitrary string or number
+        // is not an explicit true/false boolean and must not trigger fallback.
+        guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID(),
+              let value = raw as? Bool else { return .unconfirmed }
+        return value ? .completed : .pending
+    }
+
+    var onboardingReleaseReady: Bool {
+        guard hasCompletedOnboarding else { return false }
+        switch onboardingPersistenceMarker {
+        case .completed: return true
+        case .absent:
+            return allowsLegacyOnboardingDiscovery &&
+                onboardingInitialLegacyKeys.contains { defaults.object(forKey: $0) != nil }
+        case .pending, .unconfirmed: return false
+        }
+    }
+
+    var allowsLegacyOnboardingDiscovery: Bool {
+        onboardingLegacyDiscoveryAllowed && onboardingPersistenceMarker == .absent
+    }
+
+    var onboardingRecoveryRequired: Bool {
+        let marker = onboardingPersistenceMarker
+        return marker == .unconfirmed ||
+            (marker == .absent && !onboardingLegacyDiscoveryAllowed) ||
+            (hasCompletedOnboarding && !onboardingReleaseReady)
+    }
+
+    /// Read only from this SettingsStore's actual defaults, never .standard
+    /// behind an injected store. This is synchronous acknowledgement, not a
+    /// crash-durable or atomic multi-key transaction.
+    func onboardingSetupPersisted(profileID: String, mode: DictionaryMode? = nil,
+                                  studyMode: DictionaryMode? = nil,
+                                  language: AppLanguage? = nil,
+                                  anchor: RoutineAnchor? = nil) -> Bool {
+        guard activeProfileId == profileID else { return false }
+        if let mode, defaults.string(forKey: Keys.mode) != mode.rawValue { return false }
+        if let studyMode {
+            guard defaults.string(forKey: Keys.studyMode(for: profileID)) == studyMode.rawValue else { return false }
+            if profileID == LearnerProfile.defaultProfileId,
+               defaults.string(forKey: Keys.studyMode) != studyMode.rawValue { return false }
+        }
+        if let language, defaults.string(forKey: Keys.appLanguage) != language.rawValue { return false }
+        if let anchor, defaults.string(forKey: Keys.routineAnchor) != anchor.rawValue { return false }
+        return true
     }
 
     /// Process-local receipt fence for explicit dictionary-mode actions, including ABA.
@@ -1177,8 +1333,17 @@ final class SettingsStore {
         slowSpeech ? 0.38 : 0.5
     }
 
-    init(defaults: UserDefaults = .standard, preOpenInventory: PreOpenStorageInventory? = nil) {
+    init(defaults: UserDefaults = .standard, preOpenInventory: PreOpenStorageInventory? = nil,
+         legacyWidgetDefaults: UserDefaults? = nil) {
         self.defaults = defaults
+        let initialOnboardingMarker = Self.decodeOnboardingMarker(defaults.object(forKey: Keys.hasCompletedOnboarding))
+        let initialLegacyKeys = initialOnboardingMarker == .absent
+            ? Keys.legacyUsageMarkers.filter { defaults.object(forKey: $0) != nil } : []
+        self.onboardingLegacyDiscoveryAllowed = initialOnboardingMarker == .absent
+        self.onboardingInitialLegacyKeys = initialLegacyKeys
+        // Custom/fake stores never fall through to the real shared group.
+        self.legacyWidgetDefaults = legacyWidgetDefaults
+            ?? (defaults === UserDefaults.standard ? UserDefaults(suiteName: "group.com.shohlabs.langlearn") : nil)
         self.preOpenInventory = preOpenInventory ?? PreOpenLegacyInventory.scanDefault()
         self.dailyUsage = defaults.dictionary(forKey: "study_daily_usage_v1") as? [String: Int] ?? [:]
         let loadedProfiles: [LearnerProfile] = {
@@ -1225,9 +1390,17 @@ final class SettingsStore {
         self.streakShieldsAvailable = 0
 
         // Existing users who already changed a setting never see onboarding; RootView also checks for saved data.
-        self.hasCompletedOnboarding = defaults.object(forKey: Keys.hasCompletedOnboarding) as? Bool
-            ?? Keys.legacyUsageMarkers.contains { defaults.object(forKey: $0) != nil }
+        switch initialOnboardingMarker {
+        case .absent:
+            self.hasCompletedOnboarding = !initialLegacyKeys.isEmpty
+        case .completed:
+            self.hasCompletedOnboarding = true
+        case .pending, .unconfirmed:
+            self.hasCompletedOnboarding = false
+        }
 
+        // A prior app process may have left ownerless values even before a switch.
+        clearLegacyWidgetWeeklyProgress()
         reloadActiveProfileSettings()
     }
 
@@ -2092,6 +2265,77 @@ enum QualifiedPracticeActivity: String, Codable, Equatable {
     case fluency = "fluency"
 }
 
+enum PracticeJournalWrite: Equatable {
+    case confirmedLocal, held, malformed, full, conflict, invalid, unconfirmed
+}
+
+enum PendingPracticeAdmission: Equatable {
+    case added, exactAlreadyPending, conflict, full, invalid
+}
+
+/// The separate pending encoding remains the existing JSON receipt array.
+/// A malformed/foreign/over-cap row invalidates the whole read, never a prefix.
+struct PendingPracticeReceiptJournal: Equatable {
+    let pending: [QualifiedPracticeReceipt]
+    static let maxBytes = 32_768
+
+    private func valid(ownerID: String) -> Bool {
+        pending.count <= PracticeMilestones.maxPendingReceipts &&
+            Set(pending.map(\.receiptID)).count == pending.count &&
+            pending.allSatisfy { $0.isValid(for: ownerID) }
+    }
+
+    static func hasReceiptShape(_ value: Any) -> Bool {
+        guard let row = value as? [String: Any] else { return false }
+        let fields: Set<String> = ["receiptID", "activityKind", "ownerID", "itemID", "unaided",
+                                   "completedAtEpochMs", "localDayKey", "isoWeekKey", "verifiedDurable"]
+        return Set(row.keys) == fields && !row.values.contains { $0 is NSNull }
+    }
+
+    static func decode(_ data: Data, ownerID: String) -> Self? {
+        guard FavoritesBackupImportPreflight.hasStrictJSONShape(data, maxBytes: maxBytes,
+                  canonicalIntegerFields: ["itemID", "completedAtEpochMs"], requireASCIIKeys: true),
+              let raw = try? JSONSerialization.jsonObject(with: data),
+              let rows = raw as? [Any], rows.count <= PracticeMilestones.maxPendingReceipts,
+              rows.allSatisfy(hasReceiptShape),
+              let decoded = try? JSONDecoder().decode([QualifiedPracticeReceipt].self, from: data)
+        else { return nil }
+        let journal = Self(pending: decoded)
+        return journal.valid(ownerID: ownerID) ? journal : nil
+    }
+
+    func encoded(ownerID: String) -> Data? {
+        guard valid(ownerID: ownerID),
+              let data = try? JSONEncoder().encode(pending),
+              Self.decode(data, ownerID: ownerID) == self else { return nil }
+        return data
+    }
+
+    func admit(_ receipt: QualifiedPracticeReceipt, ownerID: String)
+        -> (disposition: PendingPracticeAdmission, journal: Self) {
+        guard valid(ownerID: ownerID), receipt.isValid(for: ownerID) else { return (.invalid, self) }
+        if let existing = pending.first(where: { $0.receiptID == receipt.receiptID }) {
+            return (existing == receipt ? .exactAlreadyPending : .conflict, self)
+        }
+        guard pending.count < PracticeMilestones.maxPendingReceipts else { return (.full, self) }
+        return (.added, Self(pending: pending + [receipt]))
+    }
+
+    func merged(with other: [QualifiedPracticeReceipt], ownerID: String) -> Self? {
+        let incoming = Self(pending: other)
+        guard valid(ownerID: ownerID), incoming.valid(ownerID: ownerID) else { return nil }
+        var result = self
+        for receipt in other {
+            let admission = result.admit(receipt, ownerID: ownerID)
+            switch admission.disposition {
+            case .added, .exactAlreadyPending: result = admission.journal
+            default: return nil
+            }
+        }
+        return result
+    }
+}
+
 /// Durable receipt emitted only after a committed learning transaction or verified save.
 /// Non-WordGame activities never count from unconfirmed UI callbacks or imported totals.
 struct QualifiedPracticeReceipt: Codable, Equatable {
@@ -2106,10 +2350,23 @@ struct QualifiedPracticeReceipt: Codable, Equatable {
     var verifiedDurable: Bool = true
 
     func isValid(for expectedOwnerID: String) -> Bool {
-        verifiedDurable && !receiptID.isEmpty && receiptID.count <= 128 &&
-            ownerID == expectedOwnerID && !ownerID.isEmpty &&
-            itemID > 0 && completedAtEpochMs > 0 &&
-            localDayKey.count == 10 && isoWeekKey.contains("-W")
+        guard verifiedDurable, Self.canonicalID(receiptID), ownerID.utf8.elementsEqual(expectedOwnerID.utf8),
+              Self.canonicalOwner(ownerID), itemID > 0, completedAtEpochMs > 0,
+              let day = PracticeMilestones.civilDay(forKey: localDayKey),
+              isoWeekKey == PracticeMilestones.isoWeekKey(civilDay: day) else { return false }
+        return true
+    }
+
+    static func canonicalID(_ value: String) -> Bool {
+        (1...128).contains(value.utf8.count) && value.utf8.allSatisfy {
+            (33...126).contains($0) && $0 != 44 && $0 != 59 && $0 != 124
+        }
+    }
+
+    private static func canonicalOwner(_ value: String) -> Bool {
+        (1...128).contains(value.utf8.count) && value.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        }
     }
 }
 
@@ -2120,7 +2377,7 @@ struct PracticeMilestones: Codable, Equatable {
     static let maxAppliedReceipts = 64
     static let maxPendingReceipts = 32
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case day, weekDays, until, items, independent, goal, previous
         case lastObservedEpochMs, missedSessions, missedDays, appliedReceiptIDs, appliedReceiptOrder, pendingReceipts
     }
@@ -2169,17 +2426,96 @@ struct PracticeMilestones: Codable, Equatable {
         day = try c.decode(Date.self, forKey: .day)
         weekDays = try c.decodeIfPresent(Int.self, forKey: .weekDays) ?? 0
         until = try c.decodeIfPresent(Date.self, forKey: .until) ?? .distantPast
-        items = try c.decodeIfPresent(Set<Int64>.self, forKey: .items) ?? []
+        let decodedItems = try c.decodeIfPresent([Int64].self, forKey: .items) ?? []
+        guard Set(decodedItems).count == decodedItems.count else {
+            throw DecodingError.dataCorruptedError(forKey: .items, in: c, debugDescription: "Duplicate milestone item")
+        }
+        items = Set(decodedItems)
         independent = try c.decodeIfPresent(Int.self, forKey: .independent) ?? 0
         goal = try c.decode(Int.self, forKey: .goal)
         previous = try c.decodeIfPresent([Counts].self, forKey: .previous) ?? []
         lastObservedEpochMs = try c.decodeIfPresent(Int64.self, forKey: .lastObservedEpochMs) ?? 0
         missedSessions = try c.decodeIfPresent(Int.self, forKey: .missedSessions) ?? 0
         missedDays = try c.decodeIfPresent(Int.self, forKey: .missedDays) ?? 0
-        appliedReceiptIDs = try c.decodeIfPresent(Set<String>.self, forKey: .appliedReceiptIDs) ?? []
-        let decodedOrder = try c.decodeIfPresent([String].self, forKey: .appliedReceiptOrder) ?? []
-        appliedReceiptOrder = decodedOrder.isEmpty ? appliedReceiptIDs.sorted() : decodedOrder.filter { appliedReceiptIDs.contains($0) }
+        let ids = try c.decodeIfPresent([String].self, forKey: .appliedReceiptIDs) ?? []
+        guard Set(ids).count == ids.count else {
+            throw DecodingError.dataCorruptedError(forKey: .appliedReceiptIDs, in: c, debugDescription: "Duplicate receipt marker")
+        }
+        appliedReceiptIDs = Set(ids)
+        if let order = try c.decodeIfPresent([String].self, forKey: .appliedReceiptOrder) {
+            guard Set(order).count == order.count, Set(order) == appliedReceiptIDs else {
+                throw DecodingError.dataCorruptedError(forKey: .appliedReceiptOrder, in: c, debugDescription: "Ambiguous receipt marker order")
+            }
+            appliedReceiptOrder = order
+        } else {
+            appliedReceiptOrder = appliedReceiptIDs.sorted()
+        }
         pendingReceipts = try c.decodeIfPresent([QualifiedPracticeReceipt].self, forKey: .pendingReceipts) ?? []
+    }
+
+    static func decodeStrict(_ data: Data, ownerID: String) -> Self? {
+        let required: Set<String> = ["day", "weekDays", "until", "items", "independent", "goal", "previous"]
+        let allowed = Set(CodingKeys.allCases.map(\.rawValue))
+        guard FavoritesBackupImportPreflight.hasStrictJSONShape(data, maxBytes: 16_384,
+                  canonicalIntegerFields: ["weekDays", "items", "independent", "goal", "completed",
+                                           "lastObservedEpochMs", "missedSessions", "missedDays",
+                                           "itemID", "completedAtEpochMs"],
+                  requireASCIIKeys: true),
+              let raw = try? JSONSerialization.jsonObject(with: data), let object = raw as? [String: Any],
+              required.isSubset(of: Set(object.keys)), Set(object.keys).isSubset(of: allowed),
+              !object.values.contains(where: { $0 is NSNull }),
+              let previous = object["previous"] as? [[String: Any]],
+              previous.allSatisfy({ Set($0.keys) == Set(["completed", "independent"]) })
+        else { return nil }
+        if let rawPending = object["pendingReceipts"] {
+            guard let rows = rawPending as? [Any], rows.count <= maxPendingReceipts,
+                  rows.allSatisfy(PendingPracticeReceiptJournal.hasReceiptShape) else { return nil }
+        }
+        guard let decoded = try? JSONDecoder().decode(Self.self, from: data), decoded.valid,
+              decoded.pendingReceipts.allSatisfy({ $0.isValid(for: ownerID) }) else { return nil }
+        return decoded
+    }
+
+    private static let maxEpochMilliseconds: Int64 = 253_402_300_799_999
+    private static let minExpiryMilliseconds: Int64 = -62_135_769_600_000
+
+    static func epochMilliseconds(_ date: Date) -> Int64? {
+        guard let value = expiryMilliseconds(date), value > 0 else { return nil }
+        return value
+    }
+
+    private static func expiryMilliseconds(_ date: Date) -> Int64? {
+        // Existing legacy no-grant sentinel is valid, not a future expiry.
+        if date == .distantPast { return minExpiryMilliseconds }
+        let value = (date.timeIntervalSince1970 * 1000).rounded(.down)
+        guard value.isFinite, value >= Double(minExpiryMilliseconds),
+              value <= Double(maxEpochMilliseconds) else { return nil }
+        return Int64(value)
+    }
+
+    private static func validCivilDay(_ date: Date) -> Bool {
+        guard date.timeIntervalSinceReferenceDate.isFinite,
+              abs(date.timeIntervalSinceReferenceDate) < 1_000_000_000_000 else { return false }
+        return (1...9999).contains(civilCalendar.component(.year, from: date)) &&
+            civilCalendar.startOfDay(for: date) == date
+    }
+
+    private var validClockAndCounters: Bool {
+        (0...Self.maxEpochMilliseconds).contains(lastObservedEpochMs) &&
+            (0...99).contains(missedSessions) && (0...3650).contains(missedDays)
+    }
+
+    static func civilDay(forKey key: String) -> Date? {
+        let bytes = Array(key.utf8)
+        guard bytes.count == 10, bytes[4] == 45, bytes[7] == 45,
+              bytes.enumerated().allSatisfy({ $0.offset == 4 || $0.offset == 7 || (48...57).contains($0.element) }),
+              let year = Int(String(decoding: bytes[0..<4], as: UTF8.self)),
+              let month = Int(String(decoding: bytes[5..<7], as: UTF8.self)),
+              let day = Int(String(decoding: bytes[8..<10], as: UTF8.self)),
+              (1...9999).contains(year), let candidate = civilCalendar.date(from: DateComponents(year: year, month: month, day: day))
+        else { return nil }
+        let components = civilCalendar.dateComponents([.year, .month, .day], from: candidate)
+        return components.year == year && components.month == month && components.day == day ? candidate : nil
     }
 
     static var calendar: Calendar {
@@ -2208,37 +2544,53 @@ struct PracticeMilestones: Codable, Equatable {
     }
 
     static func isoWeekKey(_ now: Date) -> String {
-        let d = localDay(now)
-        let comps = civilCalendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: d)
+        isoWeekKey(civilDay: localDay(now))
+    }
+
+    static func isoWeekKey(civilDay: Date) -> String {
+        let comps = civilCalendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: civilDay)
         return String(format: "%04d-W%02d", comps.yearForWeekOfYear ?? 0, comps.weekOfYear ?? 0)
     }
 
     var valid: Bool {
-        (1...7).contains(weekDays) && Self.civilCalendar.startOfDay(for: day) == day &&
+        Self.validCivilDay(day) && Self.expiryMilliseconds(until) != nil && validClockAndCounters &&
+            (1...7).contains(weekDays) &&
             weekDays <= (Self.civilCalendar.component(.weekday, from: day) + 5) % 7 + 1 && goal > 0 && (1...50).contains(items.count) &&
             items.allSatisfy { $0 > 0 } && (0...items.count).contains(independent) &&
             previous.count <= 2 && previous.allSatisfy {
                 (1...50).contains($0.completed) && (0...$0.completed).contains($0.independent)
-            }
+            } && appliedReceiptIDs.count <= Self.maxAppliedReceipts &&
+            appliedReceiptIDs.allSatisfy(QualifiedPracticeReceipt.canonicalID) &&
+            appliedReceiptOrder.count == appliedReceiptIDs.count && Set(appliedReceiptOrder) == appliedReceiptIDs &&
+            pendingReceipts.count <= Self.maxPendingReceipts &&
+            Set(pendingReceipts.map(\.receiptID)).count == pendingReceipts.count &&
+            pendingReceipts.allSatisfy { $0.isValid(for: $0.ownerID) }
     }
 
     mutating func record(now: Date, id: Int64, unaided: Bool, target: Int) {
+        guard let nowMs = Self.epochMilliseconds(now), id > 0, target > 0,
+              Self.validCivilDay(day), Self.expiryMilliseconds(until) != nil, validClockAndCounters,
+              (0...7).contains(weekDays) else { return }
         let cal = Self.civilCalendar
         let today = Self.localDay(now)
-        let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded(.down))
-        guard id > 0, target > 0, today >= day, nowMs > 0 else { return }
+        guard today >= day else { return }
         // Monotonic floor prevents backward clock skew from re-granting or extending expiry.
         if lastObservedEpochMs > 0 && nowMs < lastObservedEpochMs { return }
         let fresh = today > day
         guard fresh || (items.count < 50 && !items.contains(id)) else { return }
         let dayGap = Int((today.timeIntervalSince(day) / 86_400).rounded())
+        let sameWeek = cal.isDate(day, equalTo: today, toGranularity: .weekOfYear)
+        let effectiveWeekDays = sameWeek ? weekDays : 0
+        let earns = ((fresh || items.isEmpty) && effectiveWeekDays == 2) ||
+            (fresh ? 1 : items.count + 1) == 50
+        if earns && Self.expiryMilliseconds(now.addingTimeInterval(86_400)) == nil { return }
         if target != goal || dayGap > 1 {
             previous = []
         } else if fresh && !items.isEmpty {
             previous = Array((previous + [Counts(completed: items.count, independent: independent)]).suffix(2))
         }
-        if dayGap > 1 { missedDays += dayGap - 1 }
-        if !cal.isDate(day, equalTo: today, toGranularity: .weekOfYear) { weekDays = 0 }
+        if dayGap > 1 { missedDays = min(3650, missedDays + min(dayGap - 1, 3650)) }
+        if !sameWeek { weekDays = 0 }
         let thirdDay = (fresh || items.isEmpty) && weekDays == 2
         if fresh || items.isEmpty { weekDays += 1 }
         if fresh { items = []; independent = 0 }
@@ -2250,68 +2602,74 @@ struct PracticeMilestones: Codable, Equatable {
         lastObservedEpochMs = max(lastObservedEpochMs, nowMs)
     }
 
-    /// Enqueues a durable receipt before milestone projection so crashes can replay safely.
-    mutating func enqueuePendingReceipt(_ receipt: QualifiedPracticeReceipt, expectedOwnerID: String) {
-        guard receipt.isValid(for: expectedOwnerID),
-              !appliedReceiptIDs.contains(receipt.receiptID),
-              !pendingReceipts.contains(where: { $0.receiptID == receipt.receiptID }) else { return }
-        pendingReceipts.append(receipt)
-        if pendingReceipts.count > Self.maxPendingReceipts {
-            pendingReceipts.removeFirst(pendingReceipts.count - Self.maxPendingReceipts)
-        }
+    /// No bounded queue eviction or assumption that an ID-only applied marker
+    /// proves this exact receipt payload. Held rows remain present.
+    @discardableResult
+    mutating func enqueuePendingReceipt(_ receipt: QualifiedPracticeReceipt, expectedOwnerID: String) -> PendingPracticeAdmission {
+        let admission = PendingPracticeReceiptJournal(pending: pendingReceipts).admit(receipt, ownerID: expectedOwnerID)
+        if admission.disposition == .added { pendingReceipts = admission.journal.pending }
+        return admission.disposition
     }
 
-    /// Replays all pending receipts idempotently by receiptID.
-    mutating func replayPendingReceipts(expectedOwnerID: String, target: Int) {
-        let queue = pendingReceipts
-        pendingReceipts = []
-        for receipt in queue {
-            _ = applyQualifiedReceipt(receipt, expectedOwnerID: expectedOwnerID, target: target)
+    mutating func replayPendingReceipts(expectedOwnerID: String, target: Int, observedAt: Date = Date()) {
+        let journal = PendingPracticeReceiptJournal(pending: pendingReceipts)
+        guard let validated = journal.merged(with: [], ownerID: expectedOwnerID) else { return }
+        for receipt in validated.pending {
+            if applyQualifiedReceipt(receipt, expectedOwnerID: expectedOwnerID, target: target, observedAt: observedAt) {
+                pendingReceipts.removeAll { $0 == receipt }
+            }
         }
     }
 
     @discardableResult
-    mutating func applyQualifiedReceipt(_ receipt: QualifiedPracticeReceipt, expectedOwnerID: String, target: Int) -> Bool {
-        guard receipt.isValid(for: expectedOwnerID),
-              !appliedReceiptIDs.contains(receipt.receiptID) else { return false }
+    mutating func applyQualifiedReceipt(_ receipt: QualifiedPracticeReceipt, expectedOwnerID: String,
+                                        target: Int, observedAt: Date = Date()) -> Bool {
+        guard receipt.isValid(for: expectedOwnerID), !appliedReceiptIDs.contains(receipt.receiptID),
+              let observedMs = Self.epochMilliseconds(observedAt),
+              receipt.completedAtEpochMs <= observedMs, receipt.localDayKey == Self.localDayKey(observedAt),
+              target > 0 else { return false }
         if lastObservedEpochMs > 0 && receipt.completedAtEpochMs < lastObservedEpochMs { return false }
         let date = Date(timeIntervalSince1970: Double(receipt.completedAtEpochMs) / 1000.0)
-        guard Self.localDay(date) >= day,
-              receipt.localDayKey == Self.localDayKey(date),
+        guard Self.localDay(date) >= day, receipt.localDayKey == Self.localDayKey(date),
               receipt.isoWeekKey == Self.isoWeekKey(date) else { return false }
-        record(now: date, id: receipt.itemID, unaided: receipt.unaided, target: target)
-        appliedReceiptIDs.insert(receipt.receiptID)
-        appliedReceiptOrder.append(receipt.receiptID)
-        while appliedReceiptOrder.count > Self.maxAppliedReceipts {
-            let evicted = appliedReceiptOrder.removeFirst()
-            appliedReceiptIDs.remove(evicted)
+        var next = self
+        next.record(now: date, id: receipt.itemID, unaided: receipt.unaided, target: target)
+        guard next != self, next.valid else { return false }
+        next.appliedReceiptIDs.insert(receipt.receiptID)
+        next.appliedReceiptOrder.append(receipt.receiptID)
+        while next.appliedReceiptOrder.count > Self.maxAppliedReceipts {
+            let evicted = next.appliedReceiptOrder.removeFirst()
+            next.appliedReceiptIDs.remove(evicted)
         }
-        missedSessions = 0
-        lastObservedEpochMs = max(lastObservedEpochMs, receipt.completedAtEpochMs)
+        next.missedSessions = 0
+        next.lastObservedEpochMs = max(next.lastObservedEpochMs, receipt.completedAtEpochMs)
+        self = next
         return true
     }
 
     mutating func observeClock(nowEpochMs: Int64) {
-        guard nowEpochMs > 0 else { return }
+        guard (1...Self.maxEpochMilliseconds).contains(nowEpochMs), validClockAndCounters else { return }
         lastObservedEpochMs = max(lastObservedEpochMs, nowEpochMs)
     }
 
     mutating func recordMissedPlannedSession(nowEpochMs: Int64) {
-        guard nowEpochMs > 0, lastObservedEpochMs == 0 || nowEpochMs >= lastObservedEpochMs else { return }
+        guard (1...Self.maxEpochMilliseconds).contains(nowEpochMs), validClockAndCounters,
+              lastObservedEpochMs == 0 || nowEpochMs >= lastObservedEpochMs else { return }
         lastObservedEpochMs = max(lastObservedEpochMs, nowEpochMs)
         missedSessions = min(missedSessions + 1, 99)
     }
 
     mutating func observeCalendarDays(now: Date) {
+        guard let nowMs = Self.epochMilliseconds(now), Self.validCivilDay(day), validClockAndCounters,
+              lastObservedEpochMs == 0 || nowMs >= lastObservedEpochMs else { return }
         let today = Self.localDay(now)
-        let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded(.down))
-        guard today > day, nowMs > 0, lastObservedEpochMs == 0 || nowMs >= lastObservedEpochMs else { return }
+        guard today > day else { return }
         let lastObsDay = lastObservedEpochMs > 0
             ? Self.localDay(Date(timeIntervalSince1970: Double(lastObservedEpochMs) / 1000.0))
             : day
         let baseDay = (lastObsDay > day && lastObsDay <= today) ? lastObsDay : day
         let gap = Int((today.timeIntervalSince(baseDay) / 86_400).rounded())
-        if gap > 0 { missedDays = min(missedDays + gap, 3650) }
+        if gap > 0 { missedDays = min(missedDays + min(gap, 3650), 3650) }
         lastObservedEpochMs = max(lastObservedEpochMs, nowMs)
     }
 
@@ -2329,9 +2687,9 @@ struct PracticeMilestones: Codable, Equatable {
     }
 
     func isGrantActive(nowEpochMs: Int64) -> Bool {
-        let effectiveNow = max(nowEpochMs, lastObservedEpochMs)
-        let untilMs = Int64((until.timeIntervalSince1970 * 1000.0).rounded(.down))
-        return untilMs > 0 && effectiveNow < untilMs
+        guard (1...Self.maxEpochMilliseconds).contains(nowEpochMs), valid,
+              let untilMs = Self.expiryMilliseconds(until), untilMs > 0 else { return false }
+        return max(nowEpochMs, lastObservedEpochMs) < untilMs
     }
 
     func isEffectiveAdFree(nowEpochMs: Int64, isChild: Bool, hasPaidAdFree: Bool) -> Bool {

@@ -35,7 +35,7 @@ final class SQLiteDatabase: @unchecked Sendable {
     /// Inspect the actual opened main file, never a guessed metadata version.
     var openedMainPath: String? {
         guard let handle, let path = sqlite3_db_filename(handle, "main") else { return nil }
-        return String(validatingUTF8: path)
+        return String(validatingCString: path)
     }
 
     deinit {

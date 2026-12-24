@@ -97,6 +97,17 @@ struct EntryDetailActionReceipt: Equatable, Sendable {
     }
 }
 
+/// Only admission for displaying a non-actionable notice. There is no
+/// submission capability: even a matching local store receipt does not
+/// establish a trusted feedback provider, consent or delivery.
+enum EntryDetailExampleSuggestionNotice {
+    static func isVisible(loaded: EntryDetailActionReceipt?, current: EntryDetailActionReceipt?,
+                          entryID: Int64, hasExamples: Bool, foreground: Bool) -> Bool {
+        guard foreground, !hasExamples, entryID > 0, let loaded, let current else { return false }
+        return loaded.role == .adult && loaded.routeEntryID == entryID && loaded == current
+    }
+}
+
 struct EntryDetailWriteUIOutcome: Equatable, Sendable {
     let showsGreenSavedState: Bool
     let allowsNavigation: Bool
@@ -179,6 +190,7 @@ enum EntryDetailOwnedWriter {
         lang: String,
         headword: String,
         preview: String,
+        expectedSaved: Bool? = nil,
         container: ModelContainer,
         authorize: () -> Bool,
         beforeSave: () throws -> Void = {}
@@ -192,9 +204,11 @@ enum EntryDetailOwnedWriter {
             var descriptor = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
             descriptor.fetchLimit = 2
             let rows = try context.fetch(descriptor)
-            guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
+            guard rows.count <= 1, expectedSaved == nil || expectedSaved == !rows.isEmpty else {
+                throw EntryDetailWriteError.notAttempted
+            }
             if let existing = rows.first {
-                guard existing.lang == lang, existing.headword == headword else {
+                guard existing.lang == lang, existing.headword == headword, existing.preview == preview else {
                     throw EntryDetailWriteError.notAttempted
                 }
                 context.delete(existing)
@@ -231,6 +245,7 @@ enum EntryDetailOwnedWriter {
         lang: String,
         headword: String,
         preview: String,
+        saveFavorite: Bool = false,
         now: Date = .now,
         container: ModelContainer,
         authorize: () -> Bool,
@@ -242,16 +257,30 @@ enum EntryDetailOwnedWriter {
         }
         let result = try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
             let id = entryId
+            var insertedFavorite = false
+            if saveFavorite {
+                guard !preview.isEmpty else { throw EntryDetailWriteError.notAttempted }
+                var favorites = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
+                favorites.fetchLimit = 2
+                let saved = try context.fetch(favorites)
+                if let item = saved.first {
+                    guard saved.count == 1, item.lang == lang, item.headword == headword, item.preview == preview
+                    else { throw EntryDetailWriteError.notAttempted }
+                } else {
+                    context.insert(FavoriteItem(entryId: id, lang: lang, headword: headword, preview: preview))
+                    insertedFavorite = true
+                }
+            }
             var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
             descriptor.fetchLimit = 2
             let rows = try context.fetch(descriptor)
             guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
             if let existing = rows.first {
-                guard existing.lang == lang, existing.headword == headword else {
+                guard existing.lang == lang, existing.headword == headword, existing.preview == preview else {
                     throw EntryDetailWriteError.notAttempted
                 }
                 // Never reset an existing card's schedule, mastery, stability, or reps.
-                return (EntryDetailQueueResult.alreadyQueuedPreserved(existing.snapshot), false)
+                return (EntryDetailQueueResult.alreadyQueuedPreserved(existing.snapshot), insertedFavorite)
             }
             let created = FlashcardProgress(
                 entryId: entryId,
@@ -271,12 +300,20 @@ enum EntryDetailOwnedWriter {
             context.insert(created)
             return (EntryDetailQueueResult.queued(created.snapshot), true)
         }
-        guard case .queued(let expected) = result else {
-            return result
+        let expected: WordProgressSnapshot
+        switch result {
+        case .queued(let snapshot), .alreadyQueuedPreserved(let snapshot): expected = snapshot
         }
         let reader = freshReader(container: container)
         let id = entryId
         do {
+            if saveFavorite {
+                let favorites = try reader.fetch(FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id }))
+                guard favorites.count == 1, let favorite = favorites.first, favorite.lang == lang,
+                      favorite.headword == headword, favorite.preview == preview else {
+                    throw EntryDetailWriteError.saveUnconfirmed
+                }
+            }
             var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
             descriptor.fetchLimit = 2
             let rows = try reader.fetch(descriptor)
@@ -317,7 +354,7 @@ enum EntryDetailOwnedWriter {
             let rows = try context.fetch(descriptor)
             guard rows.count <= 1 else { throw EntryDetailWriteError.notAttempted }
             if let existing = rows.first {
-                guard existing.lang == lang, existing.headword == headword else {
+                guard existing.lang == lang, existing.headword == headword, existing.preview == preview else {
                     throw EntryDetailWriteError.notAttempted
                 }
                 if existing.isKnownSkipped && existing.masteryStage == 4 {
@@ -327,8 +364,6 @@ enum EntryDetailOwnedWriter {
                 existing.masteryStage = 4
                 existing.stabilityDays = max(existing.stabilityDays, 180)
                 existing.nextReviewAt = max(existing.nextReviewAt, future)
-                existing.lastReviewedAt = now
-                existing.preview = preview
                 return (EntryDetailMarkKnownResult.markedKnown(existing.snapshot), true)
             }
             let created = FlashcardProgress(
@@ -343,7 +378,7 @@ enum EntryDetailOwnedWriter {
                 masteryStage: 4,
                 stabilityDays: 180,
                 lapses: 0,
-                lastReviewedAt: now,
+                lastReviewedAt: nil,
                 isKnownSkipped: true
             )
             context.insert(created)
@@ -457,6 +492,7 @@ struct EntryDetailView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(SettingsStore.self) private var settings
 
     @Query private var favorites: [FavoriteItem]
@@ -466,9 +502,8 @@ struct EntryDetailView: View {
     @State private var isLoading = true
     @State private var copied = false
     @State private var showAiSheet = false
-    @State private var showSuggestAlert = false
-    @State private var suggestedExample = ""
-    @State private var exampleSubmitted = false
+    @State private var exampleNoticeOrigin: EntryDetailActionReceipt?
+    @State private var entryDetailVisible = false
     @State private var revealedL1 = false
     @State private var sentenceToExplain: ExplainSentenceTarget?
     @State private var routeVisitID = UUID()
@@ -481,7 +516,11 @@ struct EntryDetailView: View {
         _progressItems = Query(filter: #Predicate<FlashcardProgress> { $0.entryId == entryId })
     }
 
-    private var isFavorite: Bool { !favorites.isEmpty }
+    private var isFavorite: Bool {
+        guard let detail, favorites.count == 1, let favorite = favorites.first else { return false }
+        return favorite.lang == detail.entry.language.rawValue && favorite.headword == detail.entry.headword
+            && favorite.preview == previewString(for: detail)
+    }
     private var cardProgress: FlashcardProgress? { progressItems.first }
 
     var body: some View {
@@ -499,8 +538,13 @@ struct EntryDetailView: View {
             }
         }
         // The tab's pinned banner switches to the word-detail ad unit while this screen is shown.
-        .onAppear { AdsManager.shared.entryScreensVisible += 1 }
+        .onAppear {
+            entryDetailVisible = true
+            AdsManager.shared.entryScreensVisible += 1
+        }
         .onDisappear {
+            entryDetailVisible = false
+            exampleNoticeOrigin = nil
             AdsManager.shared.entryScreensVisible = max(0, AdsManager.shared.entryScreensVisible - 1)
             SpeechSpeaker.shared.stop()
         }
@@ -533,6 +577,7 @@ struct EntryDetailView: View {
         )) {
             let visitID = UUID()
             routeVisitID = visitID
+            exampleNoticeOrigin = nil
             saveError = nil
             queuedNotice = nil
             recordedEntryID = nil
@@ -564,6 +609,9 @@ struct EntryDetailView: View {
             detail = loaded
             learnerDetail = learner
             isLoading = false
+            if entryDetailVisible, let loaded, loaded.entry.id == entryId {
+                exampleNoticeOrigin = capturedReceipt
+            }
             if let loaded, let capturedReceipt {
                 recordHistory(loaded, receipt: capturedReceipt)
             }
@@ -574,28 +622,9 @@ struct EntryDetailView: View {
             }
         }
         .sheet(item: $sentenceToExplain) { target in
-            SentenceExplainerSheet(sentenceText: target.text) {
-                sentenceToExplain = nil
-            }
-        }
-        .alert(AppLanguage.localized("Suggest an example"), isPresented: $showSuggestAlert) {
-            TextField(AppLanguage.localized("Write a short natural sentence using this word"), text: $suggestedExample)
-            Button(AppLanguage.localized("Submit")) {
-                guard let detail, !suggestedExample.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-                let sentence = suggestedExample.trimmingCharacters(in: .whitespaces)
-                suggestedExample = ""
-                exampleSubmitted = true
-                Task {
-                    _ = await SupabaseSyncClient.shared.submitContentFeedback(
-                        installId: settings.installId,
-                        entryId: detail.entry.id,
-                        headword: detail.entry.headword,
-                        feedbackType: "example_suggestion",
-                        payload: ["sentence": sentence]
-                    )
-                }
-            }
-            Button(AppLanguage.localized("Cancel"), role: .cancel) { }
+            SentenceExplainerSheet(sentenceText: target.text, onClose: {
+                if sentenceToExplain?.id == target.id { sentenceToExplain = nil }
+            })
         }
         .safeAreaInset(edge: .bottom) {
             if let detail {
@@ -1102,18 +1131,17 @@ struct EntryDetailView: View {
                             .padding(16)
                         }
                     }
-                } else {
-                    Button {
-                        showSuggestAlert = true
-                    } label: {
-                        Label(
-                            exampleSubmitted ? AppLanguage.localized("Accepted! Sent for dictionary review.") : AppLanguage.localized("Suggest an example"),
-                            systemImage: "square.and.pencil"
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.adaptiveBordered)
-                    .disabled(exampleSubmitted)
+                } else if EntryDetailExampleSuggestionNotice.isVisible(
+                    loaded: exampleNoticeOrigin,
+                    current: EntryDetailActionReceipt.capture(settings: settings, context: modelContext,
+                        mountedOrigin: savedWordOrigin, routeEntryID: entryId, routeVisitID: routeVisitID),
+                    entryID: detail.entry.id, hasExamples: !detail.examples.isEmpty,
+                    foreground: entryDetailVisible && scenePhase == .active
+                ) {
+                    Label(AppLanguage.localized("Example suggestions are unavailable."), systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 // Common phrases
@@ -1386,6 +1414,7 @@ struct EntryDetailView: View {
                 lang: detail.entry.language.rawValue,
                 headword: detail.entry.headword,
                 preview: preview,
+                expectedSaved: isFavorite,
                 container: modelContext.container,
                 authorize: {
                     receipt.isCurrent(

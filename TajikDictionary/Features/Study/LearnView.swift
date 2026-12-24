@@ -1,5 +1,78 @@
 import SwiftData
 import SwiftUI
+import UIKit
+
+/// Only the original mounted parent control can issue a learner route.
+struct GradedReaderParentScope: Equatable {
+    let owner: WordGameLaunchOrigin?
+    let mountedLocalOwner: WordGameLaunchOrigin?
+    let visit: UUID
+    let repositoryID: ObjectIdentifier?
+
+    init(owner: WordGameLaunchOrigin?, mountedLocalOwner: WordGameLaunchOrigin? = nil,
+         visit: UUID, repositoryID: ObjectIdentifier?) {
+        self.owner = owner
+        self.mountedLocalOwner = mountedLocalOwner ?? owner
+        self.visit = visit
+        self.repositoryID = repositoryID
+    }
+
+    @MainActor
+    static func capture(settings: SettingsStore, context: ModelContext,
+                        mountedOrigin: SavedWordProfileOrigin?, repository: DictionaryRepository?,
+                        visit: UUID?, eligible: Bool) -> Self? {
+        guard eligible, let visit else { return nil }
+        let local = WordGameLaunchOrigin.capture(settings: settings, context: context, origin: mountedOrigin)
+        return .init(owner: registeredOwner(settings: settings, context: context, mountedOrigin: mountedOrigin),
+                     mountedLocalOwner: local, visit: visit, repositoryID: repository.map { ObjectIdentifier($0) })
+    }
+
+    @MainActor
+    static func registeredOwner(settings: SettingsStore, context: ModelContext,
+                                mountedOrigin: SavedWordProfileOrigin?) -> WordGameLaunchOrigin? {
+        guard let owner = WordGameLaunchOrigin.capture(settings: settings, context: context, origin: mountedOrigin),
+              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
+              registry.active.id.utf8.elementsEqual(owner.owner.profileID.utf8),
+              registry.active.role == owner.owner.kind.rawValue,
+              registry.active.createdAtMs == owner.owner.createdAtMs else { return nil }
+        return owner
+    }
+
+    func receipt(current: Self?, id: UUID = UUID()) -> GradedReaderLaunchReceipt? {
+        guard current == self, let owner, let repositoryID else { return nil }
+        return .init(id: id, owner: owner, readerVisit: visit, repositoryID: repositoryID)
+    }
+
+    func publicReceipt(current: Self?, id: UUID, parentVisit: UUID? = nil) -> GradedReaderPublicLaunchReceipt? {
+        // A known mounted local guest with no qualified registration may read
+        // public bundled text and get local feedback. Unknown is not a guest.
+        guard current == self, owner == nil, let mountedLocalOwner, let repositoryID else { return nil }
+        return .init(id: id, owner: mountedLocalOwner, readerVisit: visit,
+                     parentVisit: parentVisit ?? visit, repositoryID: repositoryID)
+    }
+}
+
+/// This distinct receipt can never be used as the graded lookup/storage receipt.
+struct GradedReaderPublicLaunchReceipt: Equatable {
+    let id: UUID
+    let owner: WordGameLaunchOrigin
+    let readerVisit: UUID
+    let parentVisit: UUID
+    let repositoryID: ObjectIdentifier
+
+    func admits(owner observed: WordGameLaunchOrigin?, repositoryID observedRepository: ObjectIdentifier?) -> Bool {
+        owner == observed && repositoryID == observedRepository
+    }
+
+    func admitsInitialMount(pending: Self?, presentationID: UUID?, mountedID: UUID?,
+                            parentVisit observedVisit: UUID?, owner observedOwner: WordGameLaunchOrigin?,
+                            repositoryID observedRepository: ObjectIdentifier?, foreground: Bool,
+                            ownCoverPresented: Bool, otherPresentation: Bool) -> Bool {
+        pending == self && presentationID == id && mountedID == nil &&
+            parentVisit == observedVisit && foreground && ownCoverPresented && !otherPresentation &&
+            admits(owner: observedOwner, repositoryID: observedRepository)
+    }
+}
 
 struct LearnView: View {
     var onOpenYou: () -> Void = {}
@@ -16,6 +89,7 @@ private struct LearnContent: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.scenePhase) private var gradedScenePhase
 
     @Query private var progress: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
@@ -38,6 +112,11 @@ private struct LearnContent: View {
     @State private var showListening = false
     @State private var showReader = false
     @State private var showGradedReader = false
+    @State private var gradedReaderParentVisit: UUID?
+    @State private var gradedPresentationID: UUID?
+    @State private var gradedLaunchReceipt: GradedReaderLaunchReceipt?
+    @State private var gradedPublicReceipt: GradedReaderPublicLaunchReceipt?
+    @State private var gradedPublicMountedID: UUID?
     @State private var showSentenceCheck = false
     @State private var showWritingStudio = false
     @State private var showPronunciationLab = false
@@ -65,6 +144,50 @@ private struct LearnContent: View {
     }
 
     private var originIsCurrent: Bool { currentLaunchOrigin != nil }
+
+    private var gradedOtherPresentation: Bool {
+        showProfileSwitcher || showAddProfileSheet || showParentGate || activeGame != nil ||
+            placementLaunch != nil || showTrainingPlacementPrompt || showListening || showReader ||
+            showSentenceCheck || showWritingStudio || showPronunciationLab || showFluencySprint
+    }
+
+    private var gradedCompetingPresentation: Bool {
+        gradedOtherPresentation || gradedPresentationID != nil || showGradedReader
+    }
+
+    private var gradedParentScope: GradedReaderParentScope? {
+        GradedReaderParentScope.capture(settings: settings, context: modelContext, mountedOrigin: origin,
+            repository: repository, visit: gradedReaderParentVisit,
+            eligible: showLearningOptions && gradedScenePhase == .active && UIApplication.shared.applicationState == .active &&
+                !gradedCompetingPresentation)
+    }
+
+    private func retireUnmountedPublicGraded() {
+        if let receipt = gradedPublicReceipt, gradedPublicMountedID != receipt.id {
+            gradedPublicReceipt = nil
+        }
+    }
+
+    private func admitPublicGradedMount(_ receipt: GradedReaderPublicLaunchReceipt) -> Bool {
+        guard receipt.admitsInitialMount(pending: gradedPublicReceipt, presentationID: gradedPresentationID,
+              mountedID: gradedPublicMountedID, parentVisit: gradedReaderParentVisit,
+              owner: currentLaunchOrigin, repositoryID: repository.map { ObjectIdentifier($0) },
+              foreground: gradedScenePhase == .active && UIApplication.shared.applicationState == .active,
+              ownCoverPresented: showGradedReader,
+              otherPresentation: gradedOtherPresentation || !showLearningOptions) else { return false }
+        gradedPublicMountedID = receipt.id
+        return true
+    }
+
+    private func openGradedReader(_ rendered: GradedReaderParentScope?) {
+        let current = gradedParentScope
+        guard let rendered, rendered == current, gradedPresentationID == nil else { return }
+        let id = UUID()
+        gradedLaunchReceipt = rendered.receipt(current: current, id: id)
+        gradedPublicReceipt = rendered.publicReceipt(current: current, id: id)
+        gradedPresentationID = id
+        showGradedReader = true
+    }
 
     private func showWhoIsLearningIfNeeded() -> Bool {
         guard originIsCurrent, !whoIsLearningChecked, settings.profiles.count >= 2 else { return false }
@@ -145,6 +268,7 @@ private struct LearnContent: View {
 
     @ViewBuilder
     private var learningOptions: some View {
+        let renderedGradedScope = gradedParentScope
         if originIsCurrent {
             Group {
                 VStack(alignment: .leading, spacing: 16) {
@@ -186,7 +310,7 @@ private struct LearnContent: View {
                             Divider().padding(.horizontal, 14)
 
                             Button {
-                                showGradedReader = true
+                                openGradedReader(renderedGradedScope)
                             } label: {
                                 labRow(
                                     icon: "books.vertical",
@@ -196,6 +320,7 @@ private struct LearnContent: View {
                                 )
                             }
                             .buttonStyle(.adaptivePlain)
+                            .disabled(renderedGradedScope == nil)
 
                             Divider().padding(.horizontal, 14)
 
@@ -359,6 +484,36 @@ private struct LearnContent: View {
                     HeaderProfileActions(onOpenYou: onOpenYou)
                 }
             }
+            .onAppear { if gradedReaderParentVisit == nil { gradedReaderParentVisit = UUID() } }
+            .onDisappear {
+                retireUnmountedPublicGraded()
+                gradedReaderParentVisit = nil
+            }
+            .onChange(of: showLearningOptions) { _, _ in
+                retireUnmountedPublicGraded()
+                if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
+            }
+            .onChange(of: gradedOtherPresentation) { _, _ in
+                // Our own cover is the authorized presentation, not a competitor.
+                retireUnmountedPublicGraded()
+                if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
+            }
+            .onChange(of: currentLaunchOrigin) { _, _ in
+                retireUnmountedPublicGraded()
+                if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
+            }
+            .onChange(of: repository.map { ObjectIdentifier($0) }) { _, _ in
+                retireUnmountedPublicGraded()
+                if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
+            }
+            .onChange(of: gradedScenePhase) { _, _ in
+                retireUnmountedPublicGraded()
+                if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retireUnmountedPublicGraded()
+                if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
+            }
             .task(id: settings.practiceSessionID) {
                 _ = showWhoIsLearningIfNeeded()
                 guard let captured = currentLaunchOrigin else { return }
@@ -409,8 +564,24 @@ private struct LearnContent: View {
             .fullScreenCover(isPresented: $showReader) {
                 ReaderView()
             }
-            .fullScreenCover(isPresented: $showGradedReader) {
-                GradedReaderView()
+            .fullScreenCover(isPresented: $showGradedReader, onDismiss: {
+                gradedLaunchReceipt = nil
+                gradedPublicReceipt = nil
+                gradedPublicMountedID = nil
+                gradedPresentationID = nil
+            }) {
+                if let receipt = gradedLaunchReceipt, receipt.id == gradedPresentationID,
+                   receipt.admits(owner: GradedReaderParentScope.registeredOwner(settings: settings, context: modelContext, mountedOrigin: origin),
+                                  repositoryID: repository.map { ObjectIdentifier($0) }) {
+                    GradedReaderView(launchReceipt: receipt).id(receipt.id)
+                } else if let receipt = gradedPublicReceipt, receipt.id == gradedPresentationID,
+                          receipt.admits(owner: currentLaunchOrigin, repositoryID: repository.map { ObjectIdentifier($0) }) {
+                    GradedReaderView(publicLaunchReceipt: receipt,
+                                     publicMountAdmission: { admitPublicGradedMount(receipt) }).id(receipt.id)
+                } else {
+                    ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
+                    Button(AppLanguage.localized("Close")) { showGradedReader = false }
+                }
             }
             .sheet(isPresented: $showSentenceCheck) {
                 NavigationStack {

@@ -102,7 +102,9 @@ struct MediaQuestion: Decodable, Identifiable, Hashable, Sendable {
         explanation = try values.decodeIfPresent(String.self, forKey: .explanation)
         if questionType == "gap_fill", !values.contains(.answer) {
             let blanks = try values.decode([[String]].self, forKey: .blanks)
-            guard blanks.count == 1, let alternatives = blanks.first, !alternatives.isEmpty else {
+            guard prompt.components(separatedBy: "___").count == 2,
+                  blanks.count == 1, let alternatives = blanks.first, !alternatives.isEmpty,
+                  alternatives.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
                 throw DecodingError.dataCorruptedError(forKey: .blanks, in: values,
                                                        debugDescription: "Expected one blank with accepted answers.")
             }

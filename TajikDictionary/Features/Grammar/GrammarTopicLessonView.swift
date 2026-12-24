@@ -1,6 +1,107 @@
 import Foundation
 import SwiftData
+import Combine
 import SwiftUI
+import UIKit
+
+/// Lesson viewing and existing practice completion only, never mastery.
+enum GrammarLessonPrimaryAction: Equatable {
+    case practice(Int)
+    case mastery
+    case none
+
+    static func choose(mask: Int, practiceCount: Int, hasTest: Bool) -> Self {
+        // The existing writer uses four practice-stage bits.
+        guard mask >= 0, (0...4).contains(practiceCount) else { return .none }
+        if let index = (0..<practiceCount).first(where: { (mask & (1 << (4 + $0))) == 0 }) {
+            return .practice(index)
+        }
+        return hasTest ? .mastery : .none
+    }
+
+    static func viewedStageMask(current: Int, step: Int) -> Int? {
+        guard current >= 0, (0..<4).contains(step) else { return nil }
+        return current | (1 << step)
+    }
+}
+
+struct GrammarLessonVisitOrigin: Equatable {
+    let launch: WordGameLaunchOrigin
+    let repositoryID: ObjectIdentifier
+    let topicBytes: Data
+}
+
+struct GrammarLessonVisitFence<Owner: Equatable> {
+    private(set) var hasStarted = false
+    private(set) var owner: Owner? = nil
+    private(set) var revoked = false
+
+    mutating func mount(observed: Owner?, foreground: Bool) {
+        guard !hasStarted else {
+            if observed != owner || !foreground { revoke() }
+            return
+        }
+        hasStarted = true
+        if foreground { owner = observed }
+        if owner == nil { revoked = true }
+    }
+
+    mutating func revoke() { revoked = true }
+
+    func allows(_ expected: Owner?, observed: Owner?, foreground: Bool) -> Bool {
+        hasStarted && !revoked && foreground && owner != nil && expected == owner && observed == owner
+    }
+}
+
+/// One grammar-stage exposure transaction on the already mounted context.
+/// A false result is unconfirmed; it must not be presented as saved or retried
+/// blindly. The caller must provide a current route/owner predicate.
+enum GrammarLessonStageWriter {
+    @MainActor
+    static func record(
+        context: ModelContext, topicID: String, unitID: String, levelID: String, step: Int,
+        stillCurrent: () -> Bool, save: (ModelContext) throws -> Void = { try $0.save() }
+    ) -> Bool {
+        guard stillCurrent(), !context.hasChanges else { return false }
+        let tid = topicID
+        let descriptor = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tid })
+        var mutated = false
+        var didSave = false
+        do {
+            let rows = try context.fetch(descriptor)
+            guard rows.count <= 1 else { return false }
+            let existing = rows.first
+            if let existing, (!existing.topicId.utf8.elementsEqual(topicID.utf8) ||
+                !existing.unitId.utf8.elementsEqual(unitID.utf8) ||
+                !existing.levelId.utf8.elementsEqual(levelID.utf8)) { return false }
+            let oldMask = existing?.lessonStageMask ?? 0
+            guard let nextMask = GrammarLessonPrimaryAction.viewedStageMask(current: oldMask, step: step),
+                  stillCurrent(), !context.hasChanges else { return false }
+            if nextMask == oldMask { return true }
+            let record = existing ?? GrammarTopicProgressRecord(topicId: topicID, unitId: unitID, levelId: levelID)
+            mutated = true
+            record.lessonStageMask = nextMask
+            record.updatedAt = .now
+            if existing == nil { context.insert(record) }
+            guard stillCurrent() else { context.rollback(); return false }
+            try save(context)
+            didSave = true
+            guard !context.hasChanges else { context.rollback(); return false }
+            let readback = try context.fetch(descriptor)
+            guard stillCurrent(), !context.hasChanges, readback.count == 1,
+                  let confirmed = readback.first else { return false }
+            return confirmed.topicId.utf8.elementsEqual(topicID.utf8) &&
+                confirmed.unitId.utf8.elementsEqual(unitID.utf8) &&
+                confirmed.levelId.utf8.elementsEqual(levelID.utf8) &&
+                confirmed.lessonStageMask == nextMask
+        } catch {
+            // No await occurs after a clean-context admission. Roll back only
+            // the still-pending changes of this synchronous operation.
+            if mutated && !didSave { context.rollback() }
+            return false
+        }
+    }
+}
 
 struct GrammarTopicLessonView: View {
     let topicId: String
@@ -10,19 +111,51 @@ struct GrammarTopicLessonView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.savedWordProfileOrigin) private var mountedOrigin
+    @Environment(\.scenePhase) private var scenePhase
     @Query private var progressRecords: [GrammarTopicProgressRecord]
 
     private typealias LessonLoad = GrammarLessonLoad<GrammarTopicDetail>
     @State private var lessonLoad = LessonLoad()
     @State private var retryGeneration = UUID()
     @State private var stepIndex = 0
-    @State private var lookupWord: String?
-    @State private var activeSession: GrammarSessionLaunch?
+    @State private var visit = GrammarLessonVisitFence<GrammarLessonVisitOrigin>()
+    @State private var stageWriteUnconfirmed = false
+    @State private var activeLookup: LookupToken?
+    @State private var activeSession: LessonSessionPresentation?
+
+    private struct LessonSessionPresentation: Identifiable {
+        let id = UUID()
+        let owner: GrammarLessonVisitOrigin
+        let launch: GrammarSessionLaunch
+    }
 
     private struct LoadScope: Equatable {
         let topicID: String
         let retryGeneration: UUID
         let mount: LessonLoad.Mount?
+        let owner: GrammarLessonVisitOrigin?
+    }
+
+    private var foreground: Bool {
+        scenePhase == .active && UIApplication.shared.applicationState == .active
+    }
+
+    private var observedOwner: GrammarLessonVisitOrigin? {
+        guard let mountedOrigin,
+              let launch = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
+              launch.mode.supportsEnglishPractice,
+              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
+              registry.active.id.utf8.elementsEqual(launch.owner.profileID.utf8),
+              registry.active.role == launch.owner.kind.rawValue,
+              registry.active.createdAtMs == launch.owner.createdAtMs,
+              mountedOrigin.profileID.utf8.elementsEqual(launch.owner.profileID.utf8)
+        else { return nil }
+        return .init(launch: launch, repositoryID: ObjectIdentifier(repository), topicBytes: Data(topicId.utf8))
+    }
+
+    private var ownerCurrent: Bool {
+        visit.allows(visit.owner, observed: observedOwner, foreground: foreground)
     }
 
     private var detail: GrammarTopicDetail? {
@@ -39,8 +172,21 @@ struct GrammarTopicLessonView: View {
         ]
     }
 
+    private var matchingProgress: [GrammarTopicProgressRecord] {
+        progressRecords.filter { $0.topicId.utf8.elementsEqual(topicId.utf8) }
+    }
+
+    private var canPresentProgress: Bool {
+        guard ownerCurrent, !stageWriteUnconfirmed, let detail, (0...4).contains(detail.practice.count) else { return false }
+        let rows = matchingProgress
+        guard rows.count <= 1 else { return false }
+        guard let row = rows.first else { return true }
+        return row.unitId.utf8.elementsEqual(detail.index.unitId.utf8) &&
+            row.levelId.utf8.elementsEqual(detail.index.level.utf8) && row.lessonStageMask >= 0
+    }
+
     private var topicProgress: GrammarTopicProgressRecord? {
-        progressRecords.first { $0.topicId == topicId }
+        canPresentProgress ? matchingProgress.first : nil
     }
 
     var body: some View {
@@ -53,7 +199,7 @@ struct GrammarTopicLessonView: View {
     }
 
     private var englishLesson: some View {
-        let scope = LoadScope(topicID: topicId, retryGeneration: retryGeneration, mount: lessonLoad.mount)
+        let scope = LoadScope(topicID: topicId, retryGeneration: retryGeneration, mount: lessonLoad.mount, owner: visit.owner)
         return ScrollView {
             if let detail {
                 VStack(alignment: .leading, spacing: 14) {
@@ -147,12 +293,14 @@ struct GrammarTopicLessonView: View {
                         AppCard {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(AppLanguage.localized("Guided Discovery")).font(.headline)
-                                Text(AppLanguage.localized("Tip: Tap any word below for an instant dictionary lookup & save."))
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.accent)
+                                if canAct(scope) {
+                                    Text(AppLanguage.localized("Tip: Tap any word below for an instant dictionary lookup & save."))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.accent)
+                                }
                                 GrammarMarkdownSectionView(
                                     markdown: detail.sections["Discover"] ?? "",
-                                    onWordTap: { lookupWord = $0 }
+                                    onWordTap: lookupHandler(scope)
                                 )
                             }
                             .padding(14)
@@ -163,7 +311,7 @@ struct GrammarTopicLessonView: View {
                                 Text(AppLanguage.localized("Meaning & Use")).font(.headline)
                                 GrammarMarkdownSectionView(
                                     markdown: detail.sections["Meaning and Use"] ?? "",
-                                    onWordTap: { lookupWord = $0 }
+                                    onWordTap: lookupHandler(scope)
                                 )
                             }
                             .padding(14)
@@ -174,7 +322,7 @@ struct GrammarTopicLessonView: View {
                                 Text(AppLanguage.localized("Form")).font(.headline)
                                 GrammarMarkdownSectionView(
                                     markdown: detail.sections["Form"] ?? "",
-                                    onWordTap: { lookupWord = $0 }
+                                    onWordTap: lookupHandler(scope)
                                 )
                             }
                             .padding(14)
@@ -216,7 +364,7 @@ struct GrammarTopicLessonView: View {
                             AppCard {
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text(AppLanguage.localized("Examples")).font(.headline)
-                                    GrammarMarkdownSectionView(markdown: examples, onWordTap: { lookupWord = $0 })
+                                    GrammarMarkdownSectionView(markdown: examples, onWordTap: lookupHandler(scope))
                                 }
                                 .padding(14)
                             }
@@ -241,47 +389,14 @@ struct GrammarTopicLessonView: View {
                         }
                     }
 
-                    AppCard {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(AppLanguage.localized("Practice & Mastery Check")).font(.headline)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    let stageNames = [
-                                        AppLanguage.localized("P1 Recognition"),
-                                        AppLanguage.localized("P2 Controlled"),
-                                        AppLanguage.localized("P3 Semi-Controlled"),
-                                        AppLanguage.localized("P4 Free Write"),
-                                    ]
-                                    ForEach(Array(detail.practice.enumerated()), id: \.element.id) { idx, ex in
-                                        let label = stageNames[safe: idx] ?? "Practice \(idx + 1)"
-                                        let done = ((topicProgress?.lessonStageMask ?? 0) & (1 << (4 + idx))) != 0
-                                        Button {
-                                            activeSession = GrammarSessionLaunch(scopeType: "practice", targetId: ex.id)
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                if !settings.plusActive && ex.items.contains(where: { $0.type == .freeWrite }) {
-                                                    Image(systemName: "lock.fill")
-                                                }
-                                                if done {
-                                                    Image(systemName: "checkmark.circle.fill")
-                                                        .foregroundStyle(AppTheme.success)
-                                                }
-                                                Text("\(label) (\(ex.items.count))")
-                                            }
-                                        }
-                                        .buttonStyle(.adaptiveBordered)
-                                    }
-                                }
-                            }
-                            if let test = detail.test {
-                                Button(String(format: AppLanguage.localized("Topic Mastery Test (%d%% pass)"), Int(test.passMark * 100))) {
-                                    activeSession = GrammarSessionLaunch(scopeType: "topic_test", targetId: detail.index.id)
-                                }
-                                .buttonStyle(.adaptiveBorderedProminent)
-                                .frame(maxWidth: .infinity)
-                            }
-                        }
-                        .padding(14)
+                    if canPresentProgress {
+                        practiceAndMasteryCard(detail: detail, scope: scope)
+                    } else {
+                        Text(stageWriteUnconfirmed
+                             ? AppLanguage.localized("Could not save this practice")
+                             : AppLanguage.localized("Saved data unavailable"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
                     }
 
                     HStack {
@@ -293,11 +408,28 @@ struct GrammarTopicLessonView: View {
                         if stepIndex < steps.count - 1 {
                             Button(AppLanguage.localized("Next Step")) { selectStep(stepIndex + 1, scope: scope) }
                                 .buttonStyle(.adaptiveBorderedProminent)
-                        } else if let firstPractice = detail.practice.first {
-                            Button(AppLanguage.localized("Start P1 Practice")) {
-                                activeSession = GrammarSessionLaunch(scopeType: "practice", targetId: firstPractice.id)
+                        } else if canPresentProgress {
+                            switch GrammarLessonPrimaryAction.choose(
+                                mask: topicProgress?.lessonStageMask ?? 0,
+                                practiceCount: detail.practice.count, hasTest: detail.test != nil
+                            ) {
+                            case .practice(let index):
+                                if detail.practice.indices.contains(index) {
+                                    Button(AppLanguage.localized("Continue Practice")) {
+                                        launchSession(scopeType: "practice", targetId: detail.practice[index].id, scope: scope)
+                                    }
+                                    .buttonStyle(.adaptiveBorderedProminent)
+                                    .disabled(!canAct(scope))
+                                }
+                            case .mastery:
+                                Button(AppLanguage.localized("Take Mastery Test")) {
+                                    launchSession(scopeType: "topic_test", targetId: detail.index.id, scope: scope)
+                                }
+                                .buttonStyle(.adaptiveBorderedProminent)
+                                .disabled(!canAct(scope))
+                            case .none:
+                                EmptyView()
                             }
-                            .buttonStyle(.adaptiveBorderedProminent)
                         }
                     }
                 }
@@ -325,15 +457,27 @@ struct GrammarTopicLessonView: View {
         .navigationTitle(detail?.index.title ?? topicId)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            let firstMount = !visit.hasStarted
+            visit.mount(observed: observedOwner, foreground: foreground)
+            if firstMount { stepIndex = max(0, min(3, initialStep)) }
             lessonLoad.activate()
         }
         .onDisappear {
             lessonLoad.revoke(scope.mount)
         }
+        .onChange(of: observedOwner) { _, current in
+            guard visit.hasStarted, current != visit.owner else { return }
+            retireActions()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { retireActions() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            retireActions()
+        }
         .task(id: scope) {
             guard !Task.isCancelled, isCurrentLessonScope(scope),
                   let request = lessonLoad.begin(topicID: scope.topicID, mount: scope.mount) else { return }
-            stepIndex = max(0, min(3, initialStep))
             let loaded = (try? repository.loadTopic(id: request.topicID)).flatMap {
                 $0.index.id == request.topicID ? $0 : nil
             }
@@ -342,26 +486,213 @@ struct GrammarTopicLessonView: View {
                 recordStage(step: stepIndex, scope: scope)
             }
         }
-        .sheet(item: Binding(
-            get: { lookupWord.map { LookupToken(word: $0) } },
-            set: { lookupWord = $0?.word }
-        )) { token in
-            InlineWordLookupSheet(word: token.word)
+        .sheet(item: $activeLookup) { token in
+            if activeLookup?.id == token.id && allowsPresentation(token.owner) {
+                InlineWordLookupSheet(word: token.word)
+            } else {
+                VStack(spacing: 12) {
+                    Text(AppLanguage.localized("Saved data unavailable"))
+                    Button(AppLanguage.localized("Back")) { activeLookup = nil }
+                }
+            }
         }
-        .fullScreenCover(item: $activeSession) { launch in
-            GrammarExercisePlayerView(
-                repository: repository,
-                scopeType: launch.scopeType,
-                targetId: launch.targetId
-            )
+        .fullScreenCover(item: $activeSession) { presentation in
+            if activeSession?.id == presentation.id && allowsPresentation(presentation.owner) {
+                // The child exercise writer has its own separate durability gate.
+                GrammarExercisePlayerView(
+                    repository: repository,
+                    scopeType: presentation.launch.scopeType,
+                    targetId: presentation.launch.targetId
+                )
+            } else {
+                VStack(spacing: 12) {
+                    Text(AppLanguage.localized("Saved data unavailable"))
+                    Button(AppLanguage.localized("Back")) { activeSession = nil }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func practiceAndMasteryCard(detail: GrammarTopicDetail, scope: LoadScope) -> some View {
+        let mask = topicProgress?.lessonStageMask ?? 0
+        let totalPractice = detail.practice.count
+        let donePractice = (0..<totalPractice).count(where: { (mask & (1 << (4 + $0))) != 0 })
+        let stageInfo: [(title: String, subtitle: String)] = [
+            (AppLanguage.localized("Recognition"), AppLanguage.localized("Spot the right form")),
+            (AppLanguage.localized("Controlled Practice"), AppLanguage.localized("Guided gap-fills & choices")),
+            (AppLanguage.localized("Sentence Building"), AppLanguage.localized("Build & fix sentences")),
+            (AppLanguage.localized("Free Writing"), AppLanguage.localized("Use the rule in your own words")),
+        ]
+
+        AppCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center) {
+                    Text(AppLanguage.localized("Practice & Mastery Check"))
+                        .font(.headline)
+                    Spacer()
+                    if totalPractice > 0 {
+                        Text("\(donePractice)/\(totalPractice) \(AppLanguage.localized("done"))")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(donePractice == totalPractice ? AppTheme.success : AppTheme.accent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background((donePractice == totalPractice ? AppTheme.success : AppTheme.accent).opacity(0.14), in: Capsule())
+                    }
+                }
+
+                if totalPractice > 0 {
+                    ProgressView(value: Double(donePractice), total: Double(max(1, totalPractice)))
+                        .tint(donePractice == totalPractice ? AppTheme.success : AppTheme.accent)
+                }
+
+                VStack(spacing: 8) {
+                    ForEach(Array(detail.practice.enumerated()), id: \.element.id) { idx, ex in
+                        let info = stageInfo[safe: idx] ?? (title: "Practice \(idx + 1)", subtitle: "")
+                        let done = (mask & (1 << (4 + idx))) != 0
+                        let locked = !settings.plusActive && ex.items.contains(where: { $0.type == .freeWrite })
+                        Button {
+                            launchSession(scopeType: "practice", targetId: ex.id, scope: scope)
+                        } label: {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    Circle()
+                                        .fill(done ? AppTheme.success.opacity(0.16) : (locked ? AppTheme.cardSubtle : AppTheme.accentSoft))
+                                        .frame(width: 34, height: 34)
+                                    if done {
+                                        Image(systemName: "checkmark")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(AppTheme.success)
+                                    } else if locked {
+                                        Image(systemName: "lock.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    } else {
+                                        Text("\(idx + 1)")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(AppTheme.accent)
+                                    }
+                                }
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(info.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    let detailLine = info.subtitle.isEmpty
+                                        ? String(format: AppLanguage.localized("%d exercises"), ex.items.count)
+                                        : "\(ex.items.count) · \(info.subtitle)"
+                                    Text(detailLine)
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                        .lineLimit(1)
+                                }
+
+                                Spacer()
+
+                                if done {
+                                    Text(AppLanguage.localized("Done"))
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(AppTheme.success)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(AppTheme.success.opacity(0.12), in: Capsule())
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.adaptivePlain)
+                        .disabled(!canAct(scope))
+                    }
+                }
+
+                if let test = detail.test {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: (topicProgress?.passed == true) ? "checkmark.seal.fill" : "trophy.fill")
+                                .font(.title3)
+                                .foregroundStyle((topicProgress?.passed == true) ? AppTheme.success : AppTheme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(AppLanguage.localized("Topic Mastery Test"))
+                                    .font(.subheadline.weight(.bold))
+                                let best = topicProgress?.bestScorePct ?? 0
+                                let meta = best > 0
+                                    ? String(format: AppLanguage.localized("Pass mark: %d%% · Best: %d%%"), Int(test.passMark * 100), best)
+                                    : String(format: AppLanguage.localized("Pass mark: %d%%"), Int(test.passMark * 100))
+                                Text(meta)
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                            Spacer()
+                        }
+                        Button {
+                            launchSession(scopeType: "topic_test", targetId: detail.index.id, scope: scope)
+                        } label: {
+                            Label(
+                                topicProgress?.passed == true
+                                    ? AppLanguage.localized("Retake Mastery Test")
+                                    : AppLanguage.localized("Take Mastery Test"),
+                                systemImage: "play.fill"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                        .disabled(!canAct(scope))
+                    }
+                }
+            }
+            .padding(16)
         }
     }
 
     private func isCurrentLessonScope(_ scope: LoadScope) -> Bool {
-        scope.topicID == topicId &&
+        scope.topicID.utf8.elementsEqual(topicId.utf8) &&
             scope.retryGeneration == retryGeneration &&
             lessonLoad.isMounted(scope.mount) &&
             settings.studyMode.supportsEnglishPractice
+    }
+
+    private func canAct(_ scope: LoadScope) -> Bool {
+        isCurrentLessonScope(scope) && !stageWriteUnconfirmed &&
+            visit.allows(scope.owner, observed: observedOwner, foreground: foreground) &&
+            activeLookup == nil && activeSession == nil
+    }
+
+    private func allowsPresentation(_ owner: GrammarLessonVisitOrigin) -> Bool {
+        !stageWriteUnconfirmed && visit.allows(owner, observed: observedOwner, foreground: foreground)
+    }
+
+    private func retireActions() {
+        visit.revoke()
+        activeLookup = nil
+        activeSession = nil
+    }
+
+    private func lookupHandler(_ scope: LoadScope) -> ((String) -> Void)? {
+        guard canAct(scope) else { return nil }
+        return { word in
+            guard canAct(scope), let owner = scope.owner,
+                  !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            activeLookup = LookupToken(word: word, owner: owner)
+        }
+    }
+
+    private func launchSession(scopeType: String, targetId: String, scope: LoadScope) {
+        guard canAct(scope), canPresentProgress, let owner = scope.owner, let detail else { return }
+        let admitted = scopeType == "practice"
+            ? detail.practice.contains(where: { $0.id.utf8.elementsEqual(targetId.utf8) })
+            : (scopeType == "topic_test" && detail.test != nil && detail.index.id.utf8.elementsEqual(targetId.utf8))
+        guard admitted else { return }
+        activeSession = LessonSessionPresentation(
+            owner: owner, launch: GrammarSessionLaunch(scopeType: scopeType, targetId: targetId)
+        )
     }
 
     private func retryLesson(_ failedRequest: LessonLoad.Request, scope: LoadScope) {
@@ -385,25 +716,20 @@ struct GrammarTopicLessonView: View {
     }
 
     private func recordStage(step: Int, scope: LoadScope) {
-        guard !Task.isCancelled, isCurrentLessonScope(scope), let detail else { return }
-        let tid = detail.index.id
-        let descriptor = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == tid })
-        let existing = (try? modelContext.fetch(descriptor))?.first
-        let record = existing ?? GrammarTopicProgressRecord(
-            topicId: tid,
-            unitId: detail.index.unitId,
-            levelId: detail.index.level
+        guard !Task.isCancelled, canAct(scope), let detail else { return }
+        let confirmed = GrammarLessonStageWriter.record(
+            context: modelContext, topicID: detail.index.id, unitID: detail.index.unitId,
+            levelID: detail.index.level, step: step,
+            stillCurrent: { !Task.isCancelled && canAct(scope) }
         )
-        record.lessonStageMask |= (1 << step)
-        record.updatedAt = .now
-        if existing == nil { modelContext.insert(record) }
-        try? modelContext.save()
+        if !confirmed { stageWriteUnconfirmed = true }
     }
 }
 
 private struct LookupToken: Identifiable {
+    let id = UUID()
     let word: String
-    var id: String { word }
+    let owner: GrammarLessonVisitOrigin
 }
 
 private extension Array {

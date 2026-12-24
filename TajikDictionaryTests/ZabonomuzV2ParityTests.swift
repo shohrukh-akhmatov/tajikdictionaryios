@@ -1,21 +1,15 @@
+import AVFoundation
 import XCTest
 @testable import TajikDictionary
 
 final class ZabonomuzV2ParityTests: XCTestCase {
-    private static var repoRootURL: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     private func openRepository() throws -> DictionaryRepository {
-        let url = Bundle.main.url(forResource: "dictionary", withExtension: "sqlite")
-            ?? Self.repoRootURL.appendingPathComponent("shared/dist/dictionary.sqlite")
+        let url = try PortableXCTestResources.app("dictionary", ext: "sqlite")
         return try DictionaryRepository(databaseURL: url)
     }
 
     func testFsrsMatchesSharedGoldenVectorsAndSkillGating() throws {
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/fsrs_vectors.json")
+        let url = try PortableXCTestResources.vector("fsrs_vectors", ext: "json")
         let data = try Data(contentsOf: url)
         let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let initCases = try XCTUnwrap(root["initialCases"] as? [[String: Any]])
@@ -73,7 +67,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
             let retrievabilityCases: [RetrievalCase]
         }
 
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/fsrs_vectors.json")
+        let url = try PortableXCTestResources.vector("fsrs_vectors", ext: "json")
         let vectors = try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: url))
         XCTAssertEqual(vectors.version, FsrsScheduler.version)
         XCTAssertEqual(vectors.sequenceCases.count, 5)
@@ -135,7 +129,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
     }
 
     func testBrandConfigAndDeepLinkSchemes() {
-        XCTAssertEqual(BrandConfig.appDisplayName, "Zabonomuz")
+        XCTAssertEqual(BrandConfig.appDisplayName, "Jahon")
         XCTAssertEqual(BrandConfig.deepLinkScheme, "zabonomuz")
         XCTAssertEqual(BrandConfig.legacyScheme, "tajikdictionary")
         XCTAssertEqual(BrandConfig.appShareURL, "https://zabonomuz.app")
@@ -531,7 +525,7 @@ final class ZabonomuzV2ParityTests: XCTestCase {
     }
 
     func testMediaCatalogSeedParsing() throws {
-        let url = Self.repoRootURL.appendingPathComponent("shared/dist/media_catalog_seed.json")
+        let url = try PortableXCTestResources.app("media_catalog_seed", ext: "json")
         let repo = MediaCatalogRepository(bundleURL: url)
         let catalog = try XCTUnwrap(repo.loadCatalog())
         XCTAssertEqual(catalog.series.count, 3)
@@ -539,8 +533,207 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         let firstLesson = try XCTUnwrap(repo.lesson(id: catalog.lessons[0].id))
         XCTAssertFalse(firstLesson.cues.isEmpty)
         XCTAssertFalse(firstLesson.questions.isEmpty)
-        let gap = try XCTUnwrap(catalog.lessons.flatMap(\.questions).first { $0.id == "q_tr02_3" })
-        XCTAssertTrue(gap.answer.matches("hotel"))
-        XCTAssertFalse(gap.answer.matches("station"))
+
+        let acceptedByID = [
+            "q_tr02_3": ["hotel"],
+            "q_wk02_3": ["practice", "practise"],
+            "q_lf01_3": ["menu"],
+            "q_lf03_3": ["days"],
+            "q_ap02_2": ["4", "four"],
+        ]
+        let gapQuestions = catalog.lessons.flatMap(\.questions).filter { $0.questionType == "gap_fill" }
+        XCTAssertEqual(gapQuestions.count, acceptedByID.count)
+        XCTAssertEqual(Set(gapQuestions.map(\.id)), Set(acceptedByID.keys))
+        for question in gapQuestions {
+            let accepted = try XCTUnwrap(acceptedByID[question.id])
+            XCTAssertEqual(question.answer, .choices(accepted))
+            for answer in accepted {
+                XCTAssertTrue(question.answer.matches(answer), question.id)
+            }
+            XCTAssertFalse(question.answer.matches(""), question.id)
+            XCTAssertFalse(question.answer.matches("not an accepted answer"), question.id)
+        }
+    }
+
+    func testMediaGapFillRejectsMalformedBlankAlternatives() throws {
+        let question: [String: Any] = [
+            "id": "fixture", "sequence_no": 1, "skill_focus": "detail",
+            "question_type": "gap_fill", "segment_start_ms": 0, "segment_end_ms": 1000,
+            "prompt": "A ___",
+        ]
+
+        func decode(_ additions: [String: Any]) throws -> MediaQuestion {
+            let payload = question.merging(additions) { _, replacement in replacement }
+            return try JSONDecoder().decode(MediaQuestion.self, from: JSONSerialization.data(withJSONObject: payload))
+        }
+
+        XCTAssertThrowsError(try decode([:]))
+        XCTAssertThrowsError(try decode(["blanks": [[""]]]))
+        XCTAssertThrowsError(try decode(["blanks": [[]]]))
+        XCTAssertThrowsError(try decode(["blanks": [["hotel"], ["station"]]]))
+        XCTAssertThrowsError(try decode(["prompt": "A ___ and ___", "blanks": [["hotel"]]]))
+        XCTAssertThrowsError(try decode(["question_type": "mcq", "blanks": [["hotel"]]]))
+        XCTAssertEqual(try decode(["question_type": "true_false", "answer": false]).answer, .bool(false))
+    }
+
+    func testFirebaseRemoteConfigParsingAndLegacySupabaseRetirement() async {
+        let json = """
+        {
+          "brand": "Jahon",
+          "duelsBackend": "firebase",
+          "duelLeaguesEnabled": false,
+          "interstitialsEnabled": true,
+          "maxInterstitialsPerDay": 4
+        }
+        """
+        let parsed = SupabaseSyncClient.parseFirebaseRemoteConfig(Data(json.utf8))
+        XCTAssertEqual(parsed?.duelsBackend, "firebase")
+        XCTAssertEqual(parsed?.duelLeaguesEnabled, false)
+        XCTAssertEqual(parsed?.interstitialsEnabled, true)
+        XCTAssertEqual(parsed?.interstitialMaxPerDay, 4)
+
+        XCTAssertFalse(SupabaseSyncClient.legacySupabaseEnabled)
+        let matchesResult = await SupabaseSyncClient.shared.duelFetchActiveMatchesResult(
+            installId: "test-install",
+            secretToken: "test-secret"
+        )
+        XCTAssertNil(matchesResult)
+        let optOutOk = await SupabaseSyncClient.shared.duelSetLeagueOptOut(
+            installId: "test-install",
+            secretToken: "test-secret",
+            language: "en",
+            optOut: true
+        )
+        XCTAssertFalse(optOutOk)
+        let mm = await SupabaseSyncClient.shared.duelMatchmake(
+            installId: "test-install",
+            secretToken: "test-secret",
+            action: "enqueue"
+        )
+        XCTAssertEqual(mm.status, "error")
+        XCTAssertEqual(mm.error, "OFFLINE")
+
+        // Extended Firebase feature flags and offline championship/call short-circuits
+        let extJSON = """
+        {
+          "brand": "Jahon",
+          "duelsBackend": "firebase",
+          "duelLeaguesEnabled": false,
+          "championshipEnabled": true,
+          "referralsEnabled": true,
+          "cloudSyncEnabled": true,
+          "studyBuddyEnabled": false,
+          "functionsBaseUrl": "https://europe-west1-zabonomuz.cloudfunctions.net",
+          "rtdbUrl": "https://zabonomuz-default-rtdb.europe-west1.firebasedatabase.app"
+        }
+        """
+        let extParsed = SupabaseSyncClient.parseFirebaseRemoteConfig(Data(extJSON.utf8))
+        XCTAssertEqual(extParsed?.championshipEnabled, true)
+        XCTAssertEqual(extParsed?.referralsEnabled, true)
+        XCTAssertEqual(extParsed?.cloudSyncEnabled, true)
+        XCTAssertEqual(extParsed?.studyBuddyEnabled, false)
+        XCTAssertEqual(extParsed?.functionsBaseUrl, "https://europe-west1-zabonomuz.cloudfunctions.net")
+        XCTAssertEqual(extParsed?.rtdbUrl, "https://zabonomuz-default-rtdb.europe-west1.firebasedatabase.app")
+
+        let enrolled = await SupabaseSyncClient.shared.duelChampionshipEnroll(
+            installId: "test-install",
+            secretToken: "test-secret",
+            weekKey: "2026-W52",
+            alias: "Arman"
+        )
+        XCTAssertFalse(enrolled)
+        let withdrawn = await SupabaseSyncClient.shared.duelChampionshipWithdraw(
+            installId: "test-install",
+            secretToken: "test-secret",
+            weekKey: "2026-W52"
+        )
+        XCTAssertFalse(withdrawn)
+        let champStatus = await SupabaseSyncClient.shared.duelChampionshipStatus(
+            installId: "test-install",
+            weekKey: "2026-W52"
+        )
+        XCTAssertNil(champStatus)
+        let called = await SupabaseSyncClient.shared.duelCallForChallenge(
+            installId: "test-install",
+            secretToken: "test-secret",
+            targetUid: "target-uid"
+        )
+        XCTAssertFalse(called)
+
+        // Compact Firebase RTDB header + ID-only /last move parsing (§30.18.2, zero raw word text)
+        let compactHeader: [String: Any] = [
+            "l": "en",
+            "f": "classic",
+            "tp": "per_turn_45s",
+            "p1": "uid-1",
+            "p2": "uid-2",
+            "st": "active",
+            "turn": "uid-2",
+            "seq": 3,
+            "req": "t",
+            "minL": 2,
+            "dl": 1_766_172_050_000,
+            "l1": 3,
+            "l2": 3,
+            "rx1": "nice_word",
+        ]
+        let parsedMatch = SupabaseSyncClient.parseMatchDict(compactHeader, fallbackId: "match-abc")
+        XCTAssertNotNil(parsedMatch)
+        XCTAssertEqual(parsedMatch?.id, "match-abc")
+        XCTAssertEqual(parsedMatch?.timerPolicy, "per_turn_45s")
+        XCTAssertEqual(parsedMatch?.player1Id, "uid-1")
+        XCTAssertEqual(parsedMatch?.currentTurnPlayer, "uid-2")
+        XCTAssertEqual(parsedMatch?.requiredLetter, "t")
+        XCTAssertEqual(parsedMatch?.turnSeq, 3)
+
+        if let parsedMatch {
+            let compactLast: [String: Any] = [
+                "f": "en:w:51397",
+                "i": 51397,
+                "n": "t",
+                "p": 1,
+                "s": 3,
+                "op": "op-3",
+                "ts": 1_766_172_005_000,
+            ]
+            let parsedMove = SupabaseSyncClient.parseCompactLastMove(match: parsedMatch, last: compactLast)
+            XCTAssertNotNil(parsedMove)
+            XCTAssertEqual(parsedMove?.turnSeq, 3)
+            XCTAssertEqual(parsedMove?.playerId, "uid-1")
+            XCTAssertEqual(parsedMove?.lemmaEntryId, 51397)
+            XCTAssertEqual(parsedMove?.nextLetter, "t")
+        }
+
+        // Bundled GoogleService-Info.plist validation (zabonomuz, europe-west1 RTDB, zero analytics/ads flags)
+        let fbCfg = FirebaseProjectConfig.bundled
+        XCTAssertNotNil(fbCfg)
+        XCTAssertEqual(fbCfg?.projectId, "zabonomuz")
+        XCTAssertEqual(fbCfg?.bundleId, "tj.tajikdictionary")
+        XCTAssertEqual(fbCfg?.gcmSenderId, "422201806143")
+        XCTAssertEqual(fbCfg?.databaseUrl, "https://zabonomuz-default-rtdb.europe-west1.firebasedatabase.app")
+        XCTAssertEqual(fbCfg?.isAnalyticsEnabled, false)
+        XCTAssertEqual(fbCfg?.isAdsEnabled, false)
+    }
+
+    func testAudioSessionRouteStateTracksCategoryTransitions() {
+        var state = AudioSessionRouteState()
+        XCTAssertTrue(state.needsCategoryUpdate(category: .playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers]))
+
+        state.markApplied(category: .playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers], active: true)
+        XCTAssertFalse(state.needsCategoryUpdate(category: .playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers]))
+
+        // Switching to .record (Voice Search) must require re-applying .playback afterward.
+        XCTAssertTrue(state.needsCategoryUpdate(category: .record, mode: .measurement, options: [.duckOthers]))
+        state.markApplied(category: .record, mode: .measurement, options: [.duckOthers], active: true)
+        XCTAssertTrue(state.needsCategoryUpdate(category: .playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers]))
+
+        state.markInactive()
+        XCTAssertFalse(state.isActive)
+    }
+
+    @MainActor
+    func testSpeechSpeakerUzbekCapabilityConsistency() {
+        let hasVoice = AVSpeechSynthesisVoice(language: "uz-UZ") != nil || AVSpeechSynthesisVoice(language: "tr-TR") != nil
+        XCTAssertEqual(SpeechSpeaker.shared.canSpeak(.uzbek), hasVoice)
     }
 }

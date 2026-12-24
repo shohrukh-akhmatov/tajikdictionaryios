@@ -312,13 +312,13 @@ final class PrivateCallCreatorWireTests: XCTestCase {
         XCTAssertEqual(latePort.calls.count, 1)
     }
 
-    private func scope(_ object: NSObject, profile: String = "adult", session: UUID = UUID()) -> PrivateCallMountedScope {
+    private func scope(_ object: NSObject, service: PrivateCallWireService, profile: String = "adult", session: UUID = UUID()) -> PrivateCallMountedScope {
         let identity = ObjectIdentifier(object)
         let owner = WordGameMountedOwner(settingsID: identity, profileID: profile, createdAtMs: 1,
             kind: .adult, activation: session, contextID: identity, containerID: identity)
         return .init(owner: .init(owner: owner, practiceSessionID: session, mode: .tjEn),
                      activeProfileID: Data(profile.utf8), repository: object,
-                     lexiconVersion: "synthetic-en-v1", service: object)
+                     lexiconVersion: "synthetic-en-v1", service: service)
     }
 
     func testRetiredShareRecoversOnlyOriginalCallAndReservationWithoutBearer() async throws {
@@ -327,7 +327,7 @@ final class PrivateCallCreatorWireTests: XCTestCase {
         let port = Port([waiting, reserved])
         let service = PrivateCallWireService(port: port)
         let object = NSObject()
-        let original = scope(object)
+        let original = scope(object, service: service)
         let state = PrivateCallCreatorController()
         let visit = UUID()
         XCTAssertTrue(state.mount(scope: original, visit: visit))
@@ -358,7 +358,7 @@ final class PrivateCallCreatorWireTests: XCTestCase {
                            current: { state.allowsVisit(third) }, publishShare: { _ in XCTFail("no share") })
         guard case .reserved = state.stage else { return XCTFail("fresh reservation") }
         state.retire(expected: third)
-        XCTAssertFalse(state.mount(scope: scope(object, profile: "other"), visit: UUID()))
+        XCTAssertFalse(state.mount(scope: scope(object, service: service, profile: "other"), visit: UUID()))
         XCTAssertFalse(state.mount(scope: original, visit: UUID())) // No remint after owner change.
         XCTAssertEqual(state.stage, .unavailable)
     }
@@ -369,7 +369,7 @@ final class PrivateCallCreatorWireTests: XCTestCase {
         let port = Port([waiting, status, waiting])
         let service = PrivateCallWireService(port: port)
         let object = NSObject()
-        let original = scope(object)
+        let original = scope(object, service: service)
         let state = PrivateCallCreatorController()
         let first = UUID()
         XCTAssertTrue(state.mount(scope: original, visit: first))
@@ -397,7 +397,7 @@ final class PrivateCallCreatorWireTests: XCTestCase {
             let service = PrivateCallWireService(port: port)
             let state = PrivateCallCreatorController()
             let object = NSObject()
-            let original = scope(object)
+            let original = scope(object, service: service)
             XCTAssertTrue(state.mount(scope: original, visit: UUID()))
             await state.create(rendered: state.revision, lexiconVersion: original.lexiconVersion,
                                service: service, current: { true })
@@ -454,8 +454,8 @@ final class PrivateCallCreatorWireTests: XCTestCase {
         let service = PrivateCallWireService(port: port)
         let objA = NSObject()
         let objB = NSObject()
-        let scopeA = scope(objA, profile: "profile-a")
-        let scopeB = scope(objB, profile: "profile-b")
+        let scopeA = scope(objA, service: service, profile: "profile-a")
+        let scopeB = scope(objB, service: service, profile: "profile-b")
         let state = PrivateCallCreatorController()
         let visit1 = UUID()
         XCTAssertTrue(state.mount(scope: scopeA, visit: visit1))
@@ -521,7 +521,7 @@ final class PrivateCallCreatorWireTests: XCTestCase {
         let port = Port([waiting, status, status, waiting])
         let service = PrivateCallWireService(port: port)
         let obj = NSObject()
-        let original = scope(obj)
+        let original = scope(obj, service: service)
         let state = PrivateCallCreatorController()
         XCTAssertTrue(state.mount(scope: original, visit: UUID()))
         await state.create(rendered: state.revision, lexiconVersion: original.lexiconVersion,
@@ -613,7 +613,7 @@ final class PrivateCallCreatorWireTests: XCTestCase {
         let service = PrivateCallWireService(port: port)
         let state = PrivateCallCreatorController()
         let obj = NSObject()
-        let s = scope(obj)
+        let s = scope(obj, service: service)
         let visit1 = UUID()
         XCTAssertTrue(state.mount(scope: s, visit: visit1))
         await state.create(rendered: state.revision, lexiconVersion: s.lexiconVersion,

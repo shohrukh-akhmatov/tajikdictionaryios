@@ -1,0 +1,241 @@
+import Foundation
+import XCTest
+@testable import TajikDictionary
+
+final class FirebaseAuthAdmissionTests: XCTestCase {
+    private final class OwnerState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var active = true
+        private var stored: [String] = []
+        private let acceptsPersistence: Bool
+
+        init(acceptsPersistence: Bool = true) { self.acceptsPersistence = acceptsPersistence }
+
+        func current() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return active
+        }
+        func retire() {
+            lock.lock()
+            active = false
+            lock.unlock()
+        }
+        func persist(_ value: String) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard active, acceptsPersistence else { return false }
+            stored.append(value)
+            return true
+        }
+        func writes() -> [String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return stored
+        }
+    }
+
+    private actor RefreshHarness {
+        private(set) var calls = 0
+        private var result: FirebaseRefreshResponse?
+        private var blocked = false
+        private var continuation: CheckedContinuation<FirebaseRefreshResponse?, Never>?
+        private var startWaiters: [CheckedContinuation<Void, Never>] = []
+
+        init(result: FirebaseRefreshResponse? = nil, blocked: Bool = false) {
+            self.result = result
+            self.blocked = blocked
+        }
+
+        func request() async -> FirebaseRefreshResponse? {
+            calls += 1
+            if !blocked { return result }
+            return await withCheckedContinuation { continuation in
+                self.continuation = continuation
+                startWaiters.forEach { $0.resume() }
+                startWaiters.removeAll()
+            }
+        }
+
+        func waitForStart() async {
+            if continuation != nil { return }
+            await withCheckedContinuation { startWaiters.append($0) }
+        }
+
+        func complete(_ response: FirebaseRefreshResponse?) {
+            let pending = continuation
+            continuation = nil
+            blocked = false
+            result = response
+            pending?.resume(returning: response)
+        }
+
+        func setResult(_ response: FirebaseRefreshResponse?) { result = response }
+    }
+
+    private func config() -> FirebaseProjectConfig {
+        FirebaseProjectConfig(apiKey: "synthetic-key", projectId: FirebaseProjectConfig.approvedProjectID,
+                              googleAppId: "synthetic-app", gcmSenderId: "", bundleId: FirebaseProjectConfig.approvedBundleID,
+                              databaseUrl: "", storageBucket: "", isAnalyticsEnabled: false, isAdsEnabled: false)
+    }
+
+    private func admission(_ owner: OwnerState, uid: String = "known_uid",
+                           generation: UUID = UUID()) -> FirebaseCallableAdmission {
+        FirebaseCallableAdmission(binding: .init(projectID: FirebaseProjectConfig.approvedProjectID,
+                                                  uid: uid, generation: generation),
+                                  refreshToken: "synthetic-refresh",
+                                  isCurrent: { owner.current() },
+                                  persistRefreshToken: { owner.persist($0) })
+    }
+
+    private func response(uid: String = "known_uid", ttl: TimeInterval = 3600,
+                          refresh: String = "synthetic-refresh") -> FirebaseRefreshResponse {
+        FirebaseRefreshResponse(uid: uid, idToken: "synthetic.token.signature",
+                                refreshToken: refresh, expiresIn: ttl)
+    }
+
+    func testExactCallableOriginAndRevocableConfigurationPermit() {
+        let base = FirebaseProjectConfig.approvedCallableOrigin
+        XCTAssertNotNil(FirebaseProjectConfig.approvedCallableURL(base: base, name: "duelSubmitMove"))
+        XCTAssertNotNil(FirebaseProjectConfig.approvedCallableURL(base: base + "/", name: "duelSubmitMove"))
+        for bad in ["http://evil.example", "https://other.example", base + ".evil.example",
+                    base + ":443", base + "/other", base + "?x=1", base + "#fragment",
+                    base + "//", "https://evil.example@" + String(base.dropFirst(8))] {
+            XCTAssertNil(FirebaseProjectConfig.approvedCallableURL(base: bad, name: "duelSubmitMove"))
+        }
+        for bad in ["../duelSubmitMove", "duel/Submit", "duel?Submit", "duel#Submit", ""] {
+            XCTAssertNil(FirebaseProjectConfig.approvedCallableURL(base: base, name: bad))
+        }
+        let permit = FirebaseConfigPermit(expiresAt: 10, issuedAt: 2)
+        XCTAssertTrue(permit.admits(now: 9))
+        XCTAssertFalse(permit.admits(now: 1))
+        XCTAssertFalse(permit.admits(now: 10))
+        permit.revoke()
+        XCTAssertFalse(permit.admits(now: 1))
+    }
+
+    func testNoTrustedAdmissionAndWrongUIDDoNotRefreshOrReplaceIdentity() async {
+        let harness = RefreshHarness(result: response(uid: "wrong_uid", refresh: "rotated"))
+        let session = FirebaseAuthSession(refresh: { _, _ in await harness.request() }, clock: { 1000 })
+        let cfg = config()
+        let owner = OwnerState()
+        let grant = admission(owner)
+        let absent = await session.validSession(config: cfg, admission: nil)
+        XCTAssertNil(absent)
+        let uncalled = await harness.calls
+        XCTAssertEqual(uncalled, 0)
+
+        let wrong = await session.validSession(config: cfg, admission: grant)
+        XCTAssertNil(wrong)
+        XCTAssertEqual(owner.writes(), [])
+        await harness.setResult(nil) // transient failure: no implicit new identity
+        let unknown = await session.validSession(config: cfg, admission: grant)
+        XCTAssertNil(unknown)
+        XCTAssertEqual(owner.writes(), [])
+
+        await harness.setResult(response(ttl: .infinity))
+        let invalid = await session.validSession(config: cfg, admission: grant)
+        XCTAssertNil(invalid)
+        await harness.setResult(response())
+        let exact = await session.validSession(config: cfg, admission: grant)
+        XCTAssertEqual(exact?.binding.uid, "known_uid")
+        let calls = await harness.calls
+        XCTAssertEqual(calls, 4)
+    }
+
+    func testSingleFlightCannotAdoptAnotherOwnerAndPersistsRotationOnlyOnce() async {
+        let harness = RefreshHarness(blocked: true)
+        let session = FirebaseAuthSession(refresh: { _, _ in await harness.request() }, clock: { 1000 })
+        let cfg = config()
+        let owner = OwnerState()
+        let grant = admission(owner)
+        let first = Task { await session.validSession(config: cfg, admission: grant) }
+        await harness.waitForStart()
+        let other = admission(OwnerState(), uid: "other_uid")
+        let denied = await session.validSession(config: cfg, admission: other)
+        XCTAssertNil(denied)
+        let second = Task { await session.validSession(config: cfg, admission: grant) }
+        await harness.complete(response(refresh: "synthetic-rotated"))
+        let one = await first.value
+        let two = await second.value
+        XCTAssertEqual(one, two)
+        XCTAssertEqual(one?.binding.uid, "known_uid")
+        let calls = await harness.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(owner.writes(), ["synthetic-rotated"])
+    }
+
+    func testOwnerRetirementOrUnconfirmedRotationCannotReturnToken() async {
+        let harness = RefreshHarness(blocked: true)
+        let session = FirebaseAuthSession(refresh: { _, _ in await harness.request() }, clock: { 1000 })
+        let cfg = config()
+        let owner = OwnerState()
+        let grant = admission(owner)
+        let pending = Task { await session.validSession(config: cfg, admission: grant) }
+        await harness.waitForStart()
+        owner.retire()
+        await harness.complete(response(refresh: "synthetic-rotated"))
+        let revoked = await pending.value
+        XCTAssertNil(revoked)
+        XCTAssertEqual(owner.writes(), [])
+        let again = await session.validSession(config: cfg, admission: grant)
+        XCTAssertNil(again)
+
+        let failing = OwnerState(acceptsPersistence: false)
+        let unconfirmed = await session.validSession(config: cfg, admission: admission(failing))
+        XCTAssertNil(unconfirmed)
+        XCTAssertEqual(failing.writes(), [])
+    }
+
+    func testPrivateRouteRejectsUnknownExpiredOriginAndMissingAdmissionWithoutLegacyFallback() {
+        let base = FirebaseProjectConfig.approvedCallableOrigin
+        let live = FirebaseConfigPermit(expiresAt: 10, issuedAt: 2)
+        XCTAssertTrue(FirebaseCallableRouteAdmission.allows(backend: "firebase", callableBase: base,
+            configFresh: live.admits(now: 9), trustedAdmission: true))
+        for backend in ["", "unknown", "supabase", "Firebase"] {
+            XCTAssertFalse(FirebaseCallableRouteAdmission.allows(backend: backend, callableBase: base,
+                configFresh: true, trustedAdmission: true))
+        }
+        for origin in ["", "https://other.example", base + "/other", base + "?x=1"] {
+            XCTAssertFalse(FirebaseCallableRouteAdmission.allows(backend: "firebase", callableBase: origin,
+                configFresh: true, trustedAdmission: true))
+        }
+        XCTAssertFalse(FirebaseCallableRouteAdmission.allows(backend: "firebase", callableBase: base,
+            configFresh: live.admits(now: 10), trustedAdmission: true))
+        XCTAssertFalse(FirebaseCallableRouteAdmission.allows(backend: "firebase", callableBase: base,
+            configFresh: true, trustedAdmission: false))
+        live.revoke()
+        XCTAssertFalse(FirebaseCallableRouteAdmission.allows(backend: "firebase", callableBase: base,
+            configFresh: live.admits(now: 9), trustedAdmission: true))
+        XCTAssertFalse(SupabaseSyncClient.legacySupabaseEnabled)
+    }
+
+    func testActualUnboundPrivateOperationsReturnUnavailableWithoutPassiveCacheOrRegistration() async {
+        // No remote config fetch or real credential. Every public call below
+        // has no mounted auth receipt and is denied at the method boundary.
+        let client = SupabaseSyncClient()
+        let before = await client.privateTransportStateCountForTesting()
+        XCTAssertEqual(before, 0)
+        let registered = await client.duelRegisterToken(installId: "fixture-peer", secretToken: "fixture-token")
+        let logged = await client.logAnonymousFunnelEvent(installId: "fixture-peer", eventName: "fixture")
+        let snapshot = await client.pushSyncSnapshot(syncCode: "fixture-code", payloadData: Data("{}".utf8))
+        let buddy = await client.upsertStudyBuddyProfile(installId: "fixture-peer", buddyCode: "fixture-code",
+            displayAlias: "Fixture", weeklyActiveDays: 1, weeklyGoalDays: 3, lastActiveDay: nil)
+        let match = await client.duelMatchmake(installId: "fixture-peer", secretToken: "fixture-token", action: "join")
+        let enroll = await client.duelChampionshipEnroll(installId: "fixture-peer", secretToken: "fixture-token",
+            weekKey: "fixture-week", alias: "Fixture")
+        let moves = await client.duelFetchMatchAndMoves(matchId: "fixture-match")
+        XCTAssertFalse(registered)
+        XCTAssertFalse(logged)
+        XCTAssertFalse(snapshot)
+        XCTAssertNil(buddy)
+        XCTAssertEqual(match.status, "error")
+        XCTAssertEqual(match.error, "OFFLINE")
+        XCTAssertNil(match.match)
+        XCTAssertFalse(enroll)
+        XCTAssertNil(moves.0)
+        XCTAssertTrue(moves.1.isEmpty)
+        let after = await client.privateTransportStateCountForTesting()
+        XCTAssertEqual(after, before)
+    }
+}

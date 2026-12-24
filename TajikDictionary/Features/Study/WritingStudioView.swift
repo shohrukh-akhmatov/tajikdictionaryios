@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 
 struct WritingPrompt: Identifiable {
     let id: String
@@ -54,12 +55,165 @@ struct WritingStudioCheck: Equatable {
     }
 }
 
+/// Exact frozen learning-row snapshot. Never resolves a numeric dictionary ID.
+struct WritingDueCandidate: Equatable {
+    let entryID: Int64
+    let lang: String
+    let headword: String
+    let state: String
+    let stabilityDays: Double
+    let reviewedAt: Date?
+    let dueAt: Date
+    let repetitions: Int
+    let known: Bool
+    let suspended: Bool
+}
+
+enum WritingDuePolicy {
+    private static let englishLocale = Locale(identifier: "en_US_POSIX")
+
+    static func tokens(_ text: String) -> [String] {
+        let folded = text.precomposedStringWithCanonicalMapping
+            .replacingOccurrences(of: "’", with: "'").lowercased(with: englishLocale)
+        return folded.split(whereSeparator: {
+            !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "-"
+        }).map(String.init).filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }
+    }
+
+    static func contains(_ target: String, in draft: String) -> Bool {
+        let wanted = tokens(target)
+        let actual = tokens(draft)
+        guard !wanted.isEmpty, actual.count >= wanted.count else { return false }
+        return (0...(actual.count - wanted.count)).contains { start in
+            actual[start..<(start + wanted.count)].elementsEqual(wanted)
+        }
+    }
+
+    static func containsStored(_ target: String, in draft: String) -> Bool {
+        // Exact raw ASCII stored-word matching; Unicode lookalikes must not
+        // normalize into the target. Hyphen/underscore/apostrophe stay inside
+        // a token, so marketplace, super-market and market_id are not market.
+        guard let key = targetKey(target) else { return false }
+        let wanted = key.utf8.map { UInt32($0) }
+        return draft.unicodeScalars.split(whereSeparator: { scalar in
+            // Match the paired Android [L, M, N, _, ', ’, -] token boundary.
+            // Scalar categories, not grapheme clusters: even a standalone
+            // combining mark adjacent to a word belongs to that token.
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .nonspacingMark, .spacingMark, .enclosingMark,
+                 .decimalNumber, .letterNumber, .otherNumber:
+                return false
+            default:
+                return ![UInt32(0x5F), 0x27, 0x2019, 0x2D].contains(scalar.value)
+            }
+        }).contains { part in
+            let values = part.map { scalar -> UInt32 in
+                let value = scalar.value
+                return (65...90).contains(value) ? value + 32 : value
+            }
+            return values == wanted
+        }
+    }
+
+    private static func targetKey(_ text: String) -> String? {
+        // Match the paired Android conservative simple-English word contract.
+        // No guessed spelling, inflection, translation or phrase identity.
+        let bytes = Array(text.utf8)
+        guard (2...40).contains(bytes.count), bytes.allSatisfy({
+            (65...90).contains($0) || (97...122).contains($0)
+        }) else { return nil }
+        return text.lowercased(with: englishLocale)
+    }
+
+    static func select(_ rows: [WritingDueCandidate], mode: DictionaryMode, now: Date) -> [WritingDueCandidate] {
+        guard mode.languages.contains(.english), now.timeIntervalSince1970.isFinite,
+              now.timeIntervalSince1970 > 0, Set(rows.map(\.entryID)).count == rows.count else { return [] }
+        let eligible = rows.filter { row in
+            guard row.entryID > 0, row.lang == Language.english.rawValue,
+                  row.state == VocabState.review.rawValue, !row.known, !row.suspended,
+                  row.stabilityDays.isFinite, row.stabilityDays >= 3, row.repetitions > 0,
+                  let reviewed = row.reviewedAt, reviewed.timeIntervalSince1970.isFinite,
+                  reviewed.timeIntervalSince1970 > 0, reviewed <= now,
+                  row.dueAt.timeIntervalSince1970.isFinite, row.dueAt >= reviewed, row.dueAt <= now,
+                  targetKey(row.headword) != nil else { return false }
+            return true
+        }
+        let englishSpellings = rows.compactMap { row -> String? in
+            guard row.lang == Language.english.rawValue else { return nil }
+            return targetKey(row.headword.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let spellings = Dictionary(grouping: englishSpellings, by: { $0 })
+        let selected = eligible.filter {
+            spellings[targetKey($0.headword) ?? ""]?.count == 1
+        }.sorted {
+            $0.dueAt == $1.dueAt ? $0.entryID < $1.entryID : $0.dueAt < $1.dueAt
+        }.prefix(3)
+        return selected.count >= 2 ? Array(selected) : []
+    }
+}
+
+enum WritingDueTopic: String, CaseIterable {
+    case work = "Work"
+    case travel = "Travel"
+    case dailyLife = "Daily Life"
+}
+
+/// A monotonic, advisory, pausable clock. No forced submit or learning credit.
+struct WritingStudioTimer: Equatable {
+    static let duration: TimeInterval = 60
+    private(set) var generation = UUID()
+    private(set) var remaining: TimeInterval = 60
+    private(set) var deadline: TimeInterval?
+    private(set) var observed: TimeInterval?
+
+    var running: Bool { deadline != nil }
+    var displaySeconds: Int { Int(ceil(remaining)) }
+
+    private func valid(_ now: TimeInterval) -> Bool {
+        now.isFinite && now >= 0 && now <= Double.greatestFiniteMagnitude - Self.duration &&
+            (observed.map { now >= $0 } ?? true)
+    }
+
+    mutating func start(at now: TimeInterval) -> Bool {
+        guard !running, valid(now) else { return false }
+        if remaining <= 0 { remaining = Self.duration }
+        let end = now + remaining
+        guard end.isFinite, end > now else { return false }
+        generation = UUID()
+        observed = now
+        deadline = end
+        return true
+    }
+
+    mutating func update(at now: TimeInterval) -> Bool {
+        guard valid(now) else { return false }
+        observed = now
+        if let deadline {
+            remaining = min(Self.duration, max(0, deadline - now))
+            if remaining == 0 {
+                self.deadline = nil
+                generation = UUID()
+            }
+        }
+        return true
+    }
+
+    mutating func pause(at now: TimeInterval) -> Bool {
+        guard update(at: now) else { return false }
+        deadline = nil
+        generation = UUID()
+        return true
+    }
+}
+
+@MainActor
 struct WritingStudioView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Environment(\.savedWordProfileOrigin) private var mountedOrigin
-    @Query private var flashcards: [FlashcardProgress]
 
     @State private var selectedLevel = "B1"
     @State private var userText = ""
@@ -68,11 +222,14 @@ struct WritingStudioView: View {
     @State private var activeCheckID: UUID?
     @State private var isAnalyzing = false
     @State private var analysisTask: Task<Void, Never>?
-    @State private var timerRemaining = 60
-    @State private var timerActive = false
+    @State private var timer = WritingStudioTimer()
     @State private var timerTask: Task<Void, Never>?
     @State private var owner: WritingStudioOwner?
     @State private var didCaptureOwner = false
+    @State private var didAttemptVisit = false
+    @State private var frozenDue: [WritingDueCandidate] = []
+    @State private var useDueWords = false
+    @State private var topic = WritingDueTopic.dailyLife
     @State private var visit: UUID?
     @State private var revision = UUID()
 
@@ -81,16 +238,17 @@ struct WritingStudioView: View {
     }
 
     private var ownsMountedStore: Bool {
-        settings.plusActive && visit != nil && owner != nil && owner == currentOwner
+        settings.plusActive && scenePhase == .active && UIApplication.shared.applicationState == .active &&
+            visit != nil && owner != nil && owner == currentOwner
     }
 
     private var currentCheck: WritingStudioCheck? {
         guard ownsMountedStore, let owner, let visit else { return nil }
         return WritingStudioCheck(owner: owner, visit: visit, revision: revision,
                                   draft: Array(userText.utf8), level: selectedLevel,
-                                  promptID: activePrompt.id,
+                                  promptID: useDueWords ? "due-\(topic.rawValue)" : activePrompt.id,
                                   dueWords: dueWords.map { Array($0.utf8) },
-                                  targetWords: activePrompt.targetWords.map { Array($0.utf8) })
+                                  targetWords: useDueWords ? [] : activePrompt.targetWords.map { Array($0.utf8) })
     }
 
     private func ownsVisit(_ expected: UUID?) -> Bool {
@@ -107,11 +265,35 @@ struct WritingStudioView: View {
 
     private func levelBinding(_ expected: UUID?) -> Binding<String> {
         Binding(get: { selectedLevel }, set: { proposed in
-            guard ownsVisit(expected), prompts.contains(where: { $0.level == proposed }),
+            guard ownsVisit(expected), !useDueWords, prompts.contains(where: { $0.level == proposed }),
                   proposed != selectedLevel else { return }
             invalidateAnalysis()
             selectedLevel = proposed
         })
+    }
+
+    private func trackBinding(_ expected: UUID?) -> Binding<Bool> {
+        Binding(get: { useDueWords }, set: { proposed in
+            guard ownsVisit(expected), proposed != useDueWords, !proposed || frozenDue.count >= 2 else { return }
+            invalidateAnalysis()
+            resetTimer()
+            useDueWords = proposed
+        })
+    }
+
+    private func topicBinding(_ expected: UUID?) -> Binding<WritingDueTopic> {
+        Binding(get: { topic }, set: { proposed in
+            guard ownsVisit(expected), useDueWords, proposed != topic else { return }
+            invalidateAnalysis()
+            resetTimer()
+            topic = proposed
+        })
+    }
+
+    private func resetTimer() {
+        timerTask?.cancel()
+        timerTask = nil
+        timer = WritingStudioTimer()
     }
 
     private func invalidateAnalysis() {
@@ -125,20 +307,44 @@ struct WritingStudioView: View {
     }
 
     private func revokeVisit() {
+        didAttemptVisit = true
         visit = nil
-        timerActive = false
-        timerTask?.cancel()
-        timerTask = nil
+        resetTimer()
         invalidateAnalysis()
+        frozenDue = []
+        useDueWords = false
+        userText = ""
     }
 
     private var dueWords: [String] {
-        guard ownsMountedStore else { return [] }
-        let now = Date.now
-        return flashcards
-            .filter { !$0.isKnownSkipped && $0.nextReviewAt <= now }
-            .prefix(5)
-            .map(\.headword)
+        ownsMountedStore && useDueWords ? frozenDue.map(\.headword) : []
+    }
+
+    private func beginVisitIfEligible() {
+        guard !didAttemptVisit, settings.plusActive, scenePhase == .active,
+              UIApplication.shared.applicationState == .active,
+              let owner, owner == currentOwner, owner.mode.languages.contains(.english) else { return }
+        didAttemptVisit = true
+        // Capture exact mounted owner's stored rows. Pending context or failed
+        // fetch does not qualify due words; ordinary generic advice remains.
+        let id = UUID()
+        visit = id
+        guard !modelContext.hasChanges else { return }
+        do {
+            let rows = try modelContext.fetch(FetchDescriptor<FlashcardProgress>()).map {
+                WritingDueCandidate(entryID: $0.entryId, lang: $0.lang, headword: $0.headword,
+                    state: $0.vocabState, stabilityDays: $0.stabilityDays,
+                    reviewedAt: $0.lastReviewedAt, dueAt: $0.nextReviewAt, repetitions: $0.repetitions,
+                    known: $0.isKnownSkipped, suspended: $0.isSuspended)
+            }
+            guard ownsVisit(id), !modelContext.hasChanges else { revokeVisit(); return }
+            frozenDue = WritingDuePolicy.select(rows, mode: owner.mode, now: .now)
+            useDueWords = frozenDue.count >= 2
+        } catch {
+            guard ownsVisit(id) else { revokeVisit(); return }
+            frozenDue = []
+            useDueWords = false
+        }
     }
 
     private let prompts: [WritingPrompt] = [
@@ -171,7 +377,17 @@ struct WritingStudioView: View {
 
     var body: some View {
         Group {
-            if !settings.plusActive {
+            if didCaptureOwner, let owner, owner == currentOwner, !owner.mode.languages.contains(.english) {
+                NavigationStack {
+                    VStack(spacing: 12) {
+                        Text(AppLanguage.localized("Choose an English study language first."))
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                        Button(AppLanguage.localized("Close")) { revokeVisit(); dismiss() }
+                    }
+                    .padding()
+                }
+            } else if !settings.plusActive {
                 StudyLockScreen(message: "Unlock Writing Studio, timed prompts and offline feedback.")
             } else if ownsMountedStore {
                 studio
@@ -190,14 +406,20 @@ struct WritingStudioView: View {
                 didCaptureOwner = true
                 owner = currentOwner
             }
-            if visit == nil, owner != nil, owner == currentOwner { visit = UUID() }
+            beginVisitIfEligible()
         }
         .onChange(of: currentOwner) { _, _ in
             if owner != currentOwner { revokeVisit() }
         }
         .onChange(of: settings.plusActive) { _, unlocked in
+            if unlocked { beginVisitIfEligible() }
+            else { revokeVisit() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { revokeVisit() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             revokeVisit()
-            if unlocked, owner != nil, owner == currentOwner { visit = UUID() }
         }
         .onDisappear { revokeVisit() }
     }
@@ -205,15 +427,25 @@ struct WritingStudioView: View {
     private var studio: some View {
         let renderedVisit = visit
         let renderedCheck = currentCheck
+        let renderedTimer = timer
         return NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Picker("Level", selection: levelBinding(renderedVisit)) {
-                        Text("A2").tag("A2")
-                        Text("B1").tag("B1")
-                        Text("IELTS").tag("IELTS")
+                    if frozenDue.count >= 2 {
+                        Picker("Writing task", selection: trackBinding(renderedVisit)) {
+                            Text("Due words").tag(true)
+                            Text("Prompt").tag(false)
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
+                    if !useDueWords {
+                        Picker("Level", selection: levelBinding(renderedVisit)) {
+                            Text("A2").tag("A2")
+                            Text("B1").tag("B1")
+                            Text("IELTS").tag("IELTS")
+                        }
+                        .pickerStyle(.segmented)
+                    }
 
                     if !dueWords.isEmpty {
                         AppCard(backgroundColor: AppTheme.accentSoft) {
@@ -224,24 +456,37 @@ struct WritingStudioView: View {
                                         .foregroundStyle(AppTheme.accent)
                                     Spacer()
                                     Button {
-                                        toggleTimer(renderedVisit)
+                                        toggleTimer(renderedVisit, generation: renderedTimer.generation, wasRunning: renderedTimer.running)
                                     } label: {
-                                        Text(timerActive ? "\(timerRemaining)s · Stop" : (timerRemaining < 60 ? "Resume \(timerRemaining)s" : "Start 60s"))
+                                        Text(timer.running ? "\(timer.displaySeconds)s · Stop" : (timer.displaySeconds > 0 && timer.displaySeconds < 60 ? "Resume \(timer.displaySeconds)s" : "Start 60s"))
                                             .font(.caption.monospacedDigit().bold())
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 5)
-                                            .background(timerActive ? Color.orange.opacity(0.2) : AppTheme.card, in: Capsule())
+                                            .background(timer.running ? Color.orange.opacity(0.2) : AppTheme.card, in: Capsule())
                                     }
                                     .buttonStyle(.adaptivePlain)
                                 }
+
+                                Text("Write one or two natural sentences using these stored words.")
+                                    .font(.subheadline)
+                                Picker("Topic", selection: topicBinding(renderedVisit)) {
+                                    ForEach(WritingDueTopic.allCases, id: \.self) { value in
+                                        Text(value.rawValue).tag(value)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
 
                                 Text(AppLanguage.localized("Writing Studio highlights word matches, not correct usage."))
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textSecondary)
 
+                                let matched = dueWords.filter { WritingDuePolicy.containsStored($0, in: userText) }.count
+                                Text("Word matches: \(matched)/\(dueWords.count)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(AppTheme.textSecondary)
                                 FlowLayout(spacing: 6) {
                                     ForEach(dueWords, id: \.self) { word in
-                                        let used = userText.lowercased().contains(word.lowercased())
+                                        let used = WritingDuePolicy.containsStored(word, in: userText)
                                         Text(word)
                                             .font(.caption.bold())
                                             .padding(.horizontal, 8)
@@ -255,27 +500,29 @@ struct WritingStudioView: View {
                         }
                     }
 
-                    AppCard {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(activePrompt.title)
-                                .font(.title3.bold())
-                            Text(activePrompt.promptText)
-                                .font(.subheadline)
-                                .foregroundStyle(AppTheme.textSecondary)
+                    if !useDueWords {
+                        AppCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(activePrompt.title)
+                                    .font(.title3.bold())
+                                Text(activePrompt.promptText)
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.textSecondary)
 
-                            FlowLayout(spacing: 6) {
-                                ForEach(activePrompt.targetWords, id: \.self) { w in
-                                    let used = userText.lowercased().contains(w.lowercased())
-                                    Text(w)
-                                        .font(.caption2.bold())
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(used ? AppTheme.accent.opacity(0.18) : AppTheme.cardSubtle, in: Capsule())
-                                        .foregroundStyle(used ? AppTheme.accent : AppTheme.textSecondary)
+                                FlowLayout(spacing: 6) {
+                                    ForEach(activePrompt.targetWords, id: \.self) { w in
+                                        let used = WritingDuePolicy.contains(w, in: userText)
+                                        Text(w)
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(used ? AppTheme.accent.opacity(0.18) : AppTheme.cardSubtle, in: Capsule())
+                                            .foregroundStyle(used ? AppTheme.accent : AppTheme.textSecondary)
+                                    }
                                 }
                             }
+                            .padding(14)
                         }
-                        .padding(14)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -285,13 +532,13 @@ struct WritingStudioView: View {
                             .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(AppTheme.border))
 
-                        let words = userText.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+                        let words = WritingDuePolicy.tokens(userText).count
                         HStack {
                             Text("Word count: \(words)")
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textSecondary)
                             Spacer()
-                            if timerRemaining == 0 {
+                            if useDueWords && timer.displaySeconds == 0 {
                                 Text("Time up — submit whenever ready!")
                                     .font(.caption.bold())
                                     .foregroundStyle(.orange)
@@ -357,26 +604,26 @@ struct WritingStudioView: View {
         }
     }
 
-    private func toggleTimer(_ expected: UUID?) {
-        guard ownsVisit(expected) else { return }
-        if timerActive {
-            timerActive = false
-            timerTask?.cancel()
+    private func toggleTimer(_ expected: UUID?, generation: UUID, wasRunning: Bool) {
+        guard ownsVisit(expected), useDueWords, frozenDue.count >= 2,
+              timer.generation == generation, timer.running == wasRunning else { return }
+        timerTask?.cancel()
+        timerTask = nil
+        let now = ProcessInfo.processInfo.systemUptime
+        if timer.running {
+            if !timer.pause(at: now) { revokeVisit() }
             return
         }
-        if timerRemaining == 0 {
-            timerRemaining = 60
-        }
-        timerActive = true
-        timerTask?.cancel()
+        guard timer.start(at: now) else { revokeVisit(); return }
+        let active = timer.generation
         timerTask = Task { @MainActor in
-            while ownsVisit(expected) && timerActive && timerRemaining > 0 && !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled && ownsVisit(expected) && timerActive else { break }
-                timerRemaining = max(0, timerRemaining - 1)
-                if timerRemaining == 0 {
-                    timerActive = false
-                }
+            while ownsVisit(expected) && useDueWords && timer.generation == active &&
+                  timer.running && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+                guard !Task.isCancelled, ownsVisit(expected), useDueWords,
+                      timer.generation == active, timer.running else { return }
+                if !timer.update(at: ProcessInfo.processInfo.systemUptime) { revokeVisit(); return }
             }
         }
     }
@@ -384,12 +631,11 @@ struct WritingStudioView: View {
     private func evaluateWriting(_ expected: WritingStudioCheck?) {
         guard let expected, expected.admits(currentCheck, isCancelled: false),
               !isAnalyzing, !userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        timerActive = false
         timerTask?.cancel()
+        timerTask = nil
+        if timer.running && !timer.pause(at: ProcessInfo.processInfo.systemUptime) { revokeVisit(); return }
 
         let textSnapshot = String(decoding: expected.draft, as: UTF8.self)
-        let dueSnapshot = expected.dueWords.map { String(decoding: $0, as: UTF8.self) }
-        let targetSnapshot = expected.targetWords.map { String(decoding: $0, as: UTF8.self) }
         let checkID = UUID()
         activeCheckID = checkID
         suggestions = nil
@@ -399,8 +645,10 @@ struct WritingStudioView: View {
         analysisTask = Task { @MainActor in
             let result = await WritingAnalyzer.analyzeAsync(
                 text: textSnapshot,
-                dueWords: dueSnapshot,
-                targetWords: targetSnapshot
+                // Preserve offline grammar-pattern advice. Presence is
+                // checked by the exact tokens above, not by analyzer score.
+                dueWords: [],
+                targetWords: []
             )
             // An obsolete completion must not clear a newer request.
             guard activeCheckID == checkID else { return }

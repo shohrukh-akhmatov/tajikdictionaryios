@@ -126,9 +126,9 @@ final class ColdOffer: CustomStringConvertible, CustomDebugStringConvertible, Cu
         return (token, deadline)
     }
 
-    var description: String { "<private cold offer>" }
-    var debugDescription: String { description }
-    var customMirror: Mirror { Mirror(self, children: ["redacted": true]) }
+    nonisolated var description: String { "<private cold offer>" }
+    nonisolated var debugDescription: String { description }
+    nonisolated var customMirror: Mirror { Mirror(self, children: ["redacted": true]) }
 }
 
 struct PrivateCallIngressHandoff: Identifiable, Equatable {

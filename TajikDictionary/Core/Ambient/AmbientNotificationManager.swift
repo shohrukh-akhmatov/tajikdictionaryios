@@ -1,6 +1,178 @@
 import Foundation
 import SwiftData
 import UserNotifications
+import UIKit
+
+/// Bounded, neutral local reminder planning. A stable civil-day anchor avoids
+/// resetting a two-day or weekly cadence on every foreground reschedule.
+enum AmbientLessonSchedulePlan {
+    static let legacyRequestId = "zabonomuz_daily_micro_lesson"
+    private static let prefix = legacyRequestId + ".neutral."
+    static let maxRequests = 7
+
+    static func owns(_ identifier: String) -> Bool {
+        if identifier == legacyRequestId { return true }
+        guard identifier.hasPrefix(prefix) else { return false }
+        let pieces = identifier.dropFirst(prefix.count).split(separator: ".", omittingEmptySubsequences: false)
+        guard pieces.count == 2, let generation = UUID(uuidString: String(pieces[0])),
+              generation.uuidString.lowercased() == String(pieces[0]),
+              let index = Int(pieces[1]), String(index) == String(pieces[1]) else { return false }
+        return (0..<maxRequests).contains(index)
+    }
+
+    static func identifiers(generation: UUID, count: Int) -> [String] {
+        guard (0...maxRequests).contains(count) else { return [] }
+        return (0..<count).map { prefix + generation.uuidString.lowercased() + "." + String($0) }
+    }
+
+    static func dates(
+        now: Date, calendar input: Calendar, hour requestedHour: Int, minute: Int, intervalDays: Int
+    ) -> [Date] {
+        guard [1, 2, 7].contains(intervalDays), (0..<24).contains(requestedHour),
+              (0..<60).contains(minute) else { return [] }
+        // A Gregorian civil-day recurrence is stable across locale preferences;
+        // the actual trigger still uses the user's current local time zone.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = input.timeZone
+        let hour = ZeroWillpowerEngine.isQuietHour(requestedHour)
+            ? ZeroWillpowerEngine.quietEndHour + 1 : requestedHour
+        let start = calendar.startOfDay(for: now)
+        guard let reference = calendar.date(from: DateComponents(year: 2001, month: 1, day: 1)),
+              let horizon = calendar.date(byAdding: .day, value: maxRequests, to: now)
+        else { return [] }
+
+        var result: [Date] = []
+        for offset in 0...maxRequests {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: start),
+                  let days = calendar.dateComponents([.day], from: reference, to: day).day,
+                  days % intervalDays == 0,
+                  let fire = calendar.date(bySettingHour: hour, minute: minute, second: 0,
+                                           of: day, matchingPolicy: .nextTime,
+                                           repeatedTimePolicy: .first, direction: .forward),
+                  calendar.isDate(fire, inSameDayAs: day), fire > now, fire <= horizon,
+                  !ZeroWillpowerEngine.isQuietHour(calendar.component(.hour, from: fire))
+            else { continue }
+            result.append(fire)
+            if result.count == maxRequests { break }
+        }
+        return result
+    }
+
+    static func authorizationAllowsSchedule(_ status: UNAuthorizationStatus) -> Bool {
+        status == .authorized || status == .provisional || status == .ephemeral
+    }
+}
+
+/// Each schedule attempt owns only its own unique request identifiers. An
+/// obsolete permission query or add completion cannot overwrite a successor.
+struct AmbientLessonGeneration {
+    private var current: UUID? = nil
+
+    mutating func begin() -> UUID {
+        let next = UUID()
+        current = next
+        return next
+    }
+
+    func matches(_ generation: UUID) -> Bool {
+        current == generation
+    }
+}
+
+/// The application preference is distinct from OS authorization. A revision
+/// changes even across an OFF -> ON or owner-away-and-back transition.
+struct AmbientReminderPreferences: Equatable {
+    let revision: UUID
+    let enabled: Bool
+    let anchor: RoutineAnchor
+    let cadence: NotificationCadence
+    let lockScreenPrivate: Bool
+}
+
+struct AmbientReminderPermissionScope: Equatable {
+    let owner: WordGameMountedOwner
+    let visit: UUID
+    let localeRevision: UUID
+    let preferenceRevision: UUID
+}
+
+/// Retiring authority never releases the outstanding OS request early.
+/// Only its exact completion can drain the latch and allow a successor.
+struct AmbientReminderPermissionGate<Scope: Equatable> {
+    struct Request: Equatable {
+        let id: UUID
+        let scope: Scope
+    }
+
+    private(set) var outstanding: Request?
+    private(set) var authorizedRequest: Request?
+
+    mutating func begin(rendered: Scope?, current: Scope?, foreground: Bool) -> Request? {
+        guard outstanding == nil, foreground, let rendered, rendered == current else { return nil }
+        let request = Request(id: UUID(), scope: rendered)
+        outstanding = request
+        authorizedRequest = request
+        return request
+    }
+
+    func permits(_ request: Request, current: Scope?, foreground: Bool) -> Bool {
+        foreground && outstanding == request && authorizedRequest == request && current == request.scope
+    }
+
+    mutating func retire() { authorizedRequest = nil }
+
+    mutating func finish(_ request: Request, current: Scope?, foreground: Bool, granted: Bool) -> Bool {
+        guard outstanding == request else { return false }
+        let accepted = granted && permits(request, current: current, foreground: foreground)
+        outstanding = nil
+        authorizedRequest = nil
+        return accepted
+    }
+}
+
+struct AmbientReminderScheduleAuthority: Equatable {
+    let preferences: AmbientReminderPreferences
+    let owner: WordGameMountedOwner?
+    let repository: ObjectIdentifier?
+    let rootVisit: UUID?
+    let language: AppLanguage
+
+    var eligible: Bool {
+        preferences.enabled && owner != nil && repository != nil && rootVisit != nil
+    }
+}
+
+enum AmbientReminderForeground {
+    static func permits(sceneActive: Bool, applicationActive: Bool, sceneCount: Int,
+                        foregroundScene: Bool, keyWindowCount: Int) -> Bool {
+        sceneActive && applicationActive && sceneCount == 1 && foregroundScene && keyWindowCount == 1
+    }
+
+    @MainActor
+    static func isCurrent(sceneActive: Bool) -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.count == 1 ? scenes.first : nil
+        return permits(sceneActive: sceneActive, applicationActive: UIApplication.shared.applicationState == .active,
+                       sceneCount: scenes.count, foregroundScene: scene?.activationState == .foregroundActive,
+                       keyWindowCount: scene?.windows.filter(\.isKeyWindow).count ?? 0)
+    }
+}
+
+struct AmbientReminderTaskKey: Equatable {
+    let authority: AmbientReminderScheduleAuthority
+    let foreground: Bool
+    let foregroundRevision: UUID
+}
+
+enum AmbientReminderScheduleDisposition: Equatable {
+    case cancel, preserve, replace
+
+    static func choose(eligible: Bool, foreground: Bool, sameStableAuthority: Bool) -> Self {
+        if !eligible { return .cancel }
+        if foreground { return .replace }
+        return sameStableAuthority ? .preserve : .cancel
+    }
+}
 
 /// Manages local practice reminders; interactive review is withheld until ownership is verified.
 @MainActor
@@ -10,8 +182,12 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
     static let categoryId = "AMBIENT_MICRO_LESSON"
     static let knowActionId = "KNOW_WORD"
     static let revealActionId = "REVEAL_MEANING"
-    private static let requestId = "zabonomuz_daily_micro_lesson"
     private static let trialReminderRequestId = "zabonomuz_trial_end_reminder"
+    private var lessonGeneration = AmbientLessonGeneration()
+    private var lessonRequestIds: [String] = []
+    private var activeLessonAuthority: AmbientReminderScheduleAuthority?
+    private var stableLessonAuthority: AmbientReminderScheduleAuthority?
+    private var explicitPermissionID: UUID?
 
     private override init() {
         super.init()
@@ -26,52 +202,145 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
             options: []
         )
         let center = UNUserNotificationCenter.current()
-        center.setNotificationCategories([category])
         center.delegate = self
+        Task { @MainActor in
+            // Keep categories installed by unrelated app features.
+            let existing = await center.notificationCategories()
+            var categories = Set(existing.filter { $0.identifier != Self.categoryId })
+            categories.insert(category)
+            center.setNotificationCategories(categories)
+        }
+    }
+
+    /// Call only from a direct, current user permission choice. Background
+    /// schedule refreshes never invoke this or prompt for OS authorization.
+    func requestLessonAuthorizationFromExplicitAction(stillCurrent: @MainActor () -> Bool) async -> Bool {
+        // The caller captures the exact direct user action, mounted owner and
+        // generation before awaiting. A cancelled or superseded action must
+        // never initiate a prompt or advertise permission success.
+        guard explicitPermissionID == nil, !Task.isCancelled, stillCurrent() else { return false }
+        let permissionID = UUID()
+        explicitPermissionID = permissionID
+        defer { if explicitPermissionID == permissionID { explicitPermissionID = nil } }
+        let center = UNUserNotificationCenter.current()
+        let authorization = await center.notificationSettings()
+        guard !Task.isCancelled, stillCurrent() else { return false }
+        let status = authorization.authorizationStatus
+        guard status == .notDetermined else {
+            return AmbientLessonSchedulePlan.authorizationAllowsSchedule(status)
+        }
+        guard !Task.isCancelled, stillCurrent() else { return false }
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        guard !Task.isCancelled, stillCurrent() else { return false }
+        return granted
+    }
+
+    private func cancelLessonRequests(_ center: UNUserNotificationCenter, ids: [String]) {
+        guard !ids.isEmpty else { return }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
+    private func currentLessonGeneration(_ generation: UUID, stillCurrent: @MainActor () -> Bool) -> Bool {
+        lessonGeneration.matches(generation) && !Task.isCancelled && stillCurrent()
+    }
+
+    /// Explicit OFF is synchronous with the stored preference; no repository,
+    /// foreground callback, or later scheduling result can keep known IDs alive.
+    func revokeLessonImmediately(rootVisit: UUID? = nil) {
+        if let rootVisit, activeLessonAuthority?.rootVisit != rootVisit { return }
+        _ = lessonGeneration.begin()
+        cancelLessonRequests(UNUserNotificationCenter.current(),
+                             ids: lessonRequestIds + [AmbientLessonSchedulePlan.legacyRequestId])
+        lessonRequestIds = []
+        activeLessonAuthority = nil
+        stableLessonAuthority = nil
     }
 
     func scheduleDailyLesson(
-        enabled: Bool,
-        anchor: RoutineAnchor,
-        cadence: NotificationCadence,
-        lockScreenPrivate: Bool,
-        repository: DictionaryRepository?,
-        studyMode: DictionaryMode
+        key: AmbientReminderTaskKey,
+        stillCurrent: @MainActor () -> Bool,
+        onAuthorizationUnavailable: @MainActor () -> Void
     ) async {
+        guard !Task.isCancelled, stillCurrent() else { return }
+        let authority = key.authority
+        let disposition = AmbientReminderScheduleDisposition.choose(
+            eligible: authority.eligible, foreground: key.foreground,
+            sameStableAuthority: stableLessonAuthority == authority
+        )
+        // Backgrounding alone must not erase already accepted neutral reminders.
+        // Any owner/preferences/repository invalidation does revoke them.
+        guard disposition != .preserve else { return }
+        let generation = lessonGeneration.begin()
         let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [Self.requestId])
-        guard enabled, let repository else { return }
+        activeLessonAuthority = authority
+        stableLessonAuthority = nil
+        cancelLessonRequests(center, ids: lessonRequestIds + [AmbientLessonSchedulePlan.legacyRequestId])
+        lessonRequestIds = []
 
-        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-        guard granted, !Task.isCancelled else { return }
+        let pending = await center.pendingNotificationRequests()
+        guard currentLessonGeneration(generation, stillCurrent: stillCurrent) else { return }
+        cancelLessonRequests(center, ids: pending.map(\.identifier).filter(AmbientLessonSchedulePlan.owns))
+        let delivered = await center.deliveredNotifications()
+        guard currentLessonGeneration(generation, stillCurrent: stillCurrent) else { return }
+        cancelLessonRequests(center, ids: delivered.map { $0.request.identifier }.filter(AmbientLessonSchedulePlan.owns))
+        guard disposition == .replace else { return }
 
-        let candidates = (try? await repository.learningCandidates(mode: studyMode, limit: 15)) ?? []
-        guard !Task.isCancelled, let pick = candidates.first else { return }
-
-        var hour = anchor.defaultHour
-        if ZeroWillpowerEngine.isQuietHour(hour) {
-            hour = ZeroWillpowerEngine.quietEndHour + 1
+        let authorization = await center.notificationSettings()
+        guard currentLessonGeneration(generation, stillCurrent: stillCurrent) else { return }
+        guard AmbientLessonSchedulePlan.authorizationAllowsSchedule(authorization.authorizationStatus) else {
+            // Read permission only. Never prompt from a Root refresh.
+            onAuthorizationUnavailable()
+            return
         }
-        var dateComponents = DateComponents()
-        dateComponents.hour = hour
-        dateComponents.minute = anchor.defaultMinute
 
-        let content = UNMutableNotificationContent()
-        content.title = lockScreenPrivate ? AppLanguage.localized("Today") : pick.headword
-        content.subtitle = ""
-        content.body = AppLanguage.localized("Practice")
-        content.categoryIdentifier = Self.categoryId
-        content.userInfo = [
-            "entryId": pick.entryId,
-            "lang": pick.language.rawValue,
-            "headword": pick.headword,
-            "preview": pick.preview,
-            "cadenceIntervalDays": cadence.intervalDays,
-        ]
+        // No dictionary lookup, word, profile data, or legacy interaction
+        // enters this neutral, bounded local notification.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = Calendar.current.timeZone
+        let dates = AmbientLessonSchedulePlan.dates(
+            now: Date(), calendar: calendar, hour: authority.preferences.anchor.defaultHour,
+            minute: authority.preferences.anchor.defaultMinute, intervalDays: authority.preferences.cadence.intervalDays
+        )
+        let ids = AmbientLessonSchedulePlan.identifiers(generation: generation, count: dates.count)
+        guard ids.count == dates.count, currentLessonGeneration(generation, stillCurrent: stillCurrent) else { return }
+        lessonRequestIds = ids
 
-        let trigger = UNCalendarNotificationTrigger(dateMatching: dateComponents, repeats: true)
-        let request = UNNotificationRequest(identifier: Self.requestId, content: content, trigger: trigger)
-        try? await center.add(request)
+        var allAccepted = true
+        for (id, date) in zip(ids, dates) {
+            guard currentLessonGeneration(generation, stillCurrent: stillCurrent) else {
+                cancelLessonRequests(center, ids: ids)
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = AppLanguage.localized("Today")
+            content.body = AppLanguage.localized("Practice")
+            content.categoryIdentifier = Self.categoryId
+            var components = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+            components.timeZone = calendar.timeZone
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            let request = UNNotificationRequest(identifier: id, content: content, trigger: trigger)
+            do {
+                try await center.add(request)
+            } catch {
+                allAccepted = false
+            }
+            if !currentLessonGeneration(generation, stillCurrent: stillCurrent) {
+                cancelLessonRequests(center, ids: ids)
+                return
+            }
+        }
+        guard currentLessonGeneration(generation, stillCurrent: stillCurrent) else {
+            cancelLessonRequests(center, ids: ids)
+            return
+        }
+        // Partial admission is not a completed stable schedule. Retire that
+        // generation rather than claiming background preservation.
+        if allAccepted { stableLessonAuthority = authority }
+        else {
+            cancelLessonRequests(center, ids: ids)
+            lessonRequestIds = []
+        }
     }
 
     nonisolated static func trialReminderDelaySeconds(trialDays: Int = 7, leadDays: Int = 2) -> TimeInterval {

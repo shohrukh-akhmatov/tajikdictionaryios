@@ -2,19 +2,13 @@ import XCTest
 @testable import TajikDictionary
 
 final class DuelWordEngineTests: XCTestCase {
-    private static var repoRootURL: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     private func loadEngine() throws -> DuelWordEngine {
-        let url = Self.repoRootURL.appendingPathComponent("shared/dist/duel_lexicon_v2.json")
+        let url = try PortableXCTestResources.app("duel_lexicon_v2", ext: "json")
         return try DuelWordEngine(url: url)
     }
 
     func testMatchesAllSharedLetterVectors() throws {
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/duel_letter_vectors.json")
+        let url = try PortableXCTestResources.vector("duel_letter_vectors", ext: "json")
         let data = try Data(contentsOf: url)
         let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])
@@ -126,7 +120,7 @@ extension DuelWordEngineTests {
     func testEnglishOriginalInputMustBeASCIIBeforeNormalization() throws {
         let engine = try loadEngine()
         let invalid = [
-            " apple", "apple ", "apple\n", "\tapple", "a\u{0301}pple", "ápple",
+            " apple", "apple  ", "app le", "apple\n", "\tapple", "a\u{0301}pple", "ápple",
             "аpple", "apple0", "apple\u{200B}", "𝖆pple", ""
         ]
         for input in invalid {
@@ -147,6 +141,59 @@ extension DuelWordEngineTests {
                                                         requiredLetter: "a", usedLemmaIds: []) else {
             return XCTFail("Expected ASCII Apple to remain accepted")
         }
+        guard case .accepted(let norm, _, _, _, _, _, _, _) = engine.validateLocalMove(
+            lang: "en", rawInput: "Apple ", requiredLetter: "a", usedLemmaIds: []
+        ) else {
+            return XCTFail("Expected single trailing ASCII space to be accepted")
+        }
+        XCTAssertEqual(norm, "apple")
+    }
+
+    func testDuelTurnDurationsAndDownloadURLFallback() {
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "per_turn_60s"), 60)
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "per_turn_45s"), 45)
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "per_turn_30s"), 30)
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "unknown"), 45)
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "untimed"), 0)
+
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "en-US").absoluteString, "https://jahon.web.app/download/?lang=en")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "tg-TJ").absoluteString, "https://jahon.web.app/download/?lang=tg")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "ru-RU").absoluteString, "https://jahon.web.app/download/?lang=ru")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "uz_UZ").absoluteString, "https://jahon.web.app/download/?lang=uz")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "fr-FR").absoluteString, "https://jahon.web.app/download/?lang=ru")
+        XCTAssertEqual(AppLinks.downloadURL(forLanguageCode: "").absoluteString, "https://jahon.web.app/download/?lang=ru")
+    }
+
+    func testOpaqueFormIdRoundTripForBaseAndInflectedForms() throws {
+        let engine = try loadEngine()
+        guard case .accepted(let baseNorm, let baseDisp, let baseId, let baseNext, let baseInf, _, _, _) =
+            engine.validateLocalMove(lang: "en", rawInput: "apple", requiredLetter: "a", usedLemmaIds: []) else {
+            return XCTFail("Expected apple to be accepted")
+        }
+        XCTAssertFalse(baseInf)
+        let baseFormId = engine.opaqueFormId(lang: "en", normWord: baseNorm, lemmaEntryId: baseId, isInflectedForm: baseInf)
+        XCTAssertEqual(baseFormId, "en:w:\(baseId)")
+        let resolvedBase = try XCTUnwrap(engine.resolveApprovedForm(lang: "en", formIdOrText: baseFormId, lemmaEntryId: baseId))
+        XCTAssertEqual(resolvedBase.normWord, baseNorm)
+        XCTAssertEqual(resolvedBase.displayWord, baseDisp)
+        if case .invalid(let r) = engine.verifyPeerMove(
+            lang: "en", submittedText: resolvedBase.normWord, expectedStartLetter: "a",
+            claimedLemmaEntryId: baseId, claimedNextLetter: baseNext, usedLemmaIds: []
+        ) {
+            XCTFail("Resolved base form should verify cleanly, got \(r)")
+        }
+
+        guard case .accepted(let infNorm, _, let infId, let infNext, let isInf, _, _, _) =
+            engine.validateLocalMove(lang: "en", rawInput: "books", requiredLetter: "b", usedLemmaIds: []) else {
+            return XCTFail("Expected inflected books to be accepted")
+        }
+        XCTAssertTrue(isInf)
+        let infFormId = engine.opaqueFormId(lang: "en", normWord: infNorm, lemmaEntryId: infId, isInflectedForm: isInf)
+        XCTAssertTrue(infFormId.hasPrefix("en:i:\(infId):"), "Unexpected inflection formId \(infFormId)")
+        let resolvedInf = try XCTUnwrap(engine.resolveApprovedForm(lang: "en", formIdOrText: infFormId, lemmaEntryId: infId))
+        XCTAssertEqual(resolvedInf.normWord, "books")
+        XCTAssertEqual(infNext, "s")
+        XCTAssertNil(engine.resolveApprovedForm(lang: "en", formIdOrText: "en:w:999999999", lemmaEntryId: 999999999))
     }
 
     func testBotCanMissWithoutFabricatingAnInvalidWord() throws {

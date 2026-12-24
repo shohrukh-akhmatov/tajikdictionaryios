@@ -118,10 +118,10 @@ final class StrictAppLinkTests: XCTestCase {
         let base = "https://jahon.web.app/duel/private"
         let query = "?lang=en&fmt=classic"
         let fragment = "#p-\(token)"
-        // For bytes 0...31 the final base64url character is w. Changing it
-        // to x keeps payload bits but changes unused padding bits.
-        XCTAssertTrue(token.hasSuffix("w"))
-        let badPadBits = String(token.dropLast()) + "x"
+        // For bytes 0...31 the final base64url character is 8. Changing it
+        // to 9 keeps payload bits but changes unused padding bits.
+        XCTAssertTrue(token.hasSuffix("8"))
+        let badPadBits = String(token.dropLast()) + "9"
         let rejects = [
             base + query,
             base + query + "#",

@@ -23,6 +23,7 @@ struct StickyBannerAd: View {
     var body: some View {
         VStack(spacing: 0) {
             if isActive,
+               let authority = ads.captureAdLoadTicket(),
                ads.canShowAds,
                !ads.isAdsSuppressed,
                !(settings?.adsRemovedEffective ?? false),
@@ -32,7 +33,8 @@ struct StickyBannerAd: View {
                 let isEntry = ads.entryScreensVisible > 0
                 let slot = isEntry ? AdConfig.entryBanner : AdConfig.banner
                 if !slot.yandex.isEmpty || !slot.admob.isEmpty {
-                    WaterfallBannerSlot(slot: slot, isHidden: keyboardVisible)
+                    WaterfallBannerSlot(slot: slot, isHidden: keyboardVisible, authority: authority)
+                        .id(ObjectIdentifier(authority))
                         .id(isEntry) // fresh waterfall when the ad unit changes
                 }
             }
@@ -49,14 +51,16 @@ struct StickyBannerAd: View {
 private struct WaterfallBannerSlot: View {
     let slot: AdConfig.Slot
     let isHidden: Bool
+    let authority: AdsManager.AdultAuthority
 
     @State private var width = 0
     @State private var waterfall: BannerWaterfallState
     @State private var loadedHeight: CGFloat = 0
 
-    init(slot: AdConfig.Slot, isHidden: Bool) {
+    init(slot: AdConfig.Slot, isHidden: Bool, authority: AdsManager.AdultAuthority) {
         self.slot = slot
         self.isHidden = isHidden
+        self.authority = authority
         _waterfall = State(
             initialValue: BannerWaterfallState.initial(
                 tryYandex: AdsAvailability.shared.shouldTryYandex,
@@ -84,6 +88,7 @@ private struct WaterfallBannerSlot: View {
             ZStack(alignment: .top) {
                 if width >= Self.minWidth, waterfall.provider != .exhausted {
                     BannerHost(
+                        authority: authority,
                         provider: waterfall.provider,
                         slot: slot,
                         width: CGFloat(width),
@@ -140,6 +145,7 @@ private struct WaterfallBannerSlot: View {
     }
 
     private func handle(_ event: BannerWaterfallEvent) {
+        guard AdsManager.shared.isAdLoadCurrent(authority) else { return }
         let previous = waterfall
         let next = BannerWaterfall.reduce(previous, event, hasGoogleUnit: !slot.admob.isEmpty)
         guard next != previous else { return }
@@ -164,6 +170,7 @@ private struct LegKey: Hashable {
 
 /// Hosts exactly one network's banner view for one waterfall leg.
 private struct BannerHost: UIViewRepresentable {
+    let authority: AdsManager.AdultAuthority
     let provider: BannerProvider
     let slot: AdConfig.Slot
     let width: CGFloat
@@ -172,16 +179,21 @@ private struct BannerHost: UIViewRepresentable {
     let onHeight: @MainActor (CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(attemptId: attemptId, onEvent: onEvent, onHeight: onHeight)
+        Coordinator(authority: authority, attemptId: attemptId, onEvent: onEvent, onHeight: onHeight)
     }
 
     func makeUIView(context: Context) -> UIView {
         let container = UIView()
         container.clipsToBounds = true
         let coordinator = context.coordinator
+        guard AdsManager.shared.mayDispatchAdLoad(authority) else {
+            coordinator.isActive = false
+            return container
+        }
         switch provider {
         case .yandex:
             let view = BannerAdView(adSize: BannerAdSize.sticky(containerWidth: width))
+            coordinator.yandexView = view
             view.delegate = coordinator
             install(view, in: container)
             view.loadAd(with: AdRequest(adUnitID: slot.yandex))
@@ -199,6 +211,11 @@ private struct BannerHost: UIViewRepresentable {
     }
 
     func updateUIView(_ container: UIView, context: Context) {
+        guard AdsManager.shared.isAdLoadCurrent(authority) else {
+            context.coordinator.isActive = false
+            container.subviews.forEach { $0.removeFromSuperview() }
+            return
+        }
         context.coordinator.onEvent = onEvent
         context.coordinator.onHeight = onHeight
     }
@@ -221,21 +238,25 @@ private struct BannerHost: UIViewRepresentable {
     final class Coordinator: NSObject, BannerAdViewDelegate, BannerViewDelegate {
         var onEvent: @MainActor (BannerWaterfallEvent) -> Void
         var onHeight: @MainActor (CGFloat) -> Void
+        weak var yandexView: BannerAdView?
         var isActive = true
         private let attemptId: Int
+        private let authority: AdsManager.AdultAuthority
 
         init(
+            authority: AdsManager.AdultAuthority,
             attemptId: Int,
             onEvent: @escaping @MainActor (BannerWaterfallEvent) -> Void,
             onHeight: @escaping @MainActor (CGFloat) -> Void
         ) {
+            self.authority = authority
             self.attemptId = attemptId
             self.onEvent = onEvent
             self.onHeight = onHeight
         }
 
         private func send(_ event: BannerWaterfallEvent, height: CGFloat? = nil) {
-            guard isActive else { return }
+            guard isActive, AdsManager.shared.isAdLoadCurrent(authority) else { return }
             if let height { onHeight(height) }
             onEvent(event)
         }
@@ -251,8 +272,8 @@ private struct BannerHost: UIViewRepresentable {
         // Yandex
         nonisolated func bannerAdViewDidLoad(_ adView: BannerAdView) {
             runOnMain { [weak self] in
-                guard let self else { return }
-                self.send(.yandexLoaded(attemptId: self.attemptId), height: adView.adContentSize().height)
+                guard let self, self.isActive, let view = self.yandexView else { return }
+                self.send(.yandexLoaded(attemptId: self.attemptId), height: view.adContentSize().height)
             }
         }
 

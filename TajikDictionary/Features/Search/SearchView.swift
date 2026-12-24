@@ -52,68 +52,17 @@ struct SearchView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var navigationPath = NavigationPath()
     @State private var supportPayload: SupportEmailPayload?
-    @State private var voice = VoiceRecognizer()
-    @State private var voiceVisit: UUID?
-    @State private var voiceRevision = UUID()
-    @State private var voiceNoticeRoute: VoiceSearchRouteReceipt?
     @State private var selectedPosFilter: PartOfSpeech? = nil
     @State private var activeSegment: DictionarySegment = .explore
     @State private var picturedWordReveal: PicturedWordReveal?
     @State private var photoOCRReceipt: PhotoOCRRouteReceipt?
     @State private var photoOCRMount: UUID?
 
-    /// Voice Search is offered only for a currently supported and available local model.
-    private var voiceLocale: String? {
-        [settings.mode.partner, settings.mode.base]
-            .compactMap(\.speechLocaleIdentifier)
-            .first { VoiceRecognizer.isLocalRecognitionAvailable($0) }
-    }
-
-    private var voiceStopLabel: String {
-        switch settings.appLanguage {
-        case .english: "Stop voice search"
-        case .russian: "Остановить голосовой поиск"
-        case .tajik: "Қатъ кардани ҷустуҷӯи овозӣ"
-        case .uzbek: "Ovozli qidiruvni to‘xtatish"
-        }
-    }
-
-    private var voiceUnavailableLabel: String {
-        switch settings.appLanguage {
-        case .english: "Voice search unavailable. Type instead."
-        case .russian: "Голосовой поиск недоступен. Введите слово вручную."
-        case .tajik: "Ҷустуҷӯи овозӣ дастрас нест. Калимаро нависед."
-        case .uzbek: "Ovozli qidiruv mavjud emas. So‘zni yozib qidiring."
-        }
-    }
-
     @MainActor
-    private func voiceRoute(locale: String, checkLocalAvailability: Bool = true) -> VoiceSearchRouteReceipt? {
-        guard let visit = voiceVisit, scenePhase == .active,
-              UIApplication.shared.applicationState == .active,
-              navigationPath.isEmpty, supportPayload == nil, photoOCRReceipt == nil,
-              !checkLocalAvailability || voiceLocale == locale,
-              let origin = PhotoOCRRouteOrigin.capture(settings: settings, context: modelContext,
-                                                       mountedOrigin: savedWordOrigin, repository: repository),
-              let savedWordOrigin,
-              origin.owner.owner.profileID.utf8.elementsEqual(settings.activeProfileId.utf8),
-              origin.owner.owner.profileID.utf8.elementsEqual(savedWordOrigin.profileID.utf8)
-        else { return nil }
-        return .init(origin: origin, visit: visit, revision: voiceRevision,
-                     appLanguage: settings.appLanguage, segment: activeSegment,
-                     locale: locale, queryBytes: Data(query.utf8))
-    }
-
-    @MainActor
-    private func retireVoiceRoute() {
-        voiceRevision = UUID()
-        voiceNoticeRoute = nil
-        if let attempt = voice.currentAttempt { voice.cancel(attempt) }
-    }
+    private func retireVoiceRoute() {}
 
     @MainActor
     private func editQuery(_ next: String) {
-        retireVoiceRoute()
         query = next
     }
 
@@ -135,11 +84,6 @@ struct SearchView: View {
             settings: settings, context: modelContext, mountedOrigin: savedWordOrigin, repository: repository
         )
         let renderedOCRMount = photoOCRMount
-        let renderedVoiceVisit = voiceVisit
-        let renderedVoiceLocale = voiceLocale
-        let renderedVoiceRoute = renderedVoiceLocale.flatMap { voiceRoute(locale: $0) }
-        let renderedVoiceAttempt = voice.currentAttempt
-        let renderedVoiceAction = voice.actionEpoch
         NavigationStack(path: $navigationPath) {
             VStack(spacing: 0) {
                 VStack(spacing: 10) {
@@ -165,39 +109,6 @@ struct SearchView: View {
                             }
                             .buttonStyle(.adaptivePlain)
                             .accessibilityLabel(AppLanguage.localized("Clear"))
-                        }
-
-                        if let attempt = renderedVoiceAttempt {
-                            Button {
-                                guard voice.currentAttempt == attempt else { return }
-                                if let route = renderedVoiceRoute, route.matches(voiceRoute(locale: route.locale)) {
-                                    voice.stop(attempt)
-                                } else {
-                                    voice.cancel(attempt)
-                                }
-                            } label: {
-                                Image(systemName: "stop.circle.fill")
-                                    .foregroundStyle(AppTheme.accent)
-                            }
-                            .buttonStyle(.adaptivePlain)
-                            .accessibilityLabel(voice.isListening ? voiceStopLabel : AppLanguage.localized("Cancel"))
-                        } else if let route = renderedVoiceRoute, !voice.isPermissionDraining {
-                            Button {
-                                guard voice.currentAttempt == nil, renderedVoiceAction == voice.actionEpoch,
-                                      route.matches(voiceRoute(locale: route.locale)) else { return }
-                                voiceNoticeRoute = route
-                                voice.start(localeIdentifier: route.locale, renderedEpoch: renderedVoiceAction, isCurrent: {
-                                    route.matches(voiceRoute(locale: route.locale))
-                                }) { spoken in
-                                    guard route.matches(voiceRoute(locale: route.locale)) else { return }
-                                    editQuery(spoken)
-                                }
-                            } label: {
-                                Image(systemName: "mic.fill")
-                                    .foregroundStyle(AppTheme.textSecondary)
-                            }
-                            .buttonStyle(.adaptivePlain)
-                            .accessibilityLabel(AppLanguage.localized("Voice search"))
                         }
 
                         Button {
@@ -226,13 +137,6 @@ struct SearchView: View {
                                 lineWidth: 1
                             )
                     )
-
-                    if case .unavailable = voice.state, let notice = voiceNoticeRoute,
-                       notice.matches(voiceRoute(locale: notice.locale, checkLocalAvailability: false)) {
-                        Text(verbatim: voiceUnavailableLabel)
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
 
                     SpecialCharKeyboardBar(
                         targetLanguage: settings.mode.languages.contains(.tajik)
@@ -282,13 +186,8 @@ struct SearchView: View {
         }
         .onAppear {
             if photoOCRMount == nil { photoOCRMount = UUID() }
-            if voiceVisit == nil { voiceVisit = UUID(); voiceRevision = UUID() }
         }
         .onDisappear {
-            if renderedVoiceVisit == voiceVisit {
-                retireVoiceRoute()
-                voiceVisit = nil
-            }
             if renderedOCRMount == photoOCRMount {
                 photoOCRReceipt = nil
                 photoOCRMount = nil

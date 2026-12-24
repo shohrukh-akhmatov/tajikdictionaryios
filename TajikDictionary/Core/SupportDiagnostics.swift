@@ -13,7 +13,7 @@ struct SupportEmailPayload: Identifiable {
 enum SupportDiagnostics {
     static let supportEmail = "shohlabs.dev@gmail.com"
 
-    static func buildSummary(extraContext: [(String, String)] = []) -> String {
+    @MainActor static func buildSummary(extraContext: [(String, String)] = []) -> String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = info?["CFBundleVersion"] as? String ?? "1"
@@ -53,7 +53,7 @@ enum SupportDiagnostics {
         return comps.url
     }
 
-    private static func deviceIdentifier() -> String {
+    @MainActor private static func deviceIdentifier() -> String {
         var systemInfo = utsname()
         uname(&systemInfo)
         let machine = withUnsafePointer(to: &systemInfo.machine) {

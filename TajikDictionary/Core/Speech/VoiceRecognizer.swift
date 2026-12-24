@@ -166,9 +166,19 @@ final class VoiceRecognizer {
         hardwareAttempt = attempt
         self.recognizer = recognizer
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            let sessionError: Error? = await withCheckedContinuation { continuation in
+                AudioSessionCoordinator.shared.activate(
+                    category: .record,
+                    mode: .measurement,
+                    options: .duckOthers
+                ) { error in
+                    continuation.resume(returning: error)
+                }
+            }
+            if let sessionError { throw sessionError }
+            guard !Task.isCancelled, authorized(attempt), hardwareAttempt == attempt else {
+                cancel(attempt); return
+            }
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
@@ -276,7 +286,7 @@ final class VoiceRecognizer {
         hardwareAttempt = nil
         if Self.activeHardwareAttempt == attempt {
             Self.activeHardwareAttempt = nil
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            AudioSessionCoordinator.shared.deactivate(options: .notifyOthersOnDeactivation)
         }
     }
 
@@ -291,14 +301,7 @@ final class VoiceRecognizer {
     }
 
     private static func requestMicrophoneAuthorization() async -> Bool {
-        if #available(iOS 17.0, *) {
-            return await AVAudioApplication.requestRecordPermission()
-        }
-        return await withCheckedContinuation { continuation in
-            AVAudioSession.sharedInstance().requestRecordPermission { granted in
-                continuation.resume(returning: granted)
-            }
-        }
+        await AVAudioApplication.requestRecordPermission()
     }
 
     // MARK: - Pronunciation scoring

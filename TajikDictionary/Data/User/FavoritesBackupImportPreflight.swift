@@ -42,6 +42,43 @@ enum FavoritesBackupImportPreflight {
         }
     }
 
+    /// Syntax-only reuse of the bounded strict reader; callers still own their
+    /// typed shape and semantic admission. No backup classification changes.
+    static func hasStrictJSONShape(_ data: Data, maxBytes: Int,
+                                   canonicalIntegerFields: Set<String> = [],
+                                   requireASCIIKeys: Bool = false) -> Bool {
+        guard maxBytes > 0, maxBytes <= Self.maxBytes, !data.isEmpty, data.count <= maxBytes else { return false }
+        var reader = BackupPreflightJSONReader(bytes: Array(data))
+        guard let document = reader.document() else { return false }
+        if canonicalIntegerFields.isEmpty && !requireASCIIKeys { return true }
+
+        func exactInteger(_ value: BackupPreflightJSON) -> Bool {
+            guard let lexeme = value.number, let parsed = Int64(lexeme) else { return false }
+            return String(parsed) == lexeme
+        }
+        func validIntegers(_ value: BackupPreflightJSON) -> Bool {
+            if let object = value.object {
+                for (rawKey, child) in object.fields {
+                    // Selected journal schemas have only exact ASCII field names.
+                    // Reject canonical-equivalent Unicode aliases before a Swift
+                    // String-keyed Foundation object can merge them.
+                    if requireASCIIKeys && !rawKey.allSatisfy({ $0 < 128 }) { return false }
+                    let key = String(decoding: rawKey, as: UTF8.self)
+                    if canonicalIntegerFields.contains(key) {
+                        if let elements = child.array {
+                            guard elements.allSatisfy(exactInteger) else { return false }
+                        } else if !exactInteger(child) { return false }
+                    }
+                    guard validIntegers(child) else { return false }
+                }
+            } else if let elements = value.array {
+                guard elements.allSatisfy(validIntegers) else { return false }
+            }
+            return true
+        }
+        return validIntegers(document)
+    }
+
     /// Strict raw Settings registry identity extraction using this same bounded
     /// JSON reader. No LearnerProfile decoder defaults, duplicate-key fallback,
     /// rounded numeric timestamps or changes to legacy backup classification.

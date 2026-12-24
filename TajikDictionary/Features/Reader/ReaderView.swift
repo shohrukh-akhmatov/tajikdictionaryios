@@ -3,12 +3,139 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+/** A generic word tap carries the same immutable Reader source as a practice tap. */
+struct ReaderWordLookupSource {
+    let owner: WordGameLaunchOrigin
+    let repositoryID: ObjectIdentifier
+    let text: String
+    let mode: DictionaryMode
+    let generation: UUID
+    let sourceVisit: UUID
+
+    func matches(owner: WordGameLaunchOrigin?, repositoryID: ObjectIdentifier?, text: String,
+                 mode: DictionaryMode, generation: UUID, sourceVisit: UUID?, foreground: Bool) -> Bool {
+        foreground && sourceVisit == self.sourceVisit && owner == self.owner && repositoryID == self.repositoryID &&
+            text.utf8.elementsEqual(self.text.utf8) && mode == self.mode && generation == self.generation
+    }
+}
+
+enum ReaderPrivateText {
+    static func visible(_ body: String, owner: WordGameMountedOwner?,
+                        currentOwner: WordGameMountedOwner?, fallback: String) -> String {
+        guard let owner else { return body }
+        return owner == currentOwner ? body : fallback
+    }
+
+    static func shouldDiscard(owner: WordGameMountedOwner?, currentOwner: WordGameMountedOwner?) -> Bool {
+        guard let owner, let currentOwner else { return false }
+        return owner != currentOwner
+    }
+}
+
 private let readerSamplePassages: [(String, String)] = [
     ("A1 Café", "Salom! Men bugun choy va non istayman. Rahmat, bu juda mazali. Good morning, can I have tea and fresh bread please?"),
     ("A2 Travel", "Imrӯz man ba bozor va ba istgoh meravam. Kitob dar xona ast. Today I take the bus to the station and meet my friend."),
     ("B1 News", "Сегодня утром в городе открылась новая библиотека и современный центр обучения языкам для всех возрастов."),
 ]
 
+/** A Reader practice draft is read-only until the existing owned launch accepts it. */
+struct ReaderPracticeBuildScope {
+    let generation: UUID
+    let sourceVisit: UUID
+    let owner: WordGameLaunchOrigin
+    let repositoryID: ObjectIdentifier
+    let text: String
+    let mode: DictionaryMode
+
+    func matches(generation: UUID, sourceVisit: UUID?, owner: WordGameLaunchOrigin?, repositoryID: ObjectIdentifier?,
+                 text: String, mode: DictionaryMode, visible: Bool, pendingReceipt: Bool, cancelled: Bool) -> Bool {
+        visible && !pendingReceipt && !cancelled && self.generation == generation && self.sourceVisit == sourceVisit &&
+        self.owner == owner && self.owner.mode == self.mode &&
+        self.repositoryID == repositoryID && self.text.utf8.elementsEqual(text.utf8) &&
+        self.mode == mode
+    }
+}
+
+/// Exact rendered library record, including persistent row identity. No stored
+/// identifier alone can open or delete a different row in a replacement store.
+struct ReaderLibraryRowSnapshot {
+    let id: String
+    let persistentID: PersistentIdentifier
+    let title: String
+    let format: String
+    let body: String
+    let scrollOffset: Int
+    let totalTokens: Int
+    let knownTokens: Int
+    let updatedAt: Date
+
+    @MainActor
+    init(_ row: ReaderDocumentRecord) {
+        id = row.id
+        persistentID = row.persistentModelID
+        title = row.title
+        format = row.format
+        body = row.bodyText
+        scrollOffset = row.scrollOffset
+        totalTokens = row.totalTokens
+        knownTokens = row.knownTokens
+        updatedAt = row.updatedAt
+    }
+
+    @MainActor
+    func matches(_ row: ReaderDocumentRecord) -> Bool {
+        row.persistentModelID == persistentID && id.utf8.elementsEqual(row.id.utf8) &&
+        title.utf8.elementsEqual(row.title.utf8) && format.utf8.elementsEqual(row.format.utf8) &&
+        body.utf8.elementsEqual(row.bodyText.utf8) && scrollOffset == row.scrollOffset &&
+        totalTokens == row.totalTokens && knownTokens == row.knownTokens && updatedAt == row.updatedAt
+    }
+}
+
+enum ReaderLibraryStorage {
+    @MainActor
+    static func read(_ expected: ReaderLibraryRowSnapshot, in container: ModelContainer,
+                     current: () -> Bool) throws -> String {
+        guard current() else { throw CancellationError() }
+        let reader = ModelContext(container)
+        let id = expected.id
+        var query = FetchDescriptor<ReaderDocumentRecord>(predicate: #Predicate { $0.id == id })
+        query.fetchLimit = 2
+        let rows = try reader.fetch(query)
+        guard rows.count == 1, let row = rows.first, expected.matches(row), current()
+        else { throw ReaderDocumentError.cannotReadFile }
+        return row.bodyText
+    }
+
+    @MainActor
+    static func delete(_ expected: ReaderLibraryRowSnapshot, in container: ModelContainer,
+                       current: () -> Bool) throws {
+        guard current() else { throw CancellationError() }
+        let writer = ModelContext(container)
+        writer.autosaveEnabled = false
+        let id = expected.id
+        var query = FetchDescriptor<ReaderDocumentRecord>(predicate: #Predicate { $0.id == id })
+        query.fetchLimit = 2
+        let rows = try writer.fetch(query)
+        guard rows.count == 1, let row = rows.first, expected.matches(row), current()
+        else { throw ReaderDocumentError.cannotReadFile }
+        writer.delete(row)
+        do {
+            guard current() else { throw CancellationError() }
+            try writer.save()
+        } catch {
+            writer.rollback()
+            throw error
+        }
+        // Throwing save plus independent current-container readback, never a
+        // speculative UI removal or a retry of an unknown commit.
+        let reader = ModelContext(container)
+        guard try reader.fetch(query).isEmpty, current() else {
+            throw ReaderDocumentError.cannotReadFile
+        }
+    }
+}
+
+@MainActor
 struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -20,12 +147,16 @@ struct ReaderView: View {
     @Query(sort: \ReaderDocumentRecord.updatedAt, order: .reverse) private var documents: [ReaderDocumentRecord]
 
     @State private var selectedPreset = 0
-    @State private var text = readerSamplePassages[0].1
+    @State private var sourceText = readerSamplePassages[0].1
+    @State private var privateTextOwner: WordGameMountedOwner?
     @State private var lookupTarget: ReadingTarget?
+    @State private var lookupSource: ReaderWordLookupSource?
+    @State private var lookupGeneration = UUID()
     @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
     @State private var practiceReceipt: WordGameLaunchReceipt?
     @State private var practiceBuildGeneration = UUID()
     @State private var showGradedReader = false
+    @State private var gradedLaunchReceipt: GradedReaderLaunchReceipt?
     @State private var sentenceRequest: SentenceExplanationRequest?
     @State private var sentenceVisit: UUID?
     @State private var sentenceReaderVisible = false
@@ -34,12 +165,23 @@ struct ReaderView: View {
     @State private var sentenceRepositoryID: ObjectIdentifier?
     @State private var deckStatus: String?
     @State private var importError: String?
+    @State private var libraryError: String?
+    @State private var activeLibraryRowID: PersistentIdentifier?
     @State private var isBuildingDeck = false
     @State private var showFileImporter = false
     @State private var importVisit: UUID?
     @State private var importing = false
     @State private var readerMode: DictionaryMode = .tjEn
     @State private var readerModeInitialized = false
+
+    // An old private body is hidden synchronously while the mounted owner is
+    // unresolved or replaced; the owner observer separately clears stored UI state.
+    private var text: String {
+        guard let privateTextOwner else { return sourceText }
+        let current = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+        return ReaderPrivateText.visible(sourceText, owner: privateTextOwner, currentOwner: current,
+            fallback: readerSamplePassages[0].1)
+    }
 
     private var knownKeys: Set<String> {
         Set(
@@ -64,6 +206,7 @@ struct ReaderView: View {
 
     var body: some View {
         let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+        let renderedMountedOwner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
         let renderedText = text
         let renderedReaderMode = readerMode
         let renderedRepository = repository
@@ -97,17 +240,19 @@ struct ReaderView: View {
                         }
                     }
 
-                    if !documents.isEmpty {
+                    if let renderedOrigin, renderedOrigin == sentenceOwner,
+                       let renderedSentenceVisit, renderedSentenceVisit == sentenceVisit,
+                       sentenceReaderAuthorityCurrent(), !documents.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(documents) { doc in
+                                    let row = ReaderLibraryRowSnapshot(doc)
                                     HStack(spacing: 6) {
                                         Button {
-                                            updateSentenceReaderText(doc.bodyText)
-                                            doc.updatedAt = .now
-                                            try? modelContext.save()
+                                            libraryAction(row, owner: renderedOrigin, visit: renderedSentenceVisit,
+                                                          deleting: false)
                                         } label: {
-                                            Label(doc.title, systemImage: "doc.text")
+                                            Label(row.title, systemImage: "doc.text")
                                                 .font(.caption.weight(.semibold))
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.65)
@@ -115,8 +260,8 @@ struct ReaderView: View {
                                         .buttonStyle(.adaptivePlain)
 
                                         Button {
-                                            modelContext.delete(doc)
-                                            try? modelContext.save()
+                                            libraryAction(row, owner: renderedOrigin, visit: renderedSentenceVisit,
+                                                          deleting: true)
                                         } label: {
                                             Image(systemName: "xmark.circle.fill")
                                                 .font(.caption2)
@@ -133,6 +278,12 @@ struct ReaderView: View {
                         }
                     }
 
+                    if let libraryError {
+                        Text(libraryError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+
                     if let importError {
                         Text(importError)
                             .font(.caption)
@@ -145,7 +296,7 @@ struct ReaderView: View {
                                 .font(.headline)
                                 .foregroundStyle(AppTheme.textPrimary)
                             ReaderAllowanceLabel()
-                            Text(AppLanguage.localized("Paste any text, tap words to save & learn"))
+                            Text(AppLanguage.localized("Tap Word Lookup"))
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
@@ -159,7 +310,21 @@ struct ReaderView: View {
                             onTokenTap: { _, tok in
                                 let q = tok.trimmingCharacters(in: .punctuationCharacters)
                                 if !q.isEmpty {
+                                    guard let renderedOrigin, let renderedRepository, let renderedSentenceVisit,
+                                          renderedSentenceVisit == sentenceVisit, renderedOrigin == sentenceOwner,
+                                          sentenceReaderAuthorityCurrent(), UIApplication.shared.applicationState == .active,
+                                          lookupTarget == nil, !showGradedReader, practiceReceipt == nil,
+                                          !showFileImporter, !importing, sentenceRequest == nil,
+                                          text.utf8.elementsEqual(renderedText.utf8), readerMode == renderedReaderMode,
+                                          repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
+                                    else { return }
                                     rotateSentenceExplanation()
+                                    guard let lookupVisit = sentenceVisit else { return }
+                                    let generation = UUID()
+                                    lookupGeneration = generation
+                                    lookupSource = ReaderWordLookupSource(owner: renderedOrigin,
+                                        repositoryID: ObjectIdentifier(renderedRepository), text: renderedText,
+                                        mode: renderedReaderMode, generation: generation, sourceVisit: lookupVisit)
                                     lookupTarget = ReadingTarget(word: q)
                                 }
                             }
@@ -167,7 +332,8 @@ struct ReaderView: View {
                         .padding(20)
                     }
 
-                    TextEditor(text: Binding(get: { text }, set: updateSentenceReaderText))
+                    TextEditor(text: Binding(get: { text }, set: editSentenceReaderText))
+                        .disabled(!sentenceReaderAuthorityCurrent())
                         .frame(minHeight: 90)
                         .padding(8)
                         .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -200,6 +366,20 @@ struct ReaderView: View {
                               renderedOrigin == nil || renderedRepository == nil || renderedSentenceVisit == nil)
 
                     Button {
+                        guard let renderedOrigin, let renderedSentenceVisit, let renderedRepository,
+                              renderedOrigin == sentenceOwner, renderedSentenceVisit == sentenceVisit,
+                              renderedGeneration == practiceBuildGeneration,
+                              sentenceReaderAuthorityCurrent(), UIApplication.shared.applicationState == .active,
+                              lookupTarget == nil, sentenceRequest == nil, practiceReceipt == nil,
+                              !showGradedReader, !showFileImporter, !importing,
+                              repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository),
+                              readerMode == renderedReaderMode, text.utf8.elementsEqual(renderedText.utf8)
+                        else { return }
+                        // This is the original explicit Browse admission; the
+                        // Graded screen must not resample a later learner.
+                        gradedLaunchReceipt = GradedReaderLaunchReceipt(id: UUID(), owner: renderedOrigin,
+                            readerVisit: renderedSentenceVisit, repositoryID: ObjectIdentifier(renderedRepository))
+                        practiceBuildGeneration = UUID()
                         rotateSentenceExplanation()
                         showGradedReader = true
                     } label: {
@@ -207,24 +387,29 @@ struct ReaderView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBordered)
+                    .disabled(renderedOrigin == nil || renderedSentenceVisit == nil || renderedRepository == nil)
 
                     Button {
-                        guard let renderedOrigin, practiceReceipt == nil, !isBuildingDeck,
+                        guard let renderedOrigin, let renderedSentenceVisit,
+                              renderedSentenceVisit == sentenceVisit, renderedOrigin == sentenceOwner,
+                              readerPracticePresentationCurrent(), practiceReceipt == nil, !isBuildingDeck,
                               renderedGeneration == practiceBuildGeneration,
                               renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin),
-                              text == renderedText, readerMode == renderedReaderMode else { return }
+                              text.utf8.elementsEqual(renderedText.utf8), readerMode == renderedReaderMode else { return }
                         guard let renderedRepository, renderedOrigin.mode == renderedReaderMode,
                               repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository) else {
                             deckStatus = AppLanguage.localized("Could not load this practice round")
                             return
                         }
                         rotateSentenceExplanation()
+                        guard let practiceVisit = sentenceVisit else { return }
                         let generation = UUID()
                         practiceBuildGeneration = generation
                         Task {
-                            await buildDeckFromUnknownWords(practice: true, launchOrigin: renderedOrigin,
+                            await buildDeckFromUnknownWords(launchOrigin: renderedOrigin,
                                                             renderedText: renderedText, renderedMode: renderedReaderMode,
-                                                            renderedRepository: renderedRepository, generation: generation)
+                                                            renderedRepository: renderedRepository, generation: generation,
+                                                            sourceVisit: practiceVisit)
                         }
                     } label: {
                         Label(AppLanguage.localized("Practice unknown words"), systemImage: "play.fill")
@@ -233,17 +418,12 @@ struct ReaderView: View {
                     .buttonStyle(.adaptiveBorderedProminent)
                     .disabled(isBuildingDeck)
 
-                    Button {
-                        Task { await buildDeckFromUnknownWords() }
-                    } label: {
-                        Label(
-                            isBuildingDeck ? AppLanguage.localized("Building deck…") : AppLanguage.localized("Build Study Deck from Unknown Words"),
-                            systemImage: "rectangle.stack.badge.plus"
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.adaptiveBordered)
-                    .disabled(isBuildingDeck)
+                    // Bulk save has no safe exact-owner batch writer. Keep
+                    // the independently admitted Reader practice journey.
+                    // Generic Reader lookup remains read-only until an owned save route exists.
+                    Text(AppLanguage.localized("Tap Word Lookup"))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
 
                     if let deckStatus {
                         Text(deckStatus)
@@ -277,18 +457,49 @@ struct ReaderView: View {
                 }
                 if sentenceVisit == nil, sentenceReaderAuthorityCurrent() { sentenceVisit = UUID() }
             }
-            .onChange(of: scenePhase) { _, phase in
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                practiceBuildGeneration = UUID()
                 retireSentenceExplanation()
+                retireWordLookup()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                practiceBuildGeneration = UUID()
+                retireSentenceExplanation()
+                retireWordLookup()
                 if phase == .active, sentenceReaderAuthorityCurrent() { sentenceVisit = UUID() }
             }
             .onChange(of: renderedOrigin) { _, owner in
-                if owner != sentenceOwner { retireSentenceExplanation() }
+                if owner != sentenceOwner {
+                    practiceBuildGeneration = UUID()
+                    retireSentenceExplanation()
+                    retireWordLookup()
+                }
+            }
+            .onChange(of: renderedMountedOwner) { _, owner in
+                // Unresolved authority hides the body without dropping unsaved
+                // text. A positively different mounted owner retires it.
+                if ReaderPrivateText.shouldDiscard(owner: privateTextOwner, currentOwner: owner) {
+                    selectedPreset = 0
+                    updateSentenceReaderText(readerSamplePassages[0].1)
+                    importError = nil
+                    libraryError = nil
+                }
             }
             .onChange(of: renderedRepository.map { ObjectIdentifier($0) }) { _, id in
-                if id != sentenceRepositoryID { retireSentenceExplanation() }
+                if id != sentenceRepositoryID {
+                    practiceBuildGeneration = UUID()
+                    retireSentenceExplanation()
+                    retireWordLookup()
+                }
             }
-            .sheet(item: $lookupTarget) { target in
-                QuickLookupSheetView(query: target.word, readerMode: readerMode) { _ in }
+            .sheet(item: $lookupTarget, onDismiss: retireWordLookup) { target in
+                if let source = lookupSource, wordLookupCurrent(source) {
+                    QuickLookupSheetView(query: target.word, readerMode: source.mode,
+                        readerParentCurrent: { wordLookupCurrent(source) }, readerExpectedOwner: source.owner.owner) { _ in }
+                        .id(source.generation)
+                } else {
+                    ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
+                }
             }
             .sheet(item: $sentenceRequest) { request in
                 SentenceExplainerSheet(sentenceText: request.sentence, readerMode: request.mode,
@@ -297,8 +508,17 @@ struct ReaderView: View {
                 }
                 .id(request.id)
             }
-            .fullScreenCover(isPresented: $showGradedReader) {
-                GradedReaderView()
+            .fullScreenCover(isPresented: $showGradedReader, onDismiss: { gradedLaunchReceipt = nil }) {
+                if let receipt = gradedLaunchReceipt {
+                    GradedReaderView(launchReceipt: receipt).id(receipt.id)
+                } else {
+                    VStack {
+                        ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."),
+                            systemImage: "exclamationmark.triangle")
+                        Button(AppLanguage.localized("Close")) { showGradedReader = false }
+                            .buttonStyle(.adaptiveBordered)
+                    }
+                }
             }
             .fullScreenCover(item: $practiceReceipt) { receipt in
                 WordGameLaunchPresentation(receipt: receipt).id(receipt.id)
@@ -307,6 +527,7 @@ struct ReaderView: View {
                 practiceBuildGeneration = UUID()
                 sentenceReaderVisible = false
                 retireSentenceExplanation()
+                retireWordLookup()
             }
             .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.plainText, .text, .utf8PlainText, UTType.pdf, UTType(filenameExtension: "epub")].compactMap { $0 }) { result in
                 guard let visit = importVisit, !importing else { return }
@@ -328,13 +549,47 @@ struct ReaderView: View {
                                                format: url.pathExtension.lowercased(), content: content) {
                             visit == sentenceVisit && sentenceReaderAuthorityCurrent()
                         }
-                        updateSentenceReaderText(content)
+                        guard visit == sentenceVisit, sentenceReaderAuthorityCurrent(),
+                              let owner = sentenceOwner?.owner else { return }
+                        updateSentenceReaderText(content, privateOwner: owner)
                     } catch {
                         if visit == sentenceVisit, sentenceReaderAuthorityCurrent() {
                             importError = String(localized: "Could not confirm the import. Check your library.")
                         }
                     }
                 }
+            }
+        }
+    }
+
+    @MainActor
+    private func libraryAction(_ row: ReaderLibraryRowSnapshot, owner: WordGameLaunchOrigin,
+                               visit: UUID, deleting: Bool) {
+        let capturedContext = modelContext
+        func current() -> Bool {
+            visit == sentenceVisit && owner == sentenceOwner && sentenceReaderAuthorityCurrent() &&
+            ObjectIdentifier(modelContext) == ObjectIdentifier(capturedContext) &&
+            owner.isCurrent(settings: settings, context: capturedContext, origin: wordGameOrigin)
+        }
+        guard current() else { return }
+        libraryError = nil
+        do {
+            if deleting {
+                try ReaderLibraryStorage.delete(row, in: capturedContext.container, current: current)
+                // @Query refreshes from persistence; do not publish an optimistic list.
+                if current(), activeLibraryRowID == row.persistentID {
+                    activeLibraryRowID = nil
+                    updateSentenceReaderText(readerSamplePassages[0].1)
+                }
+            } else {
+                let body = try ReaderLibraryStorage.read(row, in: capturedContext.container, current: current)
+                guard current() else { return }
+                updateSentenceReaderText(body, privateOwner: owner.owner) // durable row read; no recency mutation
+                activeLibraryRowID = row.persistentID
+            }
+        } catch {
+            if current() {
+                libraryError = AppLanguage.localized("Could not confirm the library change. Reopen Reader.")
             }
         }
     }
@@ -360,15 +615,44 @@ struct ReaderView: View {
 
     // Synchronous changes retire old rendered controls even across A→B→A.
     // A new explicit tap in this same visible Reader may use the new direction/text.
-    private func updateSentenceReaderText(_ value: String) {
-        if !text.utf8.elementsEqual(value.utf8) {
+    @MainActor
+    private func editSentenceReaderText(_ value: String) {
+        guard sentenceReaderAuthorityCurrent(), UIApplication.shared.applicationState == .active,
+              let owner = sentenceOwner?.owner else { return }
+        updateSentenceReaderText(value, privateOwner: owner)
+    }
+
+    private func updateSentenceReaderText(_ value: String, privateOwner: WordGameMountedOwner? = nil) {
+        if !sourceText.utf8.elementsEqual(value.utf8) || privateTextOwner != privateOwner {
+            activeLibraryRowID = nil
+            practiceBuildGeneration = UUID() // text A→B→A must not revive a previous draft
             rotateSentenceExplanation()
+            retireWordLookup()
         }
-        text = value
+        privateTextOwner = privateOwner
+        sourceText = value
+    }
+
+    @MainActor
+    private func wordLookupCurrent(_ source: ReaderWordLookupSource) -> Bool {
+        sentenceReaderAuthorityCurrent() && sentenceOwner == source.owner && lookupTarget != nil &&
+            !showGradedReader && practiceReceipt == nil && !showFileImporter && !importing && sentenceRequest == nil &&
+            source.matches(owner: WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin),
+                repositoryID: repository.map { ObjectIdentifier($0) }, text: text, mode: readerMode,
+                generation: lookupGeneration, sourceVisit: sentenceVisit,
+                foreground: scenePhase == .active && UIApplication.shared.applicationState == .active)
+    }
+
+    private func retireWordLookup() {
+        lookupGeneration = UUID()
+        lookupSource = nil
+        lookupTarget = nil
     }
 
     private func updateSentenceReaderMode(_ value: DictionaryMode) {
         if readerMode != value {
+            practiceBuildGeneration = UUID()
+            retireWordLookup()
             if sentenceVisit != nil { sentenceVisit = UUID() }
             sentenceRequest = nil
         }
@@ -401,21 +685,29 @@ struct ReaderView: View {
                 repositoryID: repository.map { ObjectIdentifier($0) })
     }
 
-    /// Resolves every unknown token against the dictionary and queues up to 20 matches as flashcards.
     @MainActor
-    private func buildDeckFromUnknownWords(practice: Bool = false, launchOrigin: WordGameLaunchOrigin? = nil,
-                                           renderedText: String? = nil, renderedMode: DictionaryMode? = nil,
-                                           renderedRepository: DictionaryRepository? = nil, generation: UUID? = nil) async {
+    private func readerPracticePresentationCurrent() -> Bool {
+        sentenceReaderAuthorityCurrent() && UIApplication.shared.applicationState == .active &&
+        lookupTarget == nil && sentenceRequest == nil && !showGradedReader && !showFileImporter && !importing
+    }
+
+    /// Resolve only exact, unique, base-language hits for the existing owned Reader
+    /// practice route. No bulk favorites/cards are inserted from Reader text.
+    @MainActor
+    private func buildDeckFromUnknownWords(launchOrigin: WordGameLaunchOrigin,
+                                            renderedText: String, renderedMode: DictionaryMode,
+                                            renderedRepository: DictionaryRepository, generation: UUID,
+                                            sourceVisit: UUID) async {
         guard !isBuildingDeck else { return }
-        let originalText = renderedText ?? text
-        let mode = renderedMode ?? readerMode
+        let mode = renderedMode
+        let scope = ReaderPracticeBuildScope(generation: generation, sourceVisit: sourceVisit, owner: launchOrigin,
+            repositoryID: ObjectIdentifier(renderedRepository), text: renderedText, mode: mode)
         func currentPractice() -> Bool {
-            guard practice else { return true }
-            guard let launchOrigin, let renderedRepository, let generation, practiceReceipt == nil else { return false }
-            return generation == practiceBuildGeneration && launchOrigin.mode == mode
-                && repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
-                && launchOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin)
-                && originalText == text && mode == readerMode && !Task.isCancelled
+            scope.matches(generation: practiceBuildGeneration, sourceVisit: sentenceVisit,
+                owner: WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin),
+                repositoryID: repository.map({ ObjectIdentifier($0) }), text: text, mode: readerMode,
+                visible: readerPracticePresentationCurrent() && sentenceOwner == launchOrigin,
+                pendingReceipt: practiceReceipt != nil, cancelled: Task.isCancelled)
         }
         guard currentPractice() else { return }
         isBuildingDeck = true
@@ -430,79 +722,44 @@ struct ReaderView: View {
             unknownTokens.append(clean)
         }
 
-        var added = 0
         var seenIds = Set<Int64>()
         var readerIdentities: [WordGameReaderLookupIdentity] = []
         var readerLookupUnresolved = false
-        for tok in unknownTokens.prefix(60) where added < 20 {
-            let lookupRepository = practice ? renderedRepository : repository
-            let searchResult = try? await lookupRepository?.search(query: tok, mode: mode, limit: practice ? 2 : 1)
+        for tok in unknownTokens.prefix(60) where readerIdentities.count < 20 {
+            let searchResult = try? await renderedRepository.search(query: tok, mode: mode, limit: 2)
             guard currentPractice() else { return }
-            if practice {
-                guard let outcome = searchResult else {
-                    readerLookupUnresolved = true
-                    continue
-                }
-                if outcome.results.isEmpty { continue }
-                // Never turn a top-ranked prefix, stem, homograph or partner-side
-                // lookup into a new stored base-language identity.
-                guard outcome.matchType == .direct, outcome.results.count == 1,
-                      let hit = outcome.results.first,
-                      TextNormalizer.searchKey(hit.headword) == TextNormalizer.searchKey(tok) else {
-                    readerLookupUnresolved = true
-                    continue
-                }
-                let identity = WordGameReaderLookupIdentity(entryID: hit.id, language: hit.language,
-                                                          headword: hit.headword, preview: hit.preview)
-                guard identity.isValid(in: mode) else {
-                    readerLookupUnresolved = true
-                    continue
-                }
-                if seenIds.insert(hit.id).inserted {
-                    readerIdentities.append(identity)
-                    added += 1
-                }
+            guard let outcome = searchResult else {
+                readerLookupUnresolved = true
                 continue
             }
-            guard let outcome = searchResult,
-                  outcome.matchType == .direct || outcome.matchType == .stem,
+            if outcome.results.isEmpty { continue }
+            // Never turn a top-ranked prefix, stem, homograph or partner-side
+            // lookup into a new stored base-language identity.
+            guard outcome.matchType == .direct, outcome.results.count == 1,
                   let hit = outcome.results.first,
-                  seenIds.insert(hit.id).inserted else { continue }
-            guard text == originalText, readerMode == mode, !Task.isCancelled else { return }
-            insertWord(id: hit.id, lang: hit.language.rawValue, headword: hit.headword, preview: hit.preview)
-            added += 1
-        }
-        guard text == originalText, readerMode == mode, !Task.isCancelled else { return }
-        if practice {
-            guard currentPractice(), let launchOrigin, let renderedRepository else { return }
-            if let batch = WordGameReaderBatch(mode: mode, repositoryID: ObjectIdentifier(renderedRepository), entries: readerIdentities),
-               let receipt = launchOrigin.readerReceipt(batch) {
-                deckStatus = nil
-                practiceReceipt = receipt
-                return
+                  TextNormalizer.searchKey(hit.headword) == TextNormalizer.searchKey(tok) else {
+                readerLookupUnresolved = true
+                continue
             }
-            // No proven candidates; never save through the unrelated mounted context.
-            deckStatus = AppLanguage.localized(readerLookupUnresolved || !readerIdentities.isEmpty
-                ? "Could not load this practice round" : "No new dictionary words found in this text.")
+            let identity = WordGameReaderLookupIdentity(entryID: hit.id, language: hit.language,
+                                                        headword: hit.headword, preview: hit.preview)
+            guard identity.isValid(in: mode) else {
+                readerLookupUnresolved = true
+                continue
+            }
+            if seenIds.insert(hit.id).inserted { readerIdentities.append(identity) }
+        }
+        guard currentPractice() else { return }
+        if let batch = WordGameReaderBatch(mode: mode, repositoryID: ObjectIdentifier(renderedRepository), entries: readerIdentities),
+           let receipt = launchOrigin.readerReceipt(batch) {
+            deckStatus = nil
+            practiceReceipt = receipt
             return
         }
-        try? modelContext.save()
-        deckStatus = added == 0
-            ? AppLanguage.localized("No new dictionary words found in this text.")
-            : "\(added) \(AppLanguage.localized("words added to your study deck."))"
+        deckStatus = AppLanguage.localized(readerLookupUnresolved || !readerIdentities.isEmpty
+            ? "Could not load this practice round" : "No new dictionary words found in this text.")
     }
 
-    private func insertWord(id: Int64, lang: String, headword: String, preview: String) {
-        let favDesc = FetchDescriptor<FavoriteItem>(predicate: #Predicate { $0.entryId == id })
-        if (try? modelContext.fetch(favDesc).first) == nil {
-            modelContext.insert(FavoriteItem(entryId: id, lang: lang, headword: headword, preview: preview))
-            settings.clearDeletedFavoriteId(id)
-        }
-        let cardDesc = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
-        if (try? modelContext.fetch(cardDesc).first) == nil {
-            modelContext.insert(FlashcardProgress(entryId: id, lang: lang, headword: headword, preview: preview))
-        }
-    }
 }
 
 struct BookProseTextView: UIViewRepresentable {

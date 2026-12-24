@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 import HarperBridge
 @testable import TajikDictionary
@@ -303,7 +304,7 @@ extension StudyAccessTests {
         XCTAssertEqual(state.pendingReceipts.count, 2)
 
         state = try JSONDecoder().decode(PracticeMilestones.self, from: JSONEncoder().encode(state))
-        state.replayPendingReceipts(expectedOwnerID: "guest", target: 5)
+        state.replayPendingReceipts(expectedOwnerID: "guest", target: 5, observedAt: monday.addingTimeInterval(2))
         XCTAssertTrue(state.pendingReceipts.isEmpty)
         XCTAssertEqual(state.items, Set([10, 11]))
         XCTAssertFalse(state.applyQualifiedReceipt(wg, expectedOwnerID: "guest", target: 5))
@@ -377,5 +378,40 @@ extension StudyAccessTests {
         extended.recordMissedPlannedSession(nowEpochMs: 1_766_300_000_000)
         let roundTripped = try JSONDecoder().decode(PracticeMilestones.self, from: try encoder.encode(extended))
         XCTAssertEqual(roundTripped, extended)
+    }
+
+    @MainActor
+    func testMilestoneJournalSurvivesRestartWithoutRenewingBenefitsOrMutatingDictionary() throws {
+        let url = try PortableXCTestResources.app("dictionary", ext: "sqlite")
+        func checksum() throws -> SHA256.Digest { SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe)) }
+        let original = try checksum()
+        let suite = "milestone-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let calendar = PracticeMilestones.calendar
+        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 12)))
+        let settings = SettingsStore(defaults: defaults)
+        for offset in 0..<3 {
+            let day = try XCTUnwrap(calendar.date(byAdding: .day, value: offset, to: start))
+            settings.recordCompletedItem(id: 7, unaided: true, at: day, current: { true })
+        }
+        let weekly = try XCTUnwrap(settings.practiceMilestones)
+        XCTAssertEqual(weekly.weekDays, 3)
+        XCTAssertEqual(weekly.until, start.addingTimeInterval(3 * 86_400))
+        let next = SettingsStore(defaults: defaults)
+        let day = start.addingTimeInterval(2 * 86_400)
+        next.recordCompletedItem(id: 7, unaided: true, at: day.addingTimeInterval(1), current: { true })
+        XCTAssertEqual(next.practiceMilestones?.until, weekly.until)
+        for id in 8...56 {
+            next.recordCompletedItem(id: Int64(id), unaided: true, at: day.addingTimeInterval(Double(id)), current: { true })
+        }
+        let daily = try XCTUnwrap(next.practiceMilestones)
+        XCTAssertEqual(daily.items.count, 50)
+        XCTAssertEqual(daily.until, day.addingTimeInterval(86_456))
+        let reopened = SettingsStore(defaults: defaults)
+        reopened.recordCompletedItem(id: 56, unaided: false, at: day.addingTimeInterval(60), current: { true })
+        XCTAssertEqual(reopened.practiceMilestones?.until, daily.until)
+        XCTAssertFalse(daily.isGrantActive(nowEpochMs: Int64(daily.until.timeIntervalSince1970 * 1000)))
+        XCTAssertEqual(try checksum(), original)
     }
 }

@@ -74,4 +74,32 @@ final class ReferralWireAndConsentTests: XCTestCase {
             termsVersion: ReferralWire.termsVersion
         ))
     }
+
+    func testInvalidNumbersAndContradictoryGrantsCannotBecomeBenefits() throws {
+        let request = ReferralAttributeRequest(requestID: "one", inviterUID: "adult",
+            inviterBindingEpoch: "first", inviteeConsentConfirmed: false)
+        XCTAssertNil(ReferralWire.encodeAttributeRequest(request))
+        for invalid in ["false", "0.5", "-0.5", "null"] {
+            let raw = #"{"status":"no_reward","reason":"visit_only_no_benefit","bonusDays":\#(invalid)}"#
+            XCTAssertEqual(ReferralWire.decode(operation: .recordLinkVisit, data: Data(raw.utf8)), .unknown)
+        }
+        let entry: [String: Any] = [
+            "status": "granted", "attributionId": "one", "role": "inviter", "qualifiedCount": 5,
+            "requiredCount": 5, "bonusDaysGranted": 7, "updatedAtMs": 1_767_261_600_000
+        ]
+        func status(_ entries: [[String: Any]], monthly: Int = 1) throws -> ReferralReply {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "status": "ok", "termsVersion": ReferralWire.termsVersion, "entries": entries,
+                "rewardedThisMonth": monthly, "monthlyLimit": 5, "bonusDaysThisYear": 7, "annualBonusDayLimit": 60
+            ] as [String: Any])
+            return ReferralWire.decode(operation: .getOwnerStatus, data: data)
+        }
+        guard case .ownerStatus = try status([entry]) else { return XCTFail("Valid grant was rejected") }
+        XCTAssertEqual(try status([entry, entry]), .unknown)
+        XCTAssertEqual(try status([entry], monthly: 6), .unknown)
+        for change: [String: Any] in [["qualifiedCount": 4], ["bonusDaysGranted": 8], ["status": "pending"],
+                                      ["bonusDaysGranted": 7.3], ["requiredCount": true], ["updatedAtMs": -1]] {
+            XCTAssertEqual(try status([entry.merging(change) { _, new in new }]), .unknown)
+        }
+    }
 }

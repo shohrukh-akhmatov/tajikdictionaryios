@@ -1,4 +1,5 @@
 import CoreSpotlight
+import SQLite3
 import XCTest
 import SwiftData
 @testable import TajikDictionary
@@ -154,15 +155,9 @@ final class DictionaryTests: XCTestCase {
     }
 
 
-    private static var repoRootURL: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
     func testNormalizationVectors() throws {
         struct Vector: Decodable { let input: String; let expected: String }
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/normalization_vectors.json")
+        let url = try PortableXCTestResources.vector("normalization_vectors", ext: "json")
         let data = try Data(contentsOf: url)
         let vectors = try JSONDecoder().decode([Vector].self, from: data)
         XCTAssertGreaterThanOrEqual(vectors.count, 14)
@@ -178,17 +173,24 @@ final class DictionaryTests: XCTestCase {
             let first: [String]
             let previewContains: String?
             let phrasesContain: String?
+            let matchKind: String?
         }
-        let url = Self.repoRootURL.appendingPathComponent("shared/spec/search_golden.json")
+        let url = try PortableXCTestResources.vector("search_golden", ext: "json")
         let cases = try JSONDecoder().decode([GoldenCase].self, from: try Data(contentsOf: url))
         XCTAssertGreaterThanOrEqual(cases.count, 10)
         let repo = try DictionaryRepository()
-        for c in cases {
-            let mode: DictionaryMode = c.mode == "tjEn" ? .tjEn : .tjRu
+        let queries = try cases.map { (item: $0, mode: try XCTUnwrap(DictionaryMode(rawValue: $0.mode))) }
+        for (c, mode) in queries {
             let outcome = try await repo.search(query: c.query, mode: mode)
             let hit = try XCTUnwrap(outcome.results.first, "No results for \(c.query) (\(c.mode))")
             let actual = "\(hit.language.rawValue):\(hit.headword)"
             XCTAssertTrue(c.first.contains(actual), "Golden mismatch for \(c.query): got \(actual), expected \(c.first)")
+            if let kind = c.matchKind {
+                XCTAssertEqual(kind, "allTokens", "Unrecognized golden match kind")
+                XCTAssertEqual(outcome.matchType, .direct, "Expected a whole phrase, not a fallback")
+                let tokens = Set(hit.headword.split(separator: " "))
+                XCTAssertTrue(tokens.isSuperset(of: c.query.split(separator: " ")))
+            }
             if let expectedPreview = c.previewContains {
                 XCTAssertTrue(hit.preview.contains(expectedPreview), "Preview mismatch for \(c.query): got \(hit.preview)")
             }
@@ -199,6 +201,21 @@ final class DictionaryTests: XCTestCase {
                 )
             }
         }
+        // Report warm repository time separately from assertions. Only a device
+        // run can establish the product's latency target on low-memory hardware.
+        guard !queries.isEmpty else { return }
+        var times: [Duration] = []
+        let clock = ContinuousClock()
+        for _ in 0..<10 {
+            for (c, mode) in queries {
+                let start = clock.now
+                _ = try await repo.search(query: c.query, mode: mode)
+                times.append(start.duration(to: clock.now))
+            }
+        }
+        times.sort()
+        let p95 = times[(times.count * 95 - 1) / 100]
+        print("Warm dictionary search p95 (\(times.count) samples): \(p95)")
     }
 
     func testLanguageDetection() {
@@ -926,8 +943,8 @@ final class DictionaryTests: XCTestCase {
 
     func testCurriculumMatchesSharedGoldenOrderAndCollocationGating() async throws {
         let repo = try DictionaryRepository()
-        for (mode, file) in [(DictionaryMode.tjEn, "shared/spec/learn_order_en.txt"), (DictionaryMode.tjRu, "shared/spec/learn_order_ru.txt")] {
-            let text = try String(contentsOf: Self.repoRootURL.appendingPathComponent(file), encoding: .utf8)
+        for (mode, file) in [(DictionaryMode.tjEn, "learn_order_en"), (DictionaryMode.tjRu, "learn_order_ru")] {
+            let text = try String(contentsOf: PortableXCTestResources.vector(file, ext: "txt"), encoding: .utf8)
             let expectedIds = text.split(separator: "\n").compactMap { Int64($0.split(separator: "\t").first ?? "") }
             XCTAssertEqual(expectedIds.count, 500)
             let actual = try await repo.learningCandidates(topic: nil, mode: mode, limit: 500)
@@ -1151,8 +1168,8 @@ final class DictionaryTests: XCTestCase {
     }
 
     func testWordImageCatalogAndIllustratedWordOfTheDay() async throws {
-        let dir = Self.repoRootURL.appendingPathComponent("TajikDictionary/Resources/word_images")
-        let manifestData = try Data(contentsOf: dir.appendingPathComponent("word_images.json"))
+        let manifestURL = try PortableXCTestResources.app("word_images", ext: "json", subdirectory: "word_images")
+        let manifestData = try Data(contentsOf: manifestURL)
         let catalog = try WordImageCatalog(data: manifestData)
 
         XCTAssertGreaterThanOrEqual(catalog.dailyPool.count, 365)
@@ -1165,7 +1182,7 @@ final class DictionaryTests: XCTestCase {
         for lang in Language.allCases {
             for hw in catalog.headwords(for: lang) {
                 if let key = catalog.imageKey(for: lang, headword: hw) {
-                    let fileURL = dir.appendingPathComponent("\(key).webp")
+                    let fileURL = try PortableXCTestResources.app(key, ext: "webp", subdirectory: "word_images")
                     XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path), "Missing \(key).webp")
                 }
             }
@@ -1265,5 +1282,108 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(uzRuItems.first?.clozePrompt?.translationUz, "Bizning qoʻshnimiz qishki yomgʻirdan oldin singan derazani tuzatdi.")
         XCTAssertNil(uzRuItems.first?.clozePrompt?.translationRu)
         XCTAssertNil(uzRuItems.first?.previewRu)
+    }
+
+    func testCore03SensesOrderSeqAndCrossEntryIsolation() async throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("core14_senses_\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(tempURL.path, &rawDB), SQLITE_OK)
+        let db = try XCTUnwrap(rawDB)
+
+        let ddlAndSeed = """
+        CREATE TABLE entries (
+            id                INTEGER PRIMARY KEY NOT NULL,
+            lang              TEXT    NOT NULL,
+            headword          TEXT    NOT NULL,
+            search_key        TEXT    NOT NULL,
+            pos               TEXT,
+            frequency         INTEGER NOT NULL DEFAULT 0,
+            topic             TEXT,
+            rank              INTEGER,
+            word_count        INTEGER NOT NULL DEFAULT 1,
+            learn_rank_en     INTEGER,
+            learn_rank_ru     INTEGER,
+            learn_rank_uz     INTEGER,
+            stressed_headword TEXT,
+            cefr_level        TEXT,
+            ipa               TEXT,
+            exam_tag          TEXT
+        );
+        CREATE INDEX idx_entries_lang_key ON entries(lang, search_key);
+        CREATE INDEX idx_entries_learn_en ON entries(learn_rank_en);
+        CREATE INDEX idx_entries_learn_ru ON entries(learn_rank_ru);
+        CREATE INDEX idx_entries_learn_uz ON entries(learn_rank_uz);
+        CREATE INDEX idx_entries_exam_tag ON entries(exam_tag);
+        CREATE TABLE senses (
+            id              INTEGER PRIMARY KEY NOT NULL,
+            entry_id        INTEGER NOT NULL REFERENCES entries(id),
+            order_seq       INTEGER NOT NULL,
+            pos             TEXT,
+            register        TEXT,
+            domain          TEXT,
+            cefr_level      TEXT,
+            def_en          TEXT,
+            grammar_pattern TEXT,
+            source_status   TEXT DEFAULT 'verified'
+        );
+        CREATE INDEX idx_senses_entry ON senses(entry_id, order_seq);
+
+        INSERT INTO entries (id, lang, headword, search_key, pos, frequency, topic, word_count, cefr_level)
+        VALUES
+            (1001, 'tg', 'сар', 'сар', 'n', 95, 'body', 1, 'A1'),
+            (1002, 'tg', 'даст', 'даст', 'n', 92, 'body', 1, 'A1');
+
+        -- Insert Entry A (1001) senses out of order: order_seq = 3, 1, 2
+        INSERT INTO senses (id, entry_id, order_seq, pos, register, domain, cefr_level, def_en, grammar_pattern, source_status)
+        VALUES
+            (103, 1001, 3, 'n', 'literary', 'geography', 'B2', 'entryA_sense_3_peak', 'сар + и + кӯҳ', 'verified'),
+            (101, 1001, 1, 'n', 'neutral', 'anatomy', 'A1', 'entryA_sense_1_head', 'сари кас', 'verified'),
+            (102, 1001, 2, 'n', 'formal', 'leadership', 'B1', 'entryA_sense_2_leader', 'сар + кардан', 'verified'),
+            -- Entry B (1002) distinct sense metadata
+            (201, 1002, 2, 'n', 'slang', 'sport', 'C1', 'entryB_sense_2_attempt', 'даст + додан', 'verified'),
+            (202, 1002, 1, 'n', 'colloquial', 'everyday', 'A2', 'entryB_sense_1_hand', 'дасти рост', 'verified');
+        """
+        var errMsg: UnsafeMutablePointer<CChar>?
+        let execRC = sqlite3_exec(db, ddlAndSeed, nil, nil, &errMsg)
+        if let errMsg {
+            let message = String(cString: errMsg)
+            sqlite3_free(errMsg)
+            XCTFail("SQLite seed failed: \(message)")
+        }
+        XCTAssertEqual(execRC, SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(db), SQLITE_OK)
+
+        let repo = try DictionaryRepository(databaseURL: tempURL)
+
+        let fetchedDetailA = try await repo.fetchLearnerDetail(entryId: 1001, baseLang: .english)
+        let detailA = try XCTUnwrap(fetchedDetailA)
+        XCTAssertEqual(detailA.entry.id, 1001)
+        XCTAssertEqual(detailA.senses.map(\.order), [1, 2, 3])
+        XCTAssertEqual(detailA.senses.map(\.id), [101, 102, 103])
+        XCTAssertEqual(detailA.senses.map(\.defEn), [
+            "entryA_sense_1_head",
+            "entryA_sense_2_leader",
+            "entryA_sense_3_peak"
+        ])
+        XCTAssertEqual(detailA.senses.map(\.register), ["neutral", "formal", "literary"])
+        XCTAssertEqual(detailA.senses.map(\.domain), ["anatomy", "leadership", "geography"])
+        XCTAssertEqual(detailA.senses.map(\.cefrLevel), ["A1", "B1", "B2"])
+        XCTAssertEqual(detailA.senses.map(\.grammarPattern), [
+            "сари кас",
+            "сар + кардан",
+            "сар + и + кӯҳ"
+        ])
+        XCTAssertFalse(detailA.senses.contains { $0.id == 201 || $0.id == 202 || ($0.defEn?.contains("entryB_") ?? false) })
+
+        let fetchedDetailB = try await repo.fetchLearnerDetail(entryId: 1002, baseLang: .english)
+        let detailB = try XCTUnwrap(fetchedDetailB)
+        XCTAssertEqual(detailB.entry.id, 1002)
+        XCTAssertEqual(detailB.senses.map(\.order), [1, 2])
+        XCTAssertEqual(detailB.senses.map(\.id), [202, 201])
+        XCTAssertEqual(detailB.senses.map(\.defEn), ["entryB_sense_1_hand", "entryB_sense_2_attempt"])
+        XCTAssertFalse(detailB.senses.contains { $0.id == 101 || $0.id == 102 || $0.id == 103 || ($0.defEn?.contains("entryA_") ?? false) })
     }
 }

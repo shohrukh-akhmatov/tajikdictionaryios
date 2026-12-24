@@ -1,6 +1,47 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
+struct TodayDashboardReceipt {
+    let origin: WordGameLaunchOrigin
+    let visit: UUID
+    let dictionaryModeActivation: UUID
+
+    func matches(_ current: Self?) -> Bool {
+        guard let current else { return false }
+        return visit == current.visit && dictionaryModeActivation == current.dictionaryModeActivation &&
+            ProgressSummaryReceipt.matches(origin, current.origin)
+    }
+}
+
+/// Generic Known includes either canonical stored KNOWN or the explicit skip
+/// flag; it is not a claim that the learner manually marked a legacy row.
+enum TodayRecordedWordState {
+    static func row(entryID: Int64, language: String, headword: String, suspended: Bool,
+                    markedKnown: Bool, rawState: String, masteryStage: Int, repetitions: Int,
+                    reviewedAt: Date?, now: Date) -> HonestLearnerWordRow {
+        let recordedReview = reviewedAt.flatMap { date -> Date? in
+            date.timeIntervalSince1970.isFinite && date.timeIntervalSince1970 > 0 &&
+                now.timeIntervalSince1970.isFinite && date <= now ? date : nil
+        }
+        return .init(entryId: entryID, lang: language, headword: headword,
+            isSuspended: suspended || rawState.utf8.elementsEqual(VocabState.suspended.rawValue.utf8),
+            isKnownSkipped: markedKnown || rawState.utf8.elementsEqual(VocabState.known.rawValue.utf8),
+            masteryStage: (0...4).contains(masteryStage) ? masteryStage : 0,
+            repetitions: max(0, repetitions), lastReviewedAt: recordedReview)
+    }
+}
+
+/// Every projected personal row must still belong to this exact mounted
+/// query context. Empty fresh stores are valid; stale/deleted rows are not.
+@MainActor
+enum TodayQueryRowsAdmission {
+    static func allCurrent<Row: PersistentModel>(_ rows: [Row], context: ModelContext) -> Bool {
+        rows.allSatisfy { $0.modelContext === context && !$0.isDeleted }
+    }
+}
+
+@MainActor
 struct TodayView: View {
     private struct TodayWordOfTheDay {
         let entry: Entry
@@ -26,6 +67,10 @@ struct TodayView: View {
     var lookupToUseController: LookupToUseSessionController? = nil
 
     @Environment(\.dictionaryRepository) private var repository
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var mountedOrigin
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(SettingsStore.self) private var settings
     @Query private var flashcards: [FlashcardProgress]
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var history: [HistoryItem]
@@ -36,6 +81,11 @@ struct TodayView: View {
     @State private var selectedCards = 5
     @State private var wordOfTheDay: TodayWordOfTheDay?
     @State private var revealedWotdL1 = false
+    @State private var ownerLatched = false
+    @State private var mountedDashboardOwner: WordGameMountedOwner?
+    @State private var dashboardVisit: UUID?
+    @State private var dashboardVisible = false
+    @State private var showFluencyOptions = false
 
     private var recurringPatterns: [ZeroWillpowerEngine.RecurringErrorRemediation] {
         let snapshots = errorEvents.map {
@@ -88,18 +138,13 @@ struct TodayView: View {
     }
 
     private var honestCounts: HonestLearnerCounts {
-        ZeroWillpowerEngine.honestLearnerCounts(
+        let now = Date.now
+        return ZeroWillpowerEngine.honestLearnerCounts(
             rows: flashcards.map {
-                HonestLearnerWordRow(
-                    entryId: $0.entryId,
-                    lang: $0.lang,
-                    headword: $0.headword,
-                    isSuspended: $0.isSuspended || $0.vocabState == VocabState.suspended.rawValue,
-                    isKnownSkipped: $0.isKnownSkipped,
-                    masteryStage: $0.masteryStage,
-                    repetitions: $0.repetitions,
-                    lastReviewedAt: $0.lastReviewedAt
-                )
+                TodayRecordedWordState.row(entryID: $0.entryId, language: $0.lang, headword: $0.headword,
+                    suspended: $0.isSuspended, markedKnown: $0.isKnownSkipped, rawState: $0.vocabState,
+                    masteryStage: $0.masteryStage, repetitions: $0.repetitions,
+                    reviewedAt: $0.lastReviewedAt, now: now)
             }
         )
     }
@@ -116,17 +161,36 @@ struct TodayView: View {
         ZeroWillpowerEngine.honestWeeklyDenominator(goalDays: habit.goalDays)
     }
 
-    private var approxMinutes: Int {
-        selectedCards == 10 ? 3 : 1
+    private var currentOrigin: WordGameLaunchOrigin? {
+        ProgressSummaryReceipt.currentOrigin(settings: settings, context: modelContext, mountedOrigin: mountedOrigin)
+    }
+
+    private var personalRowsCurrent: Bool {
+        TodayQueryRowsAdmission.allCurrent(flashcards, context: modelContext) &&
+        TodayQueryRowsAdmission.allCurrent(history, context: modelContext) &&
+        TodayQueryRowsAdmission.allCurrent(dailyLogs, context: modelContext) &&
+        TodayQueryRowsAdmission.allCurrent(grammarProgress, context: modelContext) &&
+        TodayQueryRowsAdmission.allCurrent(errorEvents, context: modelContext)
+    }
+
+    private var currentDashboardReceipt: TodayDashboardReceipt? {
+        guard dashboardVisible, let dashboardVisit, let mountedDashboardOwner, let origin = currentOrigin,
+              scenePhase == .active, UIApplication.shared.applicationState == .active,
+              ProgressSummaryReceipt.sameOwner(mountedDashboardOwner, origin.owner),
+              personalRowsCurrent else { return nil }
+        return .init(origin: origin, visit: dashboardVisit, dictionaryModeActivation: settings.dictionaryModeActivation)
+    }
+
+    private func perform(_ rendered: TodayDashboardReceipt, _ action: () -> Void) {
+        guard rendered.matches(currentDashboardReceipt) else { return }
+        action()
     }
 
     var body: some View {
         @Bindable var settings = settings
+        Group {
         if embeddedInDictionary {
             dashboardStack
-                .task(id: "\(habit.completedDaysThisWeek)-\(habit.goalDays)") {
-                    settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
-                }
         } else {
             NavigationStack {
                 ScrollView {
@@ -145,9 +209,6 @@ struct TodayView: View {
                         HeaderProfileActions(onOpenYou: onOpenYou)
                     }
                 }
-                .task(id: "\(habit.completedDaysThisWeek)-\(habit.goalDays)") {
-                    settings.syncWidgetWeeklyProgress(completedDays: habit.completedDaysThisWeek, goalDays: habit.goalDays)
-                }
                 .task(id: settings.mode) {
                     revealedWotdL1 = false
                     if let entry = try? await repository?.illustratedWordOfTheDay() {
@@ -158,13 +219,49 @@ struct TodayView: View {
                 }
             }
         }
+        }
+        .onAppear {
+            if !ownerLatched {
+                ownerLatched = true
+                mountedDashboardOwner = currentOrigin?.owner
+            }
+            dashboardVisible = true
+            dashboardVisit = scenePhase == .active && UIApplication.shared.applicationState == .active ? UUID() : nil
+        }
+        .onDisappear {
+            dashboardVisible = false
+            dashboardVisit = nil
+            showFluencyOptions = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            dashboardVisit = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if dashboardVisible, scenePhase == .active { dashboardVisit = UUID() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            dashboardVisit = dashboardVisible && phase == .active && UIApplication.shared.applicationState == .active ? UUID() : nil
+        }
     }
 
     @ViewBuilder
     private var dashboardStack: some View {
+        if let rendered = currentDashboardReceipt {
+            dashboardContent(rendered)
+        } else if !ownerLatched {
+            ProgressView().frame(maxWidth: .infinity)
+        } else {
+            Text(AppLanguage.localized("Saved data unavailable"))
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func dashboardContent(_ rendered: TodayDashboardReceipt) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if !embeddedInDictionary {
-                Button(action: onOpenSearch) {
+                Button { perform(rendered, onOpenSearch) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(AppTheme.accent)
@@ -200,117 +297,7 @@ struct TodayView: View {
                         }
                     }
 
-                    // 4-Strand Fluency Recipe Card
-                    AppCard(cornerRadius: 20) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Label("Today's 4-Strand Fluency Recipe", systemImage: "bolt.horizontal.fill")
-                                    .font(.headline)
-                                    .foregroundStyle(AppTheme.accent)
-                                Spacer()
-                                Menu {
-                                    ForEach(ImmersionMode.allCases) { mode in
-                                        Button(mode.title) {
-                                            settings.immersionMode = mode
-                                        }
-                                    }
-                                } label: {
-                                    Text(settings.immersionMode.title)
-                                        .font(.caption2.bold())
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(AppTheme.accentSoft, in: Capsule())
-                                }
-                            }
-
-                            VStack(spacing: 8) {
-                                Button(action: onOpenGradedReader) {
-                                    HStack {
-                                        Image(systemName: "book.fill")
-                                            .foregroundStyle(.blue)
-                                        Text("1. Input: Graded Reader (i+1)")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptivePlain)
-
-                                Divider()
-
-                                Button(action: onOpenWritingStudio) {
-                                    HStack {
-                                        Image(systemName: "square.and.pencil")
-                                            .foregroundStyle(.purple)
-                                        Text(settings.plusActive ? "2. Writing Studio" : "2. Writing Studio · Plus")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptivePlain)
-
-                                Divider()
-
-                                Button {
-                                    onContinuePractice(selectedCards, false)
-                                } label: {
-                                    HStack {
-                                        Image(systemName: "brain.head.profile")
-                                            .foregroundStyle(.orange)
-                                        Text("3. Language: FSRS (\(cappedDue.count) Due)")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptivePlain)
-
-                                Divider()
-
-                                Button(action: onOpenFluencySprint) {
-                                    Label(AppLanguage.localized("Quick Fluency Recall"), systemImage: "hare.fill")
-                                        .font(.headline)
-                                        .multilineTextAlignment(.center)
-                                        .frame(maxWidth: .infinity, minHeight: 44)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptiveBorderedProminent)
-                                .controlSize(.large)
-
-                                Divider()
-
-                                Button(action: onOpenPronunciationLab) {
-                                    HStack {
-                                        Image(systemName: "waveform")
-                                            .foregroundStyle(AppTheme.accent)
-                                        Text("Pronunciation & 4s Shadowing Lab")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(AppTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2)
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.adaptivePlain)
-                            }
-                        }
-                        .padding(16)
-                    }
+                    fluencyRecipeCard(rendered)
 
                     if !recurringPatterns.isEmpty {
                         AppCard(backgroundColor: Color.orange.opacity(0.08), borderColor: Color.orange.opacity(0.28)) {
@@ -321,6 +308,7 @@ struct TodayView: View {
 
                                 ForEach(recurringPatterns.prefix(3)) { item in
                                     Button {
+                                        guard rendered.matches(currentDashboardReceipt) else { return }
                                         if let topicId = item.grammarTopicId {
                                             onOpenGrammarTopic(topicId)
                                         } else if item.category.hasPrefix("pronunciation:") {
@@ -415,7 +403,8 @@ struct TodayView: View {
                                 Text(AppLanguage.localized("Start with 5 easy reviews to pick up where you left off."))
                                     .font(.subheadline)
                                     .foregroundStyle(AppTheme.textSecondary)
-                                Button(AppLanguage.localized("Continue")) {
+                                Button(AppLanguage.localized("Review")) {
+                                    guard rendered.matches(currentDashboardReceipt) else { return }
                                     if !comeback.cardIds.isEmpty {
                                         onStartComeback(comeback.cardIds)
                                     } else {
@@ -463,14 +452,15 @@ struct TodayView: View {
                             .pickerStyle(.segmented)
 
                             Button {
+                                guard rendered.matches(currentDashboardReceipt) else { return }
                                 onContinuePractice(selectedCards, flashcards.isEmpty)
                             } label: {
-                                Label("\(AppLanguage.localized("Continue")) · ~\(approxMinutes) min · \(selectedCards) cards", systemImage: "play.fill")
+                                Label(AppLanguage.localized("Start"), systemImage: "play.fill")
                                     .font(.headline)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
                             }
-                            .buttonStyle(.adaptiveBorderedProminent)
+                            .buttonStyle(.adaptiveBordered)
+                            .accessibilityLabel(Text(verbatim: "\(AppLanguage.localized("Start")): \(AppLanguage.localized("Practice"))"))
                         }
                         .padding(16)
                     }
@@ -527,12 +517,12 @@ struct TodayView: View {
                                 Spacer()
                                 if !dueGrammarTopics.isEmpty {
                                     Button(AppLanguage.localized("Review")) {
-                                        onOpenGrammarFsrsReview()
+                                        perform(rendered, onOpenGrammarFsrsReview)
                                     }
                                     .buttonStyle(.adaptiveBorderedProminent)
                                 } else if let firstWeak = weakGrammarUnits.first {
                                     Button(AppLanguage.localized("Practice")) {
-                                        onOpenGrammarUnit(firstWeak)
+                                        perform(rendered) { onOpenGrammarUnit(firstWeak) }
                                     }
                                     .buttonStyle(.adaptiveBordered)
                                 }
@@ -543,6 +533,7 @@ struct TodayView: View {
 
                     if !autoCaptureIds.isEmpty || !cappedDue.isEmpty {
                         Button {
+                            guard rendered.matches(currentDashboardReceipt) else { return }
                             let ids = autoCaptureIds.isEmpty ? cappedDue.map(\.entryId) : autoCaptureIds
                             onStartComeback(Array(ids.prefix(selectedCards)))
                         } label: {
@@ -565,61 +556,197 @@ struct TodayView: View {
                         .buttonStyle(.adaptivePlain)
                     }
 
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                        Button(action: onOpenListening) {
-                            Label(AppLanguage.localized("Hands-free Listening"), systemImage: "headphones")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.adaptiveBordered)
+                    recordedCountsCard
+            }
+    }
 
-                        Button(action: onOpenReader) {
-                            Label(AppLanguage.localized("Contextual Reader"), systemImage: "book")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.adaptiveBordered)
-                    }
+    private func fluencyRecipeCard(_ rendered: TodayDashboardReceipt) -> some View {
+        // One fresh fluency entry. The sprint still admits
+        // the current deck before its own explicit Start.
+        AppCard(cornerRadius: 20) {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(AppLanguage.localized("Quick Fluency Recall"), systemImage: "hare.fill")
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.textPrimary)
+                Button {
+                    perform(rendered, onOpenFluencySprint)
+                } label: {
+                    Label(AppLanguage.localized("Start"), systemImage: "play.fill")
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
+                .controlSize(.large)
+                .accessibilityLabel(Text(verbatim: "\(AppLanguage.localized("Start")): \(AppLanguage.localized("Quick Fluency Recall"))"))
 
-                    AppCard {
-                        let counts = honestCounts
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(AppLanguage.localized("Recorded word counts"))
-                                .font(.caption.weight(.semibold))
+                DisclosureGroup(isExpanded: $showFluencyOptions) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Label(AppLanguage.localized("Study"), systemImage: "bolt.horizontal.fill")
+                                .font(.headline)
                                 .foregroundStyle(AppTheme.accent)
-                            HStack(spacing: 12) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(counts.known)")
-                                        .font(.headline.monospacedDigit())
-                                        .foregroundStyle(AppTheme.textPrimary)
-                                    Text(AppLanguage.localized("Known"))
-                                        .font(.caption2)
-                                        .foregroundStyle(AppTheme.textSecondary)
+                            Spacer()
+                            Menu {
+                                ForEach(ImmersionMode.allCases) { mode in
+                                    Button(mode.title) {
+                                        perform(rendered) { settings.immersionMode = mode }
+                                    }
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(counts.mastered)")
-                                        .font(.headline.monospacedDigit())
-                                        .foregroundStyle(AppTheme.textPrimary)
-                                    Text(AppLanguage.localized("Mastered"))
-                                        .font(.caption2)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(counts.appLearned)")
-                                        .font(.headline.monospacedDigit())
-                                        .foregroundStyle(AppTheme.textPrimary)
-                                    Text(AppLanguage.localized("App-learned"))
-                                        .font(.caption2)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            } label: {
+                                Text(settings.immersionMode.title)
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(AppTheme.accentSoft, in: Capsule())
+                                    .frame(minHeight: 44)
                             }
                         }
-                        .padding(16)
+
+                        VStack(spacing: 8) {
+                            Button { perform(rendered, onOpenGradedReader) } label: {
+                                HStack {
+                                    Image(systemName: "book.fill")
+                                        .foregroundStyle(.blue)
+                                    Text(AppLanguage.localized("Read"))
+                                        .font(.caption.bold())
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.adaptivePlain)
+
+                            Divider()
+
+                            Button { perform(rendered, onOpenWritingStudio) } label: {
+                                HStack {
+                                    Image(systemName: "square.and.pencil")
+                                        .foregroundStyle(.purple)
+                                    Text(AppLanguage.localized("Check writing offline"))
+                                        .font(.caption.bold())
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    if !settings.plusActive {
+                                        Text("Plus")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.adaptivePlain)
+
+                            Divider()
+
+                            Button {
+                                perform(rendered) { onContinuePractice(selectedCards, false) }
+                            } label: {
+                                HStack {
+                                    Image(systemName: "brain.head.profile")
+                                        .foregroundStyle(.orange)
+                                    Text(AppLanguage.localized("Practice"))
+                                        .font(.caption.bold())
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.adaptivePlain)
+
+                            Divider()
+
+                            Button { perform(rendered, onOpenPronunciationLab) } label: {
+                                HStack {
+                                    Image(systemName: "waveform")
+                                        .foregroundStyle(AppTheme.accent)
+                                    Text(AppLanguage.localized("Pronunciation"))
+                                        .font(.caption.bold())
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.adaptivePlain)
+                        }
                     }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                        Button { perform(rendered, onOpenListening) } label: {
+                            Label(AppLanguage.localized("Hands-free Listening"), systemImage: "headphones")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.adaptiveBordered)
+
+                        Button { perform(rendered, onOpenReader) } label: {
+                            Label(AppLanguage.localized("Contextual Reader"), systemImage: "book")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.adaptiveBordered)
+                    }
+                } label: {
+                    Label(AppLanguage.localized("Study"), systemImage: "slider.horizontal.3")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44, alignment: .leading)
+                }
             }
+            .padding(16)
+        }
+    }
+
+    private var recordedCountsCard: some View {
+        AppCard {
+            let counts = honestCounts
+            VStack(alignment: .leading, spacing: 8) {
+                Text(AppLanguage.localized("Recorded word counts"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.accent)
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 8) {
+                        countStat(counts.known, title: AppLanguage.localized("Known"))
+                        countStat(counts.mastered, title: AppLanguage.localized("Mastered"))
+                        countStat(counts.appLearned, title: AppLanguage.localized("App-learned"))
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 12) {
+                        countStat(counts.known, title: AppLanguage.localized("Known"))
+                        countStat(counts.mastered, title: AppLanguage.localized("Mastered"))
+                        countStat(counts.appLearned, title: AppLanguage.localized("App-learned"))
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func countStat(_ value: Int, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(value)")
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(AppTheme.textPrimary)
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(AppTheme.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private func anchorTitle(_ anchor: RoutineAnchor) -> String {

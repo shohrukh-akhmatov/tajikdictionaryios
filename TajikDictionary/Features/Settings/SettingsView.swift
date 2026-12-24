@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct SettingsExternalLinkScope: Equatable {
     let owner: WordGameMountedOwner
@@ -67,6 +68,79 @@ struct SettingsExternalLinkGate {
     }
 }
 
+enum SettingsBackupPickerKind: Equatable {
+    case export, inspect
+}
+
+struct SettingsBackupPickerScope: Equatable {
+    let mounted: SettingsExternalLinkScope
+    let registry: [QualifiedStoreRegistryIdentity]
+}
+
+struct SettingsBackupPickerOperation: Equatable, Identifiable {
+    let id: UUID
+    let kind: SettingsBackupPickerKind
+    let scope: SettingsBackupPickerScope
+}
+
+/// The system picker owns its presentation until that exact callback drains.
+/// Retiring authority does not adopt a late result or free an unrelated picker.
+struct SettingsBackupPickerGate {
+    private(set) var active: SettingsBackupPickerOperation?
+    private(set) var presented: SettingsBackupPickerOperation?
+    // An admitted file provider can block even after cooperative cancellation.
+    // Do not open a successor until this exact inspection worker actually ends.
+    private(set) var processing: SettingsBackupPickerOperation?
+
+    var isBusy: Bool { active != nil || presented != nil || processing != nil }
+
+    mutating func begin(_ kind: SettingsBackupPickerKind, rendered: SettingsBackupPickerScope?,
+                        current: SettingsBackupPickerScope?, foreground: Bool) -> SettingsBackupPickerOperation? {
+        guard !isBusy, foreground, let rendered, rendered == current,
+              rendered.mounted.owner.kind == .adult else { return nil }
+        let operation = SettingsBackupPickerOperation(id: UUID(), kind: kind, scope: rendered)
+        active = operation
+        presented = operation
+        return operation
+    }
+
+    func permits(_ operation: SettingsBackupPickerOperation, current: SettingsBackupPickerScope?) -> Bool {
+        active == operation && current == operation.scope && operation.scope.mounted.owner.kind == .adult
+    }
+
+    mutating func drain(_ operation: SettingsBackupPickerOperation,
+                        current: SettingsBackupPickerScope?) -> Bool {
+        guard presented == operation else { return false }
+        let admitted = permits(operation, current: current)
+        presented = nil
+        if admitted && operation.kind == .inspect { processing = operation }
+        if active == operation && (!admitted || operation.kind == .export) { active = nil }
+        return admitted
+    }
+
+    mutating func cancel(_ operation: SettingsBackupPickerOperation) {
+        guard presented == operation else { return }
+        presented = nil
+        if active == operation { active = nil }
+    }
+
+    mutating func finishInspection(_ operation: SettingsBackupPickerOperation,
+                                   current: SettingsBackupPickerScope?) -> Bool {
+        guard presented == nil, operation.kind == .inspect, processing == operation else { return false }
+        let admitted = permits(operation, current: current)
+        processing = nil
+        if active == operation { active = nil }
+        return admitted
+    }
+
+    mutating func retire() { active = nil }
+}
+
+private struct SettingsBackupPickerMessage {
+    let scope: SettingsBackupPickerScope
+    let text: String
+}
+
 struct SettingsView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
@@ -75,11 +149,12 @@ struct SettingsView: View {
 
     @Query private var dailyLogs: [DailyStudyLog]
     @State private var info: DictionaryInfo?
+    @Environment(\.scenePhase) private var backupScenePhase
     @State private var exportDocument: FavoritesBackupDocument?
-    @State private var isExporting = false
-    @State private var backupOwner: WordGameMountedOwner?
-    @State private var isImporting = false
-    @State private var backupMessage: String?
+    @State private var backupGate = SettingsBackupPickerGate()
+    @State private var backupPresented = false
+    @State private var backupTask: Task<Void, Never>?
+    @State private var backupMessage: SettingsBackupPickerMessage?
     @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
     @State private var placementLaunch: SettingsStore.PracticeCheckLaunchReceipt?
     @State private var showProfileSwitcher = false
@@ -108,7 +183,215 @@ struct SettingsView: View {
         return .init(owner: owner, visit: visit, localeRevision: externalLocaleRevision)
     }
 
+    private var reminderForeground: Bool {
+        AmbientReminderForeground.isCurrent(sceneActive: backupScenePhase == .active)
+    }
+
+    private var reminderScope: AmbientReminderPermissionScope? {
+        guard let mounted = externalScope,
+              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
+              registry.active.id.utf8.elementsEqual(mounted.owner.profileID.utf8),
+              registry.active.role == mounted.owner.kind.rawValue,
+              registry.active.createdAtMs == mounted.owner.createdAtMs else { return nil }
+        return .init(owner: mounted.owner, visit: mounted.visit,
+                     localeRevision: mounted.localeRevision, preferenceRevision: settings.reminderPreferenceRevision)
+    }
+
+    private func retireReminderForThisVisit(showRetry: Bool = false) {
+        guard let request = settings.reminderPermissionGate.authorizedRequest,
+              request.scope.owner == externalMountedOwner, request.scope.visit == externalVisit else { return }
+        settings.retireReminderPermission(showRetry: showRetry)
+    }
+
+    private func changeReminder(_ enabled: Bool, rendered: AmbientReminderPermissionScope?) {
+        guard let rendered, rendered == reminderScope, reminderForeground else { return }
+        if !enabled {
+            // OFF can retire an unresolved request. Its completion still owns
+            // the outstanding latch, but it cannot enable a newer state.
+            settings.disableReminderExplicitly()
+            AmbientNotificationManager.shared.revokeLessonImmediately()
+            return
+        }
+        guard let request = settings.beginReminderPermission(rendered: rendered,
+                                                             current: reminderScope,
+                                                             foreground: reminderForeground) else { return }
+        Task { @MainActor in
+            let granted = await AmbientNotificationManager.shared.requestLessonAuthorizationFromExplicitAction(
+                stillCurrent: {
+                    !Task.isCancelled && settings.permitsReminderPermission(
+                        request, current: reminderScope, foreground: reminderForeground)
+                }
+            )
+            // Always drain the exact request, even when it has lost authority.
+            settings.finishReminderPermission(request, current: reminderScope,
+                                              foreground: reminderForeground,
+                                              granted: granted && !Task.isCancelled)
+        }
+    }
+
+    private var backupScope: SettingsBackupPickerScope? {
+        guard backupScenePhase != .background, UIApplication.shared.applicationState != .background,
+              let mounted = externalScope, mounted.owner.kind == .adult,
+              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
+              registry.active.id.utf8.elementsEqual(mounted.owner.profileID.utf8),
+              registry.active.role == mounted.owner.kind.rawValue,
+              registry.active.createdAtMs == mounted.owner.createdAtMs else { return nil }
+        return .init(mounted: mounted, registry: registry.rows)
+    }
+
+    private var backupForeground: Bool {
+        backupScenePhase == .active && UIApplication.shared.applicationState == .active
+    }
+
+    private func retireBackupPicker() {
+        backupGate.retire()
+        // Keep the exact processing latch and task until the worker really
+        // drains. Cancellation cannot recall a blocking provider read.
+        backupTask?.cancel()
+        backupMessage = nil
+        exportDocument = nil
+        // Do not release the presentation latch yet: a stale system callback
+        // must drain its own ID before another picker may begin in this view.
+        backupPresented = false
+    }
+
+    private func setBackupMessage(_ text: String, operation: SettingsBackupPickerOperation) {
+        guard backupScope == operation.scope else { return }
+        backupMessage = .init(scope: operation.scope, text: text)
+    }
+
+    private func beginBackup(_ kind: SettingsBackupPickerKind, rendered: SettingsBackupPickerScope?) {
+        guard let operation = backupGate.begin(kind, rendered: rendered, current: backupScope,
+                                               foreground: backupForeground) else { return }
+        backupMessage = nil
+        if kind == .export {
+            // Exact adult scope is already reserved before constructing private
+            // export bytes. Export remains an explicit local system file choice.
+            guard backupGate.permits(operation, current: backupScope), backupForeground,
+                  let data = try? settings.exportAllProfilesData(),
+                  backupGate.permits(operation, current: backupScope), backupForeground else {
+                backupGate.cancel(operation)
+                setBackupMessage(AppLanguage.localized("Could not save backup file"), operation: operation)
+                return
+            }
+            exportDocument = FavoritesBackupDocument(data: data)
+        }
+        backupPresented = true
+    }
+
+    private func backupPresentationBinding(_ operation: SettingsBackupPickerOperation) -> Binding<Bool> {
+        Binding(get: {
+            backupGate.presented == operation && backupPresented && backupGate.permits(operation, current: backupScope)
+        }, set: { value in
+            guard backupGate.presented == operation,
+                  !value || backupGate.permits(operation, current: backupScope) else { return }
+            backupPresented = value
+        })
+    }
+
+    private func cancelBackupPresentation(_ operation: SettingsBackupPickerOperation) {
+        guard backupGate.presented == operation else { return }
+        backupGate.cancel(operation)
+        backupPresented = false
+        exportDocument = nil
+    }
+
+    private func completeBackupExport(_ operation: SettingsBackupPickerOperation,
+                                      result: Result<URL, Error>) {
+        guard backupGate.presented == operation else { return }
+        let admitted = backupGate.drain(operation, current: backupScope)
+        backupPresented = false
+        exportDocument = nil
+        guard admitted else { return }
+        switch result {
+        case .success:
+            setBackupMessage(AppLanguage.localized("JSON file exported"), operation: operation)
+        case .failure:
+            setBackupMessage(AppLanguage.localized("Could not save backup file"), operation: operation)
+        }
+        // Already-admitted system export is not reversible here.
+    }
+
+    private func completeBackupImport(_ operation: SettingsBackupPickerOperation,
+                                      result: Result<[URL], Error>) {
+        guard backupGate.presented == operation else { return }
+        let admitted = backupGate.drain(operation, current: backupScope)
+        backupPresented = false
+        guard admitted else { return }
+        guard case .success(let urls) = result, urls.count == 1, let url = urls.first else {
+            if backupGate.finishInspection(operation, current: backupScope) {
+                setBackupMessage(AppLanguage.localized("Could not read backup file"), operation: operation)
+            }
+            return
+        }
+        backupTask = Task { @MainActor in
+            guard !Task.isCancelled, backupGate.permits(operation, current: backupScope) else {
+                if backupGate.processing == operation {
+                    _ = backupGate.finishInspection(operation, current: backupScope)
+                    backupTask = nil
+                }
+                return
+            }
+            // Only a user-selected URL from this exact admitted picker may enter
+            // the bounded read-only preflight. No stored data or restore writer.
+            let worker = Task.detached(priority: .userInitiated) {
+                guard !Task.isCancelled else { return false }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    guard !Task.isCancelled else { return false }
+                    let input = try FileHandle(forReadingFrom: url)
+                    defer { try? input.close() }
+                    var data = Data()
+                    let limit = FavoritesBackupImportPreflight.maxBytes
+                    while data.count <= limit {
+                        guard !Task.isCancelled else { return false }
+                        guard let part = try input.read(upToCount: min(65536, limit + 1 - data.count)),
+                              !part.isEmpty else { break }
+                        data.append(part)
+                    }
+                    guard !Task.isCancelled else { return false }
+                    if case .refused = FavoritesBackupImportPreflight.inspect(data) { return false }
+                    return true
+                } catch { return false }
+            }
+            let valid = await withTaskCancellationHandler(operation: { await worker.value },
+                                                          onCancel: { worker.cancel() })
+            guard backupGate.processing == operation else { return }
+            // worker.value has actually returned, so only this exact old
+            // operation may release the processing latch. Revoked authority
+            // still cannot publish, even if its provider returned valid bytes.
+            let admitted = backupGate.finishInspection(operation, current: backupScope)
+            backupTask = nil
+            guard !Task.isCancelled, admitted else { return }
+            setBackupMessage(valid
+                ? AppLanguage.localized("Keep the original file. Restore is unavailable until saved words can be matched safely. No data was changed.")
+                : AppLanguage.localized("Could not read backup file"), operation: operation)
+        }
+    }
+
+    @ViewBuilder
+    private func backupPicker(_ operation: SettingsBackupPickerOperation) -> some View {
+        // A dedicated identity captures the original operation in every callback,
+        // including the SDK's separate cancellation path (iOS 17+).
+        if operation.kind == .export {
+            Color.clear.frame(width: 0, height: 0)
+                .fileExporter(isPresented: backupPresentationBinding(operation),
+                              document: backupGate.permits(operation, current: backupScope) ? exportDocument : nil,
+                              contentTypes: [.json], defaultFilename: "zabonomuz-profiles",
+                              onCompletion: { completeBackupExport(operation, result: $0) },
+                              onCancellation: { cancelBackupPresentation(operation) })
+        } else {
+            Color.clear.frame(width: 0, height: 0)
+                .fileImporter(isPresented: backupPresentationBinding(operation),
+                              allowedContentTypes: [.json], allowsMultipleSelection: false,
+                              onCompletion: { completeBackupImport(operation, result: $0) },
+                              onCancellation: { cancelBackupPresentation(operation) })
+        }
+    }
+
     private func invalidateExternalLocale() {
+        retireReminderForThisVisit()
         externalLocaleRevision = UUID()
         retireExternalPendingActions()
     }
@@ -124,6 +407,7 @@ struct SettingsView: View {
     }
 
     private func retireExternalActions() {
+        retireReminderForThisVisit()
         externalVisit = nil
         retireExternalPendingActions()
     }
@@ -134,6 +418,7 @@ struct SettingsView: View {
         privacyTask?.cancel()
         privacyTask = nil
         privacyActionID = nil
+        retireBackupPicker()
     }
 
     private func externalLinkButton(_ target: SettingsExternalDestination, title: String, symbol: String,
@@ -184,6 +469,8 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var settings = settings
         let renderedExternalScope = externalScope
+        let renderedBackupScope = backupScope
+        let renderedReminderScope = reminderScope
         let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext, mountedOrigin: wordGameOrigin)
         NavigationStack {
             Form {
@@ -305,7 +592,28 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
 
                     Toggle(AppLanguage.localized("Auto-learn every lookup"), isOn: $settings.autoLearnAllLookups)
-                    Toggle(AppLanguage.localized("Daily 1-card reminder"), isOn: $settings.notificationsEnabled)
+                    Toggle(AppLanguage.localized("Daily 1-card reminder"), isOn: Binding(
+                        get: { settings.notificationsEnabled },
+                        set: { changeReminder($0, rendered: renderedReminderScope) }
+                    ))
+                    .disabled(renderedReminderScope == nil || !reminderForeground ||
+                              (!settings.notificationsEnabled && settings.reminderPermissionGate.outstanding != nil))
+                    if let request = settings.reminderPermissionGate.authorizedRequest,
+                       request.scope == renderedReminderScope {
+                        HStack {
+                            ProgressView()
+                            Spacer()
+                            Button(AppLanguage.localized("Cancel")) {
+                                changeReminder(false, rendered: renderedReminderScope)
+                            }
+                            .disabled(!reminderForeground)
+                        }
+                    }
+                    if settings.reminderPermissionUnconfirmed, renderedReminderScope != nil {
+                        Text(AppLanguage.localized("Reminder permission could not be confirmed. Check notification settings and try again."))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     if settings.notificationsEnabled {
                         Picker(AppLanguage.localized("When works best for 1 minute?"), selection: $settings.routineAnchor) {
                             ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
@@ -354,45 +662,31 @@ struct SettingsView: View {
                     }
 
                     Button {
-                        guard renderedExternalScope == externalScope, let owner = renderedExternalScope?.owner,
-                              owner.kind == .adult, !isImporting, !isExporting else { return }
-                        if let data = try? settings.exportAllProfilesData(), currentExternalOwner == owner {
-                            backupOwner = owner
-                            exportDocument = FavoritesBackupDocument(data: data)
-                            isExporting = true
-                        } else {
-                            backupMessage = AppLanguage.localized("Could not save backup file")
-                        }
+                        beginBackup(.export, rendered: renderedBackupScope)
                     } label: {
                         Label(AppLanguage.localized( "Export profiles as JSON"), systemImage: "square.and.arrow.up")
                     }
+                    .disabled(backupGate.isBusy)
 
                     Button {
-                        guard renderedExternalScope == externalScope, let owner = renderedExternalScope?.owner,
-                              owner.kind == .adult, !isImporting, !isExporting else { return }
-                        // Cloud restore remains strictly gated behind CloudRestoreAdmission;
-                        // file picker checks validity only without modifying stored data.
-                        let _ = CloudRestoreAdmission.canRestoreFromCloud(
-                            plan: settings.studyPlan,
-                            profileKind: owner.kind,
-                            explicitConsentConfirmed: false,
-                            sameOwnerVerified: false,
-                            freshReadbackVerified: false
-                        )
-                        backupOwner = owner
-                        isImporting = true
+                        beginBackup(.inspect, rendered: renderedBackupScope)
                     } label: {
                         Label(AppLanguage.localized( "Check backup file"), systemImage: "square.and.arrow.down")
                     }
+                    .disabled(backupGate.isBusy)
 
-                    if let backupMessage {
-                        Text(backupMessage)
+                    if renderedBackupScope == nil {
+                        Text(AppLanguage.localized("Saved data unavailable"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if let backupMessage, backupMessage.scope == backupScope {
+                        Text(backupMessage.text)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
 
-                .disabled(externalScope?.owner.kind != .adult)
+                .disabled(renderedBackupScope == nil || !backupForeground)
 
                 Section(AppLanguage.localized( "About")) {
                     LabeledContent(AppLanguage.localized( "App"), value: "\(BrandConfig.appDisplayName) \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")")
@@ -466,6 +760,19 @@ struct SettingsView: View {
                 if externalMountedOwner != currentExternalOwner { retireExternalActions() }
             }
             .onChange(of: settings.appLanguage) { _, _ in invalidateExternalLocale() }
+            .onChange(of: backupScope) { _, current in
+                if let active = backupGate.active, active.scope != current { retireBackupPicker() }
+                else if backupMessage?.scope != current { backupMessage = nil }
+            }
+            .onChange(of: backupScenePhase) { _, phase in
+                if phase != .active { retireReminderForThisVisit(showRetry: true) }
+                if phase == .background { retireBackupPicker() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                // The process notification covers an inactive -> active cycle
+                // that a coalesced scene observation might otherwise miss.
+                retireReminderForThisVisit(showRetry: true)
+            }
             .onDisappear { retireExternalActions() }
             .sheet(item: $parentLinkRequest, onDismiss: {
                 // beginChild refuses any successor until this dismissal returns.
@@ -491,51 +798,9 @@ struct SettingsView: View {
             .sheet(isPresented: $showProfileSwitcher) {
                 ProfileSwitcherSheet()
             }
-            .fileExporter(
-                isPresented: $isExporting,
-                document: exportDocument,
-                contentType: .json,
-                defaultFilename: "zabonomuz-profiles"
-            ) { result in
-                defer { exportDocument = nil; backupOwner = nil }
-                guard let backupOwner, currentExternalOwner == backupOwner else { return }
-                switch result {
-                case .success:
-                    backupMessage = AppLanguage.localized("JSON file exported")
-                case .failure:
-                    backupMessage = AppLanguage.localized( "Could not save backup file")
-                }
-            }
-            .fileImporter(
-                isPresented: $isImporting,
-                allowedContentTypes: [.json],
-                allowsMultipleSelection: false
-            ) { result in
-                guard let owner = backupOwner, currentExternalOwner == owner else { return }
-                backupOwner = nil
-                guard case .success(let urls) = result, let url = urls.first else { return }
-                Task { @MainActor in
-                    let valid = await Task.detached(priority: .userInitiated) {
-                        let scoped = url.startAccessingSecurityScopedResource()
-                        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        do {
-                            let input = try FileHandle(forReadingFrom: url)
-                            defer { try? input.close() }
-                            var data = Data()
-                            let limit = FavoritesBackupImportPreflight.maxBytes
-                            while data.count <= limit {
-                                guard let part = try input.read(upToCount: min(65536, limit + 1 - data.count)),
-                                      !part.isEmpty else { break }
-                                data.append(part)
-                            }
-                            if case .refused = FavoritesBackupImportPreflight.inspect(data) { return false }
-                            return true
-                        } catch { return false }
-                    }.value
-                    guard currentExternalOwner == owner else { return }
-                    backupMessage = valid
-                        ? AppLanguage.localized("Keep the original file. Restore is unavailable until saved words can be matched safely. No data was changed.")
-                        : AppLanguage.localized("Could not read backup file")
+            .background {
+                if let operation = backupGate.presented {
+                    backupPicker(operation).id(operation.id)
                 }
             }
             .sheet(item: $supportPayload) { payload in
