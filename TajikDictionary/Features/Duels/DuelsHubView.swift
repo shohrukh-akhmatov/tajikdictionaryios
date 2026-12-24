@@ -260,14 +260,52 @@ private final class HallArchiveNoRedirectDelegate: NSObject, URLSessionTaskDeleg
     }
 }
 
+struct HallArchiveBodyBudget {
+    private(set) var data = Data()
+
+    static func admits(statusCode: Int, responseURL: URL?, expectedLength: Int64) -> Bool {
+        (200...299).contains(statusCode) &&
+            responseURL?.absoluteString.utf8.elementsEqual(ChampionsArchiveResponse.endpoint.utf8) == true &&
+            (expectedLength == -1 || (expectedLength >= 0 && expectedLength <= Int64(ChampionsArchiveResponse.maxBytes)))
+    }
+
+    mutating func append(_ byte: UInt8) -> Bool {
+        guard data.count < ChampionsArchiveResponse.maxBytes else { return false }
+        data.append(byte)
+        return true
+    }
+}
+
 private enum HallArchiveTransport {
     static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
+        config.timeoutIntervalForResource = 12
         return URLSession(configuration: config, delegate: HallArchiveNoRedirectDelegate(), delegateQueue: nil)
     }()
+
+    @MainActor
+    static func fetch(_ request: URLRequest, isCurrent: () -> Bool) async -> (Data, HTTPURLResponse)? {
+        guard !Task.isCancelled, isCurrent(),
+              request.url?.absoluteString.utf8.elementsEqual(ChampionsArchiveResponse.endpoint.utf8) == true else { return nil }
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            var finished = false
+            defer { if !finished { bytes.task.cancel() } }
+            guard !Task.isCancelled, isCurrent(), let http = response as? HTTPURLResponse,
+                  HallArchiveBodyBudget.admits(statusCode: http.statusCode, responseURL: http.url,
+                                               expectedLength: http.expectedContentLength) else { return nil }
+            var body = HallArchiveBodyBudget()
+            for try await byte in bytes {
+                guard !Task.isCancelled, (body.data.count % 256 != 0 || isCurrent()), body.append(byte) else { return nil }
+            }
+            guard !Task.isCancelled, isCurrent() else { return nil }
+            finished = true
+            return (body.data, http)
+        } catch { return nil }
+    }
 }
 
 /// Public static archive only; no learner, query, referral or live roster is sent.
@@ -794,13 +832,14 @@ struct DuelsHubView: View {
         // learner identifiers. Respect Hosting's cache headers.
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.cachePolicy = .useProtocolCachePolicy
-        let result = try? await HallArchiveTransport.session.data(for: request)
+        let result = await HallArchiveTransport.fetch(request) {
+            archiveAdmits(owner, visit: visit) && championsLoadAttempt == attempt
+        }
         guard !Task.isCancelled, championsLoadAttempt == attempt,
               archiveAdmits(owner, visit: visit) else { return }
         didLoadChampions = true
         lastChampionFetch = ContinuousClock.now
-        guard let (data, response) = result,
-              let http = response as? HTTPURLResponse,
+        guard let (data, http) = result,
               let decoded = ChampionsArchiveResponse.admit(data, statusCode: http.statusCode, responseURL: http.url),
               decoded.follows(revision: lastChampionRevision, weeks: championWeeks) else {
             championsArchiveConfirmed = false

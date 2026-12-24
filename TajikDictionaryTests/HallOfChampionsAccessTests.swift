@@ -89,4 +89,21 @@ final class HallOfChampionsAccessTests: XCTestCase {
             settings: settings, context: context, mountedOrigin: nil, renderedMount: mount, currentMount: mount))
         XCTAssertNil(settings.registeredModelContainerID(for: profile.id))
     }
+
+    func testHallArchiveTransportBudgetRejectsHeadersAndActualOverflow() throws {
+        let url = try XCTUnwrap(URL(string: ChampionsArchiveResponse.endpoint))
+        let max = ChampionsArchiveResponse.maxBytes
+        XCTAssertTrue(HallArchiveBodyBudget.admits(statusCode: 200, responseURL: url, expectedLength: -1))
+        XCTAssertTrue(HallArchiveBodyBudget.admits(statusCode: 200, responseURL: url, expectedLength: Int64(max)))
+        XCTAssertFalse(HallArchiveBodyBudget.admits(statusCode: 200, responseURL: url, expectedLength: Int64(max + 1)))
+        XCTAssertFalse(HallArchiveBodyBudget.admits(statusCode: 200, responseURL: url, expectedLength: -2))
+        XCTAssertFalse(HallArchiveBodyBudget.admits(statusCode: 302, responseURL: url, expectedLength: 0))
+        XCTAssertFalse(HallArchiveBodyBudget.admits(statusCode: 200, responseURL: URL(string: ChampionsArchiveResponse.endpoint + "?x=1"), expectedLength: 0))
+        XCTAssertFalse(HallArchiveBodyBudget.admits(statusCode: 200, responseURL: nil, expectedLength: 0))
+        var body = HallArchiveBodyBudget()
+        for _ in 0..<max { guard body.append(65) else { XCTFail("rejected admitted byte"); return } }
+        XCTAssertEqual(body.data.count, max)
+        XCTAssertFalse(body.append(66))
+        XCTAssertEqual(body.data, Data(repeating: 65, count: max))
+    }
 }
