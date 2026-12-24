@@ -1,5 +1,8 @@
 import AVFoundation
+import OSLog
 import SwiftUI
+
+private let audioLogger = Logger(subsystem: "tj.tajikdictionary", category: "Audio")
 
 enum AppTheme {
     static let background = Color(
@@ -528,6 +531,9 @@ final class AudioSessionCoordinator: @unchecked Sendable {
                     activationError = error
                 }
             }
+            if let err = activationError as NSError? {
+                audioLogger.error("AudioSession activate failed: \(err.domain, privacy: .public) code=\(err.code)")
+            }
             // Dispatch via GCD instead of `Task { @MainActor in }` so AVSpeechSynthesizer
             // is never invoked inside a Swift Concurrency task context.
             DispatchQueue.main.async {
@@ -800,6 +806,9 @@ struct NoSuggestionsTextField: UIViewRepresentable {
             field.placeholder = placeholder
         }
         if field.isEnabled != isEnabled {
+            if !isEnabled && field.isFirstResponder {
+                field.resignFirstResponder()
+            }
             field.isEnabled = isEnabled
         }
         let targetType: UIKeyboardType = asciiOnly ? .asciiCapable : .default
@@ -809,6 +818,14 @@ struct NoSuggestionsTextField: UIViewRepresentable {
                 field.reloadInputViews()
             }
         }
+    }
+
+    static func dismantleUIView(_ uiView: UITextField, coordinator: Coordinator) {
+        if uiView.isFirstResponder {
+            uiView.resignFirstResponder()
+        }
+        uiView.removeTarget(coordinator, action: #selector(Coordinator.textDidChange(_:)), for: .editingChanged)
+        uiView.delegate = nil
     }
 
     final class Coordinator: NSObject, UITextFieldDelegate {

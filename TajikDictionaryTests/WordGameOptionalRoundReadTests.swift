@@ -163,6 +163,53 @@ final class WordGameOptionalRoundReadTests: XCTestCase {
                                                             favorites: [], completedRounds: 0, startOffset: 0))
     }
 
+    func testSnapshotExcludesSuspendedAndFiltersBaseLanguageAndExplainsRejection() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let activeTg = WordProgressSnapshot(entryId: 10, masteryStage: 1, stabilityDays: 1,
+                                            lastReviewedAt: now, nextReviewAt: now)
+        let suspendedTg = WordProgressSnapshot(entryId: 11, masteryStage: 1, stabilityDays: 1,
+                                               lastReviewedAt: now, nextReviewAt: now)
+        let activeRu = WordProgressSnapshot(entryId: 12, masteryStage: 1, stabilityDays: 1,
+                                            lastReviewedAt: now, nextReviewAt: now)
+        let ids = [
+            WordGameStoredProgressIdentity(entryID: 10, lang: "tg", headword: "китоб", preview: "book", suspended: false),
+            WordGameStoredProgressIdentity(entryID: 11, lang: "tg", headword: "қалам", preview: "pen", suspended: true),
+            WordGameStoredProgressIdentity(entryID: 12, lang: "ru", headword: "дом", preview: "house", suspended: false),
+        ]
+        let favorites = [
+            SavedPracticeSource(entryID: 13, lang: "tg", headword: "об", preview: "water")
+        ]
+        let snapshot = try WordGameRoundReadSnapshot(
+            progress: [activeTg, suspendedTg, activeRu],
+            storageIdentities: ids,
+            favorites: favorites,
+            completedRounds: 1,
+            startOffset: 0
+        )
+        XCTAssertEqual(snapshot.studiedOrSkippedIDs, Set([10, 11, 12]))
+        XCTAssertEqual(snapshot.activeIDs, [10, 12])
+        XCTAssertEqual(snapshot.weakIDs, [10, 12])
+        XCTAssertEqual(snapshot.activeIDs(forBaseLanguage: .tajik), [10])
+        XCTAssertEqual(snapshot.weakIDs(forBaseLanguage: .tajik), [10])
+        XCTAssertEqual(snapshot.activeIDs(forBaseLanguage: .russian), [12])
+
+        func candidate(_ id: Int64, lang: Language = .tajik, headword: String, preview: String) -> WordCardCandidate {
+            WordCardCandidate(entryId: id, language: lang, headword: headword, preview: preview,
+                              pos: .noun, frequency: 1, topic: nil, exampleTg: nil, examplePartner: nil)
+        }
+        let normal = WordGameStorageRequirements(existing: false, favorite: false)
+        let existingReq = WordGameStorageRequirements(existing: true, favorite: false)
+        let favReq = WordGameStorageRequirements(existing: false, favorite: true)
+
+        XCTAssertNil(snapshot.storageRejectionReason(for: candidate(10, headword: "китоб", preview: "book"), requirements: normal))
+        XCTAssertEqual(snapshot.storageRejectionReason(for: candidate(10, headword: "китоб", preview: "книга"), requirements: normal), .previewMismatch)
+        XCTAssertEqual(snapshot.storageRejectionReason(for: candidate(10, headword: "китобы", preview: "book"), requirements: normal), .headwordMismatch)
+        XCTAssertEqual(snapshot.storageRejectionReason(for: candidate(10, lang: .russian, headword: "китоб", preview: "book"), requirements: normal), .langMismatch)
+        XCTAssertEqual(snapshot.storageRejectionReason(for: candidate(11, headword: "қалам", preview: "pen"), requirements: normal), .suspended)
+        XCTAssertEqual(snapshot.storageRejectionReason(for: candidate(99, headword: "нав", preview: "new"), requirements: existingReq), .missingExisting)
+        XCTAssertEqual(snapshot.storageRejectionReason(for: candidate(13, headword: "об", preview: "вода"), requirements: favReq), .favoriteMismatch)
+    }
+
     func testUnregisteredContainerCannotMintOwnerOrOpenAStore() throws {
         let suite = "WordGameOwnerFixture-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

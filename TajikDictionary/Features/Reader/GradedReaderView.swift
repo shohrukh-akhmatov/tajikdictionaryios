@@ -4,6 +4,10 @@ import SwiftUI
 import SwiftData
 import UIKit
 
+private struct GradedNarrationVoiceBox: @unchecked Sendable {
+    let voice: AVSpeechSynthesisVoice?
+}
+
 struct GradedStoryQuestion: Codable, Identifiable {
     var id: String
     var prompt: String
@@ -210,6 +214,9 @@ struct GradedReaderView: View {
     @State private var lookupTarget: ReadingTarget?
     @State private var statusBanner: String?
     @State private var storyNarrator: AVSpeechSynthesizer?
+    @State private var narrationToken = UUID()
+    @State private var cachedNarrationVoice: AVSpeechSynthesisVoice?
+    @State private var cachedNarrationVoiceLoaded = false
     @State private var narrationVisit: UUID?
     @State private var narrationCatalogConfirmed = false
     @State private var lookupOwnerLatched = false
@@ -415,6 +422,7 @@ struct GradedReaderView: View {
                     }
                 }
                 narrationVisit = UUID()
+                loadNarrationVoiceIfNeeded()
                 if !publicRouteRequested || canShowOwnedStoryState { loadBundledStories() }
             }
             .onChange(of: narrationOwner) { _, observed in
@@ -595,7 +603,7 @@ struct GradedReaderView: View {
         let renderedWordAuthority = currentWordLookupAuthority()
         let canLookup = renderedWordAuthority != nil && exactCurrentStory(story)
         let hasNarrationInput = !publicRouteRequested &&
-            bundledNarrationText(for: story, voice: Self.narrationVoice()) != nil
+            bundledNarrationText(for: story, voice: cachedNarrationVoice) != nil
         let canListen = hasNarrationInput && renderedOrigin != nil
         let phraseSelection = canShowOwnedStoryState ? GradedPhraseSelection.capture(storyID: story.id, prose: story.text,
             start: spanStart, end: spanEnd) : nil
@@ -617,19 +625,32 @@ struct GradedReaderView: View {
                                 Button {
                                     guard let renderedOrigin,
                                           narrationOrigin(for: story) == renderedOrigin,
-                                          let voice = Self.narrationVoice(),
+                                          let voice = cachedNarrationVoice,
                                           let text = bundledNarrationText(for: story, voice: voice) else { return }
                                     stopStoryNarration()
                                     // An explicit story request supersedes older word/lookup audio.
                                     SpeechSpeaker.shared.stop()
                                     SentenceAudioPlayer.shared.stop()
-                                    let narrator = AVSpeechSynthesizer()
-                                    narrator.usesApplicationAudioSession = false
-                                    let utterance = AVSpeechUtterance(string: text)
-                                    utterance.voice = voice
-                                    utterance.rate = settings.avSpeechRate
-                                    storyNarrator = narrator
-                                    narrator.speak(utterance)
+                                    let token = UUID()
+                                    narrationToken = token
+                                    let speechRate = settings.avSpeechRate
+                                    let voiceBox = GradedNarrationVoiceBox(voice: voice)
+                                    AudioSessionCoordinator.shared.activate(
+                                        category: .playback,
+                                        mode: .spokenAudio,
+                                        options: [.mixWithOthers, .duckOthers]
+                                    ) { error in
+                                        guard error == nil,
+                                              narrationToken == token,
+                                              narrationOrigin(for: story) == renderedOrigin,
+                                              let resolvedVoice = voiceBox.voice else { return }
+                                        let narrator = AVSpeechSynthesizer()
+                                        let utterance = AVSpeechUtterance(string: text)
+                                        utterance.voice = resolvedVoice
+                                        utterance.rate = speechRate
+                                        storyNarrator = narrator
+                                        narrator.speak(utterance)
+                                    }
                                 } label: {
                                     Label("Listen", systemImage: "play.circle.fill")
                                         .font(.subheadline.bold())
@@ -639,7 +660,7 @@ struct GradedReaderView: View {
                             }
                         }
 
-                        if !publicRouteRequested && !hasNarrationInput {
+                        if !publicRouteRequested && cachedNarrationVoiceLoaded && !hasNarrationInput {
                             Label(AppLanguage.localized("Story audio unavailable"), systemImage: "speaker.slash")
                                 .font(.subheadline)
                                 .foregroundStyle(AppTheme.textSecondary)
@@ -873,7 +894,7 @@ struct GradedReaderView: View {
         }
     }
 
-    private static func narrationVoice() -> AVSpeechSynthesisVoice? {
+    nonisolated private static func narrationVoice() -> AVSpeechSynthesisVoice? {
         // Query this device's inventory; Apple's custom provider voices are exposed as enhanced.
         return AVSpeechSynthesisVoice.speechVoices()
             .filter {
@@ -886,6 +907,19 @@ struct GradedReaderView: View {
             .min { $0.identifier < $1.identifier }
     }
 
+    private func loadNarrationVoiceIfNeeded() {
+        guard !cachedNarrationVoiceLoaded else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let box = GradedNarrationVoiceBox(voice: Self.narrationVoice())
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    cachedNarrationVoice = box.voice
+                    cachedNarrationVoiceLoaded = true
+                }
+            }
+        }
+    }
+
     private func bundledNarrationText(for story: GradedStory, voice: AVSpeechSynthesisVoice?) -> String? {
         guard narrationCatalogConfirmed, stories.contains(where: {
             $0.id.utf8.elementsEqual(story.id.utf8) && $0.text.utf8.elementsEqual(story.text.utf8)
@@ -894,6 +928,7 @@ struct GradedReaderView: View {
     }
 
     private func stopStoryNarration() {
+        narrationToken = UUID()
         _ = storyNarrator?.stopSpeaking(at: .immediate)
         storyNarrator = nil
     }

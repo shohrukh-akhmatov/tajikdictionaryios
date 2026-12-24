@@ -1,6 +1,7 @@
 import Foundation
 @preconcurrency import GoogleMobileAds
 import Observation
+import OSLog
 import UIKit
 @preconcurrency import YandexMobileAds
 
@@ -369,9 +370,26 @@ final class AdsManager {
     func recordFinishedRound() {}
     func showInterstitialIfDue(then completion: @escaping @MainActor () -> Void) { completion() }
 
-    static func log(_ message: String) {
+    private static let logger = Logger(subsystem: "tj.tajikdictionary", category: "Ads")
+
+    // Literal status labels only; dynamic SDK error data uses the structured
+    // overload below so an error's localized description is never logged.
+    static func log(_ message: StaticString) {
         #if DEBUG
-        print("Ads: \(message)")
+        logger.info("\(message.description, privacy: .public)")
+        #endif
+    }
+
+    static func logBannerFailure(_ provider: BannerProvider, domain: String, code: Int) {
+        #if DEBUG
+        switch provider {
+        case .yandex:
+            logger.error("Yandex banner failed domain=\(domain, privacy: .private) code=\(code, privacy: .public)")
+        case .google:
+            logger.error("AdMob banner failed domain=\(domain, privacy: .private) code=\(code, privacy: .public)")
+        case .exhausted:
+            break
+        }
         #endif
     }
 }

@@ -447,10 +447,12 @@ private struct BannerHost: UIViewRepresentable {
         }
 
         nonisolated func bannerAdViewDidFailLoading(_ adView: BannerAdView, error: Error) {
-            let message = error.localizedDescription
+            let nsError = error as NSError
+            let domain = nsError.domain
+            let code = nsError.code
             runOnMain { [weak self] in
                 guard let self else { return }
-                AdsManager.log("Yandex banner failed: \(message)")
+                AdsManager.logBannerFailure(.yandex, domain: domain, code: code)
                 self.send(.yandexFailed(attemptId: self.attemptId))
             }
         }
@@ -471,10 +473,12 @@ private struct BannerHost: UIViewRepresentable {
         }
 
         nonisolated func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
-            let message = error.localizedDescription
+            let nsError = error as NSError
+            let domain = nsError.domain
+            let code = nsError.code
             runOnMain { [weak self] in
                 guard let self else { return }
-                AdsManager.log("AdMob banner failed: \(message)")
+                AdsManager.logBannerFailure(.google, domain: domain, code: code)
                 self.send(.googleFailed(attemptId: self.attemptId))
             }
         }

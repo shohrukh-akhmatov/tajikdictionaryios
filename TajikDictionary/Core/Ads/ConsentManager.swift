@@ -1,3 +1,4 @@
+import OSLog
 @preconcurrency import UserMessagingPlatform
 import UIKit
 
@@ -5,6 +6,7 @@ import UIKit
 /// and exposes the privacy-options form for Settings.
 @MainActor
 enum ConsentManager {
+    private static let logger = Logger(subsystem: "tj.tajikdictionary", category: "Consent")
     /// Refreshes consent info and shows the consent form if the user must answer it.
     /// Returns a fresh successful result only. Cached consent after an error is not a proof.
     static func gatherConsent(stillCurrent: @MainActor () -> Bool = { false },
@@ -33,9 +35,8 @@ enum ConsentManager {
                 try await form.present(from: presenter)
             }
         } catch {
-            #if DEBUG
-            print("UMP consent error: \(error.localizedDescription)")
-            #endif
+            let err = error as NSError
+            logger.error("UMP consent error: \(err.domain, privacy: .public) code=\(err.code)")
             return false
         }
         return stillCurrent() && ConsentInformation.shared.canRequestAds
@@ -56,9 +57,8 @@ enum ConsentManager {
         do {
             try await ConsentForm.presentPrivacyOptionsForm(from: presenter)
         } catch {
-            #if DEBUG
-            print("UMP privacy options error: \(error.localizedDescription)")
-            #endif
+            let err = error as NSError
+            logger.error("UMP privacy options error: \(err.domain, privacy: .public) code=\(err.code)")
             return false
         }
         return stillCurrent() && ConsentInformation.shared.canRequestAds

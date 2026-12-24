@@ -343,12 +343,25 @@ private enum WordGameWriteReason: String {
          storageRequirementsUnavailable, queueStorageMismatch
 }
 
+enum WordGameStorageRejectionReason: String, Hashable, Sendable {
+    case invalidCandidate, wrongBaseLanguage, missingRequirements, suspended,
+         langMismatch, headwordMismatch, previewMismatch, missingExisting, favoriteMismatch
+}
+
 private enum WordGameWriteDiagnostic {
     // Bounded reason only. Never log learner identifiers, text, paths,
     // raw storage errors or any private payload; no new network telemetry.
     static let logger = Logger(subsystem: "tj.tajikdictionary", category: "PracticeSave")
-    static func record(_ reason: WordGameWriteReason) {
-        logger.error("Practice save guard: \(reason.rawValue, privacy: .public)")
+    static func record(_ reason: WordGameWriteReason, detail: String? = nil) {
+        if let detail, !detail.isEmpty {
+            logger.error("Practice save guard: \(reason.rawValue, privacy: .public) [\(detail, privacy: .public)]")
+        } else {
+            logger.error("Practice save guard: \(reason.rawValue, privacy: .public)")
+        }
+    }
+    static func recordFiltered(reasons: Set<WordGameStorageRejectionReason>) {
+        let summary = reasons.map(\.rawValue).sorted().joined(separator: ",")
+        logger.info("Practice queue filtered rows: [\(summary, privacy: .public)]")
     }
 }
 
@@ -385,10 +398,15 @@ struct WordGameRoundReadSnapshot {
         }
         self.progressByID = byID
         self.storageByID = identityByID
-        self.studiedOrSkippedIDs = Set(progress.filter { $0.isKnownSkipped || $0.lastReviewedAt != nil }.map(\.entryId))
-        self.activeIDs = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
+        let isSuspended: (WordProgressSnapshot) -> Bool = { identityByID[$0.entryId]?.suspended == true }
+        self.studiedOrSkippedIDs = Set(progress.filter {
+            isSuspended($0) || $0.isKnownSkipped || $0.lastReviewedAt != nil
+        }.map(\.entryId))
+        self.activeIDs = progress.filter {
+            !isSuspended($0) && !$0.isKnownSkipped && $0.lastReviewedAt != nil
+        }.map(\.entryId)
         self.weakIDs = progress.filter {
-            !$0.isKnownSkipped && ($0.lapses > 0 || ($0.lastReviewedAt != nil && $0.masteryStage <= 1) || $0.stabilityDays < 2.0)
+            !isSuspended($0) && !$0.isKnownSkipped && ($0.lapses > 0 || ($0.lastReviewedAt != nil && $0.masteryStage <= 1) || $0.stabilityDays < 2.0)
         }.map(\.entryId)
         self.favorites = favorites
         self.favoritesByID = Dictionary(grouping: favorites, by: \.entryID)
@@ -396,16 +414,28 @@ struct WordGameRoundReadSnapshot {
         self.startOffset = startOffset
     }
 
+    func activeIDs(forBaseLanguage lang: Language) -> [Int64] {
+        activeIDs.filter { storageByID[$0]?.lang == lang.rawValue }
+    }
+
+    func weakIDs(forBaseLanguage lang: Language) -> [Int64] {
+        weakIDs.filter { storageByID[$0]?.lang == lang.rawValue }
+    }
+
     /// Read-only admission for candidates before rendering answer controls.
     /// The writer independently rechecks actual rows after async loading.
-    func canPersist(_ card: WordCardCandidate, requirements: WordGameStorageRequirements) -> Bool {
+    func storageRejectionReason(for card: WordCardCandidate,
+                                requirements: WordGameStorageRequirements) -> WordGameStorageRejectionReason? {
         guard card.entryId > 0,
               !card.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !card.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+              !card.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .invalidCandidate }
         if let existing = storageByID[card.entryId] {
-            guard existing.matches(card) else { return false }
+            if existing.suspended { return .suspended }
+            if existing.lang != card.language.rawValue { return .langMismatch }
+            if !existing.headword.utf8.elementsEqual(card.headword.utf8) { return .headwordMismatch }
+            if !existing.preview.utf8.elementsEqual(card.preview.utf8) { return .previewMismatch }
         } else if requirements.existing {
-            return false
+            return .missingExisting
         }
         if requirements.favorite {
             let source = card.savedSource ?? SavedPracticeSource(entryID: card.entryId,
@@ -414,9 +444,13 @@ struct WordGameRoundReadSnapshot {
             guard matching.count == 1, let favorite = matching.first,
                   favorite.lang == source.lang,
                   favorite.headword.utf8.elementsEqual(source.headword.utf8),
-                  favorite.preview.utf8.elementsEqual(source.preview.utf8) else { return false }
+                  favorite.preview.utf8.elementsEqual(source.preview.utf8) else { return .favoriteMismatch }
         }
-        return true
+        return nil
+    }
+
+    func canPersist(_ card: WordCardCandidate, requirements: WordGameStorageRequirements) -> Bool {
+        storageRejectionReason(for: card, requirements: requirements) == nil
     }
 
     static func exactPriorityAdmission(requested: [Int64], ordered: [WordCardCandidate],
@@ -1145,7 +1179,12 @@ struct WordGameView: View {
                 categoryHintExercise = UUID()
                 categoryHintRoundLearner = nil
                 SpeechSpeaker.shared.stop()
-                settings.studyMode = mode
+                DispatchQueue.main.async {
+                    guard localPractice == nil, categoryHintViewVisible, roundLoadScope == scope,
+                          writeFailure != .saveUnconfirmed, pendingCompletion == nil,
+                          scope.readerBatch == nil, mode != scope.learner.studyMode else { return }
+                    settings.studyMode = mode
+                }
             })) {
                 ForEach(DictionaryMode.allCases) { mode in
                     Text(verbatim: "\(mode.base.tag) ⇄ \(mode.partner.displayName)").tag(mode)
@@ -1310,13 +1349,13 @@ struct WordGameView: View {
                 }
 
                 if (cardPhase == .revealed || cardPhase.isFinished),
-                   let locale = settings.studyMode.partner.speechLocaleIdentifier,
+                   settings.studyMode.partner.speechLocaleIdentifier != nil,
                    let speechText = speechSentence(for: item), !speechText.isEmpty {
                     Button {
                         guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                         SpeechSpeaker.shared.speak(
                             speechText,
-                            localeIdentifier: locale,
+                            language: settings.studyMode.partner,
                             rate: settings.avSpeechRate
                         )
                     } label: {
@@ -2073,9 +2112,9 @@ struct WordGameView: View {
     }
 
     private func speakSentence(for item: GameRoundItem) {
-        guard let locale = settings.studyMode.partner.speechLocaleIdentifier,
+        guard settings.studyMode.partner.speechLocaleIdentifier != nil,
               let text = speechSentence(for: item), !text.isEmpty else { return }
-        SpeechSpeaker.shared.speak(text, localeIdentifier: locale, rate: settings.avSpeechRate)
+        SpeechSpeaker.shared.speak(text, language: settings.studyMode.partner, rate: settings.avSpeechRate)
     }
 
     // MARK: - Actions & Persistence
@@ -2165,14 +2204,25 @@ struct WordGameView: View {
             let preferStarter = setup.preferStarter
             let priorityCardIds = setup.scope.priorityCardIds
             var storageMismatch = false
+            var rejectionReasons = Set<WordGameStorageRejectionReason>()
             func admitted(_ candidates: [WordCardCandidate]) -> [WordCardCandidate] {
                 let eligible = candidates.filter { card in
-                    guard card.language == mode.base,
-                          let requirements = WordGamePriorityStoragePolicy.requirements(
+                    guard card.language == mode.base else {
+                        rejectionReasons.insert(.wrongBaseLanguage)
+                        return false
+                    }
+                    guard let requirements = WordGamePriorityStoragePolicy.requirements(
                         source: setup.scope.source, priorityIDs: priorityCardIds,
                         readerBatch: setup.scope.readerBatch, mode: mode,
-                        repositoryID: setup.scope.repository, card: card) else { return false }
-                    return inputs.canPersist(card, requirements: requirements)
+                        repositoryID: setup.scope.repository, card: card) else {
+                        rejectionReasons.insert(.missingRequirements)
+                        return false
+                    }
+                    if let reason = inputs.storageRejectionReason(for: card, requirements: requirements) {
+                        rejectionReasons.insert(reason)
+                        return false
+                    }
+                    return true
                 }
                 if eligible.count != candidates.count { storageMismatch = true }
                 return eligible
@@ -2200,7 +2250,8 @@ struct WordGameView: View {
                                                                       ordered: ordered, admitted: pool) {
                     // A priority receipt represents an explicit verified set, not
                     // a license to silently omit or substitute requested words.
-                    WordGameWriteDiagnostic.record(.queueStorageMismatch)
+                    let detail = rejectionReasons.map(\.rawValue).sorted().joined(separator: ",")
+                    WordGameWriteDiagnostic.record(.queueStorageMismatch, detail: detail)
                     publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
                     return
                 }
@@ -2222,7 +2273,7 @@ struct WordGameView: View {
                     )
                 }
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
-                let activeIds = inputs.activeIDs
+                let activeIds = inputs.activeIDs(forBaseLanguage: mode.base)
                 let activeCandidates = try await optionalWordGameRoundRead(or: Optional<[WordCardCandidate]>.none) {
                     try await repository.storedPracticeCandidates(forEntryIds: activeIds, mode: mode)
                 }
@@ -2276,7 +2327,7 @@ struct WordGameView: View {
                     return
                 }
             case .dueReviews:
-                let activeIds = inputs.activeIDs
+                let activeIds = inputs.activeIDs(forBaseLanguage: mode.base)
                 pool = admitted(try await repository.storedPracticeCandidates(forEntryIds: activeIds, mode: mode))
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 selected = WordGameEngine.buildDueRoundQueue(
@@ -2286,7 +2337,7 @@ struct WordGameView: View {
                     roundSize: resolvedRoundSize
                 )
             case .weakWords:
-                let weakIds = inputs.weakIDs
+                let weakIds = inputs.weakIDs(forBaseLanguage: mode.base)
                 pool = admitted(try await repository.storedPracticeCandidates(forEntryIds: weakIds, mode: mode))
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 selected = WordGameEngine.buildWeakRoundQueue(
@@ -2337,13 +2388,15 @@ struct WordGameView: View {
 
             guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
             if storageMismatch {
-                WordGameWriteDiagnostic.record(.queueStorageMismatch)
                 if pool.isEmpty {
                     // This is not "no words to practice": stored identities are
                     // currently unresolved. Do not present an ungradable card.
+                    let detail = rejectionReasons.map(\.rawValue).sorted().joined(separator: ",")
+                    WordGameWriteDiagnostic.record(.queueStorageMismatch, detail: detail)
                     publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
                     return
                 }
+                WordGameWriteDiagnostic.recordFiltered(reasons: rejectionReasons)
             }
             let distractorPool: [WordCardCandidate]
             if pool.count >= 8 {

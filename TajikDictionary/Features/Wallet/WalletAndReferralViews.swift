@@ -291,7 +291,7 @@ struct PlusPaywallSheetView: View {
 
     private func planCard<Content: View>(title: String, subtitle: String, icon: String,
                                          emphasized: Bool = false,
-                                         @ViewBuilder content: () -> Content) -> some View {
+                                         @ViewBuilder content: @escaping () -> Content) -> some View {
         AppCard(borderColor: emphasized ? AppTheme.accent : AppTheme.border) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 12) {
