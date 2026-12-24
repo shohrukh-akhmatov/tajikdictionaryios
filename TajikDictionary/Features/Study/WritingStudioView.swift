@@ -582,7 +582,7 @@ struct WritingStudioView: View {
                                         Text("\"\(issue.snippet)\"")
                                             .font(.caption.bold())
                                             .foregroundStyle(.orange)
-                                        Text(issue.suggestion)
+                                        Text(issue.localizedSuggestion)
                                             .font(.caption)
                                     }
                                 }

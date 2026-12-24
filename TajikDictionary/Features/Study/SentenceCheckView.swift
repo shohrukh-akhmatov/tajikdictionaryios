@@ -82,7 +82,7 @@ struct SentenceCheckView: View {
                 }
                 ForEach(result.issues) { issue in
                     Text("“\(issue.snippet)”").foregroundStyle(.orange)
-                    if !issue.suggestion.isEmpty { Text(issue.suggestion) }
+                    if !issue.suggestion.isEmpty { Text(issue.localizedSuggestion) }
                     Text(issue.explanation).font(.caption).foregroundStyle(.secondary)
                 }
             }

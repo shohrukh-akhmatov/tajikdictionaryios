@@ -7,6 +7,14 @@ struct WritingGrammarIssue: Identifiable, Equatable, Sendable {
     let suggestion: String
     let explanation: String
     let grammarTopicId: String
+
+    // Harper supplies the actual English correction; only the UI prefix is localized.
+    // Keep stored/compared analyzer output and the proposed correction unchanged.
+    var localizedSuggestion: String {
+        let prefix = "Try: "
+        guard suggestion.hasPrefix(prefix) else { return suggestion }
+        return AppLanguage.localized("Try: \(String(suggestion.dropFirst(prefix.count)))")
+    }
 }
 
 struct WritingAnalysisResult: Equatable, Sendable {
