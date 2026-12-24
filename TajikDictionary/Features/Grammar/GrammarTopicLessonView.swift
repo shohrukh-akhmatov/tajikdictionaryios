@@ -496,11 +496,8 @@ struct GrammarTopicLessonView: View {
                                     .disabled(!canAct(scope))
                                 }
                             case .mastery:
-                                Button(AppLanguage.localized("Take Mastery Test")) {
-                                    launchSession(scopeType: "topic_test", targetId: detail.index.id, scope: scope)
-                                }
-                                .buttonStyle(.adaptiveBorderedProminent)
-                                .disabled(!canAct(scope))
+                                // The final-step action is pinned below the scroll view.
+                                EmptyView()
                             case .none:
                                 EmptyView()
                             }
@@ -534,6 +531,33 @@ struct GrammarTopicLessonView: View {
             } else {
                 ProgressView(AppLanguage.localized("Loading lesson…"))
                     .frame(maxWidth: .infinity, minHeight: 200)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // A topic test is free and independent of optional practice. Keep its
+            // action visible throughout the final notes, not buried in lesson rows.
+            if stepIndex == steps.count - 1, let detail,
+               GrammarMasteryTestIdentity.capture(detail) != nil {
+                VStack(spacing: 6) {
+                    Button {
+                        launchSession(scopeType: "topic_test", targetId: detail.index.id, scope: scope)
+                    } label: {
+                        Label(topicProgress?.passed == true
+                              ? AppLanguage.localized("Retake Mastery Test")
+                              : AppLanguage.localized("Take Mastery Test"), systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
+                    .disabled(!canPresentProgress || !canAct(scope))
+                    if !canPresentProgress {
+                        Text(AppLanguage.localized("Saved data unavailable"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(AppTheme.background)
             }
         }
         .background(AppTheme.background)
@@ -725,19 +749,21 @@ struct GrammarTopicLessonView: View {
                             }
                             Spacer()
                         }
-                        Button {
-                            launchSession(scopeType: "topic_test", targetId: detail.index.id, scope: scope)
-                        } label: {
-                            Label(
-                                topicProgress?.passed == true
-                                    ? AppLanguage.localized("Retake Mastery Test")
-                                    : AppLanguage.localized("Take Mastery Test"),
-                                systemImage: "play.fill"
-                            )
-                            .frame(maxWidth: .infinity)
+                        if stepIndex != steps.count - 1 {
+                            Button {
+                                launchSession(scopeType: "topic_test", targetId: detail.index.id, scope: scope)
+                            } label: {
+                                Label(
+                                    topicProgress?.passed == true
+                                        ? AppLanguage.localized("Retake Mastery Test")
+                                        : AppLanguage.localized("Take Mastery Test"),
+                                    systemImage: "play.fill"
+                                )
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.adaptiveBorderedProminent)
+                            .disabled(!canAct(scope))
                         }
-                        .buttonStyle(.adaptiveBorderedProminent)
-                        .disabled(!canAct(scope))
                     }
                 }
             }
