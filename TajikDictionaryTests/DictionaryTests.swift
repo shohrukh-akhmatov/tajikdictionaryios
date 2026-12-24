@@ -714,6 +714,94 @@ final class DictionaryTests: XCTestCase {
     }
 
     @MainActor
+    func testProfileEditorRetiresKindSelectionAndPreservesLegacyRestriction() throws {
+        let suite = "test.profileEditor.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.studyPlan = .pro
+        let create = try XCTUnwrap(settings.captureProfileEditor(nil))
+        XCTAssertTrue(settings.isCurrentProfileEditor(create))
+        XCTAssertTrue(settings.saveProfileEditor(create, name: "New learner", avatar: "", colorHex: ""))
+        XCTAssertFalse(settings.saveProfileEditor(create, name: "Duplicate", avatar: "", colorHex: ""))
+        let general = settings.activeProfile
+        XCTAssertEqual(general.kind, .adult)
+        let editGeneral = try XCTUnwrap(settings.captureProfileEditor(general))
+        XCTAssertTrue(settings.saveProfileEditor(editGeneral, name: "Renamed", avatar: "", colorHex: ""))
+        XCTAssertEqual(settings.activeProfile.kind, .adult)
+
+        // Existing legacy learner fixture only; no UI path can create this role.
+        let child = try XCTUnwrap(settings.addProfile(name: "Legacy", avatar: "", colorHex: "", kind: .child))
+        XCTAssertNil(settings.captureProfileEditor(nil))
+        let editChild = try XCTUnwrap(settings.captureProfileEditor(child))
+        XCTAssertFalse(editChild.mayDelete)
+        XCTAssertFalse(settings.deleteProfileFromEditor(editChild))
+        XCTAssertTrue(settings.saveProfileEditor(editChild, name: "Renamed restricted", avatar: "", colorHex: ""))
+        let renamed = settings.activeProfile
+        XCTAssertEqual(renamed.id, child.id)
+        XCTAssertEqual(renamed.createdAtMs, child.createdAtMs)
+        XCTAssertEqual(renamed.kind, .child)
+        var incoming = renamed
+        incoming.kind = .adult
+        let merged = try XCTUnwrap(settings.upsertImportedProfile(
+            incoming, settingsBackup: .init(studyMode: DictionaryMode.tjEn.rawValue, dailyGoal: 5)
+        ))
+        XCTAssertEqual(merged.kind, .child)
+        settings.studyPlan = .free
+        XCTAssertTrue(settings.adsRemovedEffective)
+        XCTAssertFalse(settings.showNameOnShareCards)
+        XCTAssertEqual(settings.profiles.count, 3)
+        let parent = try XCTUnwrap(settings.profiles.first(where: { $0.kind == .adult }))
+        let switchReceipt = try XCTUnwrap(settings.captureProfileSwitch(parent))
+        XCTAssertTrue(switchReceipt.needsParent)
+        XCTAssertFalse(settings.switchProfileFromSheet(switchReceipt))
+        XCTAssertTrue(settings.activeProfile.isChild)
+        XCTAssertTrue(settings.switchProfileFromSheet(switchReceipt, parentConfirmed: true))
+        XCTAssertFalse(settings.switchProfileFromSheet(switchReceipt, parentConfirmed: true))
+    }
+
+    @MainActor
+    func testProfileEditorRejectsInactiveRoleAbaAndSameIdentityRestore() throws {
+        let suite = "test.profileEditor.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.studyPlan = .pro
+        let originalID = settings.activeProfile.id
+        let child = try XCTUnwrap(settings.addProfile(name: "Legacy", avatar: "", colorHex: "",
+                                                     kind: .child, switchToNew: false))
+        let beforeRoleAba = try XCTUnwrap(settings.captureProfileEditor(child))
+        settings.updateProfile(id: child.id, name: child.name, avatar: child.avatar, colorHex: child.colorHex, kind: .adult)
+        settings.updateProfile(id: child.id, name: child.name, avatar: child.avatar, colorHex: child.colorHex, kind: .child)
+        XCTAssertEqual(settings.activeProfile.id, originalID)
+        XCTAssertFalse(settings.isCurrentProfileEditor(beforeRoleAba))
+        XCTAssertFalse(settings.saveProfileEditor(beforeRoleAba, name: "Stale", avatar: "", colorHex: ""))
+        XCTAssertFalse(settings.deleteProfileFromEditor(beforeRoleAba))
+        let beforeRestore = try XCTUnwrap(settings.captureProfileEditor(child))
+        _ = settings.upsertImportedProfile(child, settingsBackup: .init(studyMode: DictionaryMode.tjEn.rawValue, dailyGoal: 5))
+        XCTAssertFalse(settings.isCurrentProfileEditor(beforeRestore))
+        XCTAssertFalse(settings.saveProfileEditor(beforeRestore, name: "Stale restore", avatar: "", colorHex: ""))
+        let beforeSwitch = try XCTUnwrap(settings.captureProfileEditor(child))
+        settings.switchProfile(to: child.id)
+        settings.switchProfile(to: originalID)
+        XCTAssertFalse(settings.saveProfileEditor(beforeSwitch, name: "Stale switch", avatar: "", colorHex: ""))
+        XCTAssertEqual(settings.profiles.first(where: { $0.id == child.id }), child)
+        let beforePlanAba = try XCTUnwrap(settings.captureProfileEditor(nil))
+        settings.studyPlan = .free
+        settings.studyPlan = .pro
+        XCTAssertFalse(settings.isCurrentProfileEditor(beforePlanAba))
+        XCTAssertFalse(settings.saveProfileEditor(beforePlanAba, name: "Stale plan", avatar: "", colorHex: ""))
+        settings.switchProfile(to: child.id)
+        let parent = try XCTUnwrap(settings.profiles.first(where: { $0.id == originalID }))
+        let oldSwitch = try XCTUnwrap(settings.captureProfileSwitch(parent))
+        settings.switchProfile(to: originalID)
+        settings.switchProfile(to: child.id)
+        XCTAssertFalse(settings.isCurrentProfileSwitch(oldSwitch))
+        XCTAssertFalse(settings.switchProfileFromSheet(oldSwitch, parentConfirmed: true))
+        XCTAssertTrue(settings.activeProfile.isChild)
+    }
+
+    @MainActor
     func testMultiLearnerProfilesLimitAndSettingsIsolation() throws {
         let suiteName = "tj.tajikdictionary.tests.profiles.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

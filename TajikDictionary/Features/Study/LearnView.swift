@@ -108,6 +108,7 @@ private struct LearnContent: View {
     @State private var skippedPlacementSessionID: UUID?
     @State private var showProfileSwitcher = false
     @State private var showAddProfileSheet = false
+    @State private var addProfileLaunch: ProfileEditorLaunch?
     @State private var whoIsLearningChecked = false
     @State private var showListening = false
     @State private var showReader = false
@@ -123,17 +124,22 @@ private struct LearnContent: View {
     @State private var showFluencySprint = false
     @State private var sprinterTag: String = ""
     @State private var sprinterDay: Int = 0
-    @State private var showParentGate = false
-    @State private var pendingAdultAction: (() -> Void)?
+    private struct PendingAdultAction: Identifiable {
+        let id = UUID()
+        let action: () -> Void
+    }
+
+    @State private var pendingAdultAction: PendingAdultAction?
+    private var showParentGate: Bool { pendingAdultAction != nil }
 
     private func runGuarded(_ action: @escaping () -> Void) {
         guard let renderedOwner = currentLaunchOrigin else { return }
         if settings.activeProfile.isChild {
-            pendingAdultAction = {
+            guard pendingAdultAction == nil else { return }
+            pendingAdultAction = PendingAdultAction {
                 guard renderedOwner.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
                 action()
             }
-            showParentGate = true
         } else {
             action()
         }
@@ -406,25 +412,36 @@ private struct LearnContent: View {
                     }
 
                     if settings.studyPlan == .pro {
+                        let renderedAdd = settings.captureProfileEditor(nil)
+                        let renderedSwitches = Dictionary(uniqueKeysWithValues: settings.profiles.compactMap { profile in
+                            settings.captureProfileSwitch(profile).map { (profile.id, $0) }
+                        })
                         FamilyLearnersCard(
                             profiles: settings.profiles,
                             activeProfile: settings.activeProfile,
                             activeSummary: summary,
                             statsByProfile: settings.profileStats,
                             onSelectProfile: { targetId in
-                                runGuarded { settings.switchProfile(to: targetId) }
+                                guard addProfileLaunch == nil, pendingAdultAction == nil,
+                                      let request = renderedSwitches[targetId], settings.isCurrentProfileSwitch(request)
+                                else { return }
+                                if request.needsParent {
+                                    guard pendingAdultAction == nil else { return }
+                                    pendingAdultAction = PendingAdultAction {
+                                        _ = settings.switchProfileFromSheet(request, parentConfirmed: true)
+                                    }
+                                } else {
+                                    _ = settings.switchProfileFromSheet(request)
+                                }
                             },
                             onOpenSwitcher: {
                                 runGuarded { showProfileSwitcher = true }
                             },
                             onAddProfile: {
-                                runGuarded {
-                                    if settings.profiles.count < settings.studyPlan.profileLimit {
-                                        showAddProfileSheet = true
-                                    } else {
-                                        showProfileSwitcher = true
-                                    }
-                                }
+                                guard addProfileLaunch == nil, pendingAdultAction == nil,
+                                      let original = renderedAdd, settings.isCurrentProfileEditor(original) else { return }
+                                addProfileLaunch = ProfileEditorLaunch(receipt: original)
+                                showAddProfileSheet = true
                             }
                         )
                     }
@@ -553,14 +570,18 @@ private struct LearnContent: View {
             .sheet(isPresented: $showProfileSwitcher) {
                 ProfileSwitcherSheet()
             }
-            .sheet(isPresented: $showAddProfileSheet) {
-                ProfileEditorSheet(initialProfile: nil)
-            }
-            .sheet(isPresented: $showParentGate) {
-                ParentGateSheet {
-                    pendingAdultAction?()
-                    pendingAdultAction = nil
+            .sheet(isPresented: $showAddProfileSheet, onDismiss: { addProfileLaunch = nil }) {
+                if let launch = addProfileLaunch {
+                    ProfileEditorSheet(launch: launch).id(launch.id)
                 }
+            }
+            .sheet(item: $pendingAdultAction) { request in
+                ParentGateSheet {
+                    guard pendingAdultAction?.id == request.id else { return }
+                    pendingAdultAction = nil
+                    request.action()
+                }
+                .id(request.id)
             }
             .fullScreenCover(item: $activeGame) { receipt in
                 WordGameLaunchPresentation(receipt: receipt).id(receipt.id)

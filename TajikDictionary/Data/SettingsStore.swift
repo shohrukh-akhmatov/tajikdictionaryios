@@ -464,7 +464,11 @@ final class SettingsStore {
     }
 
     // Access comes from verified StoreKit entitlements, never from a profile backup.
-    var studyPlan: StudyPlan = .free
+    var studyPlan: StudyPlan = .free {
+        didSet {
+            if oldValue != studyPlan { profileEditorRevision = UUID() }
+        }
+    }
     var plusActive: Bool { studyPlan >= .plus }
     var adsRemoved = false
     private var dailyUsage: [String: Int] = [:] {
@@ -872,8 +876,13 @@ final class SettingsStore {
 
     // MARK: - Multi-user profiles
 
+    private var profileEditorRevision = UUID()
+
     var profiles: [LearnerProfile] {
         didSet {
+            // Every registry mutation retires a mounted profile editor, even an
+            // inactive learner's role ABA or an identical restore.
+            profileEditorRevision = UUID()
             // A role edit may preserve the active ID. Revoke captures made under the old
             // role synchronously, including an adult → child → adult transition.
             let previousMatches = oldValue.filter { $0.id == activeProfileId }
@@ -1585,6 +1594,129 @@ final class SettingsStore {
 
     // MARK: - Profile CRUD (Max 3 profiles per phone)
 
+    struct ProfileManagementFrame: Equatable {
+        fileprivate let settingsID: ObjectIdentifier
+        fileprivate let activation: UUID
+        fileprivate let revision: UUID
+        fileprivate let rawRegistry: Data?
+        fileprivate let rawActive: String?
+        fileprivate let profiles: [LearnerProfile]
+        fileprivate let active: LearnerProfile
+    }
+
+    struct ProfileEditorReceipt: Equatable {
+        fileprivate let frame: ProfileManagementFrame
+        let target: LearnerProfile?
+        let mayDelete: Bool
+    }
+
+    struct ProfileSwitchReceipt: Equatable {
+        fileprivate let frame: ProfileManagementFrame
+        fileprivate let target: LearnerProfile
+        var needsParent: Bool { frame.active.isChild && frame.active.id != target.id }
+    }
+
+    private func profileManagementFrame() -> ProfileManagementFrame? {
+        // Raw registry must agree with the live observations. Do not interpret
+        // an unknown stored role as adult or a dangling ID as the default.
+        let rawRegistryValue = defaults.object(forKey: Keys.profilesData)
+        let rawActiveValue = defaults.object(forKey: Keys.activeProfileId)
+        let rawRegistry = rawRegistryValue as? Data
+        let rawActive = rawActiveValue as? String
+        guard rawRegistryValue == nil || rawRegistry != nil,
+              rawActiveValue == nil || rawActive != nil,
+              !profiles.isEmpty, profiles.count <= LearnerProfile.maxProfiles,
+              Set(profiles.map { $0.id.lowercased() }).count == profiles.count,
+              let active = profiles.first(where: { $0.id.utf8.elementsEqual(activeProfileId.utf8) }),
+              rawActive.map({ $0.utf8.elementsEqual(activeProfileId.utf8) }) ?? true
+        else { return nil }
+        if let rawRegistry {
+            guard let rows = FavoritesBackupImportPreflight.strictStoreRegistryIdentities(rawRegistry),
+                  rows.count == profiles.count,
+                  (try? JSONDecoder().decode([LearnerProfile].self, from: rawRegistry)) == profiles
+            else { return nil }
+            for (raw, stored) in zip(rows, profiles) {
+                guard raw.id.utf8.elementsEqual(stored.id.utf8),
+                      raw.role.utf8.elementsEqual(stored.kind.rawValue.utf8),
+                      raw.createdAtMs == stored.createdAtMs else { return nil }
+            }
+            if rawActive == nil && active.id != LearnerProfile.defaultProfileId { return nil }
+        } else {
+            guard profiles == [LearnerProfile.defaultProfile()], active.id == LearnerProfile.defaultProfileId
+            else { return nil }
+        }
+        return ProfileManagementFrame(settingsID: ObjectIdentifier(self), activation: savedWordActivation,
+            revision: profileEditorRevision, rawRegistry: rawRegistry, rawActive: rawActive,
+            profiles: profiles, active: active)
+    }
+
+    /// Capture once for the mounted editor; no role field is editable.
+    func captureProfileEditor(_ target: LearnerProfile?) -> ProfileEditorReceipt? {
+        guard let frame = profileManagementFrame() else { return nil }
+        if let target {
+            guard profiles.first(where: { $0.id.utf8.elementsEqual(target.id.utf8) }) == target,
+                  target.id == frame.active.id || (!frame.active.isChild && studyPlan == .pro)
+            else { return nil }
+        } else {
+            guard !frame.active.isChild, profiles.count < studyPlan.profileLimit else { return nil }
+        }
+        return ProfileEditorReceipt(frame: frame, target: target,
+            mayDelete: target != nil && !frame.active.isChild && profiles.count > 1)
+    }
+
+    func isCurrentProfileEditor(_ receipt: ProfileEditorReceipt) -> Bool {
+        receipt == captureProfileEditor(receipt.target)
+    }
+
+    @discardableResult
+    func saveProfileEditor(_ receipt: ProfileEditorReceipt, name: String, avatar: String, colorHex: String) -> Bool {
+        guard isCurrentProfileEditor(receipt) else { return false }
+        guard let target = receipt.target else {
+            return addProfile(name: name, avatar: avatar, colorHex: colorHex) != nil
+        }
+        guard let index = profiles.firstIndex(where: { $0.id.utf8.elementsEqual(target.id.utf8) }) else { return false }
+        let existing = profiles[index]
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+        // Keep the current role; never use a prior editor's role as input.
+        profiles[index] = LearnerProfile(
+            id: existing.id,
+            name: trimmed.isEmpty ? LearnerProfile.defaultName : trimmed,
+            avatar: avatar.isEmpty ? existing.avatar : avatar,
+            colorHex: colorHex.isEmpty ? existing.colorHex : colorHex,
+            kind: existing.kind,
+            createdAtMs: existing.createdAtMs
+        )
+        return true
+    }
+
+    @discardableResult
+    func deleteProfileFromEditor(_ receipt: ProfileEditorReceipt) -> Bool {
+        guard receipt.mayDelete, isCurrentProfileEditor(receipt), let target = receipt.target
+        else { return false }
+        return deleteProfile(id: target.id)
+    }
+
+    /// A profile switch originating in this sheet requires the original live
+    /// state, plus parent confirmation for a restricted learner changing owner.
+    func captureProfileSwitch(_ target: LearnerProfile) -> ProfileSwitchReceipt? {
+        guard let frame = profileManagementFrame(),
+              profiles.first(where: { $0.id.utf8.elementsEqual(target.id.utf8) }) == target,
+              target.id == frame.active.id || studyPlan == .pro || (frame.active.isChild && !target.isChild)
+        else { return nil }
+        return ProfileSwitchReceipt(frame: frame, target: target)
+    }
+
+    func isCurrentProfileSwitch(_ receipt: ProfileSwitchReceipt) -> Bool {
+        receipt == captureProfileSwitch(receipt.target)
+    }
+
+    @discardableResult
+    func switchProfileFromSheet(_ receipt: ProfileSwitchReceipt, parentConfirmed: Bool = false) -> Bool {
+        guard isCurrentProfileSwitch(receipt), !receipt.needsParent || parentConfirmed else { return false }
+        switchProfile(to: receipt.target.id)
+        return activeProfileId.utf8.elementsEqual(receipt.target.id.utf8)
+    }
+
     @discardableResult
     func addProfile(
         name: String,
@@ -1712,7 +1844,8 @@ final class SettingsStore {
                 name: incoming.name.isEmpty ? existing.name : incoming.name,
                 avatar: incoming.avatar.isEmpty ? existing.avatar : incoming.avatar,
                 colorHex: incoming.colorHex.isEmpty ? existing.colorHex : incoming.colorHex,
-                kind: incoming.kind,
+                // A backup cannot silently remove an existing legacy restriction.
+                kind: existing.isChild ? .child : incoming.kind,
                 createdAtMs: existing.createdAtMs
             )
             profiles[idx] = merged

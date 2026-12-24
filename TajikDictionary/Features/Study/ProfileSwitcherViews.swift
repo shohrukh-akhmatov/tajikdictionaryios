@@ -167,12 +167,14 @@ struct FamilyLearnersCard: View {
 
                     Spacer(minLength: 0)
 
-                    Button(action: onAddProfile) {
-                        Label(AppLanguage.localized( "Add learner"), systemImage: "person.badge.plus")
-                            .font(.caption.weight(.semibold))
+                    if !activeProfile.isChild {
+                        Button(action: onAddProfile) {
+                            Label(AppLanguage.localized( "Add learner"), systemImage: "person.badge.plus")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.adaptiveBorderedProminent)
-                    .controlSize(.small)
                 }
                 .padding(14)
             }
@@ -280,7 +282,7 @@ struct FamilyLearnersCard: View {
                         .buttonStyle(.adaptivePlain)
                     }
 
-                    if profiles.count < LearnerProfile.maxProfiles {
+                    if profiles.count < LearnerProfile.maxProfiles && !activeProfile.isChild {
                         Button(action: onAddProfile) {
                             Label(AppLanguage.localized( "Add learner"), systemImage: "plus")
                                 .font(.subheadline.weight(.semibold))
@@ -300,8 +302,8 @@ struct ProfileSwitcherSheet: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showingAddEditor = false
-    @State private var editingProfile: LearnerProfile?
+    @State private var editorLaunch: ProfileEditorLaunch?
+    @State private var pendingSwitch: ProfileSwitchLaunch?
 
     var body: some View {
         NavigationStack {
@@ -331,11 +333,19 @@ struct ProfileSwitcherSheet: View {
                         let isSelected = profile.id == settings.activeProfile.id
                         let accent = Color.fromProfileHex(profile.colorHex)
                         let stat = settings.profileStats[profile.id]
+                        let renderedSwitch = settings.captureProfileSwitch(profile)
+                        let renderedEdit = settings.captureProfileEditor(profile)
 
                         HStack(spacing: 12) {
                             Button {
-                                settings.switchProfile(to: profile.id)
-                                dismiss()
+                                guard editorLaunch == nil, pendingSwitch == nil, let request = renderedSwitch,
+                                      settings.isCurrentProfileSwitch(request) else { return }
+                                if request.needsParent {
+                                    guard pendingSwitch == nil else { return }
+                                    pendingSwitch = ProfileSwitchLaunch(receipt: request)
+                                } else if settings.switchProfileFromSheet(request) {
+                                    dismiss()
+                                }
                             } label: {
                                 HStack(spacing: 12) {
                                     ProfileAvatarCircle(
@@ -379,9 +389,12 @@ struct ProfileSwitcherSheet: View {
                                 }
                             }
                             .buttonStyle(.adaptivePlain)
+                            .disabled(renderedSwitch == nil)
 
                             Button {
-                                editingProfile = profile
+                                guard editorLaunch == nil, pendingSwitch == nil, let original = renderedEdit,
+                                      settings.isCurrentProfileEditor(original) else { return }
+                                editorLaunch = ProfileEditorLaunch(receipt: original)
                             } label: {
                                 Image(systemName: "pencil")
                                     .font(.subheadline)
@@ -391,6 +404,7 @@ struct ProfileSwitcherSheet: View {
                             }
                             .buttonStyle(.adaptivePlain)
                             .accessibilityLabel(AppLanguage.localized( "Edit profile"))
+                            .disabled(renderedEdit == nil)
                         }
                         .padding(14)
                         .background(
@@ -405,9 +419,11 @@ struct ProfileSwitcherSheet: View {
 
                     if settings.studyPlan != .pro {
                         StudyUpgrade("Use up to 3 profiles on this phone. Each learner has separate progress and saved words.", pro: true)
-                    } else if settings.profiles.count < LearnerProfile.maxProfiles {
+                    } else if let renderedAdd = settings.captureProfileEditor(nil) {
                         Button {
-                            showingAddEditor = true
+                            guard editorLaunch == nil, pendingSwitch == nil,
+                                  settings.isCurrentProfileEditor(renderedAdd) else { return }
+                            editorLaunch = ProfileEditorLaunch(receipt: renderedAdd)
                         } label: {
                             Label(AppLanguage.localized( "Add learner"), systemImage: "person.badge.plus")
                                 .font(.headline)
@@ -415,7 +431,7 @@ struct ProfileSwitcherSheet: View {
                         }
                         .buttonStyle(.adaptiveBorderedProminent)
                         .controlSize(.large)
-                    } else {
+                    } else if settings.profiles.count >= LearnerProfile.maxProfiles {
                         Text(AppLanguage.localized( "Limit of \(LearnerProfile.maxProfiles) profiles per phone reached."))
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
@@ -447,20 +463,39 @@ struct ProfileSwitcherSheet: View {
                     }
                 }
             }
-            .sheet(isPresented: $showingAddEditor) {
-                ProfileEditorSheet(initialProfile: nil)
+            .sheet(item: $editorLaunch) { launch in
+                ProfileEditorSheet(launch: launch).id(launch.id)
             }
-            .sheet(item: $editingProfile) { target in
-                ProfileEditorSheet(initialProfile: target)
+            .sheet(item: $pendingSwitch) { launch in
+                ParentGateSheet {
+                    guard pendingSwitch?.id == launch.id else { return }
+                    pendingSwitch = nil
+                    if settings.switchProfileFromSheet(launch.receipt, parentConfirmed: true) { dismiss() }
+                }
+                .id(launch.id)
             }
         }
         .presentationDetents([.medium, .large])
     }
 }
 
+/// A parent challenge belongs to one unique switch presentation, never a
+/// different request even when both refer to the very same learner.
+private struct ProfileSwitchLaunch: Identifiable {
+    let id = UUID()
+    let receipt: SettingsStore.ProfileSwitchReceipt
+}
+
+/// One rendered action, carried unchanged into the newly presented editor.
+struct ProfileEditorLaunch: Identifiable {
+    let id = UUID()
+    let receipt: SettingsStore.ProfileEditorReceipt
+}
+
 /// Sheet to create a new learner profile or edit/delete an existing profile.
 struct ProfileEditorSheet: View {
-    let initialProfile: LearnerProfile?
+    let launch: ProfileEditorLaunch
+    private var initialProfile: LearnerProfile? { launch.receipt.target }
 
     @Environment(SettingsStore.self) private var settings
     @Environment(\.dismiss) private var dismiss
@@ -468,11 +503,12 @@ struct ProfileEditorSheet: View {
     @State private var name: String = ""
     @State private var avatar: String = LearnerProfile.defaultAvatar
     @State private var colorHex: String = LearnerProfile.defaultColor
-    @State private var kind: ProfileKind = .adult
+    @State private var receipt: SettingsStore.ProfileEditorReceipt?
+    @State private var didMount = false
     @State private var confirmDelete = false
 
     private var canDelete: Bool {
-        initialProfile != nil && settings.profiles.count > 1
+        receipt.map { $0.mayDelete && settings.isCurrentProfileEditor($0) } == true && settings.profiles.count > 1
     }
 
     var body: some View {
@@ -537,22 +573,12 @@ struct ProfileEditorSheet: View {
                     .padding(.vertical, 4)
                 }
 
-                Section(AppLanguage.localized( "Profile type")) {
-                    Picker(AppLanguage.localized( "Profile type"), selection: $kind) {
-                        Text(AppLanguage.localized( "Standard")).tag(ProfileKind.adult)
-                        Text(AppLanguage.localized( "Kid mode")).tag(ProfileKind.child)
+                if didMount && receipt.map({ settings.isCurrentProfileEditor($0) }) != true {
+                    Section {
+                        Text(AppLanguage.localized("Saved data unavailable"))
+                            .foregroundStyle(.secondary)
                     }
-                    .pickerStyle(.segmented)
-
-                    Text(
-                        kind == .child
-                            ? AppLanguage.localized( "6-word rounds · multiple choice · no ads")
-                            : AppLanguage.localized( "10-word rounds · choice & typing")
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
-
                 if canDelete {
                     Section {
                         Button(role: .destructive) {
@@ -577,40 +603,34 @@ struct ProfileEditorSheet: View {
                     Button(AppLanguage.localized( "Save")) {
                         let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         let resolvedName = finalName.isEmpty ? LearnerProfile.defaultName : finalName
-                        if let existing = initialProfile {
-                            settings.updateProfile(
-                                id: existing.id,
-                                name: finalName == existing.localizedDisplayName ? existing.name : resolvedName,
-                                avatar: avatar,
-                                colorHex: colorHex,
-                                kind: kind
-                            )
+                        guard let original = receipt else { return }
+                        let storedName = initialProfile.map {
+                            finalName == $0.localizedDisplayName ? $0.name : resolvedName
+                        } ?? resolvedName
+                        if settings.saveProfileEditor(original, name: storedName, avatar: avatar, colorHex: colorHex) {
+                            dismiss()
                         } else {
-                            settings.addProfile(
-                                name: resolvedName,
-                                avatar: avatar,
-                                colorHex: colorHex,
-                                kind: kind,
-                                switchToNew: true
-                            )
+                            receipt = nil
                         }
-                        dismiss()
                     }
                     .fontWeight(.semibold)
+                    .disabled(receipt.map { settings.isCurrentProfileEditor($0) } != true)
                 }
             }
             .onAppear {
+                guard !didMount else { return }
+                didMount = true
+                guard settings.isCurrentProfileEditor(launch.receipt) else { return }
+                receipt = launch.receipt
                 if let p = initialProfile {
                     name = p.localizedDisplayName
                     avatar = p.avatar
                     colorHex = p.colorHex
-                    kind = p.kind
                 } else {
                     let count = settings.profiles.count
                     name = ""
                     avatar = LearnerProfile.avatars[count % LearnerProfile.avatars.count]
                     colorHex = LearnerProfile.colors[count % LearnerProfile.colors.count]
-                    kind = .adult
                 }
             }
             .alert(
@@ -618,10 +638,11 @@ struct ProfileEditorSheet: View {
                 isPresented: $confirmDelete
             ) {
                 Button(AppLanguage.localized( "Remove"), role: .destructive) {
-                    if let id = initialProfile?.id {
-                        settings.deleteProfile(id: id)
+                    if let original = receipt, settings.deleteProfileFromEditor(original) {
+                        dismiss()
+                    } else {
+                        receipt = nil
                     }
-                    dismiss()
                 }
                 Button(AppLanguage.localized( "Cancel"), role: .cancel) {}
             } message: {
