@@ -14,7 +14,8 @@ struct YouBackupAdultReceipt: Equatable {
               owner.owner.kind == .adult,
               owner.owner.profileID.utf8.elementsEqual(settings.activeProfileId.utf8),
               owner.owner.profileID.utf8.elementsEqual(mountedOrigin.profileID.utf8),
-              registeredAdult(owner: owner.owner, observation: settings.qualifiedStoreRegistrationObservation())
+              registeredAdult(owner: owner.owner, observation: settings.qualifiedStoreRegistrationObservation()) ||
+              settings.admitsMountedProfileAuthority(owner.owner, adultOnly: true)
         else { return nil }
         return .init(owner: owner, mount: mount)
     }

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import XCTest
 @testable import TajikDictionary
 
@@ -80,5 +81,53 @@ final class RootAdsMountTests: XCTestCase {
         // which is not made dependent on the Dictionary browse receipt.
         XCTAssertTrue(gate.permitsPresentation(liveReady: true, connectedSceneCount: 1,
             foregroundScene: true, keyWindowCount: 1))
+    }
+
+    func testFreshDefaultRegistryAdmitsExactAdultButRootStillRejectsUnregisteredStore() throws {
+        let suite = "RootAdsFreshDefault-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previousLanguage = AppLanguage.current
+        defer { AppLanguage.current = previousLanguage }
+
+        let settings = SettingsStore(defaults: defaults)
+        let activeID = settings.activeProfileId
+        XCTAssertNil(defaults.object(forKey: "profiles_json_v1"))
+        XCTAssertNil(defaults.object(forKey: "active_profile_id"))
+        XCTAssertTrue(settings.hasUntouchedDefaultAdultProfileRegistry())
+
+        // Unregistered in-memory store must still fail closed.
+        let schema = Schema([FavoriteItem.self])
+        let unregistered = try ModelContainer(for: schema, configurations: [
+            ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        ])
+        let unregisteredContext = ModelContext(unregistered)
+        let unregisteredOrigin = SavedWordProfileOrigin(
+            profileID: activeID,
+            activation: settings.savedWordActivation,
+            containerID: ObjectIdentifier(unregistered)
+        )
+        XCTAssertNil(RootView.captureRootAdsOwner(settings: settings, context: unregisteredContext, origin: unregisteredOrigin))
+
+        // Registry classification is separate from mounted-store admission.
+        // Construct a synthetic identity for that narrow helper; never open the
+        // default persistent SwiftData store, even with an isolated defaults suite.
+        let admitted = WordGameMountedOwner(settingsID: ObjectIdentifier(settings),
+            profileID: activeID, createdAtMs: 0, kind: .adult,
+            activation: settings.savedWordActivation, contextID: ObjectIdentifier(unregisteredContext),
+            containerID: ObjectIdentifier(unregistered))
+        XCTAssertEqual(admitted.profileID, LearnerProfile.defaultProfileId)
+        XCTAssertEqual(admitted.kind, .adult)
+        XCTAssertTrue(settings.admitsMountedProfileAuthority(admitted, adultOnly: true))
+        XCTAssertNotNil(settings.backupRegistryRowsIfAdmitted(admitted))
+        XCTAssertNil(settings.registeredModelContainerID(for: activeID))
+        XCTAssertNil(RootView.captureRootAdsOwner(settings: settings, context: unregisteredContext,
+                                                origin: unregisteredOrigin))
+
+        // Wrong-typed / corrupted registry key must fail closed.
+        defaults.set("bad", forKey: "profiles_json_v1")
+        XCTAssertFalse(settings.admitsMountedProfileAuthority(admitted, adultOnly: true))
+        XCTAssertNil(RootView.captureRootAdsOwner(settings: settings, context: unregisteredContext, origin: unregisteredOrigin))
+        XCTAssertNil(settings.backupRegistryRowsIfAdmitted(admitted))
     }
 }

@@ -536,14 +536,10 @@ struct RootView: View {
     /// Reads only the exact existing registry and mounted ModelContext; never
     /// opens a replacement container or treats the fallback profile as consent.
     @MainActor
-    private static func captureRootAdsOwner(settings: SettingsStore, context: ModelContext,
-                                            origin: SavedWordProfileOrigin?) -> WordGameMountedOwner? {
+    static func captureRootAdsOwner(settings: SettingsStore, context: ModelContext,
+                                    origin: SavedWordProfileOrigin?) -> WordGameMountedOwner? {
         guard let owner = WordGameMountedOwner.capture(settings: settings, context: context, origin: origin),
-              owner.kind == .adult,
-              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
-              registry.active.id.utf8.elementsEqual(owner.profileID.utf8),
-              registry.active.role == owner.kind.rawValue,
-              registry.active.createdAtMs == owner.createdAtMs else { return nil }
+              settings.admitsMountedProfileAuthority(owner, adultOnly: true) else { return nil }
         return owner
     }
 
@@ -552,10 +548,7 @@ struct RootView: View {
         let owner: WordGameMountedOwner? = {
             guard let origin = savedWordOrigin,
                   let owner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: origin),
-                  let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
-                  registry.active.id.utf8.elementsEqual(owner.profileID.utf8),
-                  registry.active.role == owner.kind.rawValue,
-                  registry.active.createdAtMs == owner.createdAtMs else { return nil }
+                  settings.admitsMountedProfileAuthority(owner) else { return nil }
             return owner
         }()
         return .init(

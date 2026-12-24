@@ -442,7 +442,9 @@ private struct BannerHost: UIViewRepresentable {
         nonisolated func bannerAdViewDidLoad(_ adView: BannerAdView) {
             runOnMain { [weak self] in
                 guard let self, self.isActive, let view = self.yandexView else { return }
-                self.send(.yandexLoaded(attemptId: self.attemptId), height: view.adContentSize().height)
+                let contentHeight = view.adContentSize().height
+                let measured = (contentHeight.isFinite && contentHeight > 0) ? contentHeight : view.intrinsicContentSize.height
+                self.send(.yandexLoaded(attemptId: self.attemptId), height: measured)
             }
         }
 
@@ -468,7 +470,9 @@ private struct BannerHost: UIViewRepresentable {
         nonisolated func bannerViewDidReceiveAd(_ bannerView: BannerView) {
             runOnMain { [weak self] in
                 guard let self else { return }
-                self.send(.googleLoaded(attemptId: self.attemptId), height: bannerView.intrinsicContentSize.height)
+                let intrinsic = bannerView.intrinsicContentSize.height
+                let measured = (intrinsic.isFinite && intrinsic > 0) ? intrinsic : bannerView.adSize.size.height
+                self.send(.googleLoaded(attemptId: self.attemptId), height: measured)
             }
         }
 

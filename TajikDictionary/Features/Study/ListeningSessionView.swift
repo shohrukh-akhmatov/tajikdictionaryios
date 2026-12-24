@@ -133,7 +133,7 @@ struct ListeningSessionView: View {
         }
         .onAppear {
             guard visit.step == nil else { return }
-            guard let step = visit.begin(observed: observedIdentity, foreground: foreground) else {
+            guard visit.begin(observed: observedIdentity, foreground: foreground) != nil else {
                 isLoading = false
                 return
             }

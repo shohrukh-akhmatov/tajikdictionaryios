@@ -309,10 +309,7 @@ struct MediaLessonPlayerView: View {
     private var currentLaunchOwner: WordGameLaunchOrigin? {
         guard let owner = WordGameLaunchOrigin.capture(settings: settings, context: modelContext,
                                                        origin: savedWordProfileOrigin),
-              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
-              registry.active.id.utf8.elementsEqual(owner.owner.profileID.utf8),
-              registry.active.role == owner.owner.kind.rawValue,
-              registry.active.createdAtMs == owner.owner.createdAtMs else { return nil }
+              settings.admitsMountedProfileAuthority(owner.owner) else { return nil }
         return owner
     }
 

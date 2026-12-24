@@ -191,6 +191,7 @@ final class AdsManager {
         let attempt = ConsentAttempt(authority)
         consentAttempt = attempt
         startupStatus = .checkingConsent
+        Self.log("Starting ad consent check")
         // Conservative defaults before either SDK can start.
         YandexAds.setLocationTracking(false)
         YandexAds.setUserConsent(false)
@@ -205,6 +206,7 @@ final class AdsManager {
         guard completeConsentAttempt(attempt, confirmed: confirmed) else {
             if current(authority) {
                 startupStatus = stillAdmitted ? .consentUnavailable : .awaitingBrowse
+                Self.log(stillAdmitted ? "Ad consent unavailable" : "Ad consent deferred; awaiting browse")
                 // A physical attempt belongs to its exact route. Other slots
                 // that became eligible while it drained may now try once.
                 if !stillAdmitted { consentDrainGeneration &+= 1 }
@@ -293,11 +295,13 @@ final class AdsManager {
             return
         }
         startupStatus = .initializing
+        Self.log("Initializing ad SDKs")
         applyYandexConsent()
         await initializeSDKsIfNeeded(proof, leaf: leaf)
         guard consentAllowsInitialization(proof, leaf: leaf) else {
             if current(proof.authority), confirmedConsent === proof {
                 startupStatus = .awaitingBrowse
+                Self.log("Ad consent deferred; awaiting browse")
                 consentDrainGeneration &+= 1
             }
             return
@@ -306,10 +310,12 @@ final class AdsManager {
             .allowsYandex(consentNotRequired: ConsentManager.isConsentNotRequired)
         guard googleInit.acknowledged || (yandexInit.acknowledged && yandexAllowedNow) else {
             startupStatus = .sdkUnavailable
+            Self.log("Ad providers unavailable after init")
             return
         }
         canShowAds = true
         startupStatus = .ready
+        Self.log("Ad providers ready")
     }
 
     /// Yandex takes one boolean, derived from UMP's TCF values (purpose 1 + Additional Consent 1033

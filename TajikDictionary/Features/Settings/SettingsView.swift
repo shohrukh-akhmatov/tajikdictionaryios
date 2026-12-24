@@ -189,10 +189,7 @@ struct SettingsView: View {
 
     private var reminderScope: AmbientReminderPermissionScope? {
         guard let mounted = externalScope,
-              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
-              registry.active.id.utf8.elementsEqual(mounted.owner.profileID.utf8),
-              registry.active.role == mounted.owner.kind.rawValue,
-              registry.active.createdAtMs == mounted.owner.createdAtMs else { return nil }
+              settings.admitsMountedProfileAuthority(mounted.owner) else { return nil }
         return .init(owner: mounted.owner, visit: mounted.visit,
                      localeRevision: mounted.localeRevision, preferenceRevision: settings.reminderPreferenceRevision)
     }
@@ -232,11 +229,8 @@ struct SettingsView: View {
     private var backupScope: SettingsBackupPickerScope? {
         guard backupScenePhase != .background, UIApplication.shared.applicationState != .background,
               let mounted = externalScope, mounted.owner.kind == .adult,
-              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
-              registry.active.id.utf8.elementsEqual(mounted.owner.profileID.utf8),
-              registry.active.role == mounted.owner.kind.rawValue,
-              registry.active.createdAtMs == mounted.owner.createdAtMs else { return nil }
-        return .init(mounted: mounted, registry: registry.rows)
+              let rows = settings.backupRegistryRowsIfAdmitted(mounted.owner) else { return nil }
+        return .init(mounted: mounted, registry: rows)
     }
 
     private var backupForeground: Bool {
@@ -712,7 +706,6 @@ struct SettingsView: View {
                         let diagnostics = SupportDiagnostics.buildSummary(extraContext: [
                             ("App language", settings.appLanguage.rawValue),
                             ("Dictionary mode", settings.mode.title),
-                            ("Kid mode", settings.activeProfile.isChild ? "true" : "false"),
                             ("Production ads enabled", AdConfig.isEnabled ? "true" : "false"),
                             ("Banner dispatch allowed by build", AdConfig.canLoadBanners ? "true" : "false"),
                             ("Ads startup status", AdsManager.shared.diagnosticCode),

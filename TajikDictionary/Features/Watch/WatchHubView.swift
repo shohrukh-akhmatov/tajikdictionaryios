@@ -209,10 +209,7 @@ struct WatchHubView: View {
 
     private var currentOwner: WordGameLaunchOrigin? {
         guard let origin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
-              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
-              registry.active.id.utf8.elementsEqual(origin.owner.profileID.utf8),
-              registry.active.role == origin.owner.kind.rawValue,
-              registry.active.createdAtMs == origin.owner.createdAtMs else { return nil }
+              settings.admitsMountedProfileAuthority(origin.owner) else { return nil }
         return origin
     }
 

@@ -1667,6 +1667,40 @@ final class SettingsStore {
         return true
     }
 
+    /// Admits either an explicitly registered profile matching the mounted owner,
+    /// or an untouched fresh-install default adult profile (both raw UserDefaults
+    /// registry keys genuinely absent, never corrupted or wrong-typed).
+    @MainActor
+    func admitsMountedProfileAuthority(_ owner: WordGameMountedOwner, adultOnly: Bool = false) -> Bool {
+        if adultOnly && owner.kind != .adult { return false }
+        let observation = qualifiedStoreRegistrationObservation()
+        if let registry = QualifiedStorePathAdmission.registeredIdentities(observation) {
+            return registry.active.id.utf8.elementsEqual(owner.profileID.utf8) &&
+                registry.active.role == owner.kind.rawValue &&
+                registry.active.createdAtMs == owner.createdAtMs
+        }
+        return hasUntouchedDefaultAdultProfileRegistry() &&
+            owner.profileID.utf8.elementsEqual(LearnerProfile.defaultProfileId.utf8) &&
+            owner.kind == .adult &&
+            owner.createdAtMs == 0
+    }
+
+    @MainActor
+    func backupRegistryRowsIfAdmitted(_ owner: WordGameMountedOwner) -> [QualifiedStoreRegistryIdentity]? {
+        guard owner.kind == .adult else { return nil }
+        let observation = qualifiedStoreRegistrationObservation()
+        if let registry = QualifiedStorePathAdmission.registeredIdentities(observation) {
+            guard registry.active.id.utf8.elementsEqual(owner.profileID.utf8),
+                  registry.active.role == owner.kind.rawValue,
+                  registry.active.createdAtMs == owner.createdAtMs else { return nil }
+            return registry.rows
+        }
+        guard hasUntouchedDefaultAdultProfileRegistry(),
+              owner.profileID.utf8.elementsEqual(LearnerProfile.defaultProfileId.utf8),
+              owner.createdAtMs == 0 else { return nil }
+        return [.init(id: LearnerProfile.defaultProfileId, role: ProfileKind.adult.rawValue, createdAtMs: 0)]
+    }
+
     /// Capture once for the mounted editor; no role field is editable.
     func captureProfileEditor(_ target: LearnerProfile?) -> ProfileEditorReceipt? {
         guard let frame = profileManagementFrame() else { return nil }

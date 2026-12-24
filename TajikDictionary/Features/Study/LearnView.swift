@@ -31,10 +31,7 @@ struct GradedReaderParentScope: Equatable {
     static func registeredOwner(settings: SettingsStore, context: ModelContext,
                                 mountedOrigin: SavedWordProfileOrigin?) -> WordGameLaunchOrigin? {
         guard let owner = WordGameLaunchOrigin.capture(settings: settings, context: context, origin: mountedOrigin),
-              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
-              registry.active.id.utf8.elementsEqual(owner.owner.profileID.utf8),
-              registry.active.role == owner.owner.kind.rawValue,
-              registry.active.createdAtMs == owner.owner.createdAtMs else { return nil }
+              settings.admitsMountedProfileAuthority(owner.owner) else { return nil }
         return owner
     }
 

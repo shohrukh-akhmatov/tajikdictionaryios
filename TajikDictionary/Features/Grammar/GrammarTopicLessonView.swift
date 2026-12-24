@@ -217,10 +217,7 @@ struct GrammarTopicLessonView: View {
         guard let mountedOrigin,
               let launch = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
               launch.mode.supportsEnglishPractice,
-              let registry = QualifiedStorePathAdmission.registeredIdentities(settings.qualifiedStoreRegistrationObservation()),
-              registry.active.id.utf8.elementsEqual(launch.owner.profileID.utf8),
-              registry.active.role == launch.owner.kind.rawValue,
-              registry.active.createdAtMs == launch.owner.createdAtMs,
+              settings.admitsMountedProfileAuthority(launch.owner),
               mountedOrigin.profileID.utf8.elementsEqual(launch.owner.profileID.utf8)
         else { return nil }
         return .init(launch: launch, repositoryID: ObjectIdentifier(repository), topicBytes: Data(topicId.utf8))

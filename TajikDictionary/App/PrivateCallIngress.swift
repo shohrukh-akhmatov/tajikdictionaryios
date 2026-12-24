@@ -16,7 +16,8 @@ struct PrivateCallIngressOwner: Equatable {
               origin.owner.kind == .adult,
               origin.owner.profileID.utf8.elementsEqual(settings.activeProfileId.utf8),
               origin.owner.profileID.utf8.elementsEqual(mountedOrigin.profileID.utf8),
-              registryMatches(settings.qualifiedStoreRegistrationObservation(), origin: origin) else { return nil }
+              registryMatches(settings.qualifiedStoreRegistrationObservation(), origin: origin) ||
+              settings.admitsMountedProfileAuthority(origin.owner, adultOnly: true) else { return nil }
         return .init(origin: origin, profileIDBytes: Data(origin.owner.profileID.utf8))
     }
 
