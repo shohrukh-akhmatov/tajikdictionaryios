@@ -949,7 +949,7 @@ struct WordGameView: View {
     @State private var selectedConfidence: ConfidenceLevel? = nil
     @State private var roundSessionId: String = UUID().uuidString
     /// Lingvist-style inline answer field focus.
-    @FocusState private var answerFocused: Bool
+    @State private var answerFocused = false
 
     // Round metrics
     @State private var roundRewardID: UUID? = nil
@@ -1667,24 +1667,25 @@ struct WordGameView: View {
                                 .minimumScaleFactor(0.7)
                                 .allowsHitTesting(false)
                         }
-                        TextField("", text: Binding(get: { typedAnswer }, set: { value in
+                        NoSuggestionsTextField(placeholder: "", text: Binding(get: { typedAnswer }, set: { value in
                             guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                             typedAnswer = value
-                        }))
-                            .focused($answerFocused)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: textSize24 * settings.fontScale.multiplier, weight: .semibold))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
-                            .onSubmit {
-                                guard hasInput else { return }
+                        }), isEnabled: canUseRenderedRoundAction(renderedAuthority, item: item),
+                            returnKeyType: .done,
+                            focus: Binding(get: { answerFocused }, set: { active in
+                                guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                                answerFocused = active
+                            }), borderStyle: .none,
+                            font: .systemFont(ofSize: textSize24 * settings.fontScale.multiplier, weight: .semibold),
+                            accessibilityName: placeholder, onSubmit: {
+                                guard !typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                                 if cardPhase == .revealed {
                                     submitRevealedSpelling(typedAnswer, item: item, renderedAuthority: renderedAuthority)
                                 } else {
                                     submitTextAnswer(typedAnswer, item: item, renderedAuthority: renderedAuthority)
                                 }
-                            }
+                            })
+                            .id(renderedAuthority?.exercise)
                     }
                     .padding(.vertical, 8)
 
@@ -2956,9 +2957,15 @@ struct WordGameView: View {
                                 .buttonStyle(.adaptiveBordered)
                             }
                         } else {
-                            TextField(AppLanguage.localized("Type answer…"), text: $localPracticeAnswer)
-                                .textFieldStyle(.roundedBorder)
-                                .autocorrectionDisabled()
+                            NoSuggestionsTextField(placeholder: AppLanguage.localized("Type answer…"),
+                                text: Binding(get: { localPracticeAnswer }, set: { value in
+                                    guard localPracticeRouteCurrent, localPractice?.step == step,
+                                          localPractice?.feedback == nil else { return }
+                                    localPracticeAnswer = value
+                                }), isEnabled: localPracticeRouteCurrent && localPractice?.step == step,
+                                returnKeyType: .done, capitalization: .sentences, dismissOnReturn: true,
+                                allowEmptyReturn: true)
+                                .id(step)
                                 .frame(minHeight: 44)
                             Button(AppLanguage.localized("Check")) {
                                 _ = localPractice?.answer(localPracticeAnswer, step: step, authorized: localPracticeRouteCurrent)

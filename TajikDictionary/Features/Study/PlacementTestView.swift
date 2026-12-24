@@ -68,7 +68,8 @@ struct PlacementTestView: View {
     // Interaction state
     @State private var dualInputs: [String] = ["", "", "", "", ""]
     @State private var singleInput: String = ""
-    @FocusState private var answerFocused: Bool
+    @State private var answerFocused = false
+    @State private var focusedBlank = 0
     @State private var showHint = false
     @State private var checkedOutcome: (isCorrect: Bool, target: String)?
     @State private var audioPlayer = BundledSentenceAudioPlayer()
@@ -323,6 +324,8 @@ struct PlacementTestView: View {
         guard ownsAction(owner: owner, attempt: attempt), let stepper else { return }
         advanceTask?.cancel()
         itemReceipt = UUID()
+        answerFocused = false
+        focusedBlank = 0
         singleInput = ""
         dualInputs = ["", "", "", "", ""]
         showHint = false
@@ -443,17 +446,20 @@ struct PlacementTestView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.65)
 
-                    TextField("", text: inputBinding(origin, index: idx))
-                        .textFieldStyle(.roundedBorder)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .focused($answerFocused)
-                        .submitLabel(idx == data.blanks.count - 1 ? .done : .next)
-                        .onSubmit {
-                            if idx == data.blanks.count - 1 {
-                                submitDualCloze(data, origin: origin)
-                            }
-                        }
+                    NoSuggestionsTextField(placeholder: "", text: inputBinding(origin, index: idx),
+                                           isEnabled: owns(origin) && checkedOutcome == nil,
+                                           returnKeyType: idx == data.blanks.count - 1 ? .done : .next,
+                                           focus: Binding(get: { answerFocused && focusedBlank == idx }, set: { active in
+                                               guard owns(origin), checkedOutcome == nil else { return }
+                                               if active { focusedBlank = idx; answerFocused = true }
+                                               else if focusedBlank == idx { answerFocused = false }
+                                           }), accessibilityName: labelText,
+                                           allowEmptyReturn: idx != data.blanks.count - 1, onSubmit: {
+                                               guard ownsAction(origin) else { return }
+                                               if idx == data.blanks.count - 1 { submitDualCloze(data, origin: origin) }
+                                               else { focusedBlank = idx + 1; answerFocused = true }
+                                           })
+                        .id(origin.item.uuidString + ":" + String(idx))
                 }
             }
 
@@ -476,12 +482,13 @@ struct PlacementTestView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
-            TextField("", text: inputBinding(origin))
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused($answerFocused)
-                .onSubmit { submitSingle(data.accepted, typoTolerance: false, item: .morphology(data), origin: origin) }
+            NoSuggestionsTextField(placeholder: "", text: inputBinding(origin),
+                                   isEnabled: owns(origin) && checkedOutcome == nil, returnKeyType: .done,
+                                   focus: Binding(get: { answerFocused }, set: { active in
+                                       guard owns(origin), checkedOutcome == nil else { return }
+                                       answerFocused = active
+                                   }), accessibilityName: AppLanguage.localized("Answer"), onSubmit: { submitSingle(data.accepted, typoTolerance: false, item: .morphology(data), origin: origin) })
+                .id(origin.item)
 
             SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) {
                 if ownsAction(origin) { singleInput.append($0) }
@@ -515,12 +522,13 @@ struct PlacementTestView: View {
                     .font(.caption)
             }
 
-            TextField("", text: inputBinding(origin))
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused($answerFocused)
-                .onSubmit { submitSingle(data.accepted, typoTolerance: data.typoTolerance, item: .vocabProbe(data), origin: origin) }
+            NoSuggestionsTextField(placeholder: "", text: inputBinding(origin),
+                                   isEnabled: owns(origin) && checkedOutcome == nil, returnKeyType: .done,
+                                   focus: Binding(get: { answerFocused }, set: { active in
+                                       guard owns(origin), checkedOutcome == nil else { return }
+                                       answerFocused = active
+                                   }), accessibilityName: AppLanguage.localized("Answer"), onSubmit: { submitSingle(data.accepted, typoTolerance: data.typoTolerance, item: .vocabProbe(data), origin: origin) })
+                .id(origin.item)
 
             SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) {
                 if ownsAction(origin) { singleInput.append($0) }
@@ -572,12 +580,13 @@ struct PlacementTestView: View {
             Text(data.promptWithBlank)
                 .font(.title3.bold())
 
-            TextField("Type here...", text: inputBinding(origin))
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused($answerFocused)
-                .onSubmit { submitSingle(data.accepted, typoTolerance: false, item: .listening(data), origin: origin) }
+            NoSuggestionsTextField(placeholder: "Type here...", text: inputBinding(origin),
+                                   isEnabled: owns(origin) && checkedOutcome == nil, returnKeyType: .done,
+                                   focus: Binding(get: { answerFocused }, set: { active in
+                                       guard owns(origin), checkedOutcome == nil else { return }
+                                       answerFocused = active
+                                   }), accessibilityName: AppLanguage.localized("Answer"), onSubmit: { submitSingle(data.accepted, typoTolerance: false, item: .listening(data), origin: origin) })
+                .id(origin.item)
 
             SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) {
                 if ownsAction(origin) { singleInput.append($0) }

@@ -104,12 +104,12 @@ struct ListeningQuizView: View {
                         Text(first).font(.title3)
                     }
 
-                    TextField("____", text: $answer)
-                        .textFieldStyle(.roundedBorder)
+                    NoSuggestionsTextField(placeholder: "____", text: $answer,
+                                           isEnabled: !isSubmitted, returnKeyType: .done,
+                                           dismissOnReturn: true, allowEmptyReturn: true)
+                        .id(item.id)
                         .frame(maxWidth: 140)
                         .disabled(isSubmitted)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
 
                     if parts.count > 1, let last = parts.last, !last.isEmpty {
                         Text(last).font(.title3)

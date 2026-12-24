@@ -425,20 +425,18 @@ struct ListeningSessionView: View {
                                         Text(prompt.prefix)
                                             .font(.title3.weight(.medium))
                                     }
-                                    TextField("____", text: Binding(
+                                    NoSuggestionsTextField(placeholder: "____", text: Binding(
                                         get: { typedAnswer },
                                         set: { value in
                                             guard allowsInput(renderedInput), renderedInput?.usesTiles == false else { return }
                                             typedAnswer = value
                                         }
-                                    ))
-                                        .font(.title3.weight(.bold))
-                                        .multilineTextAlignment(.center)
-                                        .textFieldStyle(.roundedBorder)
+                                    ), isEnabled: !isSubmitted, returnKeyType: .done,
+                                       font: .preferredFont(forTextStyle: .title3),
+                                       textAlignment: .center, dismissOnReturn: true, allowEmptyReturn: true)
+                                        .id(renderedInput?.generation)
                                         .frame(maxWidth: 130)
                                         .disabled(isSubmitted)
-                                        .autocorrectionDisabled()
-                                        .textInputAutocapitalization(.never)
                                     if !prompt.suffix.isEmpty {
                                         Text(prompt.suffix)
                                             .font(.title3.weight(.medium))

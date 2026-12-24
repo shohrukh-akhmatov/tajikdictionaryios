@@ -287,7 +287,7 @@ struct GrammarExercisePlayerView: View {
     @State private var textAnswer = ""
     @State private var blankAnswers: [String] = []
     @State private var activeBlankIndex = 0
-    @FocusState private var focusedBlankIndex: Int?
+    @State private var focusedBlankIndex: Int?
     @State private var orderedIndices: [Int] = []
     @State private var selectedLeft: String?
     @State private var matchedPairs: [String: String] = [:]
@@ -606,6 +606,7 @@ struct GrammarExercisePlayerView: View {
 
                         itemInputView(item: item, session: session, renderedVisit: renderedVisit,
                             renderedIndex: renderedIndex, activeTopicId: activeTopicId, activeKeyPointsMd: activeKeyPointsMd)
+                            .id(renderedVisit.uuidString + ":" + String(renderedIndex))
 
                         if lastGrade == nil && item.type.isAutoGraded {
                             let selectedConf = confidenceByIndex[currentIndex]
@@ -883,18 +884,19 @@ struct GrammarExercisePlayerView: View {
         case .gapFill:
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(item.blanks.indices), id: \.self) { idx in
-                    TextField(String(format: AppLanguage.localized("Blank %d"), idx + 1), text: Binding(
+                    NoSuggestionsTextField(placeholder: String(format: AppLanguage.localized("Blank %d"), idx + 1), text: Binding(
                         get: { idx < blankAnswers.count ? blankAnswers[idx] : "" },
                         set: { val in
                             if canEdit() && idx < blankAnswers.count {
                                 blankAnswers[idx] = val
                             }
                         }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .focused($focusedBlankIndex, equals: idx)
+                    ), isEnabled: canEdit(), returnKeyType: .done,
+                       focus: Binding(get: { focusedBlankIndex == idx }, set: { active in
+                           guard canEdit() else { return }
+                           if active { focusedBlankIndex = idx }
+                           else if focusedBlankIndex == idx { focusedBlankIndex = nil }
+                       }), dismissOnReturn: true, allowEmptyReturn: true)
                     .onChange(of: focusedBlankIndex) { _, newVal in
                         if canEdit(), let newVal { activeBlankIndex = newVal }
                     }
@@ -912,21 +914,27 @@ struct GrammarExercisePlayerView: View {
                 Text(AppLanguage.localized("Edit the sentence below and submit the entire corrected sentence."))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(AppTheme.textPrimary)
-                TextField(AppLanguage.localized("Your corrected sentence"), text: Binding(
-                    get: { textAnswer }, set: { if canEdit() { textAnswer = $0 } }), axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(2...5)
-                    .textInputAutocapitalization(.sentences)
-                    .autocorrectionDisabled(true)
+                NoSuggestionsAssessmentEditor(text: Binding(
+                    get: { textAnswer }, set: { if canEdit() { textAnswer = $0 } }),
+                    isEnabled: canEdit(), accessibilityName: AppLanguage.localized("Your corrected sentence"),
+                    minLines: 2, maxLines: 5)
+                    .overlay(alignment: .topLeading) {
+                        if textAnswer.isEmpty {
+                            Text(AppLanguage.localized("Your corrected sentence"))
+                                .foregroundStyle(.tertiary).padding(8)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppTheme.border).allowsHitTesting(false))
                     .disabled(lastGrade != nil)
             }
 
         case .transform:
             VStack(alignment: .leading, spacing: 8) {
-                TextField(AppLanguage.localized("Your corrected sentence"), text: Binding(
-                    get: { textAnswer }, set: { if canEdit() { textAnswer = $0 } }))
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled(true)
+                NoSuggestionsTextField(placeholder: AppLanguage.localized("Your corrected sentence"), text: Binding(
+                    get: { textAnswer }, set: { if canEdit() { textAnswer = $0 } }),
+                    isEnabled: canEdit(), returnKeyType: .done, capitalization: .sentences, dismissOnReturn: true,
+                    allowEmptyReturn: true)
                     .disabled(lastGrade != nil)
                 apostropheChips { ch in
                     if canEdit() { textAnswer += ch }
@@ -963,9 +971,10 @@ struct GrammarExercisePlayerView: View {
 
         case .freeWrite:
             VStack(alignment: .leading, spacing: 8) {
-                TextEditor(text: Binding(get: { textAnswer }, set: { if canEdit() { editCoachText($0) } }))
+                NoSuggestionsAssessmentEditor(text: Binding(get: { textAnswer }, set: { if canEdit() { editCoachText($0) } }),
+                    isEnabled: canEdit(), accessibilityName: item.prompt)
                     .frame(minHeight: 110)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppTheme.border))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppTheme.border).allowsHitTesting(false))
                 let wordCount = textAnswer.split(whereSeparator: { $0.isWhitespace }).count
                 let currentCoachLoading = coachLoading && coachAttempt.map { coachCurrent($0, session: session) } == true
                 Text(String(format: AppLanguage.localized("%d / %d words · Self-check practice (never awards permanent mastery alone)"), wordCount, item.minWords))

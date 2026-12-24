@@ -764,23 +764,45 @@ struct NoSuggestionsTextField: UIViewRepresentable {
     var asciiOnly: Bool = false
     var isEnabled: Bool = true
     var returnKeyType: UIReturnKeyType = .send
+    var focus: Binding<Bool>? = nil
+    var borderStyle: UITextField.BorderStyle = .roundedRect
+    var font: UIFont? = nil
+    var textAlignment: NSTextAlignment = .natural
+    var capitalization: UITextAutocapitalizationType = .none
+    var accessibilityName: String? = nil
+    var dismissOnReturn: Bool = false
+    var allowEmptyReturn: Bool = false
     var onSubmit: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
+    private final class WindowAwareField: UITextField {
+        var onWindowAvailable: (() -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { onWindowAvailable?() }
+        }
+    }
+
     func makeUIView(context: Context) -> UITextField {
-        let field = UITextField()
-        field.borderStyle = .roundedRect
-        field.font = .preferredFont(forTextStyle: .body)
+        let field = WindowAwareField()
+        let coordinator = context.coordinator
+        field.onWindowAvailable = { [weak field, weak coordinator] in
+            guard let field, let coordinator else { return }
+            coordinator.synchronizeFocus(field)
+        }
+        field.borderStyle = borderStyle
+        field.font = font ?? .preferredFont(forTextStyle: .body)
         field.adjustsFontForContentSizeCategory = true
         field.autocorrectionType = .no
         field.spellCheckingType = .no
         field.smartQuotesType = .no
         field.smartDashesType = .no
         field.smartInsertDeleteType = .no
-        field.autocapitalizationType = .none
+        field.autocapitalizationType = capitalization
+        field.textAlignment = textAlignment
         field.returnKeyType = returnKeyType
-        field.enablesReturnKeyAutomatically = true
+        field.enablesReturnKeyAutomatically = !allowEmptyReturn
         if #available(iOS 17.0, *) {
             field.inlinePredictionType = .no
         }
@@ -794,14 +816,29 @@ struct NoSuggestionsTextField: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UITextField, context: Context) {
-        context.coordinator.parent = self
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        coordinator.updating = true
         configure(uiView)
-        if uiView.text != text {
+        // Never replace an active marked string from a multilingual IME.
+        if uiView.markedTextRange == nil, !(uiView.text ?? "").utf8.elementsEqual(text.utf8) {
             uiView.text = text
         }
+        coordinator.updating = false
+        coordinator.synchronizeFocus(uiView)
     }
 
     private func configure(_ field: UITextField) {
+        field.borderStyle = borderStyle
+        field.font = font ?? .preferredFont(forTextStyle: .body)
+        field.textAlignment = textAlignment
+        field.autocapitalizationType = capitalization
+        field.enablesReturnKeyAutomatically = !allowEmptyReturn
+        field.accessibilityLabel = accessibilityName ?? placeholder
+        if field.returnKeyType != returnKeyType {
+            field.returnKeyType = returnKeyType
+            if field.isFirstResponder { field.reloadInputViews() }
+        }
         if field.placeholder != placeholder {
             field.placeholder = placeholder
         }
@@ -821,6 +858,8 @@ struct NoSuggestionsTextField: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: UITextField, coordinator: Coordinator) {
+        coordinator.mounted = false
+        (uiView as? WindowAwareField)?.onWindowAvailable = nil
         if uiView.isFirstResponder {
             uiView.resignFirstResponder()
         }
@@ -830,18 +869,137 @@ struct NoSuggestionsTextField: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: NoSuggestionsTextField
+        var mounted = true
+        var updating = false
 
         init(_ parent: NoSuggestionsTextField) {
             self.parent = parent
         }
 
-        @objc func textDidChange(_ sender: UITextField) {
-            parent.text = sender.text ?? ""
+        func synchronizeFocus(_ field: UITextField) {
+            guard let wanted = parent.focus?.wrappedValue,
+                  wanted != field.isFirstResponder else { return }
+            // Responder changes can call back into SwiftUI; perform them after
+            // the current view update and re-read the current mounted binding.
+            DispatchQueue.main.async { [weak self, weak field] in
+                guard let self, let field, self.mounted,
+                      let wanted = self.parent.focus?.wrappedValue else { return }
+                if wanted, self.parent.isEnabled, field.window != nil, !field.isFirstResponder {
+                    field.becomeFirstResponder()
+                } else if (!wanted || !self.parent.isEnabled), field.isFirstResponder {
+                    field.resignFirstResponder()
+                }
+            }
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            guard mounted, !updating, parent.isEnabled else { return }
+            if parent.focus?.wrappedValue == false { parent.focus?.wrappedValue = true }
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            guard mounted, !updating else { return }
+            commitUnmarkedText(textField)
+            if parent.focus?.wrappedValue == true { parent.focus?.wrappedValue = false }
+        }
+
+        private func commitUnmarkedText(_ sender: UITextField) {
+            guard mounted, !updating, parent.isEnabled,
+                  sender.markedTextRange == nil else { return }
+            let value = sender.text ?? ""
+            if !parent.text.utf8.elementsEqual(value.utf8) { parent.text = value }
+        }
+
+        @objc func textDidChange(_ sender: UITextField) { commitUnmarkedText(sender) }
+
+        func textFieldDidChangeSelection(_ textField: UITextField) {
+            // Certain IMEs commit a marked string by changing only selection.
+            commitUnmarkedText(textField)
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            guard mounted, !updating, parent.isEnabled,
+                  textField.markedTextRange == nil else { return false }
+            let committed = textField.text ?? ""
+            guard parent.allowEmptyReturn || !committed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            commitUnmarkedText(textField)
             parent.onSubmit()
+            if parent.dismissOnReturn { textField.resignFirstResponder() }
             return false
         }
+    }
+}
+
+
+/// Multiline grammar-assessment entry. Keep regular writing tools' keyboards
+/// untouched. UITextView retains ordinary language input and multiline Return.
+struct NoSuggestionsAssessmentEditor: UIViewRepresentable {
+    @Binding var text: String
+    var isEnabled: Bool = true
+    var capitalization: UITextAutocapitalizationType = .sentences
+    var accessibilityName: String
+    var minLines: Int = 4
+    var maxLines: Int = 8
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.backgroundColor = .clear
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.autocapitalizationType = capitalization
+        view.inlinePredictionType = .no
+        view.inputAssistantItem.leadingBarButtonGroups = []
+        view.inputAssistantItem.trailingBarButtonGroups = []
+        view.textContainerInset = UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 4)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.updating = true
+        defer { context.coordinator.updating = false }
+        view.isEditable = isEnabled
+        view.accessibilityLabel = accessibilityName
+        view.autocapitalizationType = capitalization
+        if !isEnabled && view.isFirstResponder { view.resignFirstResponder() }
+        if view.markedTextRange == nil, !(view.text ?? "").utf8.elementsEqual(text.utf8) { view.text = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let line = uiView.font?.lineHeight ?? 22
+        let inset = uiView.textContainerInset.top + uiView.textContainerInset.bottom
+        let wanted = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: min(max(wanted, CGFloat(minLines) * line + inset), CGFloat(maxLines) * line + inset))
+    }
+
+    static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
+        coordinator.mounted = false
+        if view.isFirstResponder { view.resignFirstResponder() }
+        view.delegate = nil
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: NoSuggestionsAssessmentEditor
+        var mounted = true
+        var updating = false
+        init(_ parent: NoSuggestionsAssessmentEditor) { self.parent = parent }
+        private func commitUnmarkedText(_ textView: UITextView) {
+            guard mounted, !updating, parent.isEnabled, textView.markedTextRange == nil else { return }
+            let value = textView.text ?? ""
+            if !parent.text.utf8.elementsEqual(value.utf8) { parent.text = value }
+        }
+        func textViewDidChange(_ textView: UITextView) { commitUnmarkedText(textView) }
+        func textViewDidChangeSelection(_ textView: UITextView) { commitUnmarkedText(textView) }
+        func textViewDidEndEditing(_ textView: UITextView) { commitUnmarkedText(textView) }
     }
 }

@@ -737,15 +737,16 @@ struct MediaLessonPlayerView: View {
                             .buttonStyle(.adaptivePlain)
                         }
                     } else {
-                        TextField("Type answer…", text: Binding(
+                        NoSuggestionsTextField(placeholder: "Type answer…", text: Binding(
                             get: { ownsQuizAction(rendered, revision: revision, lesson: lesson) ? (answers[q.id] ?? "") : "" },
                             set: { value in
                                 guard !quizSubmitted, ownsQuizAction(rendered, revision: revision, lesson: lesson) else { return }
                                 if answers[q.id]?.utf8.elementsEqual(value.utf8) != true { quizDraftGeneration = UUID() }
                                 answers[q.id] = value
                             }
-                        ))
-                        .textFieldStyle(.roundedBorder)
+                        ), isEnabled: !quizSubmitted && ownsQuizAction(rendered, revision: revision, lesson: lesson),
+                           returnKeyType: .done, capitalization: .sentences, dismissOnReturn: true, allowEmptyReturn: true)
+                        .id(revision)
                         .disabled(quizSubmitted)
                     }
 

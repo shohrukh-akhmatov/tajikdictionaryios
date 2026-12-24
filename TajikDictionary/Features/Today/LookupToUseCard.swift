@@ -67,8 +67,13 @@ struct LookupToUseCard: View {
                         .buttonStyle(.adaptiveBordered)
                     }
 
-                    TextField(AppLanguage.localized("Type your response"), text: $responseText)
-                        .textFieldStyle(.roundedBorder)
+                    NoSuggestionsTextField(placeholder: AppLanguage.localized("Type your response"),
+                        text: Binding(get: { responseText }, set: { value in
+                            guard controller.phase == .activeFirstAttempt else { return }
+                            responseText = value
+                        }), isEnabled: controller.phase == .activeFirstAttempt,
+                        returnKeyType: .done, capitalization: .sentences, dismissOnReturn: true, allowEmptyReturn: true)
+                        .id(ObjectIdentifier(controller))
 
                     HStack(spacing: 8) {
                         Button(AppLanguage.localized("Submit")) {
@@ -140,8 +145,13 @@ struct LookupToUseCard: View {
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
 
-                        TextField(AppLanguage.localized("Type your response"), text: $responseText)
-                            .textFieldStyle(.roundedBorder)
+                        NoSuggestionsTextField(placeholder: AppLanguage.localized("Type your response"),
+                            text: Binding(get: { responseText }, set: { value in
+                                guard case .activeDay7Transfer = controller.phase else { return }
+                                responseText = value
+                            }), returnKeyType: .done, capitalization: .sentences, dismissOnReturn: true,
+                            allowEmptyReturn: true)
+                            .id(ObjectIdentifier(controller))
 
                         Button(AppLanguage.localized("Submit")) {
                             _ = controller.submitAttempt(responseText)
