@@ -332,15 +332,16 @@ enum ZeroWillpowerEngine {
         posLabel: String?,
         topic: String?,
         contextSentence: String?,
-        targetAnswer: String
+        targetAnswer: String,
+        localizedPresentation: Bool = false
     ) -> String {
         switch tier {
         case .category:
             let parts = [posLabel, topic].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            return parts.isEmpty ? "Core vocabulary" : parts.joined(separator: " · ")
+            return parts.isEmpty ? (localizedPresentation ? AppLanguage.localized("Core vocabulary") : "Core vocabulary") : parts.joined(separator: " · ")
         case .collocation:
             if let ctx = contextSentence, !ctx.isEmpty { return ctx }
-            return "Think of a \(targetAnswer.count)-letter word that fits naturally here."
+            return localizedPresentation ? AppLanguage.localized("Think of a \(targetAnswer.count)-letter word that fits naturally here.") : "Think of a \(targetAnswer.count)-letter word that fits naturally here."
         case .form:
             let clean = targetAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let first = clean.first else { return "" }

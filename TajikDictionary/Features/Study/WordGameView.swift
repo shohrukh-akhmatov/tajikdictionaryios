@@ -1530,7 +1530,8 @@ struct WordGameView: View {
                                 posLabel: item.card.pos?.label,
                                 topic: item.card.topic,
                                 contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
-                                targetAnswer: item.buildTarget
+                                targetAnswer: item.buildTarget,
+                                localizedPresentation: true
                             )
                             guard !clue.isEmpty, progressiveHintProgress.recordReveal(.category) else { return }
                             usedHint = true
@@ -1549,7 +1550,8 @@ struct WordGameView: View {
                                 posLabel: item.card.pos?.label,
                                 topic: item.card.topic,
                                 contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
-                                targetAnswer: item.buildTarget
+                                targetAnswer: item.buildTarget,
+                                localizedPresentation: true
                             )
                             guard !clue.isEmpty, progressiveHintProgress.recordReveal(.collocation) else { return }
                             usedHint = true
@@ -1567,7 +1569,8 @@ struct WordGameView: View {
                                 posLabel: item.card.pos?.label,
                                 topic: item.card.topic,
                                 contextSentence: item.clozePrompt.map { "\($0.prefix)___\($0.suffix)" },
-                                targetAnswer: item.buildTarget
+                                targetAnswer: item.buildTarget,
+                                localizedPresentation: true
                             )
                             guard !clue.isEmpty, progressiveHintProgress.recordReveal(.form) else { return }
                             usedHint = true
@@ -2551,7 +2554,8 @@ struct WordGameView: View {
                     preview: item.card.preview,
                     posLabel: item.card.pos?.label,
                     hintTag: item.clozePrompt?.hintTag,
-                    example: item.clozePrompt?.fullSentence ?? item.card.examplePartner
+                    example: item.clozePrompt?.fullSentence ?? item.card.examplePartner,
+                    localizedPresentation: true
                 )
             }
             .font(.caption.weight(.semibold))

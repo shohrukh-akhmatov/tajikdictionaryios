@@ -190,6 +190,11 @@ struct PracticeEvidence: Codable, Equatable {
         }
     }
 
+    var localizedGuidance: String {
+        guard measured else { return AppLanguage.localized("Not measured (\(answered) answered)") }
+        return AppLanguage.localized("\(correct)/\(answered) correct") + " · " + (correct == answered ? AppLanguage.localized("Try harder practice") : AppLanguage.localized("Review missed items"))
+    }
+
     var guidance: String {
         guard measured else { return "Not measured (\(answered) answered)" }
         return "\(correct)/\(answered) correct · " + (correct == answered ? "Try harder practice" : "Review missed items")
@@ -201,6 +206,12 @@ struct DiagnosticReport: Codable, Equatable {
     var vocabulary = PracticeEvidence()
     var listening = PracticeEvidence()
     var listeningSkipped = false
+
+    var localizedListeningGuidance: String {
+        if listeningSkipped { return AppLanguage.localized("Not measured · skipped (\(listening.answered) answered)") }
+        if listening.offered == 0 { return AppLanguage.localized("Not measured · not offered") }
+        return listening.localizedGuidance
+    }
 
     var listeningGuidance: String {
         if listeningSkipped { return "Not measured · skipped (\(listening.answered) answered)" }

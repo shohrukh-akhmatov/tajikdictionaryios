@@ -710,7 +710,7 @@ struct RootView: View {
                 GrammarTopicLessonView(topicId: topicTarget.id, repository: GrammarRepository())
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") {
+                            Button(AppLanguage.localized("Close")) {
                                 requestedGrammarTopic = nil
                             }
                         }
@@ -1238,9 +1238,9 @@ struct TajikDictionaryApp: App {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 48))
                         .foregroundColor(.red)
-                    Text("App Data Missing or Corrupted")
+                    Text(AppLanguage.localized("App Data Missing or Corrupted"))
                         .font(.title2.bold())
-                    Text("The dictionary database or user profile could not be loaded. Please reinstall the app if this persists.")
+                    Text(AppLanguage.localized("The dictionary database or user profile could not be loaded. Please reinstall the app if this persists."))
                         .multilineTextAlignment(.center)
                         .padding()
                 }

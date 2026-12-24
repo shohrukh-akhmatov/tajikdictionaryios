@@ -12,14 +12,14 @@ enum DuelRejectReason: String, Sendable {
 
     var message: String {
         switch self {
-        case .invalidScript: return "Use only valid letters for this language (single word, no spaces)."
-        case .tooShort: return "Word must be at least 2 letters long."
-        case .belowMinLength: return "Word is shorter than the current round's minimum length."
-        case .wrongStartLetter: return "Word must start with the required letter."
-        case .notInLexicon: return "Word was not found in the duel lexicon."
-        case .alreadyUsedLemma: return "This word (or its root form) was already used in this duel."
-        case .outOfTopic: return "Word does not match the active topic/exam filter."
-        case .unsupportedLang: return "Unsupported duel language."
+        case .invalidScript: return AppLanguage.localized("Use only valid letters for this language (single word, no spaces).")
+        case .tooShort: return AppLanguage.localized("Word must be at least 2 letters long.")
+        case .belowMinLength: return AppLanguage.localized("Word is shorter than the current round's minimum length.")
+        case .wrongStartLetter: return AppLanguage.localized("Word must start with the required letter.")
+        case .notInLexicon: return AppLanguage.localized("Word was not found in the duel lexicon.")
+        case .alreadyUsedLemma: return AppLanguage.localized("This word (or its root form) was already used in this duel.")
+        case .outOfTopic: return AppLanguage.localized("Word does not match the active topic/exam filter.")
+        case .unsupportedLang: return AppLanguage.localized("Unsupported duel language.")
         }
     }
 }

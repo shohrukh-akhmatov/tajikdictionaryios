@@ -55,8 +55,8 @@ struct PaywallAdultReceipt: Equatable {
 
 enum PaywallRestoreStatus {
     static func message(syncSucceeded: Bool, plan: StudyPlan, adsRemoved: Bool) -> String {
-        guard syncSucceeded else { return "Purchases could not be restored. Please try again." }
-        return (plan != .free || adsRemoved) ? "Purchases restored." : "No active purchases could be verified."
+        guard syncSucceeded else { return AppLanguage.localized("Purchases could not be restored. Please try again.") }
+        return (plan != .free || adsRemoved) ? AppLanguage.localized("Purchases restored.") : AppLanguage.localized("No active purchases could be verified.")
     }
 }
 
@@ -161,7 +161,7 @@ final class StoreKitManager {
             guard catalogRequestID == request, catalogReceipt == receipt, !Task.isCancelled,
                   admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt) else { return }
             statusReceipt = receipt
-            statusMessage = "Couldn’t load plans. Please try again online."
+            statusMessage = AppLanguage.localized("Couldn’t load plans. Please try again online.")
         }
     }
 
@@ -181,7 +181,7 @@ final class StoreKitManager {
               productId.plan != .adFree || AdConfig.isEnabled,
               !isPurchasing, !isLoadingCatalog, canPurchase(productId, in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
         guard let product = visibleProducts(for: receipt).first(where: { $0.id == productId.rawValue }) else {
-            report("Store catalog is loading — try again online.")
+            report(AppLanguage.localized("Store catalog is loading — try again online."))
             return
         }
         report(nil)
@@ -209,20 +209,20 @@ final class StoreKitManager {
                         )
                     }
                     report(productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved)
-                           ? "Thank you! Unlocked." : "Purchase verified. Entitlement is not available yet.")
+                           ? AppLanguage.localized("Thank you! Unlocked.") : AppLanguage.localized("Purchase verified. Entitlement is not available yet."))
                 case .unverified(let tx, _):
                     await tx.finish()
-                    report("Purchase could not be verified.")
+                    report(AppLanguage.localized("Purchase could not be verified."))
                 }
             case .userCancelled:
                 break
             case .pending:
-                report("Purchase pending approval.")
+                report(AppLanguage.localized("Purchase pending approval."))
             @unknown default:
                 break
             }
         } catch {
-            report("Purchase could not complete right now.")
+            report(AppLanguage.localized("Purchase could not complete right now."))
         }
     }
 

@@ -5,19 +5,19 @@ enum BotDifficulty: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .easy: return "Easy"
-        case .medium: return "Medium"
-        case .hard: return "Hard"
-        case .expert: return "Expert"
+        case .easy: return AppLanguage.localized("Easy")
+        case .medium: return AppLanguage.localized("Medium")
+        case .hard: return AppLanguage.localized("Hard")
+        case .expert: return AppLanguage.localized("Expert")
         }
     }
 
     var name: String {
         switch self {
-        case .easy: "Turtle"
-        case .medium: "Fox"
-        case .hard: "Eagle"
-        case .expert: "Dragon"
+        case .easy: AppLanguage.localized("Turtle")
+        case .medium: AppLanguage.localized("Fox")
+        case .hard: AppLanguage.localized("Eagle")
+        case .expert: AppLanguage.localized("Dragon")
         }
     }
 

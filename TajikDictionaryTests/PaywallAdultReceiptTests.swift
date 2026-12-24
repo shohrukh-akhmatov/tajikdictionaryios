@@ -65,15 +65,15 @@ final class PaywallAdultReceiptTests: XCTestCase {
         for plan in [StudyPlan.free, .adFree, .plus, .pro] {
             for removed in [false, true] {
                 XCTAssertEqual(PaywallRestoreStatus.message(syncSucceeded: false, plan: plan, adsRemoved: removed),
-                               "Purchases could not be restored. Please try again.")
+                               AppLanguage.localized("Purchases could not be restored. Please try again."))
             }
         }
         XCTAssertEqual(PaywallRestoreStatus.message(syncSucceeded: true, plan: .free, adsRemoved: false),
-                       "No active purchases could be verified.")
+                       AppLanguage.localized("No active purchases could be verified."))
         XCTAssertEqual(PaywallRestoreStatus.message(syncSucceeded: true, plan: .plus, adsRemoved: false),
-                       "Purchases restored.")
+                       AppLanguage.localized("Purchases restored."))
         XCTAssertEqual(PaywallRestoreStatus.message(syncSucceeded: true, plan: .free, adsRemoved: true),
-                       "Purchases restored.")
+                       AppLanguage.localized("Purchases restored."))
     }
 
     func testTrialBookkeepingWithoutUnsafeNotificationForAlreadyVerifiedOperation() async throws {

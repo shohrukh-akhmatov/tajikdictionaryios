@@ -610,7 +610,7 @@ struct PlacementTestView: View {
                 HStack {
                     Image(systemName: out.isCorrect ? "checkmark.circle.fill" : "xmark.circle.fill")
                         .foregroundStyle(out.isCorrect ? .green : .orange)
-                    Text(out.isCorrect ? "Correct!" : "Answer: \(out.target)")
+                    Text(out.isCorrect ? AppLanguage.localized("Correct!") : AppLanguage.localized("Answer: \(out.target)"))
                         .font(.subheadline.bold())
                         .foregroundStyle(out.isCorrect ? .green : .orange)
                     Spacer()
@@ -717,9 +717,9 @@ struct PlacementTestView: View {
                 Text("Practice results, not a proficiency level")
                     .font(.headline)
                 VStack(spacing: 16) {
-                    reportCard(title: "Grammar", value: r.grammar.guidance, icon: "text.book.closed")
-                    reportCard(title: "Vocabulary", value: r.vocabulary.guidance, icon: "character.book.closed")
-                    reportCard(title: "Listening", value: r.listeningGuidance, icon: "headphones")
+                    reportCard(title: AppLanguage.localized("Grammar"), value: r.grammar.localizedGuidance, icon: "text.book.closed")
+                    reportCard(title: AppLanguage.localized("Vocabulary"), value: r.vocabulary.localizedGuidance, icon: "character.book.closed")
+                    reportCard(title: AppLanguage.localized("Listening"), value: r.localizedListeningGuidance, icon: "headphones")
                 }
 
                 Button("Done") {

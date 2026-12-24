@@ -380,7 +380,7 @@ struct MediaLessonPlayerView: View {
                 }
             }
             .background(AppTheme.background)
-            .navigationTitle(presentedLesson?.title ?? "Media Lesson")
+            .navigationTitle(presentedLesson?.title ?? AppLanguage.localized("Media Lesson"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -649,7 +649,7 @@ struct MediaLessonPlayerView: View {
                         .font(.headline)
                         .foregroundStyle(AppTheme.textPrimary)
                 } else {
-                    Text(isAudioOnly ? "Offline Audio Dialogue Mode" : "Offline Guided Dialogue Mode")
+                    Text(isAudioOnly ? AppLanguage.localized("Offline Audio Dialogue Mode") : AppLanguage.localized("Offline Guided Dialogue Mode"))
                         .font(.headline)
                         .foregroundStyle(AppTheme.textPrimary)
                 }
@@ -751,7 +751,7 @@ struct MediaLessonPlayerView: View {
 
                     if quizSubmitted {
                         let ok = q.answer.matches(answers[q.id] ?? "")
-                        Text(ok ? "Correct!" : "Answer: \(q.answer.displayValue)")
+                        Text(ok ? AppLanguage.localized("Correct!") : AppLanguage.localized("Answer: \(q.answer.displayValue)"))
                             .font(.caption.bold())
                             .foregroundStyle(ok ? .green : .orange)
                         if let exp = q.explanation, !exp.isEmpty {

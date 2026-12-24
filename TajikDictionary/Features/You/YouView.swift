@@ -365,7 +365,7 @@ struct YouView: View {
                         runGuarded(.plans, rendered: currentMount)
                     } label: {
                         HStack {
-                            Label(settings.studyPlan == .free ? "Jahon plans" : settings.studyPlan.title, systemImage: "crown.fill")
+                            Label(settings.studyPlan == .free ? AppLanguage.localized("Jahon plans") : settings.studyPlan.title, systemImage: "crown.fill")
                             Spacer()
                             if settings.studyPlan != .free {
                                 Text("Active")

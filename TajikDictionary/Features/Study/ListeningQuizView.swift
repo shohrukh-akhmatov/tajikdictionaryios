@@ -72,7 +72,7 @@ struct ListeningQuizView: View {
             }
 
             if useWordTiles {
-                Text(selectedTiles.isEmpty ? "Tap tiles in order" : selectedTiles.joined(separator: " "))
+                Text(selectedTiles.isEmpty ? AppLanguage.localized("Tap tiles in order") : selectedTiles.joined(separator: " "))
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 40)
                     .padding(8)
@@ -157,7 +157,7 @@ struct ListeningQuizView: View {
                     HStack {
                         Image(systemName: isCorrect ? "checkmark.circle.fill" : "xmark.circle.fill")
                             .foregroundStyle(isCorrect ? .green : .red)
-                        Text(isCorrect ? "Correct!" : "Answer: \(item.accepted.first ?? "")")
+                        Text(isCorrect ? AppLanguage.localized("Correct!") : AppLanguage.localized("Answer: \(item.accepted.first ?? "")"))
                             .font(.headline)
                             .foregroundStyle(isCorrect ? .green : .red)
                     }

@@ -108,7 +108,7 @@ final class VoiceRecognizer {
             // reservation. Its rendered action has nonetheless been consumed.
             generation.retire(attempt)
             generation.finishPermission(attempt)
-            state = .unavailable("Speech recognition is unavailable.")
+            state = .unavailable(AppLanguage.localized("Speech recognition is unavailable."))
             return nil
         }
         Self.activePermissionAttempt = attempt
@@ -148,16 +148,16 @@ final class VoiceRecognizer {
         let speechAllowed = await Self.requestSpeechAuthorization()
         guard !Task.isCancelled, authorized(attempt) else { cancel(attempt); return }
         guard speechAllowed else {
-            fail(attempt, "Speech recognition permission was not granted."); return
+            fail(attempt, AppLanguage.localized("Speech recognition permission was not granted.")); return
         }
         let micAllowed = await Self.requestMicrophoneAuthorization()
         guard !Task.isCancelled, authorized(attempt) else { cancel(attempt); return }
         guard micAllowed else {
-            fail(attempt, "Microphone permission was not granted."); return
+            fail(attempt, AppLanguage.localized("Microphone permission was not granted.")); return
         }
         guard let recognizer = Self.localRecognizer(localeIdentifier),
               Self.activeHardwareAttempt == nil, authorized(attempt) else {
-            fail(attempt, "Speech recognition is not available for this language."); return
+            fail(attempt, AppLanguage.localized("Speech recognition is not available for this language.")); return
         }
 
         // No suspension from the final route/local capability check into
@@ -208,7 +208,7 @@ final class VoiceRecognizer {
                     guard self.authorized(attempt), self.hardwareAttempt == attempt,
                           self.state == .listening else { self.cancel(attempt); return }
                     if failed {
-                        self.fail(attempt, "Speech recognition is unavailable.")
+                        self.fail(attempt, AppLanguage.localized("Speech recognition is unavailable."))
                         return
                     }
                     if let text, !text.isEmpty {
@@ -220,7 +220,7 @@ final class VoiceRecognizer {
             }
             armSilenceTimer(attempt, seconds: 6)
         } catch {
-            fail(attempt, "Could not start the microphone.")
+            fail(attempt, AppLanguage.localized("Could not start the microphone."))
         }
     }
 

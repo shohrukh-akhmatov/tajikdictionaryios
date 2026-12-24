@@ -122,7 +122,7 @@ enum GrammarGrader {
         }
     }
 
-    static func hint(item: GrammarItem, tier: Int) -> String {
+    static func hint(item: GrammarItem, tier: Int, localizedPresentation: Bool = false) -> String {
         let primaryAnswer: String = {
             switch item.type {
             case .mcq: return item.answer ?? ""
@@ -139,26 +139,29 @@ enum GrammarGrader {
             switch item.type {
             case .freeWrite:
                 if !item.focus.isEmpty {
-                    return "Try including: \(item.focus.joined(separator: ", "))"
+                    return (localizedPresentation ? AppLanguage.localized("Try including: \(item.focus.joined(separator: ", "))") : "Try including: \(item.focus.joined(separator: ", "))")
                 }
-                return "Aim for at least \(item.minWords) words."
+                return (localizedPresentation ? AppLanguage.localized("Aim for at least \(item.minWords) words.") : "Aim for at least \(item.minWords) words.")
             case .errorCorrection:
-                if let err = item.error { return "Check the word \"\(err)\"." }
-                return "Look closely at verb agreement or word order."
+                if let err = item.error { return (localizedPresentation ? AppLanguage.localized("Check the word \"\(err)\".") : "Check the word \"\(err)\".") }
+                return (localizedPresentation ? AppLanguage.localized("Look closely at verb agreement or word order.") : "Look closely at verb agreement or word order.")
             case .orderWords:
                 let firstWord = primaryAnswer.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
-                return "Starts with: \"\(firstWord)\""
+                return (localizedPresentation ? AppLanguage.localized("Starts with: \"\(firstWord)\"") : "Starts with: \"\(firstWord)\"")
             default:
                 let words = primaryAnswer.split(whereSeparator: { $0.isWhitespace }).map(String.init)
                 if let firstChar = words.first?.first {
+                    if localizedPresentation {
+                        return AppLanguage.localized("Starts with \"\(String(firstChar))…\" · Word count: \(words.count)")
+                    }
                     return "Starts with \"\(firstChar)…\" (\(words.count) word\(words.count == 1 ? "" : "s"))"
                 }
-                return item.feedback ?? "Think about the rule in Meaning & Use."
+                return item.feedback ?? (localizedPresentation ? AppLanguage.localized("Think about the rule in Meaning & Use.") : "Think about the rule in Meaning & Use.")
             }
         case 2:
             if let fb = item.feedback, !fb.isEmpty { return fb }
             let firstWord = primaryAnswer.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
-            return "First word: \"\(firstWord)\""
+            return (localizedPresentation ? AppLanguage.localized("First word: \"\(firstWord)\"") : "First word: \"\(firstWord)\"")
         default:
             return primaryAnswer
         }

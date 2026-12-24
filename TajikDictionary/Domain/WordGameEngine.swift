@@ -1182,30 +1182,31 @@ enum WordGameEngine {
         preview: String,
         posLabel: String? = nil,
         hintTag: String? = nil,
-        example: String? = nil
+        example: String? = nil,
+        localizedPresentation: Bool = false
     ) -> String {
         let cleanAttempt = attempt.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
         let posPart = (posLabel?.isEmpty == false) ? " (\(posLabel!))" : ""
         let hintPart = (hintTag?.isEmpty == false) ? " [\(hintTag!)]" : ""
-        let exPart = (example?.isEmpty == false) ? "\nExample: \(example!)" : ""
+        let exPart = (example?.isEmpty == false) ? (localizedPresentation ? "\n" + AppLanguage.localized("Example: \(example!)") : "\nExample: \(example!)") : ""
         if cleanAttempt.isEmpty {
-            return "\"\(headword)\"\(posPart) maps to \"\(cleanTarget)\"\(hintPart) (\(preview)).\(exPart)"
+            return localizedPresentation ? AppLanguage.localized("\"\(headword)\"\(posPart) maps to \"\(cleanTarget)\"\(hintPart) (\(preview)).\(exPart)") : "\"\(headword)\"\(posPart) maps to \"\(cleanTarget)\"\(hintPart) (\(preview)).\(exPart)"
         }
         if cleanAttempt.caseInsensitiveCompare(cleanTarget) != .orderedSame,
            stripInfinitivePrefix(cleanAttempt).caseInsensitiveCompare(stripInfinitivePrefix(cleanTarget)) == .orderedSame {
-            return "Form check: \"\(cleanAttempt)\" shares the root, but this prompt expects \"\(cleanTarget)\"\(hintPart).\(exPart)"
+            return localizedPresentation ? AppLanguage.localized("Form check: \"\(cleanAttempt)\" shares the root, but this prompt expects \"\(cleanTarget)\"\(hintPart).\(exPart)") : "Form check: \"\(cleanAttempt)\" shares the root, but this prompt expects \"\(cleanTarget)\"\(hintPart).\(exPart)"
         }
         let normAttempt = TextNormalizer.searchKey(cleanAttempt)
         let normTarget = TextNormalizer.searchKey(cleanTarget)
         if !normAttempt.isEmpty, normAttempt == normTarget || withinOneEdit(normAttempt, normTarget) {
-            return "Close spelling: you wrote \"\(cleanAttempt)\", expected \"\(cleanTarget)\" for \"\(headword)\"\(posPart).\(exPart)"
+            return localizedPresentation ? AppLanguage.localized("Close spelling: you wrote \"\(cleanAttempt)\", expected \"\(cleanTarget)\" for \"\(headword)\"\(posPart).\(exPart)") : "Close spelling: you wrote \"\(cleanAttempt)\", expected \"\(cleanTarget)\" for \"\(headword)\"\(posPart).\(exPart)"
         }
         let otherSenses = acceptedTargetAnswers(preview)
         if otherSenses.contains(where: { $0.caseInsensitiveCompare(cleanAttempt) == .orderedSame }) {
-            return "Context match: \"\(cleanAttempt)\" is a related meaning of \"\(headword)\", while this sentence uses \"\(cleanTarget)\"\(hintPart).\(exPart)"
+            return localizedPresentation ? AppLanguage.localized("Context match: \"\(cleanAttempt)\" is a related meaning of \"\(headword)\", while this sentence uses \"\(cleanTarget)\"\(hintPart).\(exPart)") : "Context match: \"\(cleanAttempt)\" is a related meaning of \"\(headword)\", while this sentence uses \"\(cleanTarget)\"\(hintPart).\(exPart)"
         }
-        return "You answered \"\(cleanAttempt)\". \"\(headword)\"\(posPart) means \"\(preview)\" — here the target is \"\(cleanTarget)\"\(hintPart).\(exPart)"
+        return localizedPresentation ? AppLanguage.localized("You answered \"\(cleanAttempt)\". \"\(headword)\"\(posPart) means \"\(preview)\" — here the target is \"\(cleanTarget)\"\(hintPart).\(exPart)") : "You answered \"\(cleanAttempt)\". \"\(headword)\"\(posPart) means \"\(preview)\" — here the target is \"\(cleanTarget)\"\(hintPart).\(exPart)"
     }
 
     static func evaluateAnswer(

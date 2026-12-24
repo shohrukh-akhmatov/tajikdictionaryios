@@ -323,8 +323,8 @@ private struct LearnContent: View {
                                 labRow(
                                     icon: "books.vertical",
                                     color: .blue,
-                                    title: "Graded Readers (i+1)",
-                                    subtitle: "Stories matched to your known words"
+                                    title: AppLanguage.localized("Graded Readers (i+1)"),
+                                    subtitle: AppLanguage.localized("Stories matched to your known words")
                                 )
                             }
                             .buttonStyle(.adaptivePlain)
@@ -348,8 +348,8 @@ private struct LearnContent: View {
                                 labRow(
                                     icon: "square.and.pencil",
                                     color: .purple,
-                                    title: settings.plusActive ? "Writing Studio" : "Writing Studio · Plus",
-                                    subtitle: "Use FSRS words & get offline grammar feedback"
+                                    title: settings.plusActive ? AppLanguage.localized("Writing Studio") : AppLanguage.localized("Writing Studio · Plus"),
+                                    subtitle: AppLanguage.localized("Use FSRS words & get offline grammar feedback")
                                 )
                             }
                             .buttonStyle(.adaptivePlain)
@@ -362,8 +362,8 @@ private struct LearnContent: View {
                                 labRow(
                                     icon: "waveform",
                                     color: .teal,
-                                    title: "Pronunciation Lab",
-                                    subtitle: "Minimal pairs, ear trainer & 4s shadowing"
+                                    title: AppLanguage.localized("Pronunciation Lab"),
+                                    subtitle: AppLanguage.localized("Minimal pairs, ear trainer & 4s shadowing")
                                 )
                             }
                             .buttonStyle(.adaptivePlain)
@@ -376,8 +376,8 @@ private struct LearnContent: View {
                                 labRow(
                                     icon: "hare.fill",
                                     color: .green,
-                                    title: "45s Fluency Sprint",
-                                    subtitle: "Timed speed recall on learned vocabulary"
+                                    title: AppLanguage.localized("45s Fluency Sprint"),
+                                    subtitle: AppLanguage.localized("Timed speed recall on learned vocabulary")
                                 )
                             }
                             .buttonStyle(.adaptivePlain)
@@ -1211,7 +1211,7 @@ private struct LearnContent: View {
                 if !sprinterTag.isEmpty && sprinterDay > 0 {
                     let daysLeft = max(1, sprinterDay - SettingsStore.todayEpochDay())
                     let pace = SettingsStore.sprinterDailyPace(daysLeft: daysLeft)
-                    Text(verbatim: "Sprinter active (\(sprinterTag.uppercased())): ~\(pace) cards/day · \(daysLeft) days to exam")
+                    Text(verbatim: AppLanguage.localized("Sprinter active (\(sprinterTag.uppercased())): ~\(pace) cards/day · \(daysLeft) days to exam"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.onAccentSoft)
                         .padding(.horizontal, 12)
@@ -1228,7 +1228,7 @@ private struct LearnContent: View {
                                 sprinterTag = tag
                                 sprinterDay = target
                             } label: {
-                                Text(verbatim: "\(days)-day Sprint")
+                                Text(verbatim: AppLanguage.localized("\(days)-day Sprint"))
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(AppTheme.textPrimary)
                                     .padding(.horizontal, 12)

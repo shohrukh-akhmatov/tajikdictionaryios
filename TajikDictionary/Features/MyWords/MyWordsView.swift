@@ -420,7 +420,7 @@ struct SavedWordsPane: View {
                         .swipeActions(edge: .trailing) {
                             if let target = row.mutationTarget(origin: capturedOrigin, contextID: capturedContextID) {
                                 if row.hasCard, let vocabState = row.vocabState {
-                                    Button(row.isSuspended ? "Resume" : "Pause") {
+                                    Button(row.isSuspended ? AppLanguage.localized("Resume") : AppLanguage.localized("Pause")) {
                                         target.toggleSuspended(wasSuspended: row.isSuspended, vocabState: vocabState,
                                                                settings: settings, context: modelContext)
                                     }

@@ -323,7 +323,7 @@ struct PronunciationLabView: View {
             }
 
             VStack(spacing: 12) {
-                Text(isRecording ? "Recording 4s shadow clip…" : "Tap to record your voice & compare")
+                Text(isRecording ? AppLanguage.localized("Recording 4s shadow clip…") : AppLanguage.localized("Tap to record your voice & compare"))
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
 

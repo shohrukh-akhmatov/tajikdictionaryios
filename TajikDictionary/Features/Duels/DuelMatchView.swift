@@ -498,7 +498,7 @@ struct DuelMatchView: View {
                     }
                     HStack {
                         NoSuggestionsTextField(
-                            placeholder: "Word starting with '\(requiredLetter.uppercased())'\(minWordLength > 2 ? " (\(minWordLength)+)" : "")",
+                            placeholder: AppLanguage.localized("Word starting with '\(requiredLetter.uppercased())'\(minWordLength > 2 ? " (\(minWordLength)+)" : "")"),
                             text: $typedWord,
                             asciiOnly: duelLanguage == "en",
                             isEnabled: isMyTurn && !isBotThinking && !isSubmitting && matchEndedReason == nil,
@@ -512,6 +512,7 @@ struct DuelMatchView: View {
                                 .font(.headline)
                                 .foregroundStyle(AppTheme.accent)
                         }
+                        .accessibilityLabel(AppLanguage.localized("Submit"))
                         .disabled(!isMyTurn || typedWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBotThinking || isSubmitting || matchEndedReason != nil)
                     }
                 }
@@ -637,10 +638,10 @@ struct DuelMatchView: View {
         return VStack(spacing: 6) {
             HStack {
                 Text(
-                    isEnded ? "Match Ended"
-                    : isBotThinking ? "Bot thinking…"
-                    : isMyTurn ? "Your Turn · '\(requiredLetter.uppercased())'"
-                    : "Opponent's Turn · '\(requiredLetter.uppercased())'"
+                    isEnded ? AppLanguage.localized("Match Ended")
+                    : isBotThinking ? AppLanguage.localized("Bot thinking…")
+                    : isMyTurn ? AppLanguage.localized("Your Turn · '\(requiredLetter.uppercased())'")
+                    : AppLanguage.localized("Opponent's Turn · '\(requiredLetter.uppercased())'")
                 )
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.white)
@@ -661,7 +662,7 @@ struct DuelMatchView: View {
                 if deadline > 0 && !isEnded {
                     DuelCountdownLabel(deadline: deadline)
                 }
-                Button(showGlosses ? "Gloss: On" : "Gloss: Off") {
+                Button(showGlosses ? AppLanguage.localized("Gloss: On") : AppLanguage.localized("Gloss: Off")) {
                     showGlosses.toggle()
                 }
                 .font(.caption2.weight(.semibold))
@@ -783,7 +784,7 @@ struct DuelMatchView: View {
                 if matchFormat == "three_lives", !plan.exhausted {
                     oppLives -= 1
                     if oppLives > 0 {
-                        localError = "The bot missed a word. Bot lives left: \(oppLives)."
+                        localError = AppLanguage.localized("The bot missed a word. Bot lives left: \(oppLives).")
                         continue
                     }
                 }
@@ -830,9 +831,9 @@ struct DuelMatchView: View {
         ) {
         case .rejected(let reason, _, _):
             if reason == .wrongStartLetter {
-                localError = "Must start with '\(requiredLetter.uppercased())'."
+                localError = AppLanguage.localized("Must start with '\(requiredLetter.uppercased())'.")
             } else if reason == .belowMinLength {
-                localError = "Escalation active: word needs at least \(minWordLength) letters."
+                localError = AppLanguage.localized("Escalation active: word needs at least \(minWordLength) letters.")
             } else {
                 localError = reason.message
             }
@@ -846,7 +847,7 @@ struct DuelMatchView: View {
                     BoardChainMove(
                         turnSeq: newSeq,
                         isMine: true,
-                        playerLabel: "You",
+                        playerLabel: AppLanguage.localized("You"),
                         displayWord: displayWord,
                         normWord: normWord,
                         startLetter: String(normWord.prefix(1)),
@@ -930,7 +931,7 @@ struct DuelMatchView: View {
                 BoardChainMove(
                     turnSeq: m.turnSeq,
                     isMine: mine,
-                    playerLabel: mine ? "You" : "Opponent",
+                    playerLabel: mine ? AppLanguage.localized("You") : AppLanguage.localized("Opponent"),
                     displayWord: resolvedDisplay,
                     normWord: resolvedNorm.lowercased(),
                     startLetter: String(resolvedDisplay.prefix(1)).lowercased(),
@@ -1056,7 +1057,7 @@ struct DuelMatchView: View {
                                 matchWon = false
                                 showPostMatchSheet = true
                             } else {
-                                localError = "Time's up! Lost 1 life (\(myLives) left)."
+                                localError = AppLanguage.localized("Time's up! Lost 1 life (\(myLives) left).")
                                 let dur = DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq)
                                 botTurnDeadlineEpoch = dur > 0 ? Date().timeIntervalSince1970 + dur : 0
                             }
@@ -1203,6 +1204,7 @@ private struct UsedWordsSheetView: View {
                                     .foregroundStyle(saved ? AppTheme.accent : AppTheme.textSecondary)
                             }
                             .buttonStyle(.adaptivePlain)
+                            .accessibilityLabel(saved ? AppLanguage.localized("Remove from saved words") : AppLanguage.localized("Save"))
                         }
                     }
                 }
@@ -1244,7 +1246,7 @@ private struct DuelPostMatchSheetView: View {
                                 .font(.headline)
                                 .foregroundStyle(AppTheme.accent)
                         }
-                        Text(isVoided ? "Match Voided" : (won == true ? "Victory!" : (won == false ? "Defeat" : (practiceBot == nil ? "Match Ended" : (endReason == "peer_dispute" ? "Match Voided (Dispute)" : "Match Draw")))))
+                        Text(isVoided ? AppLanguage.localized("Match Voided") : (won == true ? AppLanguage.localized("Victory!") : (won == false ? AppLanguage.localized("Defeat") : (practiceBot == nil ? AppLanguage.localized("Match Ended") : (endReason == "peer_dispute" ? AppLanguage.localized("Match Voided (Dispute)") : AppLanguage.localized("Match Draw"))))))
                             .font(.title2.bold())
                         if endReason == "bot_out_of_words" {
                             Text("The bot couldn’t find another word.")
@@ -1252,7 +1254,7 @@ private struct DuelPostMatchSheetView: View {
                             Text("No opening words are available. Try another topic.")
                         }
                         let longest = moves.max(by: { $0.displayWord.count < $1.displayWord.count })?.displayWord ?? ""
-                        Text("Chain length: \(moves.count) words" + (longest.isEmpty ? "" : " · Longest: \(longest)"))
+                        Text(AppLanguage.localized("Chain length: \(moves.count) words") + (longest.isEmpty ? "" : AppLanguage.localized(" · Longest: \(longest)")))
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                         HStack(spacing: 12) {
@@ -1292,7 +1294,7 @@ private struct DuelPostMatchSheetView: View {
                             }
                             Spacer()
                             if practiceBot != nil && (mv.lemmaEntryId ?? -1) > 0 {
-                                Button(saved ? "Saved ★" : "Save +") { onToggleSave(mv) }
+                                Button(saved ? AppLanguage.localized("Saved ★") : AppLanguage.localized("Save +")) { onToggleSave(mv) }
                                     .font(.caption.weight(.semibold))
                             }
                         }
@@ -1313,7 +1315,7 @@ private struct DuelPostMatchSheetView: View {
                     }
                 }
             }
-            .navigationTitle(practiceBot == nil ? "Match Summary" : AppLanguage.localized("Bot practice"))
+            .navigationTitle(practiceBot == nil ? AppLanguage.localized("Match Summary") : AppLanguage.localized("Bot practice"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

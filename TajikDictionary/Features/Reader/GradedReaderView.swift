@@ -442,7 +442,7 @@ struct GradedReaderView: View {
                             Button {
                                 levelFilter = lvl
                             } label: {
-                                Text(lvl == "ALL" ? "All (\(stories.count))" : lvl)
+                                Text(lvl == "ALL" ? AppLanguage.localized("All (\(stories.count))") : lvl)
                                     .font(.caption.bold())
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
@@ -632,7 +632,7 @@ struct GradedReaderView: View {
                             .pickerStyle(.segmented)
 
                             if phraseMode {
-                                Text(phraseSelection.map { "Selected: \"\($0.phrase)\"" } ??
+                                Text(phraseSelection.map { AppLanguage.localized("Selected: \"\($0.phrase)\"") } ??
                                     AppLanguage.localized("Tap the first word, then the last word (2–5 words)."))
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.accent)
@@ -773,7 +773,7 @@ struct GradedReaderView: View {
                                 }
                                 if quizSubmitted {
                                     let ok = selectedAnswers[q.id] == q.answerIndex
-                                    Text(ok ? "✓ \(q.explanation)" : "Answer: \(q.options[safe: q.answerIndex] ?? "") — \(q.explanation)")
+                                    Text(ok ? "✓ \(q.explanation)" : AppLanguage.localized("Answer: \(q.options[safe: q.answerIndex] ?? "") — \(q.explanation)"))
                                         .font(.caption)
                                         .foregroundStyle(ok ? .green : .orange)
                                 }

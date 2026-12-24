@@ -467,7 +467,7 @@ struct WatchHubView: View {
 
                             AppCard {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    Label(settings.plusActive ? "Sentence Dictation Drill" : "Sentence Dictation Drill · Plus", systemImage: "ear.and.waveform")
+                                    Label(settings.plusActive ? AppLanguage.localized("Sentence Dictation Drill") : AppLanguage.localized("Sentence Dictation Drill · Plus"), systemImage: "ear.and.waveform")
                                         .font(.headline)
                                     // Use the existing real, owner-fenced Listening flow. The
                                     // legacy standalone drill synthesized a missing transcript/asset.

@@ -604,7 +604,7 @@ struct PrivateMatchView: View {
                         .font(.headline)
                     Spacer()
                     if let seconds = controller.remainingTurnSeconds() {
-                        Text("\(seconds)s")
+                        Text(AppLanguage.localized("\(seconds) s"))
                             .font(.subheadline.monospacedDigit().weight(.semibold))
                     }
                 }

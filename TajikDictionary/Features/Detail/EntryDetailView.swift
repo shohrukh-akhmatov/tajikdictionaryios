@@ -1233,7 +1233,7 @@ struct EntryDetailView: View {
                 // Schema v5 Lexical Enrichment (when available)
                 if let learnerDetail {
                     if !learnerDetail.warnings.isEmpty {
-                        SectionHeader(title: "Usage & L1 Warnings")
+                        SectionHeader(title: AppLanguage.localized("Usage & L1 Warnings"))
                         ForEach(learnerDetail.warnings) { w in
                             AppCard(backgroundColor: Color.orange.opacity(0.08)) {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -1246,7 +1246,7 @@ struct EntryDetailView: View {
                     }
 
                     if !learnerDetail.collocations.isEmpty {
-                        SectionHeader(title: "Common Collocations")
+                        SectionHeader(title: AppLanguage.localized("Common Collocations"))
                         AppCard {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(learnerDetail.collocations.prefix(6)) { col in
@@ -1264,7 +1264,7 @@ struct EntryDetailView: View {
                     }
 
                     if !learnerDetail.phrasalExpressions.isEmpty {
-                        SectionHeader(title: "Phrasal Verbs & Idioms")
+                        SectionHeader(title: AppLanguage.localized("Phrasal Verbs & Idioms"))
                         AppCard {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(learnerDetail.phrasalExpressions.prefix(6)) { phr in
@@ -1282,7 +1282,7 @@ struct EntryDetailView: View {
                     }
 
                     if !learnerDetail.wordFamily.isEmpty {
-                        SectionHeader(title: "Word Family")
+                        SectionHeader(title: AppLanguage.localized("Word Family"))
                         FlowLayout(spacing: 8) {
                             ForEach(learnerDetail.wordFamily) { link in
                                 if let targetId = link.entryId, targetId != detail.entry.id {

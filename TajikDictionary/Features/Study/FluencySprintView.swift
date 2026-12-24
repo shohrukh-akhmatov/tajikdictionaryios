@@ -443,9 +443,9 @@ struct FluencySprintView: View {
 
                 AppCard {
                     HStack(spacing: 16) {
-                        statColumn(title: "Correct", value: "\(correctCount)")
+                        statColumn(title: AppLanguage.localized("Correct"), value: "\(correctCount)")
                         Divider().frame(height: 40)
-                        statColumn(title: "Accuracy", value: "\(accuracy)%")
+                        statColumn(title: AppLanguage.localized("Accuracy"), value: "\(accuracy)%")
                     }
                     .padding()
                 }

@@ -594,7 +594,7 @@ struct GrammarExercisePlayerView: View {
                         }
 
                         if hintTier > 0 {
-                            Text(String(format: AppLanguage.localized("Hint %d: %@"), hintTier, GrammarGrader.hint(item: item, tier: hintTier)))
+                            Text(String(format: AppLanguage.localized("Hint %d: %@"), hintTier, GrammarGrader.hint(item: item, tier: hintTier, localizedPresentation: true)))
                                 .font(.caption)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(10)
@@ -637,7 +637,7 @@ struct GrammarExercisePlayerView: View {
 
                         HStack(spacing: 10) {
                             if lastGrade == nil && hintTier < 2 {
-                                Button(hintTier == 0 ? "Hint" : "More help") {
+                                Button(hintTier == 0 ? AppLanguage.localized("Hint") : AppLanguage.localized("More help")) {
                                     guard questionCurrent(session, visit: renderedVisit, index: renderedIndex), lastGrade == nil, hintTier < 2 else { return }
                                     hintTier += 1
                                 }

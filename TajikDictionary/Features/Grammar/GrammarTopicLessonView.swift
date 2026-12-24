@@ -557,7 +557,7 @@ struct GrammarTopicLessonView: View {
 
                 VStack(spacing: 8) {
                     ForEach(Array(detail.practice.enumerated()), id: \.element.id) { idx, ex in
-                        let info = stageInfo[safe: idx] ?? (title: "Practice \(idx + 1)", subtitle: "")
+                        let info = stageInfo[safe: idx] ?? (title: AppLanguage.localized("Practice \(idx + 1)"), subtitle: "")
                         let done = (mask & (1 << (4 + idx))) != 0
                         let locked = !settings.plusActive && ex.items.contains(where: { $0.type == .freeWrite })
                         Button {

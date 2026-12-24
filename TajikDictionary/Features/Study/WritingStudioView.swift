@@ -458,7 +458,7 @@ struct WritingStudioView: View {
                                     Button {
                                         toggleTimer(renderedVisit, generation: renderedTimer.generation, wasRunning: renderedTimer.running)
                                     } label: {
-                                        Text(timer.running ? "\(timer.displaySeconds)s · Stop" : (timer.displaySeconds > 0 && timer.displaySeconds < 60 ? "Resume \(timer.displaySeconds)s" : "Start 60s"))
+                                        Text(timer.running ? AppLanguage.localized("\(timer.displaySeconds)s · Stop") : (timer.displaySeconds > 0 && timer.displaySeconds < 60 ? AppLanguage.localized("Resume \(timer.displaySeconds)s") : AppLanguage.localized("Start 60s")))
                                             .font(.caption.monospacedDigit().bold())
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 5)

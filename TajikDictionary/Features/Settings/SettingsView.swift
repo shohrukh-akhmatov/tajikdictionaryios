@@ -507,11 +507,11 @@ struct SettingsView: View {
                 Section("Subscriptions & Support") {
                     HStack {
                         VStack(alignment: .leading) {
-                            Text(settings.studyPlan == .free ? "Jahon plans" : settings.studyPlan.title).font(.body.weight(.medium))
+                            Text(settings.studyPlan == .free ? AppLanguage.localized("Jahon plans") : settings.studyPlan.title).font(.body.weight(.medium))
                             Text("Unlimited grammar checks and translations, Writing Studio, tests, and extra profiles").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(settings.studyPlan != .free ? "View" : "Upgrade") {
+                        Button(settings.studyPlan != .free ? AppLanguage.localized("View") : AppLanguage.localized("Upgrade")) {
                             showPlusSheet = true
                         }
                         .buttonStyle(.adaptiveBordered)

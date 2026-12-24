@@ -429,7 +429,7 @@ struct TodayView: View {
                         let daysLeft = max(1, settings.sprinterTargetEpochDay - SettingsStore.todayEpochDay())
                         let pace = SettingsStore.sprinterDailyPace(daysLeft: daysLeft)
                         AppCard(backgroundColor: AppTheme.accentSoft, borderColor: AppTheme.accent.opacity(0.3)) {
-                            Text(verbatim: "Sprinter (\(settings.sprinterExamTag.uppercased())): ~\(pace) cards/day · \(daysLeft) days left")
+                            Text(verbatim: AppLanguage.localized("Sprinter (\(settings.sprinterExamTag.uppercased())): ~\(pace) cards/day · \(daysLeft) days left"))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.onAccentSoft)
                                 .padding(14)
@@ -444,7 +444,7 @@ struct TodayView: View {
                                 .foregroundStyle(AppTheme.accent)
 
                             if !settings.ifThenPlan.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Text(verbatim: "Plan: \(settings.ifThenPlan)")
+                                Text(verbatim: AppLanguage.localized("Plan: \(settings.ifThenPlan)"))
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(AppTheme.onAccentSoft)
                                     .padding(.horizontal, 10)
