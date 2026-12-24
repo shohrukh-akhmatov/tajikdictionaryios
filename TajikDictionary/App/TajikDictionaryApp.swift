@@ -53,6 +53,13 @@ final class RootAdsMount {
     }
 }
 
+private struct RootContextualReaderLaunch: Identifiable {
+    let id = UUID()
+    let owner: WordGameLaunchOrigin
+    let mode: DictionaryMode
+    let dictionaryActivation: UUID?
+}
+
 struct RootView: View {
     @Environment(\.dictionaryRepository) private var repository
     @Environment(SettingsStore.self) private var settings
@@ -74,7 +81,8 @@ struct RootView: View {
     @State private var quickLookupRouteGeneration = UUID()
     @State private var quickPractice: WordGameLaunchReceipt?
     @State private var showListening = false
-    @State private var showReader = false
+    @State private var readerLaunch: RootContextualReaderLaunch?
+    private var showReader: Bool { readerLaunch != nil }
     @State private var showGradedReader = false
     @State private var gradedPresentationID: UUID?
     @State private var gradedLaunchReceipt: GradedReaderLaunchReceipt?
@@ -83,6 +91,7 @@ struct RootView: View {
     @State private var showWritingStudio = false
     @State private var showPronunciationLab = false
     @State private var showFluencySprint = false
+    @State private var homeDashboardMountGeneration = UUID()
     @State private var showGrammarFsrsReview = false
     @State private var requestedGrammarUnit: GrammarUnitSheetTarget?
     @State private var requestedGrammarTopic: GrammarTopicSheetTarget?
@@ -97,6 +106,8 @@ struct RootView: View {
 
     private var tabs: some View {
         let renderedPractice = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: savedWordOrigin)
+        let renderedDictionaryMode = settings.mode
+        let renderedDictionaryActivation = settings.dictionaryModeActivation
         let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext,
                                                                            mountedOrigin: savedWordOrigin)
         let privateCopy = PrivateCallIngressCopy.forLanguage(settings.appLanguage)
@@ -115,10 +126,11 @@ struct RootView: View {
                     AnyView(
                         TodayView(
                             onContinuePractice: { count, starter in
-                                guard quickPractice == nil, let renderedPractice,
-                                      renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
+                                guard quickPractice == nil, !privateCompetingModal, selectedTab == .dictionary,
+                                      let renderedPractice, renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin) else { return false }
                                 revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
                                 quickPractice = renderedPractice.receipt(source: .smartMix, roundSize: count, isStarterRound: starter)
+                                return true
                             },
                             onStartComeback: { ids in
                                 guard quickPractice == nil, let renderedPractice, !ids.isEmpty,
@@ -128,7 +140,18 @@ struct RootView: View {
                             },
                             onOpenSearch: {},
                             onOpenListening: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showListening = true },
-                            onOpenReader: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showReader = true },
+                            onOpenReader: {
+                                guard selectedTab == .dictionary, !privateCompetingModal,
+                                      let renderedPractice,
+                                      renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin),
+                                      settings.mode == renderedDictionaryMode,
+                                      settings.dictionaryModeActivation == renderedDictionaryActivation else { return }
+                                revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
+                                readerLaunch = RootContextualReaderLaunch(owner: renderedPractice,
+                                    mode: ReaderPairSelection.initial(surface: .dictionary,
+                                        dictionaryMode: renderedDictionaryMode, studyMode: renderedPractice.mode),
+                                    dictionaryActivation: renderedDictionaryActivation)
+                            },
                             onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true },
                             onOpenGrammarFsrsReview: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showGrammarFsrsReview = true },
                             onOpenGrammarUnit: { unitId in
@@ -143,10 +166,31 @@ struct RootView: View {
                             onOpenWritingStudio: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showWritingStudio = true },
                             onOpenPronunciationLab: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showPronunciationLab = true },
                             onOpenFluencySprint: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showFluencySprint = true },
+                            onStartPlacement: renderedPlacement.map { receipt in
+                                {
+                                    guard selectedTab == .dictionary, !privateCompetingModal,
+                                          !settings.activeProfile.isChild, !settings.hasCompletedPlacement,
+                                          settings.isCurrentPracticeCheckLaunch(receipt, owningContext: modelContext,
+                                                                                mountedOrigin: savedWordOrigin) else { return false }
+                                    revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
+                                    placementLaunch = receipt
+                                    return true
+                                }
+                            },
+                            onRetryHomeMount: {
+                                guard selectedTab == .dictionary, !privateCompetingModal,
+                                      scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                      !settings.activeProfile.isChild, let renderedPractice,
+                                      renderedPractice.isCurrent(settings: settings, context: modelContext,
+                                                                 origin: savedWordOrigin) else { return false }
+                                homeDashboardMountGeneration = UUID()
+                                return true
+                            },
                             onOpenGrammarTopic: { topicId in revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) },
                             embeddedInDictionary: true,
                             dictionaryWordBannerFallback: !placedWordBanner
                         )
+                        .id(homeDashboardMountGeneration)
                     )
                 }
             )
@@ -199,7 +243,10 @@ struct RootView: View {
                           renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin)
                     else { return }
                     revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
-                    showReader = true
+                    readerLaunch = RootContextualReaderLaunch(owner: renderedPractice,
+                        mode: ReaderPairSelection.initial(surface: .study,
+                            dictionaryMode: renderedDictionaryMode, studyMode: renderedPractice.mode),
+                        dictionaryActivation: nil)
                 },
                 onOpenGradedReader: { openRootGradedReader(renderedGradedScope) },
                 onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true }
@@ -734,9 +781,18 @@ struct RootView: View {
             ListeningSessionView()
                 .environment(settings)
         }
-        .fullScreenCover(isPresented: $showReader) {
-            ReaderView()
-                .environment(settings)
+        .fullScreenCover(item: $readerLaunch) { launch in
+            if readerLaunch?.id == launch.id,
+               launch.owner.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin),
+               launch.dictionaryActivation == nil ||
+                    (launch.mode == settings.mode && launch.dictionaryActivation == settings.dictionaryModeActivation) {
+                ReaderView(initialMode: launch.mode, initialLaunchOwner: launch.owner,
+                           initialDictionaryActivation: launch.dictionaryActivation).id(launch.id)
+                    .environment(settings)
+            } else {
+                ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
+                Button(AppLanguage.localized("Close")) { readerLaunch = nil }
+            }
         }
         .fullScreenCover(isPresented: $showGradedReader, onDismiss: {
             gradedLaunchReceipt = nil

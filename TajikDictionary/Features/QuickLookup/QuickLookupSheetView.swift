@@ -11,11 +11,12 @@ struct ReaderQuickLookupAdmission: Equatable {
     let mode: DictionaryMode
     let repositoryID: ObjectIdentifier
     let owner: WordGameMountedOwner
+    var sourceLanguage: Language? = nil
 
     func matches(query: String, mode: DictionaryMode?, repositoryID: ObjectIdentifier?,
-                 owner: WordGameMountedOwner?, parentCurrent: Bool) -> Bool {
+                 owner: WordGameMountedOwner?, parentCurrent: Bool, sourceLanguage: Language? = nil) -> Bool {
         parentCurrent && self.query.utf8.elementsEqual(query.utf8) && self.mode == mode &&
-            self.repositoryID == repositoryID && self.owner == owner
+            self.repositoryID == repositoryID && self.owner == owner && self.sourceLanguage == sourceLanguage
     }
 }
 
@@ -102,6 +103,7 @@ struct GlobalQuickLookupSelection: Equatable {
 struct QuickLookupSheetView: View {
     let query: String
     var readerMode: DictionaryMode? = nil
+    var readerSourceLanguage: Language? = nil
     // Optional, used only by the exact contextual Reader visit. The existing
     // global Quick Lookup callers do not acquire or depend on this closure.
     var readerParentCurrent: (@MainActor () -> Bool)? = nil
@@ -195,7 +197,8 @@ struct QuickLookupSheetView: View {
     private func scopedCurrent(_ captured: ReaderQuickLookupAdmission) -> Bool {
         readerScoped && scopedRequest == captured && readerExpectedOwner == captured.owner &&
             captured.matches(query: query, mode: readerMode, repositoryID: repository.map { ObjectIdentifier($0) },
-                owner: currentOwner, parentCurrent: readerParentCurrent?() == true)
+                owner: currentOwner, parentCurrent: readerParentCurrent?() == true,
+                sourceLanguage: readerSourceLanguage)
     }
 
     private func scopedPresentationCurrent() -> Bool {
@@ -390,7 +393,7 @@ struct QuickLookupSheetView: View {
             return
         }
         let captured = ReaderQuickLookupAdmission(id: UUID(), query: query, mode: readerMode,
-            repositoryID: ObjectIdentifier(repository), owner: capturedOwner)
+            repositoryID: ObjectIdentifier(repository), owner: capturedOwner, sourceLanguage: readerSourceLanguage)
         scopedRequest = captured
         owner = capturedOwner
         saved = false
@@ -402,7 +405,7 @@ struct QuickLookupSheetView: View {
         scopedLoadFailed = false
         guard !Task.isCancelled, scopedCurrent(captured) else { return }
         do {
-            let result = try await repository.readingTranslation(captured.query, mode: captured.mode)
+            let result = try await repository.readingTranslation(captured.query, mode: captured.mode, sourceLanguage: captured.sourceLanguage)
             guard !Task.isCancelled, scopedCurrent(captured) else { return }
             if let (loaded, translation) = result {
                 // Retain the existing allowance semantics, but never spend on

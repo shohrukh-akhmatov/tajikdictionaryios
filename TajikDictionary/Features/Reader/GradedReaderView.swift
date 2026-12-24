@@ -231,7 +231,8 @@ struct GradedReaderView: View {
               receipt == launchReceipt, receipt.owner == mountedStoryOwner,
               receipt.admits(owner: narrationOwner, repositoryID: repository.map { ObjectIdentifier($0) })
         else { return false }
-        return narrationCatalogConfirmed && settings.studyMode == mountedStoryOwner.mode
+        return narrationCatalogConfirmed && settings.studyMode == mountedStoryOwner.mode &&
+            mountedStoryOwner.mode.partner == .english
     }
 
     private func exactCurrentStory(_ story: GradedStory) -> Bool {
@@ -347,7 +348,7 @@ struct GradedReaderView: View {
             .sheet(item: $lookupTarget, onDismiss: { retireGradedLookup() }) { target in
                 if let source = lookupSource, gradedLookupCurrent(source) {
                     QuickLookupSheetView(query: target.word, readerMode: source.mode,
-                        readerParentCurrent: { gradedLookupCurrent(source) }, readerExpectedOwner: source.owner.owner) { _ in }
+                        readerSourceLanguage: .english, readerParentCurrent: { gradedLookupCurrent(source) }, readerExpectedOwner: source.owner.owner) { _ in }
                         .id(source.generation)
                 } else {
                     ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")

@@ -94,8 +94,12 @@ final class WordGameOptionalRoundReadTests: XCTestCase {
                                           lastReviewedAt: now, nextReviewAt: now)
         let untouched = WordProgressSnapshot(entryId: 4, masteryStage: 0, stabilityDays: 0, nextReviewAt: now)
         let favorites = [4, 2].map { SavedPracticeSource(entryID: Int64($0), lang: "tg", headword: "word", preview: "meaning") }
+        let identities = [known, weak, stable, untouched].map {
+            WordGameStoredProgressIdentity(entryID: $0.entryId, lang: "tg", headword: "word",
+                                           preview: "meaning", suspended: false)
+        }
         let snapshot = try WordGameRoundReadSnapshot(progress: [known, weak, stable, untouched],
-                                                     favorites: favorites, completedRounds: 3, startOffset: 7)
+                                                     storageIdentities: identities, favorites: favorites, completedRounds: 3, startOffset: 7)
         XCTAssertEqual(Set(snapshot.progressByID.keys), Set([1, 2, 3, 4]))
         XCTAssertEqual(snapshot.studiedOrSkippedIDs, Set([1, 2, 3]))
         XCTAssertEqual(snapshot.activeIDs, [2, 3])
@@ -104,6 +108,11 @@ final class WordGameOptionalRoundReadTests: XCTestCase {
         XCTAssertEqual(snapshot.completedRounds, 3)
         XCTAssertEqual(snapshot.startOffset, 7)
         XCTAssertThrowsError(try WordGameRoundReadSnapshot(progress: [known, known],
+                                                            storageIdentities: [identities[0], identities[0]],
+                                                            favorites: [], completedRounds: 0, startOffset: 0))
+        XCTAssertThrowsError(try WordGameRoundReadSnapshot(progress: [known], storageIdentities: [],
+                                                            favorites: [], completedRounds: 0, startOffset: 0))
+        XCTAssertThrowsError(try WordGameRoundReadSnapshot(progress: [], storageIdentities: [identities[0]],
                                                             favorites: [], completedRounds: 0, startOffset: 0))
     }
 

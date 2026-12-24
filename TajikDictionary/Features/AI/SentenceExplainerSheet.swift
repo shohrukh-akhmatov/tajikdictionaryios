@@ -10,11 +10,13 @@ struct SentenceExplanationRequest: Identifiable {
     let sentence: String
     let mode: DictionaryMode
     let repositoryID: ObjectIdentifier
+    var sourceLanguage: Language? = nil
 
     func matches(owner: WordGameLaunchOrigin?, visit: UUID?, readerText: String,
-                 mode: DictionaryMode, repositoryID: ObjectIdentifier?) -> Bool {
+                 mode: DictionaryMode, repositoryID: ObjectIdentifier?, sourceLanguage: Language? = nil) -> Bool {
         self.owner == owner && readerVisit == visit && self.mode == mode &&
-            self.repositoryID == repositoryID && self.readerText.utf8.elementsEqual(readerText.utf8)
+            self.repositoryID == repositoryID && self.readerText.utf8.elementsEqual(readerText.utf8) &&
+            self.sourceLanguage == sourceLanguage
     }
 }
 
@@ -448,7 +450,8 @@ struct SentenceExplainerSheet: View {
         defer { if eligible() { lookupLoading = false } }
         do {
             if authority.requestID != nil {
-                let translation = try await repository.readingTranslation(token.normalized, mode: authority.mode)
+                let translation = try await repository.readingTranslation(token.normalized, mode: authority.mode,
+                    sourceLanguage: readerRequest?.sourceLanguage)
                 guard eligible() else { return }
                 guard let (detail, summary) = translation else { return }
                 // There is no suspension between the fresh receipt/attempt

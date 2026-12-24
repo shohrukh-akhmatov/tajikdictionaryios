@@ -219,6 +219,94 @@ final class WordGameOwnedWriterTests: XCTestCase {
         XCTAssertTrue(try fresh.fetch(FetchDescriptor<ErrorEventRecord>()).isEmpty)
     }
 
+    func testRoundAdmitsOnlyActuallyWritableIdentityWithoutOverwritingLegacyOrOtherPair() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        let mounted = container.mainContext
+        mounted.autosaveEnabled = false
+        // Same raw Tajik entry ID, another mode's preview. Existing progress
+        // is not an authorization to change its meaning in the new pair.
+        mounted.insert(FlashcardProgress(entryId: 70, lang: "tg", headword: "word70", preview: "meaning in prior pair",
+                                        repetitions: 2, lastReviewedAt: now.addingTimeInterval(-86_400)))
+        mounted.insert(FlashcardProgress(entryId: 71, lang: "tg", headword: "word71", preview: "meaning"))
+        mounted.insert(FlashcardProgress(entryId: 72, lang: "tg", headword: "word72", preview: "meaning", isSuspended: true))
+        mounted.insert(FlashcardProgress(entryId: 73, lang: "ru", headword: "word73", preview: "meaning"))
+        mounted.insert(FavoriteItem(entryId: 74, lang: "tg", headword: "word74", preview: "old favorite"))
+        try mounted.save()
+        let read = reader(container)
+        let rows = try read.fetch(FetchDescriptor<FlashcardProgress>())
+        let favorites = try read.fetch(FetchDescriptor<FavoriteItem>()).map {
+            SavedPracticeSource(entryID: $0.entryId, lang: $0.lang, headword: $0.headword, preview: $0.preview)
+        }
+        let captured = try WordGameRoundReadSnapshot(progress: rows.map(\.snapshot),
+            storageIdentities: rows.map { WordGameStoredProgressIdentity($0) },
+            favorites: favorites, completedRounds: 0, startOffset: 0)
+        let normal = WordGameStorageRequirements(existing: false, favorite: false)
+        let requiresExisting = WordGameStorageRequirements(existing: true, favorite: false)
+        let requiresFavorite = WordGameStorageRequirements(existing: false, favorite: true)
+        let wrongPair = card(70)
+        let eligibleOld = card(71)
+        let new = card(75)
+        XCTAssertFalse(captured.canPersist(wrongPair, requirements: normal))
+        XCTAssertTrue(captured.canPersist(card(70, preview: "meaning in prior pair"), requirements: normal))
+        XCTAssertTrue(captured.canPersist(eligibleOld, requirements: requiresExisting))
+        XCTAssertFalse(captured.canPersist(card(72), requirements: normal))
+        XCTAssertFalse(captured.canPersist(card(73), requirements: normal))
+        XCTAssertFalse(captured.canPersist(card(74), requirements: requiresFavorite))
+        XCTAssertFalse(captured.canPersist(new, requirements: requiresExisting))
+        XCTAssertTrue(captured.canPersist(new, requirements: normal))
+        let eligible = [wrongPair, eligibleOld, card(72), card(73), new].filter {
+            captured.canPersist($0, requirements: normal)
+        }
+        XCTAssertEqual(eligible.map(\.entryId), [71, 75])
+        XCTAssertFalse(WordGameRoundReadSnapshot.exactPriorityAdmission(requested: [70, 71],
+            ordered: [wrongPair, eligibleOld], admitted: [eligibleOld]))
+        XCTAssertFalse(WordGameRoundReadSnapshot.exactPriorityAdmission(requested: [70, 71],
+            ordered: [eligibleOld], admitted: [eligibleOld]))
+        XCTAssertFalse(WordGameRoundReadSnapshot.exactPriorityAdmission(requested: [71, 71],
+            ordered: [eligibleOld, eligibleOld], admitted: [eligibleOld, eligibleOld]))
+        XCTAssertTrue(WordGameRoundReadSnapshot.exactPriorityAdmission(requested: [71, 75],
+            ordered: eligible, admitted: eligible))
+        let composed = "café"
+        let decomposed = "cafe" + String(UnicodeScalar(0x301)!)
+        XCTAssertEqual(composed, decomposed)
+        XCTAssertFalse(WordGameStoredProgressIdentity(entryID: 76, lang: "tg", headword:"word76",
+            preview: composed, suspended:false).matches(card(76, preview: decomposed)))
+        for candidate in eligible {
+            _ = try WordGameOwnedWriter.grade(request(candidate, correct: true), container: container,
+                                               authorize: { true })
+        }
+        // The original unsafe card remains exactly as before; writer still
+        // fails closed if a stale candidate somehow reaches the write boundary.
+        XCTAssertThrowsError(try WordGameOwnedWriter.grade(request(wrongPair, correct: true),
+            container: container, authorize: { true })) {
+            XCTAssertEqual($0 as? WordGameOwnedWriteError, .notAttempted)
+        }
+        let durable = reader(container)
+        let persisted = try durable.fetch(FetchDescriptor<FlashcardProgress>())
+        let legacy = try XCTUnwrap(persisted.first { $0.entryId == 70 })
+        XCTAssertEqual(legacy.preview, "meaning in prior pair")
+        XCTAssertEqual(legacy.repetitions, 2)
+        XCTAssertEqual(persisted.filter { $0.entryId == 75 }.count, 1)
+        XCTAssertEqual(try durable.fetch(FetchDescriptor<DailyStudyLog>()).first?.wordsReviewed, 2)
+        XCTAssertEqual(try durable.fetch(FetchDescriptor<FavoriteItem>()).first?.preview, "old favorite")
+
+        // An existing-on-load or newly acknowledged card cannot be silently
+        // recreated if the exact row disappears before a later answer.
+        let previouslyAcknowledged = try XCTUnwrap(persisted.first { $0.entryId == 75 })
+        durable.delete(previouslyAcknowledged)
+        try durable.save()
+        let subsequent = normal.requiringExistingForCaptured(true)
+        XCTAssertTrue(subsequent.existing)
+        XCTAssertThrowsError(try WordGameOwnedWriter.grade(request(new, correct: true, existing: subsequent.existing),
+            container: container, authorize: { true })) {
+            XCTAssertEqual($0 as? WordGameOwnedWriteError, .notAttempted)
+        }
+        XCTAssertFalse(try reader(container).fetch(FetchDescriptor<FlashcardProgress>()).contains { $0.entryId == 75 })
+        XCTAssertEqual(try reader(container).fetch(FetchDescriptor<DailyStudyLog>()).first?.wordsReviewed, 2)
+    }
+
     func testRoundBonusSeparateACKDoesNotEraseCommittedGradeOnAbort() throws {
         let url = try fileURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

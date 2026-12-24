@@ -14,6 +14,89 @@ struct TodayDashboardReceipt {
     }
 }
 
+/// The visible activity and explicit tap use the same current plan. Known-only
+/// timed Recall is never the default Home route: a fresh learner needs a
+/// real level check or bundled vocabulary round, not eight saved words first.
+enum TodayHomeStartPlan: Equatable {
+    case levelTest
+    case vocabulary(starter: Bool)
+
+    static func resolve(mode: DictionaryMode, hasPlacement: Bool,
+                        placementAvailable: Bool, hasCompletedRound: Bool) -> Self {
+        if mode.supportsEnglishPractice && !hasPlacement && placementAvailable && !hasCompletedRound {
+            return .levelTest
+        }
+        return .vocabulary(starter: !hasCompletedRound)
+    }
+
+    static let vocabularyRoundSize = 5
+
+    var activityKey: String {
+        switch self {
+        case .levelTest: "Level Test"
+        case .vocabulary: "Vocabulary"
+        }
+    }
+
+    var localizedActivity: String {
+        switch self {
+        case .levelTest: AppLanguage.localized("Level Test")
+        case .vocabulary: AppLanguage.localized("Vocabulary")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .levelTest: "graduationcap"
+        case .vocabulary: "brain.head.profile"
+        }
+    }
+}
+
+/// A pending first appearance is not authority. Freeze the exact registered
+/// physical mount before resolving the optional Environment origin, so a late
+/// origin may complete this one mount but cannot bind a replacement learner.
+enum TodayDashboardMountAdmission: Equatable {
+    case uninitialized
+    case pending(WordGameMountedOwner)
+    case admitted(WordGameMountedOwner)
+    case retired
+
+    var pendingOwner: WordGameMountedOwner? {
+        if case .pending(let owner) = self { return owner }
+        return nil
+    }
+
+    var admittedOwner: WordGameMountedOwner? {
+        if case .admitted(let owner) = self { return owner }
+        return nil
+    }
+
+    mutating func begin(witness: WordGameMountedOwner?) {
+        guard self == .uninitialized else { return }
+        self = witness.map(Self.pending) ?? .retired
+    }
+
+    mutating func observe(witness: WordGameMountedOwner?, origin: WordGameLaunchOrigin?) {
+        let expected: WordGameMountedOwner
+        switch self {
+        case .pending(let owner), .admitted(let owner): expected = owner
+        case .uninitialized, .retired: return
+        }
+        guard let witness, ProgressSummaryReceipt.sameOwner(expected, witness) else {
+            self = .retired
+            return
+        }
+        if let origin {
+            guard ProgressSummaryReceipt.sameOwner(expected, origin.owner) else {
+                self = .retired
+                return
+            }
+            self = .admitted(expected)
+        }
+    }
+}
+
 /// Generic Known includes either canonical stored KNOWN or the explicit skip
 /// flag; it is not a claim that the learner manually marked a legacy row.
 enum TodayRecordedWordState {
@@ -49,7 +132,7 @@ struct TodayView: View {
         let imageKey: String?
     }
 
-    let onContinuePractice: (Int, Bool) -> Void
+    let onContinuePractice: (Int, Bool) -> Bool
     var onStartComeback: ([Int64]) -> Void = { _ in }
     let onOpenSearch: () -> Void
     let onOpenListening: () -> Void
@@ -61,6 +144,8 @@ struct TodayView: View {
     var onOpenWritingStudio: () -> Void = {}
     var onOpenPronunciationLab: () -> Void = {}
     var onOpenFluencySprint: () -> Void = {}
+    var onStartPlacement: (() -> Bool)? = nil
+    var onRetryHomeMount: (() -> Bool)? = nil
     var onOpenGrammarTopic: (String) -> Void = { _ in }
     var embeddedInDictionary: Bool = false
     // If the pictured word is absent, the one top home placement follows
@@ -84,8 +169,8 @@ struct TodayView: View {
     @State private var selectedCards = 5
     @State private var wordOfTheDay: TodayWordOfTheDay?
     @State private var revealedWotdL1 = false
-    @State private var ownerLatched = false
-    @State private var mountedDashboardOwner: WordGameMountedOwner?
+    @State private var mountAdmission: TodayDashboardMountAdmission = .uninitialized
+    @State private var homeStartRejected = false
     @State private var dashboardVisit: UUID?
     @State private var dashboardVisible = false
     @State private var showFluencyOptions = false
@@ -176,8 +261,39 @@ struct TodayView: View {
         TodayQueryRowsAdmission.allCurrent(errorEvents, context: modelContext)
     }
 
+    // This witness alone grants no presentation/write authority. It only
+    // records that a verified registered physical mount existed before an
+    // optional Environment receipt became available.
+    private var initialMountWitness: WordGameMountedOwner? {
+        let id = settings.activeProfileId
+        let rows = settings.profiles.filter { $0.id == id }
+        let containerID = ObjectIdentifier(modelContext.container)
+        guard rows.count == 1, let profile = rows.first, profile.id.utf8.elementsEqual(id.utf8),
+              settings.registeredModelContainerID(for: id) == containerID else { return nil }
+        return .init(settingsID: ObjectIdentifier(settings), profileID: profile.id, createdAtMs: profile.createdAtMs,
+            kind: profile.kind, activation: settings.savedWordActivation,
+            contextID: ObjectIdentifier(modelContext), containerID: containerID)
+    }
+
+    private func reconcileMount() {
+        guard dashboardVisible else { return }
+        let isActive = scenePhase == .active && UIApplication.shared.applicationState == .active
+        mountAdmission.observe(witness: initialMountWitness, origin: isActive ? currentOrigin : nil)
+    }
+
+    private func retryHomeMount() {
+        reconcileMount()
+        if currentDashboardReceipt != nil { return }
+        // An explicit fresh view remount only; this old mount cannot adopt a
+        // replacement learner or launch an activity using a new origin.
+        if onRetryHomeMount?() == true { return }
+        homeStartRejected = true
+    }
+
     private var currentDashboardReceipt: TodayDashboardReceipt? {
-        guard dashboardVisible, let dashboardVisit, let mountedDashboardOwner, let origin = currentOrigin,
+        guard dashboardVisible, let dashboardVisit, let mountedDashboardOwner = mountAdmission.admittedOwner,
+              let witness = initialMountWitness, ProgressSummaryReceipt.sameOwner(mountedDashboardOwner, witness),
+              let origin = currentOrigin,
               scenePhase == .active, UIApplication.shared.applicationState == .active,
               ProgressSummaryReceipt.sameOwner(mountedDashboardOwner, origin.owner),
               personalRowsCurrent else { return nil }
@@ -224,12 +340,15 @@ struct TodayView: View {
         }
         }
         .onAppear {
-            if !ownerLatched {
-                ownerLatched = true
-                mountedDashboardOwner = currentOrigin?.owner
-            }
+            mountAdmission.begin(witness: initialMountWitness)
             dashboardVisible = true
             dashboardVisit = scenePhase == .active && UIApplication.shared.applicationState == .active ? UUID() : nil
+            reconcileMount()
+        }
+        .onChange(of: initialMountWitness) { _, _ in reconcileMount() }
+        .onChange(of: currentOrigin) { _, _ in reconcileMount() }
+        .alert(AppLanguage.localized("Could not load this practice round"), isPresented: $homeStartRejected) {
+            Button(AppLanguage.localized("OK"), role: .cancel) {}
         }
         .onDisappear {
             dashboardVisible = false
@@ -240,10 +359,14 @@ struct TodayView: View {
             dashboardVisit = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            if dashboardVisible, scenePhase == .active { dashboardVisit = UUID() }
+            if dashboardVisible, scenePhase == .active {
+                dashboardVisit = UUID()
+                reconcileMount()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             dashboardVisit = dashboardVisible && phase == .active && UIApplication.shared.applicationState == .active ? UUID() : nil
+            if dashboardVisit != nil { reconcileMount() }
         }
     }
 
@@ -251,13 +374,24 @@ struct TodayView: View {
     private var dashboardStack: some View {
         if let rendered = currentDashboardReceipt {
             dashboardContent(rendered)
-        } else if !ownerLatched {
+        } else if mountAdmission == .uninitialized {
             ProgressView().frame(maxWidth: .infinity)
         } else {
-            Text(AppLanguage.localized("Saved data unavailable"))
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(AppLanguage.localized("Saved data unavailable"))
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.textSecondary)
+                if onRetryHomeMount != nil || mountAdmission.pendingOwner != nil {
+                    Button(AppLanguage.localized("Retry")) { retryHomeMount() }
+                        .buttonStyle(.adaptiveBordered)
+                        .frame(minHeight: 44)
+                } else {
+                    Text(AppLanguage.localized("Close this screen and try again."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -322,7 +456,7 @@ struct TodayView: View {
                                         } else if item.category.hasPrefix("pronunciation:") {
                                             onOpenPronunciationLab()
                                         } else {
-                                            onContinuePractice(selectedCards, false)
+                                            _ = onContinuePractice(selectedCards, false)
                                         }
                                     } label: {
                                         HStack {
@@ -416,7 +550,7 @@ struct TodayView: View {
                                     if !comeback.cardIds.isEmpty {
                                         onStartComeback(comeback.cardIds)
                                     } else {
-                                        onContinuePractice(5, false)
+                                        _ = onContinuePractice(5, false)
                                     }
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
@@ -461,7 +595,7 @@ struct TodayView: View {
 
                             Button {
                                 guard rendered.matches(currentDashboardReceipt) else { return }
-                                onContinuePractice(selectedCards, flashcards.isEmpty)
+                                _ = onContinuePractice(selectedCards, flashcards.isEmpty)
                             } label: {
                                 Label(AppLanguage.localized("Start"), systemImage: "play.fill")
                                     .font(.headline)
@@ -574,25 +708,52 @@ struct TodayView: View {
             }
     }
 
+    private var homeStartPlan: TodayHomeStartPlan {
+        TodayHomeStartPlan.resolve(mode: settings.studyMode, hasPlacement: settings.hasCompletedPlacement,
+            placementAvailable: onStartPlacement != nil,
+            hasCompletedRound: dailyLogs.contains { $0.roundsCompleted > 0 })
+    }
+
     private func fluencyRecipeCard(_ rendered: TodayDashboardReceipt) -> some View {
-        // One fresh fluency entry. The sprint still admits
-        // the current deck before its own explicit Start.
-        AppCard(cornerRadius: 20) {
-            VStack(alignment: .leading, spacing: 12) {
-                Label(AppLanguage.localized("Quick Fluency Recall"), systemImage: "hare.fill")
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.textPrimary)
+        let plan = homeStartPlan
+        return AppCard(cornerRadius: 20) {
+            VStack(alignment: .leading, spacing: 4) {
+                // Activity and Start are a single full-width accessible action;
+                // there is no extra heading/large button stack on Home.
                 Button {
-                    perform(rendered, onOpenFluencySprint)
+                    guard rendered.matches(currentDashboardReceipt), homeStartPlan == plan else {
+                        homeStartRejected = true
+                        return
+                    }
+                    let admitted: Bool
+                    switch plan {
+                    case .levelTest:
+                        admitted = onStartPlacement?() ?? false
+                    case .vocabulary(let starter):
+                        admitted = onContinuePractice(TodayHomeStartPlan.vocabularyRoundSize, starter)
+                    }
+                    homeStartRejected = !admitted
                 } label: {
-                    Label(AppLanguage.localized("Start"), systemImage: "play.fill")
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 48)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            Label(plan.localizedActivity, systemImage: plan.symbol)
+                                .font(.subheadline.weight(.semibold))
+                            Spacer(minLength: 8)
+                            Label(AppLanguage.localized("Start"), systemImage: "play.fill")
+                                .font(.headline)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(plan.localizedActivity, systemImage: plan.symbol)
+                                .font(.subheadline.weight(.semibold))
+                            Label(AppLanguage.localized("Start"), systemImage: "play.fill")
+                                .font(.headline)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
-                .controlSize(.large)
-                .accessibilityLabel(Text(verbatim: "\(AppLanguage.localized("Start")): \(AppLanguage.localized("Quick Fluency Recall"))"))
+                .accessibilityLabel(Text(verbatim: "\(AppLanguage.localized("Start")): \(plan.localizedActivity)"))
 
                 DisclosureGroup(isExpanded: $showFluencyOptions) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -661,8 +822,27 @@ struct TodayView: View {
 
                             Divider()
 
+                            Button { perform(rendered, onOpenFluencySprint) } label: {
+                                HStack {
+                                    Image(systemName: "hare.fill")
+                                        .foregroundStyle(AppTheme.accent)
+                                    Text(AppLanguage.localized("Quick Fluency Recall"))
+                                        .font(.caption.bold())
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.adaptivePlain)
+
+                            Divider()
+
                             Button {
-                                perform(rendered) { onContinuePractice(selectedCards, false) }
+                                perform(rendered) { _ = onContinuePractice(selectedCards, false) }
                             } label: {
                                 HStack {
                                     Image(systemName: "brain.head.profile")
@@ -721,7 +901,8 @@ struct TodayView: View {
                         .frame(minHeight: 44, alignment: .leading)
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
     }
 

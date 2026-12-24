@@ -1599,13 +1599,21 @@ actor DictionaryRepository {
         try candidates(ids: ids, mode: mode, canonicalize: canonicalizeToTajik, saved: nil)
     }
 
+    /// Numeric IDs already stored as learner progress or explicit Reader
+    /// receipts must identify the actual current base-language dictionary row.
+    /// Unlike the legacy read-only resolver, never attach a translated alias
+    /// headword to the alias's raw numeric ID.
+    func storedPracticeCandidates(forEntryIds ids: [Int64], mode: DictionaryMode) throws -> [WordCardCandidate] {
+        try candidates(ids: ids, mode: mode, canonicalize: false, saved: nil, exactBaseOnly: true)
+    }
+
     func savedPracticeCandidates(_ sources: [SavedPracticeSource], mode: DictionaryMode) throws -> [WordCardCandidate] {
         let unique = Dictionary(grouping: sources, by: \.entryID).compactMapValues { $0.count == 1 ? $0.first : nil }
         return try candidates(ids: sources.map(\.entryID), mode: mode, canonicalize: true, saved: unique)
     }
 
     private func candidates(ids: [Int64], mode: DictionaryMode, canonicalize: Bool,
-                            saved: [Int64: SavedPracticeSource]?) throws -> [WordCardCandidate] {
+                            saved: [Int64: SavedPracticeSource]?, exactBaseOnly: Bool = false) throws -> [WordCardCandidate] {
         guard !ids.isEmpty else { return [] }
         let partnerCol = Self.exampleColumn(for: mode.partner)
         let baseExCol = Self.exampleColumn(for: mode.base)
@@ -1619,6 +1627,7 @@ actor DictionaryRepository {
             , req.lang, req.headword,
               \(Self.previewColumn(entry: "req", limit: 4, baseCode: baseLang))
             """
+        let exactBaseClause = exactBaseOnly ? "AND req.lang = '\(baseLang)' AND req.id = e.id" : ""
         var allRows: [WordCardCandidate] = []
         var seenIds = Set<Int64>()
 
@@ -1654,6 +1663,7 @@ actor DictionaryRepository {
                 LIMIT 1
             )
             WHERE req.id IN (\(placeholders))
+            \(exactBaseClause)
             ORDER BY (e.\(rankCol) IS NULL) ASC, e.\(rankCol) ASC, e.frequency DESC, req.id ASC
             """
             var bindings: [SQLiteValue] = [.text(mode.partner.rawValue), .text("ru")]
@@ -1666,8 +1676,9 @@ actor DictionaryRepository {
                 if saved != nil {
                     guard let source, source.lang == row.string(23),
                           source.lang == baseLang || source.lang == mode.partner.rawValue,
-                          source.headword == row.string(24), !source.preview.isEmpty,
-                          source.preview == row.stringOrNil(25) else { return nil }
+                          source.headword.utf8.elementsEqual(row.string(24).utf8), !source.preview.isEmpty,
+                          let exactPreview = row.stringOrNil(25),
+                          source.preview.utf8.elementsEqual(exactPreview.utf8) else { return nil }
                 }
                 let resolvedId = canonicalize ? row.int64(10) : requested
                 let rank = row.intOrNil(9)
@@ -1710,7 +1721,8 @@ actor DictionaryRepository {
     }
 
     /// Curated exam pack deck (`ielts`, `toefl`, `torfl_patent`) resolved into `mode` cards.
-    func examPackCandidates(examTag: String, mode: DictionaryMode, limit: Int = 150) throws -> [WordCardCandidate] {
+    func examPackCandidates(examTag: String, mode: DictionaryMode, limit: Int = 150,
+                            canonicalizeToBase: Bool = false) throws -> [WordCardCandidate] {
         guard hasIpaExamCols, limit > 0 else { return [] }
         let ids = try db.query(
             """
@@ -1722,7 +1734,7 @@ actor DictionaryRepository {
             bindings: [.text(examTag), .int64(Int64(limit * 2))]
         ) { $0.int64(0) }
         guard !ids.isEmpty else { return [] }
-        return Array(try learningCandidates(forEntryIds: ids, mode: mode).prefix(limit))
+        return Array(try learningCandidates(forEntryIds: ids, mode: mode, canonicalizeToTajik: canonicalizeToBase).prefix(limit))
     }
 
     func topTajikHeadwords(limit: Int = 50) throws -> [String] {

@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import OSLog
 
 enum GameDeckSource: Hashable {
     case smartMix
@@ -161,7 +162,8 @@ struct WordGameReaderLookupIdentity: Equatable {
 
     func matches(_ candidate: WordCardCandidate) -> Bool {
         entryID == candidate.entryId && language == candidate.language
-            && headword == candidate.headword && preview == candidate.preview
+            && headword.utf8.elementsEqual(candidate.headword.utf8)
+            && preview.utf8.elementsEqual(candidate.preview.utf8)
     }
 }
 
@@ -200,6 +202,10 @@ struct WordGameReaderBatch: Equatable {
 struct WordGameStorageRequirements: Equatable {
     let existing: Bool
     let favorite: Bool
+
+    func requiringExistingForCaptured(_ captured: Bool) -> Self {
+        .init(existing: existing || captured, favorite: favorite)
+    }
 }
 
 enum WordGamePriorityStoragePolicy {
@@ -293,7 +299,55 @@ private struct WordGameRoundLoadTaskKey: Equatable {
 
 enum WordGameRoundReadError: Error {
     case duplicateProgress
+    case incompleteProgressIdentity
     case staleOwner
+}
+
+/// The writer's existing exact display admission must also apply at selection.
+/// A numeric ID can be reused or carry another pair's meaning; never infer
+/// a cross-pair migration from that ID. Preserve old rows as unresolved.
+struct WordGameStoredProgressIdentity {
+    let entryID: Int64
+    let lang: String
+    let headword: String
+    let preview: String
+    let suspended: Bool
+
+    init(entryID: Int64, lang: String, headword: String, preview: String, suspended: Bool) {
+        self.entryID = entryID
+        self.lang = lang
+        self.headword = headword
+        self.preview = preview
+        self.suspended = suspended
+    }
+
+    @MainActor
+    init(_ row: FlashcardProgress) {
+        self.init(entryID: row.entryId, lang: row.lang, headword: row.headword, preview: row.preview,
+                  suspended: row.isSuspended || row.vocabState == VocabState.suspended.rawValue)
+    }
+
+    func matches(_ card: WordCardCandidate) -> Bool {
+        !suspended && entryID == card.entryId && lang == card.language.rawValue &&
+            headword.utf8.elementsEqual(card.headword.utf8) &&
+            preview.utf8.elementsEqual(card.preview.utf8)
+    }
+}
+
+private enum WordGameWriteReason: String {
+    case staleAuthority, dirtyMountedContext, invalidCandidate, duplicateProgress, missingExistingCard,
+         mismatchedExistingCard, missingOrMismatchedFavorite, duplicateDailyLog,
+         invalidGradeRequest, invalidDailyCounters, stageFailed, saveUnconfirmed, readbackUnconfirmed,
+         storageRequirementsUnavailable, queueStorageMismatch
+}
+
+private enum WordGameWriteDiagnostic {
+    // Bounded reason only. Never log learner identifiers, text, paths,
+    // raw storage errors or any private payload; no new network telemetry.
+    static let logger = Logger(subsystem: "tj.tajikdictionary", category: "PracticeSave")
+    static func record(_ reason: WordGameWriteReason) {
+        logger.error("Practice save guard: \(reason.rawValue, privacy: .public)")
+    }
 }
 
 /// Immutable inputs captured from one fresh, non-writing context before the
@@ -301,6 +355,8 @@ enum WordGameRoundReadError: Error {
 /// provenance; it is deliberately not read by this owner-qualified loader.
 struct WordGameRoundReadSnapshot {
     let progressByID: [Int64: WordProgressSnapshot]
+    private let storageByID: [Int64: WordGameStoredProgressIdentity]
+    private let favoritesByID: [Int64: [SavedPracticeSource]]
     let studiedOrSkippedIDs: Set<Int64>
     let activeIDs: [Int64]
     let weakIDs: [Int64]
@@ -308,23 +364,63 @@ struct WordGameRoundReadSnapshot {
     let completedRounds: Int
     let startOffset: Int
 
-    init(progress: [WordProgressSnapshot], favorites: [SavedPracticeSource], completedRounds: Int,
-         startOffset: Int) throws {
+    init(progress: [WordProgressSnapshot], storageIdentities: [WordGameStoredProgressIdentity],
+         favorites: [SavedPracticeSource], completedRounds: Int, startOffset: Int) throws {
         var byID: [Int64: WordProgressSnapshot] = [:]
         for row in progress {
             guard byID.updateValue(row, forKey: row.entryId) == nil else {
                 throw WordGameRoundReadError.duplicateProgress
             }
         }
+        var identityByID: [Int64: WordGameStoredProgressIdentity] = [:]
+        for row in storageIdentities {
+            guard identityByID.updateValue(row, forKey: row.entryID) == nil else {
+                throw WordGameRoundReadError.duplicateProgress
+            }
+        }
+        guard Set(identityByID.keys) == Set(byID.keys) else {
+            throw WordGameRoundReadError.incompleteProgressIdentity
+        }
         self.progressByID = byID
+        self.storageByID = identityByID
         self.studiedOrSkippedIDs = Set(progress.filter { $0.isKnownSkipped || $0.lastReviewedAt != nil }.map(\.entryId))
         self.activeIDs = progress.filter { !$0.isKnownSkipped && $0.lastReviewedAt != nil }.map(\.entryId)
         self.weakIDs = progress.filter {
             !$0.isKnownSkipped && ($0.lapses > 0 || ($0.lastReviewedAt != nil && $0.masteryStage <= 1) || $0.stabilityDays < 2.0)
         }.map(\.entryId)
         self.favorites = favorites
+        self.favoritesByID = Dictionary(grouping: favorites, by: \.entryID)
         self.completedRounds = completedRounds
         self.startOffset = startOffset
+    }
+
+    /// Read-only admission for candidates before rendering answer controls.
+    /// The writer independently rechecks actual rows after async loading.
+    func canPersist(_ card: WordCardCandidate, requirements: WordGameStorageRequirements) -> Bool {
+        guard card.entryId > 0,
+              !card.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !card.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if let existing = storageByID[card.entryId] {
+            guard existing.matches(card) else { return false }
+        } else if requirements.existing {
+            return false
+        }
+        if requirements.favorite {
+            let source = card.savedSource ?? SavedPracticeSource(entryID: card.entryId,
+                lang: card.language.rawValue, headword: card.headword, preview: card.preview)
+            let matching = favoritesByID[source.entryID] ?? []
+            guard matching.count == 1, let favorite = matching.first,
+                  favorite.lang == source.lang,
+                  favorite.headword.utf8.elementsEqual(source.headword.utf8),
+                  favorite.preview.utf8.elementsEqual(source.preview.utf8) else { return false }
+        }
+        return true
+    }
+
+    static func exactPriorityAdmission(requested: [Int64], ordered: [WordCardCandidate],
+                                       admitted: [WordCardCandidate]) -> Bool {
+        !requested.isEmpty && Set(requested).count == requested.count &&
+            ordered.map(\.entryId) == requested && admitted.map(\.entryId) == requested
     }
 }
 
@@ -374,15 +470,22 @@ enum WordGameOwnedWriter {
         beforeSave: () throws -> Void = {},
         stage: (ModelContext) throws -> Value
     ) throws -> Value {
-        guard authorize() else { throw WordGameOwnedWriteError.notAttempted }
+        guard authorize() else {
+            WordGameWriteDiagnostic.record(.staleAuthority)
+            throw WordGameOwnedWriteError.notAttempted
+        }
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let value: Value
         do {
             value = try stage(context)
             try beforeSave()
-            guard authorize() else { throw WordGameOwnedWriteError.notAttempted }
+            guard authorize() else {
+                WordGameWriteDiagnostic.record(.staleAuthority)
+                throw WordGameOwnedWriteError.notAttempted
+            }
         } catch {
+            if !(error is WordGameOwnedWriteError) { WordGameWriteDiagnostic.record(.stageFailed) }
             context.rollback()
             throw WordGameOwnedWriteError.notAttempted
         }
@@ -392,6 +495,7 @@ enum WordGameOwnedWriter {
         } catch {
             context.rollback()
             // Do not blindly retry this exercise when commit outcome is unknown.
+            WordGameWriteDiagnostic.record(.saveUnconfirmed)
             throw WordGameOwnedWriteError.saveUnconfirmed
         }
     }
@@ -403,20 +507,24 @@ enum WordGameOwnedWriter {
         let id = card.entryId
         guard id > 0, !card.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !card.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            WordGameWriteDiagnostic.record(.invalidCandidate)
             throw WordGameOwnedWriteError.notAttempted
         }
         var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
         descriptor.fetchLimit = 2
         let rows = try context.fetch(descriptor)
-        guard rows.count <= 1 else { throw WordGameOwnedWriteError.notAttempted }
+        guard rows.count <= 1 else {
+            WordGameWriteDiagnostic.record(.duplicateProgress)
+            throw WordGameOwnedWriteError.notAttempted
+        }
         let existing = rows.first
         if let existing {
-            guard existing.lang == card.language.rawValue, existing.headword == card.headword,
-                  existing.preview == card.preview, !existing.isSuspended,
-                  existing.vocabState != VocabState.suspended.rawValue else {
+            guard WordGameStoredProgressIdentity(existing).matches(card) else {
+                WordGameWriteDiagnostic.record(.mismatchedExistingCard)
                 throw WordGameOwnedWriteError.notAttempted
             }
         } else if requireExisting {
+            WordGameWriteDiagnostic.record(.missingExistingCard)
             throw WordGameOwnedWriteError.notAttempted
         }
         if requireFavorite {
@@ -427,8 +535,12 @@ enum WordGameOwnedWriter {
             favorites.fetchLimit = 2
             let matching = try context.fetch(favorites)
             guard matching.count == 1, let favorite = matching.first,
-                  favorite.lang == source.lang, favorite.headword == source.headword,
-                  favorite.preview == source.preview else { throw WordGameOwnedWriteError.notAttempted }
+                  favorite.lang == source.lang,
+                  favorite.headword.utf8.elementsEqual(source.headword.utf8),
+                  favorite.preview.utf8.elementsEqual(source.preview.utf8) else {
+                WordGameWriteDiagnostic.record(.missingOrMismatchedFavorite)
+                throw WordGameOwnedWriteError.notAttempted
+            }
         }
         return existing
     }
@@ -437,7 +549,10 @@ enum WordGameOwnedWriter {
         var descriptor = FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == key })
         descriptor.fetchLimit = 2
         let rows = try context.fetch(descriptor)
-        guard rows.count <= 1 else { throw WordGameOwnedWriteError.notAttempted }
+        guard rows.count <= 1 else {
+            WordGameWriteDiagnostic.record(.duplicateDailyLog)
+            throw WordGameOwnedWriteError.notAttempted
+        }
         if let existing = rows.first { return existing }
         let day = DailyStudyLog(dateKey: key)
         context.insert(day)
@@ -449,7 +564,10 @@ enum WordGameOwnedWriter {
         guard request.responseMs >= 0,
               request.isCorrect ? request.ratingOverride != .again :
                 (request.ratingOverride == nil || request.ratingOverride == .again)
-        else { throw WordGameOwnedWriteError.notAttempted }
+        else {
+            WordGameWriteDiagnostic.record(.invalidGradeRequest)
+            throw WordGameOwnedWriteError.notAttempted
+        }
         let (ack, day, progress, skills) = try transaction(
             container: container, authorize: authorize, beforeSave: beforeSave
         ) { context in
@@ -572,7 +690,10 @@ enum WordGameOwnedWriter {
                   today.xpEarned >= 0, today.xpEarned <= Int.max - xpAwarded,
                   today.studySeconds >= 0, today.studySeconds <= Int.max - activeSecs,
                   (0...today.wordsReviewed).contains(today.correctReviews)
-            else { throw WordGameOwnedWriteError.notAttempted }
+            else {
+                WordGameWriteDiagnostic.record(.invalidDailyCounters)
+                throw WordGameOwnedWriteError.notAttempted
+            }
             today.wordsReviewed += 1
             if newlyLearned { today.wordsLearned += 1 }
             today.xpEarned += xpAwarded
@@ -594,6 +715,7 @@ enum WordGameOwnedWriter {
             else { throw WordGameOwnedWriteError.saveUnconfirmed }
             return ack
         } catch {
+            WordGameWriteDiagnostic.record(.readbackUnconfirmed)
             throw WordGameOwnedWriteError.saveUnconfirmed
         }
     }
@@ -645,6 +767,11 @@ enum WordGameOwnedWriter {
         try transaction(container: container, authorize: authorize, beforeSave: beforeSave) { context in
             let key = WordGameEngine.dateKey(for: now)
             let today = try checkedDay(key, context: context)
+            guard today.roundsCompleted >= 0, today.roundsCompleted < Int.max,
+                  today.xpEarned >= 0, today.xpEarned <= Int.max - 20 else {
+                WordGameWriteDiagnostic.record(.invalidDailyCounters)
+                throw WordGameOwnedWriteError.notAttempted
+            }
             today.roundsCompleted += 1
             today.xpEarned += 20
             let progress = try context.fetch(FetchDescriptor<FlashcardProgress>()).map(\.snapshot)
@@ -707,6 +834,9 @@ struct WordGameView: View {
     @Query private var dailyLogs: [DailyStudyLog]
 
     @State private var queue: [GameRoundItem] = []
+    // Existing-on-load and acknowledged-on-answer cards may not silently
+    // re-create a deleted row on a later answer in this same round.
+    @State private var expectedExistingCardIDs: Set<Int64> = []
     @State private var initialCount: Int = 0
     @State private var graduatedCount: Int = 0
     @State private var isLoading = true
@@ -798,7 +928,9 @@ struct WordGameView: View {
         guard roundLoadScope == scope else { throw WordGameRoundReadError.staleOwner }
         let readContext = ModelContext(modelContext.container)
         readContext.autosaveEnabled = false
-        let cards = try readContext.fetch(FetchDescriptor<FlashcardProgress>()).map(\.snapshot)
+        let storedRows = try readContext.fetch(FetchDescriptor<FlashcardProgress>())
+        let cards = storedRows.map(\.snapshot)
+        let identities = storedRows.map { WordGameStoredProgressIdentity($0) }
         let saved = try readContext.fetch(FetchDescriptor<FavoriteItem>(
             sortBy: [SortDescriptor(\FavoriteItem.addedAt, order: .reverse)]
         )).map { SavedPracticeSource(entryID: $0.entryId, lang: $0.lang, headword: $0.headword, preview: $0.preview) }
@@ -806,8 +938,8 @@ struct WordGameView: View {
             .reduce(0) { $0 + $1.roundsCompleted }
         let offset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
         guard roundLoadScope == scope else { throw WordGameRoundReadError.staleOwner }
-        return try .init(progress: cards, favorites: saved, completedRounds: completed,
-                         startOffset: offset)
+        return try .init(progress: cards, storageIdentities: identities, favorites: saved,
+                         completedRounds: completed, startOffset: offset)
     }
 
     private var delayedRoundAuthority: WordGameDelayedRoundAuthority? {
@@ -1950,6 +2082,7 @@ struct WordGameView: View {
         dismissedGoal = false
         totalAttempts = 0
         newlyLearnedInRound = 0
+        expectedExistingCardIDs = []
         resetCardInputs()
 
         guard let repository, let inputs else {
@@ -1972,26 +2105,48 @@ struct WordGameView: View {
             let selected: [WordCardCandidate]
             let preferStarter = setup.preferStarter
             let priorityCardIds = setup.scope.priorityCardIds
+            var storageMismatch = false
+            func admitted(_ candidates: [WordCardCandidate]) -> [WordCardCandidate] {
+                let eligible = candidates.filter { card in
+                    guard card.language == mode.base,
+                          let requirements = WordGamePriorityStoragePolicy.requirements(
+                        source: setup.scope.source, priorityIDs: priorityCardIds,
+                        readerBatch: setup.scope.readerBatch, mode: mode,
+                        repositoryID: setup.scope.repository, card: card) else { return false }
+                    return inputs.canPersist(card, requirements: requirements)
+                }
+                if eligible.count != candidates.count { storageMismatch = true }
+                return eligible
+            }
             if !priorityCardIds.isEmpty {
-                pool = try await repository.learningCandidates(forEntryIds: priorityCardIds, mode: mode)
+                let rawPool = try await repository.storedPracticeCandidates(forEntryIds: priorityCardIds, mode: mode)
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 let ordered: [WordCardCandidate]
                 if let batch = setup.scope.readerBatch {
-                    guard let verified = batch.exactOrderedCandidates(pool) else {
+                    guard let verified = batch.exactOrderedCandidates(rawPool) else {
                         publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
                         return
                     }
                     ordered = verified
                 } else {
-                    let grouped = Dictionary(grouping: pool, by: \.entryId)
+                    let grouped = Dictionary(grouping: rawPool, by: \.entryId)
                     guard grouped.values.allSatisfy({ $0.count == 1 }) else {
                         publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
                         return
                     }
                     ordered = priorityCardIds.compactMap { grouped[$0]?.first }
                 }
-                let offset = ordered.isEmpty ? 0 : (setup.rotation * resolvedRoundSize) % ordered.count
-                selected = Array((ordered.dropFirst(offset) + ordered.prefix(offset)).prefix(resolvedRoundSize))
+                pool = admitted(ordered)
+                if !WordGameRoundReadSnapshot.exactPriorityAdmission(requested: priorityCardIds,
+                                                                      ordered: ordered, admitted: pool) {
+                    // A priority receipt represents an explicit verified set, not
+                    // a license to silently omit or substitute requested words.
+                    WordGameWriteDiagnostic.record(.queueStorageMismatch)
+                    publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
+                    return
+                }
+                let offset = pool.isEmpty ? 0 : (setup.rotation * resolvedRoundSize) % pool.count
+                selected = Array((pool.dropFirst(offset) + pool.prefix(offset)).prefix(resolvedRoundSize))
             } else {
             switch setup.scope.source {
             case .smartMix:
@@ -2010,7 +2165,7 @@ struct WordGameView: View {
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 let activeIds = inputs.activeIDs
                 let activeCandidates = try await optionalWordGameRoundRead(or: Optional<[WordCardCandidate]>.none) {
-                    try await repository.learningCandidates(forEntryIds: activeIds, mode: mode)
+                    try await repository.storedPracticeCandidates(forEntryIds: activeIds, mode: mode)
                 }
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 var seen = Set<Int64>()
@@ -2020,24 +2175,50 @@ struct WordGameView: View {
                         merged.append(item)
                     }
                 }
-                pool = merged
-                selected = WordGameEngine.buildRoundQueue(
-                    candidates: pool,
-                    progressById: progressById,
-                    now: .now,
-                    roundSize: resolvedRoundSize,
-                    targetMaxFrequency: nil,
-                    preferStarterCloze: preferStarter,
-                    preferClozeCards: true,
-                    priorityHeadwords: focusHeadwords
-                )
+                var eligiblePool = admitted(merged)
+                func mix(_ candidates: [WordCardCandidate]) -> [WordCardCandidate] {
+                    WordGameEngine.buildRoundQueue(
+                        candidates: candidates,
+                        progressById: progressById,
+                        now: .now,
+                        roundSize: resolvedRoundSize,
+                        targetMaxFrequency: nil,
+                        preferStarterCloze: preferStarter,
+                        preferClozeCards: true,
+                        priorityHeadwords: focusHeadwords
+                    )
+                }
+                var mixedSelection = mix(eligiblePool)
+                if storageMismatch, mixedSelection.count < resolvedRoundSize {
+                    // A generic Smart Mix may replenish with other genuinely
+                    // new current-pair words. Exclude every occupied numeric
+                    // ID (even unresolved or untouched), and the first pool.
+                    // Never use this fallback for an explicit Saved/priority,
+                    // Reader, topic, exam, due or weak-word selection.
+                    let excluded = Set(inputs.progressByID.keys).union(merged.map(\.entryId))
+                    let replacement = try await optionalWordGameRoundRead(or: Optional<[WordCardCandidate]>.none) {
+                        try await repository.learningCandidates(
+                            topic: nil, mode: mode, startOffset: startOffset,
+                            excludingIds: excluded, preferCloze: true, limit: 100
+                        )
+                    }
+                    guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+                    if let replacement {
+                        let exactNew = replacement.filter { !excluded.contains($0.entryId) }
+                        var admittedIDs = Set(eligiblePool.map(\.entryId))
+                        eligiblePool.append(contentsOf: admitted(exactNew).filter { admittedIDs.insert($0.entryId).inserted })
+                        mixedSelection = mix(eligiblePool)
+                    }
+                }
+                pool = eligiblePool
+                selected = mixedSelection
                 if selected.isEmpty && (frontierPool == nil || activeCandidates == nil) {
                     publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
                     return
                 }
             case .dueReviews:
                 let activeIds = inputs.activeIDs
-                pool = try await repository.learningCandidates(forEntryIds: activeIds, mode: mode)
+                pool = admitted(try await repository.storedPracticeCandidates(forEntryIds: activeIds, mode: mode))
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 selected = WordGameEngine.buildDueRoundQueue(
                     candidates: pool,
@@ -2047,7 +2228,7 @@ struct WordGameView: View {
                 )
             case .weakWords:
                 let weakIds = inputs.weakIDs
-                pool = try await repository.learningCandidates(forEntryIds: weakIds, mode: mode)
+                pool = admitted(try await repository.storedPracticeCandidates(forEntryIds: weakIds, mode: mode))
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 selected = WordGameEngine.buildWeakRoundQueue(
                     candidates: pool,
@@ -2055,7 +2236,7 @@ struct WordGameView: View {
                     roundSize: resolvedRoundSize
                 )
             case .topic(let topic):
-                pool = try await repository.learningCandidates(topic: topic, mode: mode, preferCloze: true, limit: 250)
+                pool = admitted(try await repository.learningCandidates(topic: topic, mode: mode, preferCloze: true, limit: 250))
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 selected = WordGameEngine.buildRoundQueue(
                     candidates: pool,
@@ -2068,7 +2249,7 @@ struct WordGameView: View {
                     priorityHeadwords: focusHeadwords
                 )
             case .examPack(let tag, _):
-                pool = try await repository.examPackCandidates(examTag: tag, mode: mode, limit: 150)
+                pool = admitted(try await repository.examPackCandidates(examTag: tag, mode: mode, limit: 150, canonicalizeToBase: true))
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 selected = WordGameEngine.buildRoundQueue(
                     candidates: pool,
@@ -2081,7 +2262,7 @@ struct WordGameView: View {
                     priorityHeadwords: focusHeadwords
                 )
             case .saved:
-                pool = try await repository.savedPracticeCandidates(inputs.favorites, mode: mode)
+                pool = admitted(try await repository.savedPracticeCandidates(inputs.favorites, mode: mode))
                 guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
                 selected = WordGameEngine.buildRoundQueue(
                     candidates: pool,
@@ -2096,6 +2277,15 @@ struct WordGameView: View {
             }
 
             guard ownsRoundLoad(generation, receipt: receipt, scope: setup.scope) else { return }
+            if storageMismatch {
+                WordGameWriteDiagnostic.record(.queueStorageMismatch)
+                if pool.isEmpty {
+                    // This is not "no words to practice": stored identities are
+                    // currently unresolved. Do not present an ungradable card.
+                    publishRoundLoadFailure(generation, receipt: receipt, setup: setup)
+                    return
+                }
+            }
             let distractorPool: [WordCardCandidate]
             if pool.count >= 8 {
                 distractorPool = pool
@@ -2131,6 +2321,7 @@ struct WordGameView: View {
             resolvedRoundLoadScope = setup.scope
             lexiconStats = loadedStats
             queue = items
+            expectedExistingCardIDs = Set(items.map { $0.card.entryId }).intersection(inputs.progressByID.keys)
             initialCount = items.count
             cardPresentedAt = .now
             categoryHintRoundLearner = hintRoundLearner
@@ -2374,6 +2565,7 @@ struct WordGameView: View {
               item.isNewWord, !usedHint, wrongAttemptCountOnCard == 0,
               committedEvaluationExercise != authority.exercise, !queue.isEmpty else { return }
         guard let requirements = storageRequirements(authority: authority, card: item.card) else {
+            WordGameWriteDiagnostic.record(.storageRequirementsUnavailable)
             writeFailure = .notAttempted
             return
         }
@@ -2387,6 +2579,7 @@ struct WordGameView: View {
             writeFailure = (error as? WordGameOwnedWriteError) ?? .notAttempted
             return
         }
+        expectedExistingCardIDs.insert(item.card.entryId)
         committedEvaluationExercise = authority.exercise
         writeFailure = nil
         queue.removeFirst()
@@ -2413,12 +2606,21 @@ struct WordGameView: View {
         let scope = authority.scope
         return WordGamePriorityStoragePolicy.requirements(source: scope.source, priorityIDs: scope.priorityCardIds,
                                                   readerBatch: scope.readerBatch, mode: scope.learner.studyMode,
-                                                  repositoryID: scope.repository, card: card)
+                                                  repositoryID: scope.repository, card: card)?
+            .requiringExistingForCaptured(expectedExistingCardIDs.contains(card.entryId))
     }
 
     private func canCommitEvaluation(_ authority: WordGameDelayedRoundAuthority, item: GameRoundItem) -> Bool {
-        canUseRenderedRoundAction(authority, item: item) &&
-            committedEvaluationExercise != authority.exercise && !modelContext.hasChanges
+        guard canUseRenderedRoundAction(authority, item: item),
+              committedEvaluationExercise != authority.exercise else {
+            WordGameWriteDiagnostic.record(.staleAuthority)
+            return false
+        }
+        guard !modelContext.hasChanges else {
+            WordGameWriteDiagnostic.record(.dirtyMountedContext)
+            return false
+        }
+        return true
     }
 
     private func persistEvaluation(
@@ -2431,6 +2633,7 @@ struct WordGameView: View {
     ) -> WordGameGradeACK? {
         guard canUseRenderedRoundAction(authority, item: item), committedEvaluationExercise != authority.exercise else { return nil }
         guard let requirements = storageRequirements(authority: authority, card: item.card) else {
+            WordGameWriteDiagnostic.record(.storageRequirementsUnavailable)
             writeFailure = .notAttempted
             return nil
         }
@@ -2462,6 +2665,7 @@ struct WordGameView: View {
                     canCommitEvaluation(authority, item: item)
                 }
             }
+            expectedExistingCardIDs.insert(item.card.entryId)
             committedEvaluationExercise = authority.exercise
             writeFailure = nil
             sessionXp += ack.xpAwarded
@@ -2491,7 +2695,17 @@ struct WordGameView: View {
         do {
             let snapshot = try WordGameOwnedWriter.completeRound(
                 now: .now, container: modelContext.container,
-                authorize: { currentRoundCompletion(authority) && pendingCompletion == authority && !modelContext.hasChanges }
+                authorize: {
+                    guard currentRoundCompletion(authority), pendingCompletion == authority else {
+                        WordGameWriteDiagnostic.record(.staleAuthority)
+                        return false
+                    }
+                    guard !modelContext.hasChanges else {
+                        WordGameWriteDiagnostic.record(.dirtyMountedContext)
+                        return false
+                    }
+                    return true
+                }
             )
             // The previous grade is retained even if this separate bonus fails.
             // Consume the original round reward receipt only after its own save.

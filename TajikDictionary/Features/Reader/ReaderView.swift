@@ -11,11 +11,48 @@ struct ReaderWordLookupSource {
     let mode: DictionaryMode
     let generation: UUID
     let sourceVisit: UUID
+    var sourceLanguage: Language? = nil
 
     func matches(owner: WordGameLaunchOrigin?, repositoryID: ObjectIdentifier?, text: String,
-                 mode: DictionaryMode, generation: UUID, sourceVisit: UUID?, foreground: Bool) -> Bool {
+                 mode: DictionaryMode, generation: UUID, sourceVisit: UUID?, foreground: Bool,
+                 sourceLanguage: Language? = nil) -> Bool {
         foreground && sourceVisit == self.sourceVisit && owner == self.owner && repositoryID == self.repositoryID &&
-            text.utf8.elementsEqual(self.text.utf8) && mode == self.mode && generation == self.generation
+            text.utf8.elementsEqual(self.text.utf8) && mode == self.mode && generation == self.generation &&
+            self.sourceLanguage == sourceLanguage
+    }
+}
+
+/// A root cover is already an explicit owner-bound launch. The child may
+/// validate its original receipt at first mount, never replace it with a
+/// newly sampled learner. Legacy local Reader launches have no root receipt.
+enum ReaderMountAdmission {
+    static func owner(expected: WordGameLaunchOrigin?, observed: WordGameLaunchOrigin?,
+                      initialMode: DictionaryMode?, expectedDictionaryActivation: UUID?,
+                      observedDictionaryMode: DictionaryMode,
+                      observedDictionaryActivation: UUID) -> WordGameLaunchOrigin? {
+        guard let observed else { return nil }
+        guard let expected else {
+            return expectedDictionaryActivation == nil ? observed : nil
+        }
+        guard observed == expected, let initialMode else { return nil }
+        if let expectedDictionaryActivation {
+            guard observedDictionaryActivation == expectedDictionaryActivation,
+                  initialMode == observedDictionaryMode else { return nil }
+        } else {
+            guard initialMode == expected.mode else { return nil }
+        }
+        return expected
+    }
+
+    static func stillCurrent(latched: WordGameLaunchOrigin?, expected: WordGameLaunchOrigin?,
+                             observed: WordGameLaunchOrigin?, initialMode: DictionaryMode?,
+                             expectedDictionaryActivation: UUID?, observedDictionaryMode: DictionaryMode,
+                             observedDictionaryActivation: UUID) -> Bool {
+        guard let latched else { return false }
+        return owner(expected: expected, observed: observed, initialMode: initialMode,
+            expectedDictionaryActivation: expectedDictionaryActivation,
+            observedDictionaryMode: observedDictionaryMode,
+            observedDictionaryActivation: observedDictionaryActivation) == latched
     }
 }
 
@@ -31,12 +68,6 @@ enum ReaderPrivateText {
         return owner != currentOwner
     }
 }
-
-private let readerSamplePassages: [(String, String)] = [
-    ("A1 Café", "Salom! Men bugun choy va non istayman. Rahmat, bu juda mazali. Good morning, can I have tea and fresh bread please?"),
-    ("A2 Travel", "Imrӯz man ba bozor va ba istgoh meravam. Kitob dar xona ast. Today I take the bus to the station and meet my friend."),
-    ("B1 News", "Сегодня утром в городе открылась новая библиотека и современный центр обучения языкам для всех возрастов."),
-]
 
 /// A passage supplies candidate words, not learner knowledge evidence. Preserve
 /// distinct spellings rather than collapsing dictionary normalization aliases.
@@ -219,6 +250,17 @@ struct ReadLibraryView: View {
 
 @MainActor
 struct ReaderView: View {
+    let initialMode: DictionaryMode?
+    let initialLaunchOwner: WordGameLaunchOrigin?
+    let initialDictionaryActivation: UUID?
+
+    init(initialMode: DictionaryMode? = nil, initialLaunchOwner: WordGameLaunchOrigin? = nil,
+         initialDictionaryActivation: UUID? = nil) {
+        self.initialMode = initialMode
+        self.initialLaunchOwner = initialLaunchOwner
+        self.initialDictionaryActivation = initialDictionaryActivation
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dictionaryRepository) private var repository
@@ -227,8 +269,8 @@ struct ReaderView: View {
 
     @Query(sort: \ReaderDocumentRecord.updatedAt, order: .reverse) private var documents: [ReaderDocumentRecord]
 
-    @State private var selectedPreset = 0
-    @State private var sourceText = readerSamplePassages[0].1
+    @State private var selectedPreset = ReaderSamplePreset.cafe
+    @State private var sourceText = "" // exclusively private imported or edited text
     @State private var privateTextOwner: WordGameMountedOwner?
     @State private var lookupTarget: ReadingTarget?
     @State private var lookupSource: ReaderWordLookupSource?
@@ -252,16 +294,22 @@ struct ReaderView: View {
     @State private var showFileImporter = false
     @State private var importVisit: UUID?
     @State private var importing = false
-    @State private var readerMode: DictionaryMode = .tjEn
-    @State private var readerModeInitialized = false
+    @State private var readerModeOverride: DictionaryMode?
+    // On the first render, before onAppear, use the actual selected pair.
+    private var readerMode: DictionaryMode {
+        ReaderPairSelection.displayed(studyMode: sentenceOwner?.mode ?? settings.studyMode,
+                                      initialMode: initialMode, localMode: readerModeOverride)
+    }
+    private var activeSample: ReaderSamplePreset { ReaderSamplePreset.resolved(selectedPreset, for: readerMode) }
+    private var knownSourceLanguage: Language? { privateTextOwner == nil ? activeSample.language : nil }
 
     // An old private body is hidden synchronously while the mounted owner is
     // unresolved or replaced; the owner observer separately clears stored UI state.
     private var text: String {
-        guard let privateTextOwner else { return sourceText }
+        guard let privateTextOwner else { return activeSample.text }
         let current = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
         return ReaderPrivateText.visible(sourceText, owner: privateTextOwner, currentOwner: current,
-            fallback: readerSamplePassages[0].1)
+            fallback: activeSample.text)
     }
 
     var body: some View {
@@ -269,6 +317,7 @@ struct ReaderView: View {
         let renderedMountedOwner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
         let renderedText = text
         let renderedReaderMode = readerMode
+        let renderedSourceLanguage = knownSourceLanguage
         let renderedRepository = repository
         let renderedGeneration = practiceBuildGeneration
         let renderedSentenceVisit = sentenceVisit
@@ -276,15 +325,22 @@ struct ReaderView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Picker("Sample", selection: $selectedPreset) {
-                            ForEach(Array(readerSamplePassages.enumerated()), id: \.offset) { idx, item in
-                                Text(item.0).tag(idx)
+                        Picker("Sample", selection: Binding(get: { activeSample }, set: { preset in
+                            guard renderedReaderMode == readerMode, renderedGeneration == practiceBuildGeneration,
+                                  ReaderSamplePreset.available(for: readerMode).contains(preset) else { return }
+                            if let privateTextOwner {
+                                guard renderedMountedOwner == privateTextOwner,
+                                      WordGameMountedOwner.capture(settings: settings, context: modelContext,
+                                                                  origin: wordGameOrigin) == privateTextOwner else { return }
+                            }
+                            resetReaderSample(preset)
+                        })) {
+                            ForEach(ReaderSamplePreset.available(for: renderedReaderMode), id: \.self) { preset in
+                                Text(verbatim: preset.shortTitle).tag(preset)
+                                    .accessibilityLabel("\(preset.level) \(preset.language.displayName)")
                             }
                         }
                         .pickerStyle(.segmented)
-                        .onChange(of: selectedPreset) { _, idx in
-                            updateSentenceReaderText(readerSamplePassages[idx].1)
-                        }
 
                         Button {
                             guard !importing, let renderedSentenceVisit, renderedSentenceVisit == sentenceVisit,
@@ -373,6 +429,7 @@ struct ReaderView: View {
                                           lookupTarget == nil, !showGradedReader, practiceReceipt == nil,
                                           !showFileImporter, !importing, sentenceRequest == nil,
                                           text.utf8.elementsEqual(renderedText.utf8), readerMode == renderedReaderMode,
+                                          renderedSourceLanguage == knownSourceLanguage,
                                           repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
                                     else { return }
                                     rotateSentenceExplanation()
@@ -381,7 +438,8 @@ struct ReaderView: View {
                                     lookupGeneration = generation
                                     lookupSource = ReaderWordLookupSource(owner: renderedOrigin,
                                         repositoryID: ObjectIdentifier(renderedRepository), text: renderedText,
-                                        mode: renderedReaderMode, generation: generation, sourceVisit: lookupVisit)
+                                        mode: renderedReaderMode, generation: generation, sourceVisit: lookupVisit,
+                                        sourceLanguage: renderedSourceLanguage)
                                     lookupTarget = ReadingTarget(word: q)
                                 }
                             }
@@ -404,6 +462,7 @@ struct ReaderView: View {
                               sentenceReaderVisible, scenePhase == .active,
                               renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin),
                               text.utf8.elementsEqual(renderedText.utf8), readerMode == renderedReaderMode,
+                              renderedSourceLanguage == knownSourceLanguage,
                               repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
                         else { return }
                         let firstSentence = renderedText
@@ -413,7 +472,7 @@ struct ReaderView: View {
                         guard !firstSentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                         sentenceRequest = .init(owner: renderedOrigin, readerVisit: renderedSentenceVisit,
                             readerText: renderedText, sentence: firstSentence, mode: renderedReaderMode,
-                            repositoryID: ObjectIdentifier(renderedRepository))
+                            repositoryID: ObjectIdentifier(renderedRepository), sourceLanguage: renderedSourceLanguage)
                     } label: {
                         Label("Break down first sentence", systemImage: "text.magnifyingglass")
                             .frame(maxWidth: .infinity)
@@ -430,7 +489,9 @@ struct ReaderView: View {
                               lookupTarget == nil, sentenceRequest == nil, practiceReceipt == nil,
                               !showGradedReader, !showFileImporter, !importing,
                               repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository),
-                              readerMode == renderedReaderMode, text.utf8.elementsEqual(renderedText.utf8)
+                              readerMode == renderedReaderMode, text.utf8.elementsEqual(renderedText.utf8),
+                              ReaderPairSelection.canOpenGradedReader(readerMode: renderedReaderMode,
+                                                                      studyMode: renderedOrigin.mode)
                         else { return }
                         // This is the original explicit Browse admission; the
                         // Graded screen must not resample a later learner.
@@ -444,10 +505,23 @@ struct ReaderView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBordered)
-                    .disabled(renderedOrigin == nil || renderedSentenceVisit == nil || renderedRepository == nil)
+                    .disabled(renderedOrigin == nil || renderedSentenceVisit == nil || renderedRepository == nil ||
+                              !ReaderPairSelection.canOpenGradedReader(readerMode: renderedReaderMode,
+                                                                       studyMode: renderedOrigin?.mode))
+                    if let studyMode = renderedOrigin?.mode,
+                       !ReaderPairSelection.canOpenGradedReader(readerMode: renderedReaderMode, studyMode: studyMode) {
+                        if studyMode.partner != .english {
+                            Text(AppLanguage.localized("Choose an English study language first."))
+                                .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                        } else {
+                            Text(verbatim: "\(AppLanguage.localized("Choose your language pair")): \(studyMode.compactTitle)")
+                                .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                        }
+                    }
 
                     Button {
-                        guard let renderedOrigin, let renderedSentenceVisit,
+                        guard privateTextOwner != nil || ReaderSamplePreset.allowsPractice(activeSample, for: renderedReaderMode),
+                              let renderedOrigin, let renderedSentenceVisit,
                               renderedSentenceVisit == sentenceVisit, renderedOrigin == sentenceOwner,
                               readerPracticePresentationCurrent(), practiceReceipt == nil, !isBuildingDeck,
                               renderedGeneration == practiceBuildGeneration,
@@ -474,7 +548,16 @@ struct ReaderView: View {
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
                     .disabled(isBuildingDeck || renderedOrigin == nil || renderedSentenceVisit == nil ||
-                              renderedRepository == nil || renderedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                              renderedRepository == nil || renderedOrigin?.mode != renderedReaderMode ||
+                              (privateTextOwner == nil && !ReaderSamplePreset.allowsPractice(activeSample, for: renderedReaderMode)) ||
+                              renderedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    if privateTextOwner == nil, !ReaderSamplePreset.allowsPractice(activeSample, for: renderedReaderMode),
+                       let practiceSample = ReaderSamplePreset.practiceSample(for: renderedReaderMode) {
+                        Text(verbatim: "\(AppLanguage.localized("Practice")): \(practiceSample.shortTitle)")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
 
                     // Bulk save has no safe exact-owner batch writer. Keep
                     // the independently admitted Reader practice journey.
@@ -503,15 +586,18 @@ struct ReaderView: View {
                 }
             }
             .onAppear {
-                if (!readerModeInitialized) {
-                    updateSentenceReaderMode(settings.mode)
-                    readerModeInitialized = true
-                }
                 sentenceReaderVisible = true
                 if !sentenceOwnerLatched {
                     sentenceOwnerLatched = true
-                    sentenceOwner = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
-                    sentenceRepositoryID = repository.map { ObjectIdentifier($0) }
+                    let observed = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+                    sentenceOwner = ReaderMountAdmission.owner(expected: initialLaunchOwner, observed: observed,
+                        initialMode: initialMode, expectedDictionaryActivation: initialDictionaryActivation,
+                        observedDictionaryMode: settings.mode, observedDictionaryActivation: settings.dictionaryModeActivation)
+                    sentenceRepositoryID = sentenceOwner == nil ? nil : repository.map { ObjectIdentifier($0) }
+                }
+                if readerModeOverride == nil {
+                    readerModeOverride = readerMode
+                    selectedPreset = activeSample
                 }
                 if sentenceVisit == nil, sentenceReaderAuthorityCurrent() { sentenceVisit = UUID() }
             }
@@ -537,8 +623,7 @@ struct ReaderView: View {
                 // Unresolved authority hides the body without dropping unsaved
                 // text. A positively different mounted owner retires it.
                 if ReaderPrivateText.shouldDiscard(owner: privateTextOwner, currentOwner: owner) {
-                    selectedPreset = 0
-                    updateSentenceReaderText(readerSamplePassages[0].1)
+                    resetReaderSample(ReaderSamplePreset.resolved(.cafe, for: readerMode))
                     importError = nil
                     libraryError = nil
                 }
@@ -553,7 +638,7 @@ struct ReaderView: View {
             .sheet(item: $lookupTarget, onDismiss: retireWordLookup) { target in
                 if let source = lookupSource, wordLookupCurrent(source) {
                     QuickLookupSheetView(query: target.word, readerMode: source.mode,
-                        readerParentCurrent: { wordLookupCurrent(source) }, readerExpectedOwner: source.owner.owner) { _ in }
+                        readerSourceLanguage: source.sourceLanguage, readerParentCurrent: { wordLookupCurrent(source) }, readerExpectedOwner: source.owner.owner) { _ in }
                         .id(source.generation)
                 } else {
                     ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
@@ -637,7 +722,7 @@ struct ReaderView: View {
                 // @Query refreshes from persistence; do not publish an optimistic list.
                 if current(), activeLibraryRowID == row.persistentID {
                     activeLibraryRowID = nil
-                    updateSentenceReaderText(readerSamplePassages[0].1)
+                    resetReaderSample(ReaderSamplePreset.resolved(.cafe, for: readerMode))
                 }
             } else {
                 let body = try ReaderLibraryStorage.read(row, in: capturedContext.container, current: current)
@@ -680,7 +765,19 @@ struct ReaderView: View {
         updateSentenceReaderText(value, privateOwner: owner)
     }
 
-    private func updateSentenceReaderText(_ value: String, privateOwner: WordGameMountedOwner? = nil) {
+    private func resetReaderSample(_ preset: ReaderSamplePreset) {
+        if selectedPreset != preset || privateTextOwner != nil || !sourceText.isEmpty {
+            activeLibraryRowID = nil
+            practiceBuildGeneration = UUID()
+            rotateSentenceExplanation()
+            retireWordLookup()
+        }
+        selectedPreset = preset
+        sourceText = ""
+        privateTextOwner = nil
+    }
+
+    private func updateSentenceReaderText(_ value: String, privateOwner: WordGameMountedOwner) {
         if !sourceText.utf8.elementsEqual(value.utf8) || privateTextOwner != privateOwner {
             activeLibraryRowID = nil
             practiceBuildGeneration = UUID() // text A→B→A must not revive a previous draft
@@ -698,7 +795,8 @@ struct ReaderView: View {
             source.matches(owner: WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin),
                 repositoryID: repository.map { ObjectIdentifier($0) }, text: text, mode: readerMode,
                 generation: lookupGeneration, sourceVisit: sentenceVisit,
-                foreground: scenePhase == .active && UIApplication.shared.applicationState == .active)
+                foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
+                sourceLanguage: knownSourceLanguage)
     }
 
     private func retireWordLookup() {
@@ -714,7 +812,10 @@ struct ReaderView: View {
             if sentenceVisit != nil { sentenceVisit = UUID() }
             sentenceRequest = nil
         }
-        readerMode = value
+        readerModeOverride = value
+        // A mode change switches only public samples; it must not overwrite
+        // an opened library document or text the learner imported/edited.
+        selectedPreset = ReaderSamplePreset.resolved(selectedPreset, for: value)
     }
 
     private func rotateSentenceExplanation() {
@@ -724,9 +825,15 @@ struct ReaderView: View {
 
     @MainActor
     private func sentenceReaderAuthorityCurrent() -> Bool {
-        sentenceReaderVisible && scenePhase == .active && sentenceOwner != nil &&
-            sentenceOwner?.isCurrent(settings: settings, context: modelContext, origin: wordGameOrigin) == true &&
-            sentenceRepositoryID != nil && repository.map { ObjectIdentifier($0) } == sentenceRepositoryID
+        guard sentenceReaderVisible, scenePhase == .active, sentenceRepositoryID != nil,
+              repository.map({ ObjectIdentifier($0) }) == sentenceRepositoryID else { return false }
+        // The root cover's rendering is not a synchronization boundary.
+        // Every asynchronous lookup/import completion and private action must
+        // reject even a dictionary-mode A→B→A change before view recomposition.
+        let observed = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+        return ReaderMountAdmission.stillCurrent(latched: sentenceOwner, expected: initialLaunchOwner,
+            observed: observed, initialMode: initialMode, expectedDictionaryActivation: initialDictionaryActivation,
+            observedDictionaryMode: settings.mode, observedDictionaryActivation: settings.dictionaryModeActivation)
     }
 
     private func retireSentenceExplanation() {
@@ -740,7 +847,7 @@ struct ReaderView: View {
             lookupTarget == nil && !showGradedReader && practiceReceipt == nil && !showFileImporter &&
             request.matches(owner: WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin),
                 visit: sentenceVisit, readerText: text, mode: readerMode,
-                repositoryID: repository.map { ObjectIdentifier($0) })
+                repositoryID: repository.map { ObjectIdentifier($0) }, sourceLanguage: knownSourceLanguage)
     }
 
     @MainActor

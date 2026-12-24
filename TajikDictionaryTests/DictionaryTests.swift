@@ -670,6 +670,20 @@ final class DictionaryTests: XCTestCase {
         XCTAssertEqual(first.language, .tajik)
         XCTAssertEqual(first.headword, "хона")
         XCTAssertTrue(first.preview.contains("house"))
+        let heldAlias = try await repo.storedPracticeCandidates(forEntryIds: [domHit.id], mode: .tjEn)
+        XCTAssertTrue(heldAlias.isEmpty, "A stored Russian ID must not become a Tajik training card.")
+        let homeOutcome = try await repo.search(query: "хона", mode: .tjEn)
+        let home = try XCTUnwrap(homeOutcome.results.first { $0.language == .tajik && $0.headword == "хона" })
+        let exactStored = try await repo.storedPracticeCandidates(forEntryIds: [domHit.id, home.id], mode: .tjEn)
+        XCTAssertEqual(exactStored.map(\.entryId), [home.id])
+        XCTAssertEqual(exactStored.first?.headword, home.headword)
+        let exam = try await repo.examPackCandidates(examTag: "ielts", mode: .tjEn, limit: 8, canonicalizeToBase: true)
+        XCTAssertFalse(exam.isEmpty)
+        for card in exam {
+            let actual = try await repo.entry(id: card.entryId)
+            XCTAssertEqual(actual?.language, .tajik)
+            XCTAssertEqual(actual?.headword, card.headword)
+        }
 
         let candidates = [
             WordCardCandidate(entryId: 1, language: .tajik, headword: "хона", preview: "house, home, room", pos: .noun, frequency: 95, topic: "home", exampleTg: "Ин хона калон аст.", examplePartner: "This house is big."),

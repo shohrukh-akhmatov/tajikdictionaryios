@@ -202,7 +202,7 @@ final class StudyAccessTests: XCTestCase {
         let hit = SearchResult(id: 1, language: .english, headword: "books", pos: nil, preview: "китобҳо")
         func result(_ query: String, _ type: SearchMatchType) -> SearchResult? {
             DictionaryRepository.readingHit(SearchOutcome(query: query, results: [hit],
-                searchedLanguages: [.english], suggestedMode: nil, matchType: type))
+                searchedLanguages: [.english], suggestedMode: nil, matchType: type), mode: .tjEn)
         }
         XCTAssertNil(result("boo", .direct))
         XCTAssertNil(result("boox", .fuzzy))
@@ -213,9 +213,12 @@ final class StudyAccessTests: XCTestCase {
     func testReaderTranslatesUsingBundledDictionary() async throws {
         let url = try XCTUnwrap(Bundle.main.url(forResource: "dictionary", withExtension: "sqlite"))
         let repository = try DictionaryRepository(databaseURL: url)
-        let word = try await repository.readingTranslation("book", mode: .tjRu)
+        let word = try await repository.readingTranslation("book", mode: .tjEn)
         XCTAssertEqual(word?.0.entry.language, .english)
         XCTAssertFalse(word?.1.isEmpty ?? true)
+        XCTAssertFalse(word?.0.translations[.tajik]?.isEmpty ?? true)
+        let outOfPair = try await repository.readingTranslation("book", mode: .tjRu)
+        XCTAssertNil(outOfPair)
         let missing = try await repository.readingTranslation("nonexistentxyzxyz", mode: .tjEn)
         XCTAssertNil(missing)
     }
