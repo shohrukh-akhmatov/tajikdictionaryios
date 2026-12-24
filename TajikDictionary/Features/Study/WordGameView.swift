@@ -338,6 +338,8 @@ private enum WordGameWriteReason: String {
     case staleAuthority, dirtyMountedContext, invalidCandidate, duplicateProgress, missingExistingCard,
          mismatchedExistingCard, missingOrMismatchedFavorite, duplicateDailyLog,
          invalidGradeRequest, invalidDailyCounters, stageFailed, saveUnconfirmed, readbackUnconfirmed,
+         readbackDailyMismatch, readbackTimestampMismatch, readbackProgressMismatch,
+         readbackSkillMismatch, readbackIntervalMismatch, readbackFetchFailed,
          storageRequirementsUnavailable, queueStorageMismatch
 }
 
@@ -560,7 +562,8 @@ enum WordGameOwnedWriter {
     }
 
     static func grade(_ request: WordGameGradeRequest, container: ModelContainer,
-                      authorize: () -> Bool, beforeSave: () throws -> Void = {}) throws -> WordGameGradeACK {
+                      authorize: () -> Bool, beforeSave: () throws -> Void = {},
+                      beforeReadback: (Int) throws -> Void = { _ in }) throws -> WordGameGradeACK {
         guard request.responseMs >= 0,
               request.isCorrect ? request.ratingOverride != .again :
                 (request.ratingOverride == nil || request.ratingOverride == .again)
@@ -568,7 +571,7 @@ enum WordGameOwnedWriter {
             WordGameWriteDiagnostic.record(.invalidGradeRequest)
             throw WordGameOwnedWriteError.notAttempted
         }
-        let (ack, day, progress, skills) = try transaction(
+        let (ack, day, progress, skills, intervalDays, easeFactor) = try transaction(
             container: container, authorize: authorize, beforeSave: beforeSave
         ) { context in
             let card = request.card
@@ -700,24 +703,55 @@ enum WordGameOwnedWriter {
             today.studySeconds += activeSecs
             if independent { today.correctReviews += 1 }
             return (WordGameGradeACK(independentCorrect: independent, xpAwarded: xpAwarded, newlyLearned: newlyLearned),
-                    today.snapshot, saved.snapshot, skillState(saved))
+                    today.snapshot, saved.snapshot, skillState(saved), saved.intervalDays, saved.easeFactor)
         }
-        // A lost admission or failed read after save is ambiguous. Never replay this exercise.
-        let reader = ModelContext(container)
-        reader.autosaveEnabled = false
+        // Save has returned successfully. A transient read/fetch failure may
+        // recover through one additional fresh, non-writing context. Never
+        // replay the grade, never accept an approximate timestamp, never
+        // regain authority once an owner/receipt check failed.
         let key = day.dateKey
-        do {
-            let days = try reader.fetch(FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == key }))
-            guard authorize(), days.count == 1, days.first?.snapshot == day,
-                  let card = try checkedCard(request.card, context: reader, requireExisting: true,
-                                             requireFavorite: request.requireMatchingFavorite),
-                  card.snapshot == progress, skillState(card) == skills, authorize()
-            else { throw WordGameOwnedWriteError.saveUnconfirmed }
-            return ack
-        } catch {
-            WordGameWriteDiagnostic.record(.readbackUnconfirmed)
-            throw WordGameOwnedWriteError.saveUnconfirmed
+        for attempt in 0..<2 {
+            guard authorize() else {
+                WordGameWriteDiagnostic.record(.staleAuthority)
+                throw WordGameOwnedWriteError.saveUnconfirmed
+            }
+            var exact = false
+            do {
+                try beforeReadback(attempt)
+                let reader = ModelContext(container)
+                reader.autosaveEnabled = false
+                let days = try reader.fetch(FetchDescriptor<DailyStudyLog>(predicate: #Predicate { $0.dateKey == key }))
+                if days.count != 1 || days.first?.snapshot != day {
+                    WordGameWriteDiagnostic.record(.readbackDailyMismatch)
+                } else if let card = try checkedCard(request.card, context: reader, requireExisting: true,
+                                                     requireFavorite: request.requireMatchingFavorite) {
+                    let observed = card.snapshot
+                    if observed.lastReviewedAt != progress.lastReviewedAt || observed.nextReviewAt != progress.nextReviewAt {
+                        WordGameWriteDiagnostic.record(.readbackTimestampMismatch)
+                    } else if observed != progress {
+                        WordGameWriteDiagnostic.record(.readbackProgressMismatch)
+                    } else if skillState(card) != skills {
+                        WordGameWriteDiagnostic.record(.readbackSkillMismatch)
+                    } else if card.intervalDays != intervalDays || card.easeFactor != easeFactor {
+                        WordGameWriteDiagnostic.record(.readbackIntervalMismatch)
+                    } else {
+                        exact = true
+                    }
+                } else {
+                    WordGameWriteDiagnostic.record(.missingExistingCard)
+                }
+            } catch {
+                // Do not log exceptions or account/content details from storage.
+                WordGameWriteDiagnostic.record(.readbackFetchFailed)
+            }
+            guard authorize() else {
+                WordGameWriteDiagnostic.record(.staleAuthority)
+                throw WordGameOwnedWriteError.saveUnconfirmed
+            }
+            if exact { return ack }
         }
+        WordGameWriteDiagnostic.record(.readbackUnconfirmed)
+        throw WordGameOwnedWriteError.saveUnconfirmed
     }
 
     private static func skillState(_ row: FlashcardProgress) -> FsrsState {
@@ -824,6 +858,7 @@ struct WordGameView: View {
     private var priorityCardIds: [Int64] { launch.priorityCardIds }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
@@ -870,6 +905,10 @@ struct WordGameView: View {
     @State private var pendingMultipleChoice = false
     @State private var committedEvaluationExercise: UUID?
     @State private var writeFailure: WordGameOwnedWriteError?
+    // Explicit practice-only continuation has no durable write/bonus authority.
+    @State private var localPractice: WordGameLocalPracticeState?
+    @State private var localPracticeRoute: WordGameDelayedRoundAuthority?
+    @State private var localPracticeAnswer = ""
     @State private var pendingCompletion: WordGameDelayedRoundAuthority?
     @State private var committedRoundSnapshot: WordGameCommittedRoundSnapshot?
     @State private var showSentenceTranslation: Bool = false
@@ -943,7 +982,7 @@ struct WordGameView: View {
     }
 
     private var delayedRoundAuthority: WordGameDelayedRoundAuthority? {
-        guard categoryHintViewVisible, !isLoading, !roundFinished, roundLoadFailure == nil,
+        guard localPractice == nil, categoryHintViewVisible, !isLoading, !roundFinished, roundLoadFailure == nil,
               writeFailure != .saveUnconfirmed, pendingCompletion == nil,
               let receipt = readyRoundActionReceipt, receipt == activeRoundLoadReceipt,
               let scope = resolvedRoundLoadScope, scope == roundLoadScope,
@@ -970,9 +1009,21 @@ struct WordGameView: View {
         let taskKey = WordGameRoundLoadTaskKey(scope: displayedScope, visible: categoryHintViewVisible)
         return NavigationStack {
             Group {
-                if writeFailure == .saveUnconfirmed {
-                    ContentUnavailableView(AppLanguage.localized("Could not confirm saved practice. Close and reopen the round."),
-                                           systemImage: "exclamationmark.circle")
+                if let localPractice {
+                    if localPracticeRouteCurrent {
+                        localPracticeView(localPractice)
+                    } else {
+                        ContentUnavailableView(AppLanguage.localized("Could not load this practice round"),
+                                               systemImage: "exclamationmark.circle")
+                    }
+                } else if writeFailure == .saveUnconfirmed {
+                    ContentUnavailableView {
+                        Label(AppLanguage.localized("Could not confirm saved practice"), systemImage: "exclamationmark.circle")
+                    } description: {
+                        Text(AppLanguage.localized("Practice only — progress not saved"))
+                    } actions: {
+                        localContinuationButton()
+                    }
                 } else if !mountAttempted {
                     ProgressView()
                 } else if displayedScope == nil {
@@ -1005,7 +1056,7 @@ struct WordGameView: View {
                     activeGameView(item: item)
                 }
             }
-            .navigationTitle(source.title)
+            .navigationTitle(localPractice == nil ? source.title : AppLanguage.localized("Practice only"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -1020,12 +1071,12 @@ struct WordGameView: View {
                     }
                     .accessibilityLabel(AppLanguage.localized( "Close"))
                 }
-                if let displayedScope, displayedScope.readerBatch == nil {
+                if localPractice == nil, let displayedScope, displayedScope.readerBatch == nil {
                     ToolbarItem(placement: .principal) {
                         roundLanguageMenu(scope: displayedScope)
                     }
                 }
-                if displayedScope != nil && !isLoading && resolvedRoundLoadScope == displayedScope
+                if localPractice == nil && displayedScope != nil && !isLoading && resolvedRoundLoadScope == displayedScope
                     && roundLoadFailure == nil && !roundFinished && initialCount > 0 {
                     ToolbarItem(placement: .topBarTrailing) {
                         HStack(spacing: 8) {
@@ -1064,9 +1115,16 @@ struct WordGameView: View {
                 categoryHintExercise = UUID()
                 categoryHintRoundLearner = nil
             }
+            if let route = localPracticeRoute, route.scope != newScope {
+                retireLocalPractice()
+            }
             SpeechSpeaker.shared.stop()
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active, localPractice != nil { retireLocalPractice() }
+        }
         .onDisappear {
+            if localPractice != nil { retireLocalPractice() }
             readyRoundActionReceipt = nil
             activeRoundLoadReceipt = nil
             categoryHintViewVisible = false
@@ -1079,7 +1137,7 @@ struct WordGameView: View {
         Menu {
             Picker(AppLanguage.localized("Learning language"),
                    selection: Binding(get: { scope.learner.studyMode }, set: { mode in
-                guard categoryHintViewVisible, roundLoadScope == scope,
+                guard localPractice == nil, categoryHintViewVisible, roundLoadScope == scope,
                       writeFailure != .saveUnconfirmed, pendingCompletion == nil,
                       scope.readerBatch == nil, mode != scope.learner.studyMode else { return }
                 readyRoundActionReceipt = nil
@@ -1186,6 +1244,7 @@ struct WordGameView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.error)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    localContinuationButton()
                 }
                 if pendingMcGuessWindow, renderedAuthority?.scope.owner.mount.kind == .adult {
                     Button(AppLanguage.localized("I guessed")) {
@@ -2026,7 +2085,7 @@ struct WordGameView: View {
         for requestedScope: WordGameRoundLoadScope? = nil,
         retry: WordGameRoundLoadFailure? = nil
     ) async {
-        guard !Task.isCancelled, categoryHintViewVisible, writeFailure != .saveUnconfirmed,
+        guard localPractice == nil, !Task.isCancelled, categoryHintViewVisible, writeFailure != .saveUnconfirmed,
               pendingCompletion == nil, let scope = roundLoadScope else { return }
         if let requestedScope {
             guard requestedScope == scope else { return }
@@ -2678,7 +2737,7 @@ struct WordGameView: View {
     }
 
     private func currentRoundCompletion(_ authority: WordGameDelayedRoundAuthority) -> Bool {
-        !Task.isCancelled && categoryHintViewVisible && !roundFinished && writeFailure != .saveUnconfirmed &&
+        localPractice == nil && !Task.isCancelled && categoryHintViewVisible && !roundFinished && writeFailure != .saveUnconfirmed &&
             roundGeneration == authority.generation && activeRoundLoadReceipt == authority.receipt &&
             readyRoundActionReceipt == authority.receipt && roundRewardID == authority.rewardID &&
             resolvedRoundLoadScope == authority.scope && roundLoadScope == authority.scope
@@ -2730,8 +2789,152 @@ struct WordGameView: View {
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
             }
+            localContinuationButton()
         }
         .padding()
+    }
+
+    /// A failure recovery receipt is not a writer receipt. It authorizes a
+    /// one-way switch to memory-only practice for the original mounted scope.
+    private var failureRecoveryAuthority: WordGameDelayedRoundAuthority? {
+        guard localPractice == nil, writeFailure != nil, categoryHintViewVisible,
+              scenePhase == .active, !isLoading, !roundFinished, roundLoadFailure == nil,
+              let receipt = readyRoundActionReceipt, receipt == activeRoundLoadReceipt,
+              let scope = resolvedRoundLoadScope, scope == roundLoadScope,
+              let actualOwner = currentMountedOwner,
+              ProgressSummaryReceipt.sameOwner(scope.owner.mount, actualOwner),
+              let rewardID = roundRewardID else { return nil }
+        return .init(generation: roundGeneration, receipt: receipt, scope: scope,
+                     exercise: categoryHintExercise, rewardID: rewardID)
+    }
+
+    @ViewBuilder
+    private func localContinuationButton() -> some View {
+        if let authority = failureRecoveryAuthority, let failure = writeFailure {
+            Button(AppLanguage.localized("Continue without saving")) {
+                guard writeFailure == failure, failureRecoveryAuthority == authority else { return }
+                localPractice = WordGameLocalPracticeState(items: queue)
+                localPracticeRoute = authority
+                localPracticeAnswer = ""
+                // Release all durable grade and round bonus receipts. Never
+                // repeat an unconfirmed commit, even if its original reply was lost.
+                readyRoundActionReceipt = nil
+                activeRoundLoadReceipt = nil
+                roundRewardID = nil
+                pendingCompletion = nil
+                categoryHintExercise = UUID()
+                committedEvaluationExercise = nil
+                pendingMultipleChoice = false
+                pendingMcGuessWindow = false
+                answerFocused = false
+                SpeechSpeaker.shared.stop()
+            }
+            .buttonStyle(.adaptiveBordered)
+            .frame(minHeight: 44)
+        }
+    }
+
+    private var localPracticeRouteCurrent: Bool {
+        guard let route = localPracticeRoute, categoryHintViewVisible,
+              scenePhase == .active, roundGeneration == route.generation,
+              roundLoadScope == route.scope, let actualOwner = currentMountedOwner,
+              ProgressSummaryReceipt.sameOwner(route.scope.owner.mount, actualOwner) else { return false }
+        return true
+    }
+
+    private func retireLocalPractice() {
+        localPracticeRoute = nil
+        localPractice?.retire()
+        localPracticeAnswer = ""
+    }
+
+    @ViewBuilder
+    private func localPracticeView(_ practice: WordGameLocalPracticeState) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Label(AppLanguage.localized("Practice only — progress not saved"), systemImage: "exclamationmark.circle")
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.textSecondary)
+                Text(AppLanguage.localized("Earlier confirmed progress is kept. No further progress or rewards are recorded."))
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.textSecondary)
+
+                if let item = practice.current, let step = practice.step {
+                    AppCard {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let prompt = item.clozePrompt {
+                                Text(verbatim: prompt.prefix + " ____ " + prompt.suffix)
+                                    .font(.title3.weight(.semibold))
+                                Text(AppLanguage.localized("Type the missing phrase"))
+                                    .font(.caption)
+                            } else {
+                                Text(verbatim: item.card.headword)
+                                    .font(.title3.weight(.semibold))
+                                Text(AppLanguage.localized("Type the translation"))
+                                    .font(.caption)
+                            }
+                        }
+                        .padding(16)
+                    }
+
+                    if let feedback = practice.feedback {
+                        if feedback != .revealed {
+                            Text(feedback == .correct ? AppLanguage.localized("Correct") : AppLanguage.localized("Incorrect"))
+                                .font(.headline)
+                        }
+                        Text(verbatim: item.buildTarget)
+                            .font(.title3.weight(.semibold))
+                        Button(AppLanguage.localized("Next")) {
+                            if localPractice?.advance(step: step, authorized: localPracticeRouteCurrent) == true {
+                                localPracticeAnswer = ""
+                            }
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                        .frame(minHeight: 44)
+                    } else {
+                        if item.clozePrompt == nil, item.challengeKind == .multipleChoice, item.choices.count >= 2 {
+                            ForEach(item.choices, id: \.self) { choice in
+                                Button {
+                                    _ = localPractice?.answer(choice, step: step, authorized: localPracticeRouteCurrent)
+                                } label: {
+                                    Text(verbatim: choice)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                }
+                                .buttonStyle(.adaptiveBordered)
+                            }
+                        } else {
+                            TextField(AppLanguage.localized("Type answer…"), text: $localPracticeAnswer)
+                                .textFieldStyle(.roundedBorder)
+                                .autocorrectionDisabled()
+                                .frame(minHeight: 44)
+                            Button(AppLanguage.localized("Check")) {
+                                _ = localPractice?.answer(localPracticeAnswer, step: step, authorized: localPracticeRouteCurrent)
+                            }
+                            .buttonStyle(.adaptiveBorderedProminent)
+                            .frame(minHeight: 44)
+                            .disabled(localPracticeAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        Button(AppLanguage.localized("Show answer")) {
+                            _ = localPractice?.reveal(step: step, authorized: localPracticeRouteCurrent)
+                        }
+                        .buttonStyle(.adaptiveBordered)
+                        .frame(minHeight: 44)
+                    }
+                } else {
+                    // A failed round bonus has no remaining exercise; never
+                    // award a synthetic completion or repeat previous grades.
+                    Button(AppLanguage.localized("Done")) {
+                        guard localPracticeRouteCurrent else { return }
+                        retireLocalPractice()
+                        dismiss()
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
+                    .frame(minHeight: 44)
+                }
+            }
+            .padding()
+        }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func resetCardInputs() {
@@ -2822,6 +3025,50 @@ struct WordGameView: View {
     private func elapsedMs() -> Int64 {
         Int64(max(0, Date.now.timeIntervalSince(cardPresentedAt) * 1000))
     }
+}
+
+/// Memory-only exercise progression. There is deliberately no writer, XP,
+/// reviewed-word count, streak, profile preference or completion dependency.
+struct WordGameLocalPracticeState {
+    enum Feedback: Equatable { case correct, incorrect, revealed }
+    private let items: [GameRoundItem]
+    private var index = 0
+    private(set) var step: UUID?
+    private(set) var feedback: Feedback?
+
+    init(items: [GameRoundItem]) {
+        self.items = items
+        self.step = items.isEmpty ? nil : UUID()
+    }
+
+    var current: GameRoundItem? {
+        guard step != nil, items.indices.contains(index) else { return nil }
+        return items[index]
+    }
+
+    mutating func answer(_ input: String, step expected: UUID, authorized: Bool) -> Bool {
+        guard authorized, step == expected, feedback == nil, let item = current,
+              !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        feedback = WordGameEngine.checkTypedAnswer(input: input, target: item.buildTarget,
+            acceptedAnswers: item.acceptedAnswers) == .exact ? .correct : .incorrect
+        return true
+    }
+
+    mutating func reveal(step expected: UUID, authorized: Bool) -> Bool {
+        guard authorized, step == expected, feedback == nil, current != nil else { return false }
+        feedback = .revealed
+        return true
+    }
+
+    mutating func advance(step expected: UUID, authorized: Bool) -> Bool {
+        guard authorized, step == expected, feedback != nil, current != nil else { return false }
+        index += 1
+        feedback = nil
+        step = items.indices.contains(index) ? UUID() : nil
+        return true
+    }
+
+    mutating func retire() { step = nil; feedback = nil }
 }
 
 @MainActor

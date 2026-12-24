@@ -85,6 +85,53 @@ final class WordGameOptionalRoundReadTests: XCTestCase {
         XCTAssertNotEqual(first, back)
     }
 
+    func testLocalOnlyPracticeCannotReplayOrAdvanceWithStaleRouteAndNeverWritesLedger() throws {
+        let container = try ModelContainer(for: FlashcardProgress.self, DailyStudyLog.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        context.insert(FlashcardProgress(entryId: 9, lang: "tg", headword: "китоб", preview: "book",
+                                         repetitions: 3))
+        let prior = DailyStudyLog(dateKey: "2026-12-24")
+        prior.wordsReviewed = 4
+        prior.wordsLearned = 2
+        prior.xpEarned = 16
+        context.insert(prior)
+        try context.save()
+        let card = WordCardCandidate(entryId: 9, language: .tajik, headword: "китоб",
+            preview: "book", pos: .noun, frequency: 1, topic: nil, exampleTg: nil, examplePartner: nil)
+        let item = GameRoundItem(card: card, challengeKind: .typing, choices: [], tiles: [],
+            clozeSentence: nil, isNewWord: false, targetAnswer: "book", buildTarget: "book",
+            acceptedAnswers: ["book"])
+        var practice = WordGameLocalPracticeState(items: [item, item])
+        let first = try XCTUnwrap(practice.step)
+        XCTAssertFalse(practice.answer("book", step: first, authorized: false))
+        XCTAssertFalse(practice.advance(step: first, authorized: true))
+        XCTAssertTrue(practice.answer("book", step: first, authorized: true))
+        XCTAssertEqual(practice.feedback, .correct)
+        XCTAssertFalse(practice.answer("book", step: first, authorized: true))
+        XCTAssertTrue(practice.advance(step: first, authorized: true))
+        let second = try XCTUnwrap(practice.step)
+        XCTAssertNotEqual(first, second)
+        XCTAssertFalse(practice.reveal(step: first, authorized: true))
+        XCTAssertTrue(practice.reveal(step: second, authorized: true))
+        XCTAssertEqual(practice.feedback, .revealed)
+        XCTAssertTrue(practice.advance(step: second, authorized: true))
+        XCTAssertNil(practice.current)
+        XCTAssertNil(practice.step)
+        XCTAssertFalse(practice.advance(step: second, authorized: true))
+        var retired = WordGameLocalPracticeState(items: [item])
+        let blocked = try XCTUnwrap(retired.step)
+        retired.retire()
+        XCTAssertFalse(retired.answer("book", step: blocked, authorized: true))
+        let read = ModelContext(container)
+        XCTAssertEqual(try read.fetch(FetchDescriptor<FlashcardProgress>()).first?.repetitions, 3)
+        let unchanged = try XCTUnwrap(read.fetch(FetchDescriptor<DailyStudyLog>()).first)
+        XCTAssertEqual(unchanged.wordsReviewed, 4)
+        XCTAssertEqual(unchanged.wordsLearned, 2)
+        XCTAssertEqual(unchanged.xpEarned, 16)
+        XCTAssertEqual(unchanged.roundsCompleted, 0)
+    }
+
     func testSnapshotUsesOnlyCapturedRowsAndRejectsDuplicateProgress() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let known = WordProgressSnapshot(entryId: 1, stabilityDays: 5, nextReviewAt: now, isKnownSkipped: true)

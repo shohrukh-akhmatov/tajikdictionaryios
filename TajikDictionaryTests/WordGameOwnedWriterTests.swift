@@ -56,6 +56,75 @@ final class WordGameOwnedWriterTests: XCTestCase {
         XCTAssertEqual(day.correctReviews, 0)
     }
 
+    func testFractionalDateGradeReadbackRetainsExactPersistedTimeAndFSRSValues() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        let candidate = card(57)
+        let fractional = now.addingTimeInterval(0.123456789)
+        let request = WordGameGradeRequest(card: candidate, isCorrect: true,
+            usedHintOrNearMiss: false, responseMs: 2000, wasRetriedInRound: false,
+            skill: .production, confidence: nil, isCollocation: false, isFormPrompt: true,
+            ratingOverride: .good, sessionID: "fixture-round", actualText: "",
+            requireExistingCard: false, requireMatchingFavorite: false, now: fractional)
+        _ = try WordGameOwnedWriter.grade(request, container: container, authorize: { true })
+        let persisted = try XCTUnwrap(try reader(container).fetch(FetchDescriptor<FlashcardProgress>()).first)
+        let fsrs = FsrsScheduler.review(current: FsrsState(), rating: .good, elapsedDays: 0,
+            now: fractional, context: ReviewContext(skill: .production, isFormPrompt: true,
+                                                     grantsIndependentSkillEvidence: true))
+        XCTAssertEqual(persisted.lastReviewedAt, fractional)
+        XCTAssertEqual(persisted.nextReviewAt, fsrs.nextReviewAt)
+        XCTAssertEqual(persisted.stabilityDays, fsrs.state.stabilityDays)
+        XCTAssertEqual(persisted.difficulty, fsrs.state.difficulty)
+        XCTAssertEqual(persisted.intervalDays, max(1, fsrs.intervalDays))
+    }
+
+    func testTransientReadbackFailureRecoversOnlyAnExactCommittedGradeWithoutAnotherWrite() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        var readAttempts: [Int] = []
+        var staged = 0
+        _ = try WordGameOwnedWriter.grade(request(card(58)), container: container, authorize: { true },
+            beforeSave: { staged += 1 }, beforeReadback: { attempt in
+                readAttempts.append(attempt)
+                if attempt == 0 { throw Abort.beforeSave }
+            })
+        XCTAssertEqual(readAttempts, [0, 1])
+        XCTAssertEqual(staged, 1)
+        let fresh = reader(container)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<FlashcardProgress>()).count, 1)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<DailyStudyLog>()).first?.wordsReviewed, 1)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<ErrorEventRecord>()).count, 1)
+    }
+
+    func testTimestampMismatchNeverBecomesApproximateSuccessAndNeverRegrades() throws {
+        let url = try fileURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let container = try makeContainer(url)
+        var readAttempts: [Int] = []
+        var staged = 0
+        XCTAssertThrowsError(try WordGameOwnedWriter.grade(request(card(59), correct: true),
+            container: container, authorize: { true }, beforeSave: { staged += 1 },
+            beforeReadback: { attempt in
+                readAttempts.append(attempt)
+                if attempt == 0 {
+                    let external = self.reader(container)
+                    let row = try XCTUnwrap(try external.fetch(FetchDescriptor<FlashcardProgress>()).first)
+                    row.nextReviewAt = row.nextReviewAt.addingTimeInterval(0.00001)
+                    try external.save()
+                }
+            })) {
+            XCTAssertEqual($0 as? WordGameOwnedWriteError, .saveUnconfirmed)
+        }
+        XCTAssertEqual(readAttempts, [0, 1])
+        XCTAssertEqual(staged, 1)
+        let fresh = reader(container)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<FlashcardProgress>()).count, 1)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<DailyStudyLog>()).first?.wordsReviewed, 1)
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<DailyStudyLog>()).first?.correctReviews, 1)
+    }
+
     func testOwnerLossAfterSaveIsUnconfirmedAndOriginalGradeRemains() throws {
         let url = try fileURL()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

@@ -187,6 +187,7 @@ struct YouView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var backupMountedOrigin
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query private var flashcards: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
 
@@ -290,9 +291,15 @@ struct YouView: View {
                 }
 
                 Section(AppLanguage.localized("you_evidence_title")) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 16) { skillCounts(evidence) }.fixedSize(horizontal: true, vertical: false)
-                        VStack(alignment: .leading, spacing: 12) { skillCounts(evidence) }
+                    Group {
+                        if dynamicTypeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 12) { skillCounts(evidence) }
+                        } else {
+                            // Share available width instead of each caption’s
+                            // ideal width. Align each column’s first (numeric)
+                            // text baseline even when a localized caption wraps.
+                            HStack(alignment: .firstTextBaseline, spacing: 12) { skillCounts(evidence) }
+                        }
                     }
                     .padding(.vertical, 4)
                 }
@@ -624,14 +631,18 @@ struct YouView: View {
     }
 
     private func skillStat(_ title: String, _ count: Int) -> some View {
-        VStack(spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             Text("\(count)")
-                .font(.title3.bold())
+                .font(.title3.bold().monospacedDigit())
                 .foregroundStyle(AppTheme.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .combine)
     }
 

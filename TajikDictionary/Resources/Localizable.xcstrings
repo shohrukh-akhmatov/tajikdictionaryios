@@ -1,6 +1,151 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Continue without saving": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue without saving"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжить без сохранения"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бе сабт идома додан"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saqlamasdan davom etish"
+          }
+        }
+      }
+    },
+    "Could not confirm saved practice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm saved practice"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить сохранение тренировки"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сабти машқ тасдиқ нашуд"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mashq saqlanganini tasdiqlab bo‘lmadi"
+          }
+        }
+      }
+    },
+    "Earlier confirmed progress is kept. No further progress or rewards are recorded.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Earlier confirmed progress is kept. No further progress or rewards are recorded."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ранее подтверждённый прогресс сохранён. Дальнейший прогресс и награды не записываются."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пешрафти қаблан тасдиқшуда нигоҳ дошта мешавад. Пешрафт ва мукофотҳои минбаъда сабт намешаванд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avval tasdiqlangan natijalar saqlanadi. Keyingi natijalar va mukofotlar qayd etilmaydi."
+          }
+        }
+      }
+    },
+    "Practice only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Practice only"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Только практика"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Танҳо машқ"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faqat mashq"
+          }
+        }
+      }
+    },
+    "Practice only — progress not saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Practice only — progress not saved"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Только практика — прогресс не сохраняется"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Танҳо машқ — пешрафт сабт намешавад"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faqat mashq — natijalar saqlanmaydi"
+          }
+        }
+      }
+    },
     "": {},
     "\"%@\"": {
       "localizations": {
