@@ -77,6 +77,25 @@ struct GradedReaderLaunchReceipt: Equatable {
     }
 }
 
+/// Public read-only lookup is not the registered phrase/quiz/narration receipt.
+struct GradedStoryWordLookupAuthority: Equatable {
+    let launchID: UUID
+    let owner: WordGameLaunchOrigin
+    let repositoryID: ObjectIdentifier
+    let publicReadOnly: Bool
+
+    static func publicGuest(original: GradedReaderPublicLaunchReceipt?, mounted: GradedReaderPublicLaunchReceipt?,
+                            registeredLaunchAbsent: Bool, owner observed: WordGameLaunchOrigin?,
+                            repositoryID: ObjectIdentifier?, mode: DictionaryMode,
+                            foreground: Bool, catalogConfirmed: Bool) -> Self? {
+        guard foreground, catalogConfirmed, registeredLaunchAbsent,
+              let original, original == mounted, original.admits(owner: observed, repositoryID: repositoryID),
+              original.owner.mode == mode, mode.partner == .english else { return nil }
+        return .init(launchID: original.id, owner: original.owner, repositoryID: original.repositoryID,
+                     publicReadOnly: true)
+    }
+}
+
 struct GradedStoryLookupSource: Equatable {
     let launchID: UUID
     let owner: WordGameLaunchOrigin
@@ -87,11 +106,13 @@ struct GradedStoryLookupSource: Equatable {
     let word: [UInt8]
     let repositoryID: ObjectIdentifier
     let mode: DictionaryMode
+    var publicReadOnly = false
 
     func matches(launchID: UUID?, owner: WordGameLaunchOrigin?, storyVisit: UUID, generation: UUID,
                  storyID: String?, prose: String?, word: String?, repositoryID: ObjectIdentifier?,
-                 mode: DictionaryMode, foreground: Bool, phraseMode: Bool) -> Bool {
-        foreground && !phraseMode && self.launchID == launchID && self.owner == owner &&
+                 mode: DictionaryMode, foreground: Bool, phraseMode: Bool, publicReadOnly: Bool = false) -> Bool {
+        foreground && !phraseMode && self.publicReadOnly == publicReadOnly &&
+            self.launchID == launchID && self.owner == owner &&
             self.storyVisit == storyVisit && self.generation == generation &&
             storyID.map { Array($0.utf8) == self.storyID } == true &&
             prose.map { Array($0.utf8) == self.prose } == true &&
@@ -242,15 +263,28 @@ struct GradedReaderView: View {
         return matches.count == 1 && matches.first?.text.utf8.elementsEqual(story.text.utf8) == true
     }
 
+    private func currentWordLookupAuthority() -> GradedStoryWordLookupAuthority? {
+        if publicRouteRequested {
+            return .publicGuest(original: publicLaunchReceipt, mounted: mountedPublicReceipt,
+                registeredLaunchAbsent: launchReceipt == nil && mountedLaunchReceipt == nil && mountedStoryOwner == nil,
+                owner: narrationOwner, repositoryID: repository.map { ObjectIdentifier($0) },
+                mode: settings.studyMode, foreground: gradedReaderVisible && scenePhase == .active &&
+                    UIApplication.shared.applicationState == .active, catalogConfirmed: narrationCatalogConfirmed)
+        }
+        guard lookupAuthorityCurrent(), let receipt = mountedLaunchReceipt else { return nil }
+        return .init(launchID: receipt.id, owner: receipt.owner, repositoryID: receipt.repositoryID,
+                     publicReadOnly: false)
+    }
+
     private func gradedLookupCurrent(_ source: GradedStoryLookupSource) -> Bool {
-        guard lookupAuthorityCurrent(), lookupSource == source, let story = selectedStory,
+        guard let authority = currentWordLookupAuthority(), lookupSource == source, let story = selectedStory,
               exactCurrentStory(story), let lookupTarget else { return false }
-        return source.matches(launchID: mountedLaunchReceipt?.id, owner: narrationOwner,
+        return source.matches(launchID: authority.launchID, owner: narrationOwner,
             storyVisit: lookupStoryVisit, generation: lookupGeneration,
             storyID: story.id, prose: story.text, word: lookupTarget.word,
             repositoryID: repository.map { ObjectIdentifier($0) }, mode: settings.studyMode,
             foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
-            phraseMode: phraseMode)
+            phraseMode: phraseMode, publicReadOnly: authority.publicReadOnly)
     }
 
     private func retireGradedLookup(rotateStory: Bool = false) {
@@ -348,7 +382,8 @@ struct GradedReaderView: View {
             .sheet(item: $lookupTarget, onDismiss: { retireGradedLookup() }) { target in
                 if let source = lookupSource, gradedLookupCurrent(source) {
                     QuickLookupSheetView(query: target.word, readerMode: source.mode,
-                        readerSourceLanguage: .english, readerParentCurrent: { gradedLookupCurrent(source) }, readerExpectedOwner: source.owner.owner) { _ in }
+                        readerSourceLanguage: .english, readerParentCurrent: { gradedLookupCurrent(source) },
+                        readerExpectedOwner: source.owner.owner, readerPublicReadOnly: source.publicReadOnly) { _ in }
                         .id(source.generation)
                 } else {
                     ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
@@ -367,7 +402,7 @@ struct GradedReaderView: View {
                             mountedPublicReceipt = publicReceipt
                         }
                         // Never set mountedStoryOwner or mountedLaunchReceipt for
-                        // this route: no personal counts, narration, lookup or writes.
+                        // this route: no personal counts, narration or writes; word lookup has its own receipt.
                     } else if let receipt = launchReceipt {
                         if receipt.admits(owner: observed, repositoryID: repository.map { ObjectIdentifier($0) }) {
                             mountedStoryOwner = receipt.owner
@@ -557,7 +592,8 @@ struct GradedReaderView: View {
         let renderedLookupVisit = lookupStoryVisit
         let renderedLookupGeneration = lookupGeneration
         let renderedLookupMode = settings.studyMode
-        let canLookup = lookupAuthorityCurrent() && exactCurrentStory(story)
+        let renderedWordAuthority = currentWordLookupAuthority()
+        let canLookup = renderedWordAuthority != nil && exactCurrentStory(story)
         let hasNarrationInput = !publicRouteRequested &&
             bundledNarrationText(for: story, voice: Self.narrationVoice()) != nil
         let canListen = hasNarrationInput && renderedOrigin != nil
@@ -609,6 +645,12 @@ struct GradedReaderView: View {
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
 
+                        if publicRouteRequested && canLookup {
+                            ReaderAllowanceLabel()
+                            Text(AppLanguage.localized("Tap Word Lookup"))
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
                         if !publicRouteRequested {
                             if !phraseMode {
                                 if canLookup { ReaderAllowanceLabel() }
@@ -669,7 +711,7 @@ struct GradedReaderView: View {
                 }
 
                 AppCard(cornerRadius: 18) {
-                    if publicRouteRequested {
+                    if publicRouteRequested && !canLookup {
                         Text(story.text)
                             .font(.system(size: publicProseSize * settings.fontScale.multiplier, design: .serif))
                             .foregroundStyle(AppTheme.textPrimary)
@@ -682,10 +724,13 @@ struct GradedReaderView: View {
                             spanStart: canShowOwnedStoryState ? spanStart : nil,
                             spanEnd: canShowOwnedStoryState ? spanEnd : nil,
                             fontScale: settings.fontScale.multiplier,
+                            tapScope: .init(owner: renderedWordAuthority?.owner,
+                                repositoryID: renderedWordAuthority?.repositoryID, visit: renderedLookupVisit,
+                                generation: renderedLookupGeneration, mode: renderedLookupMode, sourceLanguage: .english,
+                                phraseGeneration: renderedPhraseGeneration, publicReadOnly: renderedWordAuthority?.publicReadOnly == true),
                             onTokenTap: { idx, raw in
-                                guard !publicRouteRequested else { return }
                                 if phraseMode {
-                                    guard canShowOwnedStoryState, gradedReaderVisible, scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                    guard !publicRouteRequested, canShowOwnedStoryState, gradedReaderVisible, scenePhase == .active, UIApplication.shared.applicationState == .active,
                                           renderedLookupVisit == lookupStoryVisit, renderedPhraseGeneration == phraseSelectionGeneration,
                                           exactCurrentStory(story), GradedPhraseSelection.tokenMatches(prose: story.text, index: idx, raw: raw)
                                     else { return }
@@ -703,18 +748,19 @@ struct GradedReaderView: View {
                                 } else {
                                     let lookup = raw.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
                                     guard !lookup.isEmpty, lookupTarget == nil,
-                                          let owner = renderedLookupOwner, let receipt = renderedLookupLaunch,
-                                          receipt == mountedLaunchReceipt, owner == mountedStoryOwner,
+                                          let authority = renderedWordAuthority, authority == currentWordLookupAuthority(),
                                           renderedLookupVisit == lookupStoryVisit, renderedLookupGeneration == lookupGeneration,
-                                          renderedLookupMode == settings.studyMode, lookupAuthorityCurrent(),
-                                          exactCurrentStory(story), !phraseMode else { return }
+                                          renderedLookupMode == settings.studyMode,
+                                          exactCurrentStory(story), !phraseMode,
+                                          GradedPhraseSelection.tokenMatches(prose: story.text, index: idx, raw: raw) else { return }
                                     retireStoryNarrationVisit() // existing stop-before-lookup behavior
                                     let generation = UUID()
                                     lookupGeneration = generation
-                                    lookupSource = GradedStoryLookupSource(launchID: receipt.id, owner: owner,
+                                    lookupSource = GradedStoryLookupSource(launchID: authority.launchID, owner: authority.owner,
                                         storyVisit: renderedLookupVisit, generation: generation,
                                         storyID: Array(story.id.utf8), prose: Array(story.text.utf8), word: Array(lookup.utf8),
-                                        repositoryID: receipt.repositoryID, mode: renderedLookupMode)
+                                        repositoryID: authority.repositoryID, mode: renderedLookupMode,
+                                        publicReadOnly: authority.publicReadOnly)
                                     lookupTarget = ReadingTarget(word: lookup)
                                 }
                             }

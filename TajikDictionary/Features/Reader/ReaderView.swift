@@ -420,7 +420,10 @@ struct ReaderView: View {
                         BookProseTextView(
                             rawText: text,
                             fontScale: settings.fontScale.multiplier,
-                            onTokenTap: { _, tok in
+                            tapScope: .init(owner: renderedOrigin, repositoryID: renderedRepository.map { ObjectIdentifier($0) },
+                                visit: renderedSentenceVisit, generation: renderedGeneration, mode: renderedReaderMode,
+                                sourceLanguage: renderedSourceLanguage),
+                            onTokenTap: { index, tok in
                                 let q = tok.trimmingCharacters(in: .punctuationCharacters)
                                 if !q.isEmpty {
                                     guard let renderedOrigin, let renderedRepository, let renderedSentenceVisit,
@@ -428,7 +431,9 @@ struct ReaderView: View {
                                           sentenceReaderAuthorityCurrent(), UIApplication.shared.applicationState == .active,
                                           lookupTarget == nil, !showGradedReader, practiceReceipt == nil,
                                           !showFileImporter, !importing, sentenceRequest == nil,
-                                          text.utf8.elementsEqual(renderedText.utf8), readerMode == renderedReaderMode,
+                                          text.utf8.elementsEqual(renderedText.utf8),
+                                          GradedPhraseSelection.tokenMatches(prose: renderedText, index: index, raw: tok),
+                                          readerMode == renderedReaderMode,
                                           renderedSourceLanguage == knownSourceLanguage,
                                           repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
                                     else { return }
@@ -921,22 +926,60 @@ struct ReaderView: View {
 
 }
 
+/// Material Reader route/input changes retire pending delayed gestures;
+/// ordinary rendering updates keep the exact same generation.
+struct BookProseTapScope: Equatable {
+    let owner: WordGameLaunchOrigin?
+    let repositoryID: ObjectIdentifier?
+    let visit: UUID?
+    let generation: UUID
+    let mode: DictionaryMode
+    var sourceLanguage: Language? = nil
+    var phraseGeneration: UUID? = nil
+    var publicReadOnly = false
+}
+
+struct BookProseTapGeneration {
+    private(set) var revision = UUID()
+    private var scope: BookProseTapScope
+    private var text: String
+    private var fontScale: CGFloat
+    private var proseSize: CGFloat
+
+    init(scope: BookProseTapScope, text: String, fontScale: CGFloat, proseSize: CGFloat) {
+        self.scope = scope; self.text = text; self.fontScale = fontScale; self.proseSize = proseSize
+    }
+    mutating func update(scope: BookProseTapScope, text: String, fontScale: CGFloat, proseSize: CGFloat) -> Bool {
+        guard self.scope != scope || !self.text.utf8.elementsEqual(text.utf8) ||
+              self.fontScale != fontScale || self.proseSize != proseSize else { return false }
+        self.scope = scope; self.text = text; self.fontScale = fontScale; self.proseSize = proseSize
+        revision = UUID()
+        return true
+    }
+    func admits(_ captured: UUID) -> Bool {
+        revision == captured && scope.owner != nil && scope.repositoryID != nil && scope.visit != nil
+    }
+}
+
 struct BookProseTextView: UIViewRepresentable {
     let rawText: String
     var spanStart: Int? = nil
     var spanEnd: Int? = nil
     var fontScale: CGFloat = 1.0
+    let tapScope: BookProseTapScope
     @ScaledMetric(relativeTo: .body) private var proseSize: CGFloat = 18
     let onTokenTap: (Int, String) -> Void
 
     private static let tokenIndexKey = NSAttributedString.Key("ReaderTokenIndex")
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onTokenTap: onTokenTap)
+        Coordinator(onTokenTap: onTokenTap,
+            generation: .init(scope: tapScope, text: rawText, fontScale: fontScale, proseSize: proseSize))
     }
 
     func makeUIView(context: Context) -> UITextView {
-        let tv = UITextView()
+        // Hit testing uses TextKit 1. Avoid a layout-manager migration on the first tap.
+        let tv = UITextView(usingTextLayoutManager: false)
         tv.isEditable = false
         tv.isScrollEnabled = false
         tv.isSelectable = false
@@ -957,11 +1000,13 @@ struct BookProseTextView: UIViewRepresentable {
         // recognizer by default. Without this, one double tap fires three callbacks
         // (two single taps + the double tap) and launches two lookup tasks.
         singleTap.require(toFail: doubleTap)
+        context.coordinator.installTapRecognizers([singleTap, doubleTap])
 
         return tv
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
+        context.coordinator.updateTapScope(tapScope, text: rawText, fontScale: fontScale, proseSize: proseSize)
         context.coordinator.onTokenTap = onTokenTap
         let (attributed, tokens) = buildAttributedText()
         context.coordinator.tokens = tokens
@@ -1016,35 +1061,71 @@ struct BookProseTextView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onTokenTap: (Int, String) -> Void
         var tokens: [String] = []
+        private var generation: BookProseTapGeneration
+        private var tapRecognizers: [UITapGestureRecognizer] = []
+        private struct Start { let revision: UUID; let bounds: CGSize }
+        private var pending: [ObjectIdentifier: Start] = [:]
 
-        init(onTokenTap: @escaping (Int, String) -> Void) {
+        init(onTokenTap: @escaping (Int, String) -> Void, generation: BookProseTapGeneration) {
             self.onTokenTap = onTokenTap
+            self.generation = generation
+        }
+
+        func installTapRecognizers(_ recognizers: [UITapGestureRecognizer]) {
+            tapRecognizers = recognizers
+            for recognizer in recognizers { recognizer.delegate = self }
+        }
+
+        func updateTapScope(_ scope: BookProseTapScope, text: String, fontScale: CGFloat, proseSize: CGFloat) {
+            guard generation.update(scope: scope, text: text, fontScale: fontScale, proseSize: proseSize) else { return }
+            pending.removeAll()
+            // Cancel only our own gesture sequences, including a delayed
+            // single tap waiting for the old double-tap recognizer.
+            for recognizer in tapRecognizers { recognizer.isEnabled = false }
+            for recognizer in tapRecognizers { recognizer.isEnabled = true }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard tapRecognizers.contains(where: { $0 === gestureRecognizer }),
+                  generation.admits(generation.revision), let view = gestureRecognizer.view else { return false }
+            pending[ObjectIdentifier(gestureRecognizer)] = .init(revision: generation.revision, bounds: view.bounds.size)
+            return true
         }
 
         @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
-            guard recognizer.state == .ended, let tv = recognizer.view as? UITextView else { return }
+            guard recognizer.state == .ended, let tv = recognizer.view as? UITextView,
+                  let start = pending.removeValue(forKey: ObjectIdentifier(recognizer)),
+                  generation.admits(start.revision), start.bounds == tv.bounds.size else { return }
             let location = recognizer.location(in: tv)
-            let layoutManager = tv.layoutManager
             var pos = location
             pos.x -= tv.textContainerInset.left
             pos.y -= tv.textContainerInset.top
+            guard let hit = Self.tokenHit(at: pos, in: tv, tokens: tokens) else { return }
+            onTokenTap(hit.index, hit.word)
+        }
+
+        /// Coordinate in the text container. The nearest insertion point may
+        /// belong to the next whitespace rather than the glyph actually hit.
+        static func tokenHit(at pos: CGPoint, in tv: UITextView, tokens: [String]) -> (index: Int, word: String)? {
+            let layoutManager = tv.layoutManager
+            layoutManager.ensureLayout(for: tv.textContainer)
             let glyph = layoutManager.glyphIndex(for: pos, in: tv.textContainer)
             guard glyph < layoutManager.numberOfGlyphs,
                   layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1),
-                                             in: tv.textContainer).contains(pos) else { return }
-            let charIndex = layoutManager.characterIndex(
-                for: pos,
-                in: tv.textContainer,
-                fractionOfDistanceBetweenInsertionPoints: nil
-            )
-            guard charIndex < tv.attributedText.length else { return }
-            if let idx = tv.attributedText.attribute(BookProseTextView.tokenIndexKey, at: charIndex, effectiveRange: nil) as? Int,
-               idx >= 0, idx < tokens.count {
-                onTokenTap(idx, tokens[idx])
-            }
+                                             in: tv.textContainer).contains(pos),
+                  let attributed = tv.attributedText else { return nil }
+            let charIndex = layoutManager.characterIndexForGlyph(at: glyph)
+            guard charIndex < attributed.length else { return nil }
+            var tokenRange = NSRange()
+            guard let idx = attributed.attribute(BookProseTextView.tokenIndexKey, at: charIndex,
+                                                  effectiveRange: &tokenRange) as? Int,
+                  tokens.indices.contains(idx),
+                  (attributed.string as NSString).substring(with: tokenRange).utf8.elementsEqual(tokens[idx].utf8)
+            else { return nil }
+            return (idx, tokens[idx])
         }
     }
 }

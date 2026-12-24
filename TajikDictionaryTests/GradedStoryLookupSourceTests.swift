@@ -21,6 +21,53 @@ final class GradedStoryLookupSourceTests: XCTestCase {
         XCTAssertFalse(receipt.admits(owner: owner, repositoryID: nil))
     }
 
+    func testAdmittedPublicGuestGetsOnlyReadOnlyLookupAuthority() {
+        let settings = NSObject(), context = NSObject(), repository = NSObject(), otherRepo = NSObject()
+        let local = WordGameLaunchOrigin(owner: .init(settingsID: ObjectIdentifier(settings),
+            profileID: "fixture", createdAtMs: 1, kind: .adult, activation: UUID(),
+            contextID: ObjectIdentifier(context), containerID: ObjectIdentifier(context)),
+            practiceSessionID: UUID(), mode: .tjEn)
+        let original = GradedReaderPublicLaunchReceipt(id: UUID(), owner: local,
+            readerVisit: UUID(), parentVisit: UUID(), repositoryID: ObjectIdentifier(repository))
+        let replacement = GradedReaderPublicLaunchReceipt(id: UUID(), owner: local,
+            readerVisit: original.readerVisit, parentVisit: original.parentVisit, repositoryID: original.repositoryID)
+        func admit(mounted: GradedReaderPublicLaunchReceipt? = nil, missingMount: Bool = false,
+                   owner: WordGameLaunchOrigin? = nil, ownerMissing: Bool = false,
+                   repo: ObjectIdentifier? = nil, mode: DictionaryMode = .tjEn,
+                   registeredAbsent: Bool = true, foreground: Bool = true, catalog: Bool = true) -> GradedStoryWordLookupAuthority? {
+            GradedStoryWordLookupAuthority.publicGuest(original: original,
+                mounted: missingMount ? nil : (mounted ?? original), registeredLaunchAbsent: registeredAbsent,
+                owner: ownerMissing ? nil : (owner ?? local), repositoryID: repo ?? original.repositoryID,
+                mode: mode, foreground: foreground, catalogConfirmed: catalog)
+        }
+        let authority = admit()
+        XCTAssertEqual(authority?.launchID, original.id)
+        XCTAssertEqual(authority?.owner, local)
+        XCTAssertEqual(authority?.publicReadOnly, true)
+        XCTAssertNil(admit(mounted: replacement))
+        XCTAssertNil(admit(missingMount: true))
+        XCTAssertNil(admit(ownerMissing: true))
+        XCTAssertNil(admit(repo: ObjectIdentifier(otherRepo)))
+        XCTAssertNil(admit(mode: .tjRu))
+        XCTAssertNil(admit(registeredAbsent: false))
+        XCTAssertNil(admit(foreground: false))
+        XCTAssertNil(admit(catalog: false))
+        var rebound = local
+        rebound = .init(owner: local.owner, practiceSessionID: UUID(), mode: local.mode)
+        XCTAssertNil(admit(owner: rebound))
+
+        let visit = UUID(), generation = UUID()
+        let source = GradedStoryLookupSource(launchID: original.id, owner: local, storyVisit: visit,
+            generation: generation, storyID: Array("story".utf8), prose: Array("Public story".utf8),
+            word: Array("Public".utf8), repositoryID: original.repositoryID, mode: local.mode, publicReadOnly: true)
+        XCTAssertTrue(source.matches(launchID: original.id, owner: local, storyVisit: visit,
+            generation: generation, storyID: "story", prose: "Public story", word: "Public",
+            repositoryID: original.repositoryID, mode: local.mode, foreground: true, phraseMode: false, publicReadOnly: true))
+        XCTAssertFalse(source.matches(launchID: original.id, owner: local, storyVisit: visit,
+            generation: generation, storyID: "story", prose: "Public story", word: "Public",
+            repositoryID: original.repositoryID, mode: local.mode, foreground: true, phraseMode: false))
+    }
+
     func testLookupRejectsRetiredStoryVisitGenerationAndInputEvenAfterABA() {
         let settings = NSObject(), context = NSObject(), container = NSObject(), repository = NSObject()
         let owner = WordGameLaunchOrigin(owner: WordGameMountedOwner(settingsID: ObjectIdentifier(settings),

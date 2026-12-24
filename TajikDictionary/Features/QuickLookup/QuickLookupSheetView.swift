@@ -12,10 +12,12 @@ struct ReaderQuickLookupAdmission: Equatable {
     let repositoryID: ObjectIdentifier
     let owner: WordGameMountedOwner
     var sourceLanguage: Language? = nil
+    var publicReadOnly = false
 
     func matches(query: String, mode: DictionaryMode?, repositoryID: ObjectIdentifier?,
-                 owner: WordGameMountedOwner?, parentCurrent: Bool, sourceLanguage: Language? = nil) -> Bool {
-        parentCurrent && self.query.utf8.elementsEqual(query.utf8) && self.mode == mode &&
+                 owner: WordGameMountedOwner?, parentCurrent: Bool, sourceLanguage: Language? = nil,
+                 publicReadOnly: Bool = false) -> Bool {
+        parentCurrent && self.publicReadOnly == publicReadOnly && self.query.utf8.elementsEqual(query.utf8) && self.mode == mode &&
             self.repositoryID == repositoryID && self.owner == owner && self.sourceLanguage == sourceLanguage
     }
 }
@@ -108,6 +110,8 @@ struct QuickLookupSheetView: View {
     // global Quick Lookup callers do not acquire or depend on this closure.
     var readerParentCurrent: (@MainActor () -> Bool)? = nil
     var readerExpectedOwner: WordGameMountedOwner? = nil
+    // Public guest uses the existing offline allowance, but no speech/purchase UI.
+    var readerPublicReadOnly = false
     var globalLaunch: GlobalQuickLookupLaunch? = nil
     var globalParentCurrent: (@MainActor () -> Bool)? = nil
     let onOpenFullEntry: (Int64) -> Void
@@ -192,13 +196,13 @@ struct QuickLookupSheetView: View {
         isLoading = false
     }
 
-    private var readerScoped: Bool { readerParentCurrent != nil || readerExpectedOwner != nil }
+    private var readerScoped: Bool { readerPublicReadOnly || readerParentCurrent != nil || readerExpectedOwner != nil }
 
     private func scopedCurrent(_ captured: ReaderQuickLookupAdmission) -> Bool {
         readerScoped && scopedRequest == captured && readerExpectedOwner == captured.owner &&
             captured.matches(query: query, mode: readerMode, repositoryID: repository.map { ObjectIdentifier($0) },
                 owner: currentOwner, parentCurrent: readerParentCurrent?() == true,
-                sourceLanguage: readerSourceLanguage)
+                sourceLanguage: readerSourceLanguage, publicReadOnly: readerPublicReadOnly)
     }
 
     private func scopedPresentationCurrent() -> Bool {
@@ -230,7 +234,12 @@ struct QuickLookupSheetView: View {
                     } else if !readerScoped && (!globalPresentationCurrent() || globalLoadFailed) {
                         ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
                     } else if blocked && !settings.plusActive {
-                        StudyUpgrade("You’ve used today’s 20 translations. Read on for free or unlock unlimited taps.")
+                        if readerPublicReadOnly {
+                            Text(AppLanguage.localized("You’ve used today’s 20 translations. Read on for free or unlock unlimited taps."))
+                                .foregroundStyle(AppTheme.textSecondary)
+                        } else {
+                            StudyUpgrade("You’ve used today’s 20 translations. Read on for free or unlock unlimited taps.")
+                        }
                     } else if isLoading {
                         ProgressView()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -241,7 +250,7 @@ struct QuickLookupSheetView: View {
                                 .font(.title2.bold())
                                 .foregroundStyle(AppTheme.textPrimary)
                             Spacer()
-                            if readerScoped, let captured = scopedRequest,
+                            if readerScoped, !readerPublicReadOnly, let captured = scopedRequest,
                                let locale = scopedSpeechLocale(detail.entry.language),
                                AVSpeechSynthesisVoice(language: locale) != nil {
                                 Button {
@@ -356,6 +365,7 @@ struct QuickLookupSheetView: View {
     }
 
     private func speakScopedReader(_ detail: EntryDetail, request: ReaderQuickLookupAdmission, locale: String) {
+        guard !readerPublicReadOnly, !request.publicReadOnly else { return }
         let entryID = detail.entry.id
         let headword = detail.entry.headword
         let language = detail.entry.language
@@ -393,7 +403,8 @@ struct QuickLookupSheetView: View {
             return
         }
         let captured = ReaderQuickLookupAdmission(id: UUID(), query: query, mode: readerMode,
-            repositoryID: ObjectIdentifier(repository), owner: capturedOwner, sourceLanguage: readerSourceLanguage)
+            repositoryID: ObjectIdentifier(repository), owner: capturedOwner, sourceLanguage: readerSourceLanguage,
+            publicReadOnly: readerPublicReadOnly)
         scopedRequest = captured
         owner = capturedOwner
         saved = false
