@@ -432,6 +432,15 @@ struct GrammarTopicLessonView: View {
                             }
                         }
                     }
+                    // The four learning stages are one lesson. Place the
+                    // optional banner at the end of the final notes, never
+                    // inside practice, mastery testing or lookup sheets.
+                    if stepIndex == steps.count - 1 {
+                        InlineBannerAd(placement: .grammarLessonEnd, admitted: {
+                            stepIndex == steps.count - 1 && detail.index.id == topicId &&
+                                canAct(scope)
+                        })
+                    }
                 }
                 .padding(16)
             } else if let failedRequest = lessonLoad.failedRequest(for: scope.topicID, mount: scope.mount) {

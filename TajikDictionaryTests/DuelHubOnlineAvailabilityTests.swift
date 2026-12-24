@@ -10,6 +10,43 @@ final class DuelHubOnlineAvailabilityTests: XCTestCase {
         XCTAssertTrue(DuelHubOnlineAvailability.permitsRankedSearch(hasQueueService: true, championship: false))
     }
 
+    func testBannerAdmissionOnlyInExactIdleLobby() {
+        func allowed(current: Bool = true, cover: Bool = false, lease: Bool = false,
+                     incoming: Bool = false, privateIdle: Bool = true, privateBusy: Bool = false,
+                     legacy: Bool = false, alert: Bool = false) -> Bool {
+            DuelLobbyIdleAdmission.allows(hasCurrentAdultMount: current, hasActiveCover: cover,
+                hasOutstandingRankedLease: lease, hasIncomingInvitation: incoming,
+                privateCallIdle: privateIdle, privateCallBusy: privateBusy,
+                hasPendingLegacyInvite: legacy, hasAlert: alert)
+        }
+        XCTAssertTrue(allowed())
+        XCTAssertFalse(allowed(current: false))
+        XCTAssertFalse(allowed(cover: true))
+        XCTAssertFalse(allowed(lease: true))
+        XCTAssertFalse(allowed(incoming: true))
+        XCTAssertFalse(allowed(privateIdle: false))
+        XCTAssertFalse(allowed(privateBusy: true))
+        XCTAssertFalse(allowed(legacy: true))
+        XCTAssertFalse(allowed(alert: true))
+    }
+
+    @MainActor
+    func testUnconfirmedRankedLeaseNeverLooksIdle() {
+        let book = RankedQueueLeaseBook<String>()
+        let key = RankedQueueKey(generation: UUID(), language: "en", timerPolicy: "per_turn_45s",
+                                 matchFormat: "classic", topicFilter: "", championship: false)
+        let now = ContinuousClock.now
+        XCTAssertFalse(book.hasOutstandingLease)
+        XCTAssertTrue(book.begin(key, owner: "synthetic-owner", now: now))
+        XCTAssertTrue(book.hasOutstandingLease)
+        book.unknown(key)
+        XCTAssertTrue(book.hasOutstandingLease)
+        XCTAssertEqual(book.beginRecovery(owner: "synthetic-owner"), key)
+        XCTAssertTrue(book.hasOutstandingLease)
+        XCTAssertTrue(book.cleared(key, echoed: key))
+        XCTAssertFalse(book.hasOutstandingLease)
+    }
+
     func testArchiveNeverClaimsEmptyOrShowsStaleResultsBeforeConfirmedResponse() {
         XCTAssertEqual(DuelHubArchivePresentation.resolve(loading: true, confirmed: false, hasResults: false), .loading)
         XCTAssertEqual(DuelHubArchivePresentation.resolve(loading: false, confirmed: false, hasResults: false), .unavailable)

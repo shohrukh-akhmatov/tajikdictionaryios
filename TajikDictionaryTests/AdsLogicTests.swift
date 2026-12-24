@@ -350,3 +350,56 @@ final class AdultAdsAdmissionTests: XCTestCase {
         XCTAssertFalse(manager.admitsAdSdkStart(owner))
     }
 }
+
+@MainActor
+final class BannerPlacementPolicyTests: XCTestCase {
+    func testBannerOnlyPlacementInventoryHasExactlyTwelveStableSlotsAndNoLiveIDs() {
+        XCTAssertEqual(Set(BannerPlacement.allCases.map(\.rawValue)), Set([
+            "dictionary_home_word", "dictionary_home_weekly_goal", "word_detail_card",
+            "word_detail_examples", "grammar_library", "grammar_lesson_end",
+            "read_library", "learn_progress", "search_results", "duels_lobby",
+            "history_list", "saved_list"
+        ]))
+        XCTAssertFalse(AdConfig.isEnabled)
+        for placement in BannerPlacement.allCases {
+            XCTAssertFalse(AdConfig.slot(for: placement).configured)
+        }
+    }
+
+    @MainActor
+    func testInlineScopeRequiresExplicitPlacementAndLiveParentAndChildAdmission() {
+        var parent = true
+        var child = true
+        let root = InlineAdScope(placements: [.duelsLobby], current: { parent })
+        let leaf = root.restricting { child }
+        XCTAssertTrue(leaf.allows(.duelsLobby))
+        XCTAssertFalse(leaf.allows(.wordDetailCard))
+        child = false
+        XCTAssertFalse(leaf.allows(.duelsLobby))
+        child = true
+        parent = false
+        XCTAssertFalse(leaf.allows(.duelsLobby))
+    }
+
+    func testInlineNativeLegRejectsOldWidthResetAndProviderCallbacks() {
+        let generation = UUID()
+        let first = BannerRenderLeg(provider: .yandex, attemptId: 0, width: 320, resetGeneration: generation)
+        let changedWidth = BannerRenderLeg(provider: .yandex, attemptId: 0, width: 480, resetGeneration: UUID())
+        let returnedWidth = BannerRenderLeg(provider: .yandex, attemptId: 0, width: 320, resetGeneration: UUID())
+        let fallback = BannerRenderLeg(provider: .google, attemptId: 1, width: 320, resetGeneration: generation)
+        XCTAssertTrue(first.accepts(.yandexLoaded(attemptId: 0), current: first))
+        XCTAssertFalse(first.accepts(.yandexLoaded(attemptId: 0), current: changedWidth))
+        XCTAssertFalse(first.accepts(.yandexTimedOut(attemptId: 0), current: returnedWidth))
+        XCTAssertFalse(first.accepts(.yandexLoaded(attemptId: 0), current: fallback))
+        XCTAssertFalse(fallback.accepts(.googleLoaded(attemptId: 0), current: fallback))
+        XCTAssertTrue(fallback.accepts(.googleLoaded(attemptId: 1), current: fallback))
+    }
+
+    @MainActor
+    func testInterstitialCompatibilityCompletionDoesNotWait() {
+        var finished = 0
+        AdsManager.shared.recordFinishedRound()
+        AdsManager.shared.showInterstitialIfDue { finished += 1 }
+        XCTAssertEqual(finished, 1)
+    }
+}

@@ -125,14 +125,16 @@ final class StudyAccessTests: XCTestCase {
         XCTAssertEqual(PlusProductId.adFreeMonthly.plan, .adFree)
         XCTAssertEqual(StudyAllowance.sentences.limit(for: .adFree), 3)
         XCTAssertEqual(StudyAllowance.translations.limit(for: .adFree), 20)
-        XCTAssertTrue(StudyPlan.adFree.requiresUpgrade(scope: "unit_test", hasWriting: false))
+        XCTAssertFalse(StudyPlan.adFree.requiresUpgrade(scope: "unit_test", hasWriting: false))
         XCTAssertEqual(PlusProductId.proMonthly.plan, .pro)
         XCTAssertTrue(PlusProductId.yearly.isUnlocked(in: .pro, adsRemoved: false))
         XCTAssertFalse(PlusProductId.proYearly.isUnlocked(in: .plus, adsRemoved: true))
         XCTAssertFalse(PlusProductId.monthly.isUnlocked(in: .free, adsRemoved: true))
         for scope in ["unit_test", "level_test"] {
-            XCTAssertTrue(StudyPlan.free.requiresUpgrade(scope: scope, hasWriting: false))
-            XCTAssertFalse(StudyPlan.plus.requiresUpgrade(scope: scope, hasWriting: false))
+            for plan in [StudyPlan.free, .adFree, .plus, .pro] {
+                XCTAssertFalse(plan.requiresUpgrade(scope: scope, hasWriting: false))
+                XCTAssertFalse(plan.requiresUpgrade(scope: scope, hasWriting: true))
+            }
         }
         for scope in ["practice", "topic_test", "unit_review", "fsrs_review"] {
             XCTAssertFalse(StudyPlan.free.requiresUpgrade(scope: scope, hasWriting: false))

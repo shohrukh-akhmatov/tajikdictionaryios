@@ -8,19 +8,6 @@ extension BotDifficulty {
     var practiceTitle: String { AppLanguage.localized("Practice with bot \(name)") }
 }
 
-enum DuelsSegment: String, CaseIterable, Identifiable {
-    case chain, championship, leagues
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .chain: return AppLanguage.localized("Word-Chain")
-        case .championship: return AppLanguage.localized("Championship")
-        case .leagues: return AppLanguage.localized("Leagues")
-        }
-    }
-}
-
-
 struct RankedQueueKey: Equatable, Sendable {
     let generation: UUID
     let language: String
@@ -100,6 +87,9 @@ final class RankedQueueLeaseBook<Owner: Equatable> {
         var phase: Phase
     }
     private var retained: Lease?
+
+    /// Unknown/cancelling/recovering generations are not an idle lobby.
+    var hasOutstandingLease: Bool { retained != nil }
 
     func begin(_ key: RankedQueueKey, owner: Owner, now: ContinuousClock.Instant) -> Bool {
         guard retained == nil else { return false }
@@ -275,6 +265,7 @@ private enum HallArchiveTransport {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
         return URLSession(configuration: config, delegate: HallArchiveNoRedirectDelegate(), delegateQueue: nil)
     }()
 }
@@ -318,6 +309,19 @@ enum DuelHubArchivePresentation: Equatable {
     }
 }
 
+/// Separate ad eligibility from online availability. A missing provider is
+/// not permission to show ads during a pending/unknown challenge.
+enum DuelLobbyIdleAdmission {
+    static func allows(hasCurrentAdultMount: Bool, hasActiveCover: Bool,
+                       hasOutstandingRankedLease: Bool, hasIncomingInvitation: Bool,
+                       privateCallIdle: Bool, privateCallBusy: Bool,
+                       hasPendingLegacyInvite: Bool, hasAlert: Bool) -> Bool {
+        hasCurrentAdultMount && !hasActiveCover && !hasOutstandingRankedLease &&
+            !hasIncomingInvitation && privateCallIdle && !privateCallBusy &&
+            !hasPendingLegacyInvite && !hasAlert
+    }
+}
+
 struct DuelsHubView: View {
     var onOpenYou: () -> Void = {}
     @Binding var pendingInviteCode: String
@@ -328,7 +332,6 @@ struct DuelsHubView: View {
     @Environment(\.scenePhase) private var rankedHubScenePhase
 
     @Environment(SettingsStore.self) private var settings
-    @State private var segment: DuelsSegment = .chain
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
     @Environment(\.privateCallService) private var privateCallService
@@ -350,20 +353,14 @@ struct DuelsHubView: View {
     @State private var didLoadChampions = false
     @State private var championsArchiveConfirmed = false
     @State private var lastChampionRevision: Int64?
+    @State private var championsLoadAttempt: UUID?
+    @State private var lastChampionFetch: ContinuousClock.Instant?
 
     private let turnLengthChoices: [(policy: String, label: String)] = [
         ("per_turn_60s", "Usual · 60s"),
         ("per_turn_45s", "Standard · 45s"),
         ("per_turn_30s", "Blitz · 30s"),
     ]
-
-    private var selectedTurnSeconds: Int {
-        Int(DuelWordEngine.turnDurationSeconds(forTimerPolicy: selectedTimerPolicy))
-    }
-
-    private var currentWeekKey: String {
-        SettingsStore.currentUtcIsoWeekKey()
-    }
 
     init(onOpenYou: @escaping () -> Void = {}, pendingInviteCode: Binding<String> = .constant(""),
          rankedQueueService: (any RankedQueueService)? = nil) {
@@ -380,75 +377,42 @@ struct DuelsHubView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if !settings.activeProfile.isChild {
-                    Picker("", selection: Binding(get: { segment }, set: { value in
-                        if segment != value { rotatePrivateCallVisit(); rotateRankedHubVisit() }
-                        segment = value
-                    })) {
-                        ForEach(DuelsSegment.allCases) { item in
-                            Text(item.title).tag(item)
-                        }
+            ScrollView {
+                VStack(spacing: 12) {
+                    if !settings.activeProfile.isChild {
+                        callForChallengeCard
                     }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(AppTheme.card)
-                }
+                    practiceBotCard
+                    if !settings.activeProfile.isChild {
+                        if privateCallService != nil || privateCallIncoming != nil {
+                            PrivateCallSection(hubEpoch: privateCallEpoch, hubCurrent: { expected in
+                                expected == privateCallEpoch &&
+                                    !settings.activeProfile.isChild && activeDuelConfig == nil
+                            }, controller: privateCallController)
+                        } else {
+                            friendChallengeCard
+                        }
 
-                ScrollView {
-                    VStack(spacing: 12) {
-                        switch segment {
-                        case .chain:
-                            duelLengthCard
-                            if !settings.activeProfile.isChild {
-                                callForChallengeCard
-                            }
-                            practiceBotCard
-                            if !settings.activeProfile.isChild {
-                                friendChallengeCard
-                                if privateCallService != nil || privateCallIncoming != nil {
-                                    PrivateCallSection(hubEpoch: privateCallEpoch, hubCurrent: { expected in
-                                        expected == privateCallEpoch && segment == .chain &&
-                                            !settings.activeProfile.isChild &&
-                                            activeDuelConfig == nil
-                                    }, controller: privateCallController)
-                                }
-                                activeMatchesSection
-                            } else {
-                                AppCard {
-                                    Text("Child Mode keeps public 1v1 matchmaking, championships, and leagues turned off. Enjoy unlimited offline Practice Bot duels above!")
-                                        .font(.caption)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                        .padding(16)
-                                }
-                            }
-                        case .championship:
-                            if !settings.activeProfile.isChild {
-                                championshipSection
-                                    .task {
-                                        if !didLoadChampions { await loadChampions() }
-                                    }
-                            }
-                        case .leagues:
-                            if !settings.activeProfile.isChild {
-                                leaguesSection
-                            }
+                        if rankedHubOwner() != nil {
+                            hallOfChampionsCard
+                            championsArchiveCard
+                        }
+
+                        // This is the sole banner on Duels. Recheck the *live*
+                        // Hub and exact private/ranked states before SDK dispatch;
+                        // never treat a hidden/uncertain match as idle.
+                        if mayMountLobbyBanner {
+                            InlineBannerAd(placement: .duelsLobby, admitted: { mayMountLobbyBanner })
+                                .padding(.vertical, 24)
                         }
                     }
-                    .padding(16)
                 }
-                .background(AppTheme.background)
-                .refreshable {
-                    switch segment {
-                    case .chain:
-                        break // Legacy unqualified match listing is held.
-                    case .championship:
-                        await loadChampions()
-                    case .leagues:
-                        break // Qualified league provider is not bound.
-                    }
-                }
+                .padding(16)
+            }
+            .background(AppTheme.background)
+            .refreshable { await loadChampions() }
+            .task(id: isIdleLobby ? rankedHubVisit : nil) {
+                if championsRefreshDue, isIdleLobby { await loadChampions() }
             }
             .navigationTitle(AppLanguage.localized("Duels"))
             .navigationBarTitleDisplayMode(.inline)
@@ -499,7 +463,7 @@ struct DuelsHubView: View {
             .onAppear { rankedHubMounted = true; rotateRankedHubVisit() }
             .onDisappear {
                 rankedHubMounted = false
-                rankedHubVisit = nil
+                rotateRankedHubVisit()
                 rotatePrivateCallVisit()
             }
             .onChange(of: rankedHubScenePhase) { _, _ in rotateRankedHubVisit() }
@@ -514,7 +478,6 @@ struct DuelsHubView: View {
                 rotateRankedHubVisit()
                 guard isChild else { return }
                 rotatePrivateCallVisit()
-                segment = .chain
                 if activeDuelConfig?.searchForOpponent == true {
                     activeDuelConfig = nil
                     rankedLaunchTicket = nil
@@ -540,25 +503,35 @@ struct DuelsHubView: View {
         }
     }
 
-    private var duelLengthCard: some View {
-        AppCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(AppLanguage.localized("Duel Length"), systemImage: "timer")
-                    .font(.subheadline.weight(.bold))
-                HStack(spacing: 8) {
-                    ForEach(turnLengthChoices, id: \.policy) { choice in
-                        choicePill(AppLanguage.localized(String.LocalizationValue(choice.label)), selected: selectedTimerPolicy == choice.policy) {
-                            selectedTimerPolicy = choice.policy
-                        }
-                    }
-                }
-                Text(AppLanguage.localized("Default is 45s per turn. Whoever calls for a challenge or starts a duel sets the turn length."))
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
+    /// A compact timing selector inside the action card preserves the approved
+    /// choices without a separate explanatory panel.
+    private var duelLengthMenu: some View {
+        Picker(AppLanguage.localized("Duel Length"), selection: $selectedTimerPolicy) {
+            ForEach(turnLengthChoices, id: \.policy) { choice in
+                Text(AppLanguage.localized(String.LocalizationValue(choice.label))).tag(choice.policy)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
         }
+        .pickerStyle(.menu)
+        .disabled(activeDuelConfig != nil)
+    }
+
+    @MainActor
+    private var isIdleLobby: Bool {
+        DuelLobbyIdleAdmission.allows(
+            hasCurrentAdultMount: rankedHubOwner() != nil,
+            hasActiveCover: activeDuelConfig != nil,
+            hasOutstandingRankedLease: rankedQueueLeases.hasOutstandingLease,
+            hasIncomingInvitation: privateCallIncoming != nil,
+            privateCallIdle: privateCallController.stage == .idle || privateCallController.stage == .closed,
+            privateCallBusy: privateCallController.busy,
+            hasPendingLegacyInvite: !pendingInviteCode.isEmpty,
+            hasAlert: statusMessage != nil
+        )
+    }
+
+    @MainActor
+    private var mayMountLobbyBanner: Bool {
+        isIdleLobby && didLoadChampions && !isLoadingChampions
     }
 
     private var callForChallengeCard: some View {
@@ -567,26 +540,22 @@ struct DuelsHubView: View {
         let renderedTimer = selectedTimerPolicy
         return AppCard {
             VStack(alignment: .leading, spacing: 10) {
-                Label(AppLanguage.localized("Call for Challenge"), systemImage: "bolt.horizontal.fill")
-                    .font(.headline)
-                if DuelHubOnlineAvailability.permitsRankedSearch(hasQueueService: rankedQueueService != nil,
-                                                                    championship: false) {
-                    Text(String(format: AppLanguage.localized("Find a live opponent (%ds/turn). After 10 seconds you can practice with a bot while searching."), selectedTurnSeconds))
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                    Button {
-                        guard selectedTimerPolicy == renderedTimer else { return }
-                        startRanked(renderedOwner: renderedOwner, renderedVisit: renderedVisit,
-                                    segment: .chain, timer: renderedTimer, championship: false)
-                    } label: {
-                        Label(AppLanguage.localized("Call for Challenge"), systemImage: "magnifyingglass")
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                    .buttonStyle(.adaptiveBorderedProminent)
-                    .disabled(renderedOwner == nil || renderedVisit == nil || activeDuelConfig != nil)
-                } else {
+                duelLengthMenu
+                Button {
+                    guard selectedTimerPolicy == renderedTimer else { return }
+                    startRanked(renderedOwner: renderedOwner, renderedVisit: renderedVisit,
+                                timer: renderedTimer, championship: false)
+                } label: {
+                    Label(AppLanguage.localized("Call for Challenge"), systemImage: "magnifyingglass")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
+                .disabled(renderedOwner == nil || renderedVisit == nil || activeDuelConfig != nil ||
+                          !DuelHubOnlineAvailability.permitsRankedSearch(
+                            hasQueueService: rankedQueueService != nil, championship: false))
+                if rankedQueueService == nil {
                     Text(AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!"))
-                        .font(.subheadline)
+                        .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
             }
@@ -597,17 +566,12 @@ struct DuelsHubView: View {
     private var practiceBotCard: some View {
         AppCard {
             VStack(alignment: .leading, spacing: 10) {
-                Label(AppLanguage.localized("Practice with Bot"), systemImage: "cpu")
-                    .font(.headline)
                 Picker(AppLanguage.localized("Bot"), selection: $botDifficulty) {
                     ForEach(BotDifficulty.allCases) { diff in
                         Text("\(diff.opponentLabel) · \(diff.label)").tag(diff)
                     }
                 }
                 .pickerStyle(.menu)
-                Text(String(format: AppLanguage.localized("Offline practice (%ds/turn). Wins and losses do not affect your ranking."), selectedTurnSeconds))
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
                 Button(action: { startPractice() }) {
                     Label(botDifficulty.practiceTitle, systemImage: "cpu")
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -621,6 +585,9 @@ struct DuelsHubView: View {
 
     @MainActor
     private func rotateRankedHubVisit() {
+        // Retire any pending public archive response along with the visit.
+        championsLoadAttempt = nil
+        isLoadingChampions = false
         rankedHubVisit = rankedHubMounted && rankedHubScenePhase == .active &&
             UIApplication.shared.applicationState == .active ? UUID() : nil
     }
@@ -636,10 +603,10 @@ struct DuelsHubView: View {
 
     @MainActor
     private func startRanked(renderedOwner: WordGameLaunchOrigin?, renderedVisit: UUID?,
-                             segment expectedSegment: DuelsSegment, timer: String, championship: Bool) {
+                             timer: String, championship: Bool) {
         guard DuelHubOnlineAvailability.permitsRankedSearch(hasQueueService: rankedQueueService != nil,
                                                                championship: championship),
-              activeDuelConfig == nil, segment == expectedSegment,
+              activeDuelConfig == nil,
               let owner = renderedOwner, let visit = renderedVisit,
               RankedQueueLaunchTicket<WordGameLaunchOrigin>.canIssue(
                 owner: owner, observedOwner: rankedHubOwner(), visit: visit, observedVisit: rankedHubVisit)
@@ -673,8 +640,12 @@ struct DuelsHubView: View {
     private var friendChallengeCard: some View {
         AppCard {
             VStack(alignment: .leading, spacing: 10) {
-                Label(AppLanguage.localized("Challenge a Friend"), systemImage: "link")
-                    .font(.headline)
+                Button {} label: {
+                    Label(AppLanguage.localized("Challenge a Friend"), systemImage: "link")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.adaptiveBordered)
+                .disabled(true)
                 Text(AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!"))
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
@@ -683,107 +654,69 @@ struct DuelsHubView: View {
         }
     }
 
-    private var championshipSection: some View {
-        VStack(spacing: 12) {
-            AppCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "trophy.fill")
-                            .font(.title2)
-                            .foregroundStyle(.orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(AppLanguage.localized("Weekly Championship"))
-                                .font(.headline)
-                            Text("English Word-Chain · \(currentWeekKey)")
-                                .font(.caption)
+    private var championsArchiveCard: some View {
+        AppCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label(AppLanguage.localized("Champions"), systemImage: "rosette")
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        Task { await loadChampions() }
+                    } label: {
+                        if isLoadingChampions {
+                            ProgressView()
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(isLoadingChampions || !isIdleLobby)
+                }
+
+                switch DuelHubArchivePresentation.resolve(loading: isLoadingChampions,
+                                                           confirmed: championsArchiveConfirmed,
+                                                           hasResults: !championWeeks.isEmpty) {
+                case .loading:
+                    ProgressView()
+                case .unavailable:
+                    Text(AppLanguage.localized("Champion results unavailable right now."))
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .padding(.vertical, 6)
+                case .confirmedEmpty:
+                    Text(AppLanguage.localized("No archived champion results yet."))
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .padding(.vertical, 6)
+                case .results:
+                    // Latest confirmed week in this compact lobby; the Hall
+                    // link above opens the full public archive.
+                    ForEach(Array(championWeeks.prefix(1))) { entry in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Week of \(entry.week)")
+                                .font(.caption.weight(.bold))
                                 .foregroundStyle(AppTheme.textSecondary)
-                        }
-                        Spacer()
-                    }
-
-                    Text(AppLanguage.localized("Compete in weekly 45-second Word-Chain matches. Top 3 players earn a spot in the Hall of Champions."))
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.textSecondary)
-
-                    HStack(spacing: 6) {
-                        metaBadge(AppLanguage.localized("Weekly Season"))
-                        metaBadge("45s / turn")
-                        metaBadge(AppLanguage.localized("Top 3 Podium"))
-                    }
-
-                    // An unverified historical local marker is not enrollment.
-                    // Leave it unchanged until the qualified provider can reconcile it.
-                    Text(AppLanguage.localized("Online matches are currently unavailable."))
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(18)
-            }
-
-            AppCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Label(AppLanguage.localized("Champions"), systemImage: "rosette")
-                            .font(.headline)
-                        Spacer()
-                        Button {
-                            Task { await loadChampions() }
-                        } label: {
-                            if isLoadingChampions {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                            }
-                        }
-                        .disabled(isLoadingChampions)
-                    }
-
-                    switch DuelHubArchivePresentation.resolve(loading: isLoadingChampions,
-                                                               confirmed: championsArchiveConfirmed,
-                                                               hasResults: !championWeeks.isEmpty) {
-                    case .loading:
-                        ProgressView()
-                    case .unavailable:
-                        Text(AppLanguage.localized("Champion results unavailable right now."))
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.textSecondary)
-                            .padding(.vertical, 6)
-                    case .confirmedEmpty:
-                        Text(AppLanguage.localized("No archived champion results yet."))
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.textSecondary)
-                            .padding(.vertical, 6)
-                    case .results:
-                        ForEach(championWeeks) { entry in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Week of \(entry.week)")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(AppTheme.textSecondary)
-                                ForEach(Array(entry.winners.enumerated()), id: \.offset) { idx, name in
-                                    HStack(spacing: 10) {
-                                        Text(medalSymbol(for: idx))
-                                            .font(.subheadline)
-                                        Text(name)
-                                            .font(.subheadline.weight(.semibold))
-                                        Spacer()
-                                        Text(placeLabel(for: idx))
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            ForEach(Array(entry.winners.enumerated()), id: \.offset) { idx, name in
+                                HStack(spacing: 10) {
+                                    Text(medalSymbol(for: idx))
+                                        .font(.subheadline)
+                                    Text(name)
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    Text(placeLabel(for: idx))
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(AppTheme.textSecondary)
                                 }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
             }
-
-            hallOfChampionsCard
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
         }
     }
 
@@ -795,7 +728,7 @@ struct DuelsHubView: View {
             let renderedMount = hallMount
             AppCard {
                 Button {
-                    guard segment == .championship,
+                    guard isIdleLobby,
                           let destination = HallOfChampionsAccess.destination(
                             renderedOrigin: renderedOrigin, settings: settings, context: modelContext,
                             mountedOrigin: wordGameOrigin, renderedMount: renderedMount, currentMount: hallMount
@@ -808,55 +741,12 @@ struct DuelsHubView: View {
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 .buttonStyle(.adaptiveBordered)
-                .disabled(renderedMount == nil)
+                .disabled(renderedMount == nil || !isIdleLobby)
                 .padding(12)
             }
             .onAppear { hallMount = UUID() }
             .onDisappear { hallMount = nil }
         }
-    }
-
-    private var activeMatchesSection: some View {
-        Text(AppLanguage.localized("Online matches are currently unavailable."))
-            .font(.caption)
-            .foregroundStyle(AppTheme.textSecondary)
-    }
-
-    private var leaguesSection: some View {
-        AppCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(AppLanguage.localized("Leagues"), systemImage: "trophy")
-                    .font(.headline)
-                // Never query or modify legacy install-scoped league data
-                // while the qualified learner/provider boundary is held.
-                Text(AppLanguage.localized("Online matches are currently unavailable."))
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.textSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(18)
-        }
-    }
-
-    private func choicePill(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(selected ? AppTheme.onAccentSoft : AppTheme.textPrimary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(selected ? AppTheme.accentSoft : AppTheme.cardSubtle, in: Capsule())
-        }
-        .buttonStyle(.adaptivePlain)
-    }
-
-    private func metaBadge(_ title: String) -> some View {
-        Text(title)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(AppTheme.accent)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(AppTheme.accentSoft.opacity(0.6), in: Capsule())
     }
 
     private func medalSymbol(for index: Int) -> String {
@@ -875,20 +765,44 @@ struct DuelsHubView: View {
         }
     }
 
+    private var championsRefreshDue: Bool {
+        guard let lastChampionFetch else { return true }
+        return lastChampionFetch.duration(to: ContinuousClock.now) >= .seconds(600)
+    }
+
+    @MainActor
+    private func archiveAdmits(_ owner: WordGameLaunchOrigin, visit: UUID) -> Bool {
+        isIdleLobby && rankedHubVisit == visit && owner.matches(rankedHubOwner())
+    }
+
+    @MainActor
     private func loadChampions() async {
-        guard !isLoadingChampions, let url = URL(string: ChampionsArchiveResponse.endpoint) else { return }
+        guard !isLoadingChampions, !Task.isCancelled,
+              let owner = rankedHubOwner(), let visit = rankedHubVisit,
+              archiveAdmits(owner, visit: visit),
+              let url = URL(string: ChampionsArchiveResponse.endpoint) else { return }
+        let attempt = UUID()
+        championsLoadAttempt = attempt
         isLoadingChampions = true
         defer {
-            isLoadingChampions = false
-            didLoadChampions = true
+            if championsLoadAttempt == attempt {
+                championsLoadAttempt = nil
+                isLoadingChampions = false
+            }
         }
+        // Public CDN data only, no authenticated Firestore request or
+        // learner identifiers. Respect Hosting's cache headers.
         var request = URLRequest(url: url, timeoutInterval: 8)
-        request.cachePolicy = .reloadRevalidatingCacheData
-        guard let (data, response) = try? await HallArchiveTransport.session.data(for: request),
+        request.cachePolicy = .useProtocolCachePolicy
+        let result = try? await HallArchiveTransport.session.data(for: request)
+        guard !Task.isCancelled, championsLoadAttempt == attempt,
+              archiveAdmits(owner, visit: visit) else { return }
+        didLoadChampions = true
+        lastChampionFetch = ContinuousClock.now
+        guard let (data, response) = result,
               let http = response as? HTTPURLResponse,
               let decoded = ChampionsArchiveResponse.admit(data, statusCode: http.statusCode, responseURL: http.url),
-              decoded.follows(revision: lastChampionRevision, weeks: championWeeks),
-              !Task.isCancelled else {
+              decoded.follows(revision: lastChampionRevision, weeks: championWeeks) else {
             championsArchiveConfirmed = false
             return
         }

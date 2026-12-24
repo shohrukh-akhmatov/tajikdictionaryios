@@ -37,6 +37,7 @@ struct SearchView: View {
     }
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.inlineAdScope) private var inlineAdScope
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
@@ -45,7 +46,7 @@ struct SearchView: View {
     @Binding var deepLinkEntryId: Int64?
     @Binding var requestedSegment: DictionarySegment?
     var onOpenYou: () -> Void = {}
-    var todayDashboard: (() -> AnyView)? = nil
+    var todayDashboard: ((Bool) -> AnyView)? = nil
     @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var recent: [HistoryItem]
     @State private var viewModel: SearchViewModel?
     @State private var query: String = ""
@@ -70,7 +71,7 @@ struct SearchView: View {
         deepLinkEntryId: Binding<Int64?> = .constant(nil),
         requestedSegment: Binding<DictionarySegment?> = .constant(nil),
         onOpenYou: @escaping () -> Void = {},
-        todayDashboard: (() -> AnyView)? = nil
+        todayDashboard: ((Bool) -> AnyView)? = nil
     ) {
         _deepLinkEntryId = deepLinkEntryId
         _requestedSegment = requestedSegment
@@ -153,6 +154,9 @@ struct SearchView: View {
                 Divider()
 
                 contentView
+                    .environment(\.inlineAdScope, inlineAdScope?.restricting {
+                        navigationPath.isEmpty && supportPayload == nil && photoOCRReceipt == nil
+                    })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(AppTheme.background)
                     .dismissesKeyboardOnTap()
@@ -473,6 +477,10 @@ struct SearchView: View {
                         }
                         .padding(.top, 4)
                     }
+
+                    InlineBannerAd(placement: .searchResults, admitted: {
+                        viewModel?.hasCurrentPopulatedResults(query: query, mode: settings.mode) == true
+                    })
                 }
                 .padding(16)
             }
@@ -494,13 +502,24 @@ struct SearchView: View {
     private var homeScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if let wotd = viewModel?.wordOfTheDay,
-                   wotd.mode == settings.mode, wotd.civilDay == SettingsStore.todayEpochDay() {
+                let picturedWord = (viewModel?.wordOfTheDay).flatMap { word in
+                    word.mode == settings.mode && word.civilDay == SettingsStore.todayEpochDay() ? word : nil
+                }
+                if let wotd = picturedWord {
                     wordOfTheDayCard(wotd)
+                    InlineBannerAd(placement: .dictionaryHomeWord, admitted: {
+                        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                            activeSegment == .explore && viewModel?.wordOfTheDay?.scope == wotd.scope
+                    })
                 }
 
                 if let todayDashboard {
-                    todayDashboard()
+                    todayDashboard(picturedWord != nil)
+                        .environment(\.inlineAdScope, inlineAdScope?.restricting {
+                            navigationPath.isEmpty && supportPayload == nil && photoOCRReceipt == nil &&
+                                query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                                activeSegment == .explore
+                        })
                 }
 
                 if !recent.isEmpty {

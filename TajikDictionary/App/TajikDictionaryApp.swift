@@ -20,7 +20,7 @@ private enum AppTab: Hashable {
     case dictionary
     case learn
     case grammar
-    case watch
+    case read
     case duels
 }
 
@@ -90,6 +90,7 @@ struct RootView: View {
     @State private var pendingDuelInviteCode = ""
     @State private var privateCallIngress = PrivateCallIngressState()
     @State private var rootAdsMount = RootAdsMount()
+    @State private var inlineKeyboardVisible = false
     @State private var reminderRootVisit: UUID?
     @State private var reminderForegroundRevision = UUID()
     @Environment(\.privateCallService) private var privateService
@@ -110,7 +111,7 @@ struct RootView: View {
                 deepLinkEntryId: $deepLinkEntryId,
                 requestedSegment: $requestedSearchSegment,
                 onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true },
-                todayDashboard: settings.activeProfile.isChild ? nil : {
+                todayDashboard: settings.activeProfile.isChild ? nil : { placedWordBanner in
                     AnyView(
                         TodayView(
                             onContinuePractice: { count, starter in
@@ -143,13 +144,14 @@ struct RootView: View {
                             onOpenPronunciationLab: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showPronunciationLab = true },
                             onOpenFluencySprint: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showFluencySprint = true },
                             onOpenGrammarTopic: { topicId in revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); requestedGrammarTopic = GrammarTopicSheetTarget(id: topicId) },
-                            embeddedInDictionary: true
+                            embeddedInDictionary: true,
+                            dictionaryWordBannerFallback: !placedWordBanner
                         )
                     )
                 }
             )
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .dictionary && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
+                .environment(\.inlineAdScope, inlineScope(for: .dictionary))
                 .tabItem {
                     Label(AppLanguage.localized( "Dictionary"), systemImage: "character.book.closed")
                 }
@@ -157,7 +159,7 @@ struct RootView: View {
 
             LearnView(onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true })
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .learn && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
+                .environment(\.inlineAdScope, inlineScope(for: .learn))
                 .tabItem {
                     Label(AppLanguage.localized( "Learn"), systemImage: "graduationcap")
                 }
@@ -181,26 +183,39 @@ struct RootView: View {
                         }
                 }
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .grammar && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
+                .environment(\.inlineAdScope, inlineScope(for: .grammar))
                 .tabItem {
                     Label(AppLanguage.localized("Grammar"), systemImage: "text.book.closed")
                 }
                 .tag(AppTab.grammar)
             }
 
-            WatchHubView(onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true })
+            ReadLibraryView(
+                readerAvailable: renderedPractice != nil,
+                gradedReaderAvailable: renderedGradedScope?.repositoryID != nil,
+                onOpenReader: {
+                    guard selectedTab == .read, !privateCompetingModal,
+                          let renderedPractice,
+                          renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin)
+                    else { return }
+                    revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
+                    showReader = true
+                },
+                onOpenGradedReader: { openRootGradedReader(renderedGradedScope) },
+                onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true }
+            )
                 .id(settings.activeProfileId)
-                .stickyBannerAd(isActive: selectedTab == .watch && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
+                .environment(\.inlineAdScope, inlineScope(for: .read))
                 .tabItem {
-                    Label(AppLanguage.localized("Watch"), systemImage: "play.circle")
+                    Label(AppLanguage.localized("Read"), systemImage: "books.vertical")
                 }
-                .tag(AppTab.watch)
+                .tag(AppTab.read)
 
             if !settings.activeProfile.isChild {
                 DuelsHubView(onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true }, pendingInviteCode: $pendingDuelInviteCode)
                     .environment(\.privateCallIngressHandoff, privateCallHandoffContext)
                     .id(settings.activeProfileId)
-                    .stickyBannerAd(isActive: selectedTab == .duels && !showOnboarding && !showPlacementTest && !settings.adsRemovedEffective)
+                    .environment(\.inlineAdScope, inlineScope(for: .duels))
                     .tabItem {
                         Label(AppLanguage.localized("Duels"), systemImage: "gamecontroller")
                     }
@@ -321,6 +336,12 @@ struct RootView: View {
                 AmbientNotificationManager.shared.revokeLessonImmediately(rootVisit: visit)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            inlineKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            inlineKeyboardVisible = false
+        }
         .onChange(of: rootAdsOwner) { _, _ in reconcileRootAds() }
         .onChange(of: rootAdsPresentationReady) { _, _ in reconcileRootAds() }
         .onChange(of: AdsManager.shared.consentDrainGeneration) { _, _ in reconcileRootAds() }
@@ -336,7 +357,6 @@ struct RootView: View {
             await StoreKitManager.shared.recomputeEntitlements(settings: settings)
             guard !Task.isCancelled else { return }
             AdsManager.shared.isAdsSuppressed = settings.adsRemovedEffective || settings.plusActive
-            AdsManager.shared.installTimestampEpoch = settings.installTimestampEpoch
             // Preserve saved data until a dictionary upgrade can prove sense identity.
             settings.refreshStats(for: settings.activeProfile.id, context: modelContext)
             replayAdultPractice()
@@ -363,9 +383,8 @@ struct RootView: View {
                 notificationsOptIn: settings.notificationsEnabled
             )
         }
-        .onChange(of: settings.adsRemovedEffective) { _, removed in
-            AdsManager.shared.isAdsSuppressed = removed || settings.plusActive
-        }
+        .onChange(of: settings.adsRemovedEffective) { _, _ in reconcileRootAds() }
+        .onChange(of: settings.plusActive) { _, _ in reconcileRootAds() }
         .onChange(of: scenePhase) { oldPhase, phase in
             if oldPhase == .active && phase != .active { privateCallIngress.revokeRoute() }
             if phase == .active {
@@ -461,6 +480,40 @@ struct RootView: View {
     @MainActor
     private var rootAdsOwner: WordGameMountedOwner? {
         Self.captureRootAdsOwner(settings: settings, context: modelContext, origin: savedWordOrigin)
+    }
+
+    // This route scope controls banners, independent of the root-owned SDK
+    // consent authority. Active tab is checked live (not a captured Boolean).
+    @MainActor
+    private var inlineBaseReady: Bool {
+        rootAdsMount.visible && defaultTabApplied && settings.onboardingReleaseReady &&
+            !inlineKeyboardVisible && scenePhase == .active && UIApplication.shared.applicationState == .active &&
+            privateCallIngress.pending == nil && privateCallIngress.handoff == nil &&
+            pendingDuelInviteCode.isEmpty
+    }
+
+    @MainActor
+    private func inlineScope(for tab: AppTab) -> InlineAdScope {
+        let placements: Set<BannerPlacement>
+        switch tab {
+        case .dictionary: placements = [.dictionaryHomeWord, .dictionaryHomeWeeklyGoal,
+            .wordDetailCard, .wordDetailExamples, .searchResults, .historyList, .savedList]
+        case .learn: placements = [.learnProgress]
+        case .grammar: placements = [.grammarLibrary, .grammarLessonEnd]
+        case .read: placements = [.readLibrary]
+        case .duels: placements = [.duelsLobby]
+        }
+        return InlineAdScope(placements: placements, current: {
+            inlineBaseReady && selectedTab == tab && !privateCompetingModal
+        })
+    }
+
+    @MainActor
+    private var inlineGrammarCoverReady: Bool {
+        inlineBaseReady && !showOnboarding && !showPlacementTest && pendingGrammarPlacement == nil &&
+            !showYouSheet && quickPractice == nil && quickLookupLaunch == nil &&
+            !showListening && !showReader && !showGradedReader && !showWritingStudio &&
+            !showPronunciationLab && !showFluencySprint && !showGrammarFsrsReview && requestedMediaId == nil
     }
 
     private var rootAdsPresentationReady: Bool {
@@ -647,6 +700,10 @@ struct RootView: View {
                 }
             }
             .environment(settings)
+            .environment(\.inlineAdScope, InlineAdScope(placements: [.grammarLibrary, .grammarLessonEnd], current: {
+                inlineGrammarCoverReady && requestedGrammarUnit?.generation == unitTarget.generation &&
+                    requestedGrammarTopic == nil
+            }))
         }
         .fullScreenCover(item: $requestedGrammarTopic) { topicTarget in
             NavigationStack {
@@ -660,6 +717,10 @@ struct RootView: View {
                     }
             }
             .environment(settings)
+            .environment(\.inlineAdScope, InlineAdScope(placements: [.grammarLessonEnd], current: {
+                inlineGrammarCoverReady && requestedGrammarTopic?.generation == topicTarget.generation &&
+                    requestedGrammarUnit == nil
+            }))
         }
         .fullScreenCover(item: $requestedMediaId) { mediaTarget in
             NavigationStack {
@@ -730,7 +791,7 @@ struct RootView: View {
         // owner, foreground and repository changes. The child cannot mint its own.
         return GradedReaderParentScope.capture(settings: settings, context: modelContext, mountedOrigin: savedWordOrigin,
             repository: repository, visit: quickLookupRouteGeneration,
-            eligible: selectedTab == .dictionary && rootAdsMount.visible && settings.onboardingReleaseReady &&
+            eligible: (selectedTab == .dictionary || selectedTab == .read) && rootAdsMount.visible && settings.onboardingReleaseReady &&
                 !settings.activeProfile.isChild && scenePhase == .active && UIApplication.shared.applicationState == .active &&
                 pendingDuelInviteCode.isEmpty && !privateCompetingModal && gradedPresentationID == nil)
     }
@@ -750,7 +811,7 @@ struct RootView: View {
               repositoryID: repository.map { ObjectIdentifier($0) },
               foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
               ownCoverPresented: showGradedReader,
-              otherPresentation: gradedOtherPresentation || selectedTab != .dictionary ||
+              otherPresentation: gradedOtherPresentation || (selectedTab != .dictionary && selectedTab != .read) ||
                   !rootAdsMount.visible || !settings.onboardingReleaseReady ||
                   settings.activeProfile.isChild || !pendingDuelInviteCode.isEmpty) else { return false }
         gradedPublicMountedID = receipt.id
@@ -916,9 +977,10 @@ struct RootView: View {
             guard canOpenAdultLinkRoute else { return }
             selectedTab = .grammar
             if let id { requestedGrammarTopic = GrammarTopicSheetTarget(id: id) }
-        case .watch(let id):
-            selectedTab = .watch
-            if let id { requestedMediaId = MediaSheetTarget(id: id) }
+        case .watch:
+            // Retain the link parser/content for the future video release, but
+            // never open the unfinished Watch library or its player from a link.
+            return
         case .practice:
             // This explicit incoming action may capture the actual current mounted owner.
             guard quickPractice == nil,
@@ -1122,6 +1184,7 @@ private struct GrammarUnitSheetTarget: Identifiable {
 }
 private struct GrammarTopicSheetTarget: Identifiable {
     let id: String
+    let generation = UUID()
 }
 private struct MediaSheetTarget: Identifiable {
     let id: String

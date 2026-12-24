@@ -84,15 +84,7 @@ final class AdsManager {
         // A physically outstanding UMP operation keeps its own identity until it returns.
         canShowAds = false
         isPrivacyOptionsRequired = false
-        interstitial = nil
-        deferredGoogleFallback.clear()
-        interstitialLeg += 1
-        isLoadingInterstitial = false
-        yandexLoader = nil
     }
-    /// Word detail screens on screen. While > 0 the tab banner uses the entry ad unit, so the
-    /// detail screen gets its own unit without a second banner stacked on top of the tab's.
-    var entryScreensVisible = 0
     /// True when the active learner profile is a child profile (no banners, no interstitials, no preloads).
     var isChildProfileActive = false {
         didSet {
@@ -100,35 +92,12 @@ final class AdsManager {
             revokeAdultWork()
         }
     }
-    var isAdsSuppressed = false {
-        didSet {
-            guard isAdsSuppressed else { return }
-            interstitial = nil
-            deferredGoogleFallback.clear()
-            interstitialLeg += 1
-            isLoadingInterstitial = false
-            yandexLoader = nil
-        }
-    }
-    var installTimestampEpoch: TimeInterval = 0
-    @ObservationIgnored private var lifetimeRoundsCompleted: Int {
-        get { UserDefaults.standard.integer(forKey: "ads_lifetime_rounds_v2") }
-        set { UserDefaults.standard.set(max(0, newValue), forKey: "ads_lifetime_rounds_v2") }
-    }
-    @ObservationIgnored private var interstitialsShownToday: Int {
-        get { UserDefaults.standard.integer(forKey: "ads_interstitials_today_v2") }
-        set { UserDefaults.standard.set(max(0, newValue), forKey: "ads_interstitials_today_v2") }
-    }
-    @ObservationIgnored private var lastShownDayIndex: Int {
-        get { UserDefaults.standard.object(forKey: "ads_last_day_index_v2") as? Int ?? -1 }
-        set { UserDefaults.standard.set(newValue, forKey: "ads_last_day_index_v2") }
-    }
+    var isAdsSuppressed = false
 
     private static let sdkInitTimeout: Duration = .seconds(15)
     /// Only hit if the privacy form's callback is genuinely lost (the user may be reading it).
     private static let privacyFormTimeout: Duration = .seconds(5 * 60)
 
-    @ObservationIgnored private let availability = AdsAvailability.shared
     @MainActor
     private final class ConsentAttempt {
         let authority: AdultAuthority
@@ -143,40 +112,17 @@ final class AdsManager {
     @ObservationIgnored private let googleInit = SdkInitLeg()
     @ObservationIgnored private var privacyFormShowing = false
 
-    // Interstitial
-    @ObservationIgnored private let deferredGoogleFallback = DeferredGoogleFallback()
-    @ObservationIgnored private var interstitial: LoadedInterstitial?
-    @ObservationIgnored private var isLoadingInterstitial = false
-    /// Bumped on every waterfall leg, so a late callback or timeout from an old leg is ignored.
-    @ObservationIgnored private var interstitialLeg = 0
-    @ObservationIgnored private var yandexLoader: InterstitialAdLoader?
-    @ObservationIgnored private var interstitialDelegate: InterstitialDelegate?
-    @ObservationIgnored private var roundsSinceInterstitial = 0
-    @ObservationIgnored private var lastInterstitialAt: TimeInterval?
-
-    private enum ReadyInterstitial {
-        case yandex(YandexMobileAds.InterstitialAd)
-        case admob(GoogleMobileAds.InterstitialAd)
-    }
-
-    private struct LoadedInterstitial {
-        let ad: ReadyInterstitial
-        let loadedAt: TimeInterval
-    }
-
     private init() {}
-
-    private var now: TimeInterval { AdsAvailability.monotonicNow() }
 
     // MARK: - Consent and SDKs
 
     /// Retry after a fresh mounted adult regains presentation, but never duplicate a UMP call.
     func start(authority: AdultAuthority? = nil) async {
-        guard let authority, admitsAdSdkStart(authority), AdConfig.isEnabled,
+        guard let authority, admitsAdSdkStart(authority), AdConfig.isEnabled, !isAdsSuppressed,
+              BannerPlacement.allCases.contains(where: { AdConfig.slot(for: $0).configured }),
               consentAttempt == nil, !privacyFormShowing else { return }
         if let proof = confirmedConsent, proof.authority === authority {
             if !canShowAds { await finishConsentFlow(proof) }
-            else { loadInterstitial() } // fresh eligible foreground may resume an undispatched fallback
             return
         }
         let attempt = ConsentAttempt(authority)
@@ -204,11 +150,6 @@ final class AdsManager {
         confirmedConsent = nil
         privacyFormShowing = true
         canShowAds = false
-        interstitial = nil
-        deferredGoogleFallback.clear()
-        interstitialLeg += 1
-        isLoadingInterstitial = false
-        yandexLoader = nil
         let watchdog = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: Self.privacyFormTimeout) } catch { return }
             guard let self, self.consentAttempt === attempt else { return }
@@ -243,7 +184,7 @@ final class AdsManager {
     }
 
     private func consentAllowsSdk(_ proof: ConsentAttempt) -> Bool {
-        guard admitsAdSdkStart(proof.authority), confirmedConsent === proof,
+        guard !isAdsSuppressed, admitsAdSdkStart(proof.authority), confirmedConsent === proof,
               !privacyFormShowing, consentAttempt == nil, ConsentManager.canRequestAds else { return false }
         return TcfConsentSignals.from().allowsStorage(consentNotRequired: ConsentManager.isConsentNotRequired)
     }
@@ -256,7 +197,6 @@ final class AdsManager {
         await initializeSDKsIfNeeded(proof)
         guard consentAllowsSdk(proof), yandexInit.acknowledged, googleInit.acknowledged else { return }
         canShowAds = true
-        loadInterstitial()
     }
 
     /// Yandex takes one boolean, derived from UMP's TCF values (purpose 1 + Additional Consent 1033
@@ -305,191 +245,10 @@ final class AdsManager {
         return leg.acknowledged && consentAllowsSdk(proof)
     }
 
-    // MARK: - Interstitial
-
-    /// Counts a finished game round and makes sure a fresh interstitial is ready for "Done".
-    func recordFinishedRound() {
-        lifetimeRoundsCompleted += 1
-        guard captureAdLoadTicket() != nil else { return }
-        roundsSinceInterstitial += 1
-        loadInterstitial()
-    }
-
-    /// Shows an interstitial if one is due and loaded, then calls `completion` once it is closed
-    /// (or right away when nothing is shown).
-    func showInterstitialIfDue(then completion: @escaping @MainActor () -> Void) {
-        let now = self.now
-        let wallNow = Date().timeIntervalSince1970
-        let dayIndex = Int(wallNow / 86_400)
-        if lastShownDayIndex != dayIndex { interstitialsShownToday = 0 }
-        let daysSinceInstall = installTimestampEpoch > 0 ? max(0, Int((wallNow - installTimestampEpoch) / 86_400)) : AdConfig.newUserGraceDays
-
-        guard let authority = captureAdLoadTicket(),
-              interstitialDelegate == nil,
-              let loaded = interstitial,
-              InterstitialPacing.isFresh(loadedAt: loaded.loadedAt, now: now),
-              InterstitialPacing.isDue(
-                  roundsSinceLast: roundsSinceInterstitial,
-                  lastShownAt: lastInterstitialAt,
-                  now: now,
-                  daysSinceInstall: daysSinceInstall,
-                  lifetimeRounds: lifetimeRoundsCompleted,
-                  interstitialsShownToday: interstitialsShownToday,
-                  adsSuppressed: isAdsSuppressed
-              ),
-              let presenter = UIApplication.topViewController() else {
-            completion()
-            return
-        }
-        let delegate = InterstitialDelegate { [weak self] in
-            guard let self else { return }
-            self.interstitialDelegate = nil
-            if self.current(authority) {
-                self.loadInterstitial()
-                completion()
-            }
-        }
-        interstitialDelegate = delegate
-        interstitial = nil
-        roundsSinceInterstitial = 0
-        lastInterstitialAt = now
-        lastShownDayIndex = dayIndex
-        interstitialsShownToday += 1
-        switch loaded.ad {
-        case .yandex(let ad):
-            ad.delegate = delegate
-            ad.show(from: presenter)
-        case .admob(let ad):
-            ad.fullScreenContentDelegate = delegate
-            ad.present(from: presenter)
-        }
-    }
-
-    /// Preloads the next interstitial: Yandex first (unless its breaker is open or unit is empty), then AdMob.
-    private func loadInterstitial() {
-        guard captureAdLoadTicket() != nil, !isLoadingInterstitial else { return }
-        if let interstitial, InterstitialPacing.isFresh(loadedAt: interstitial.loadedAt, now: now) { return }
-        interstitial = nil
-        guard availability.isOnline, availability.shouldTryAds else { return }
-        let hasYandex = !AdConfig.interstitial.yandex.isEmpty
-        let hasGoogle = !AdConfig.interstitial.admob.isEmpty
-        guard hasYandex || hasGoogle else { return }
-        isLoadingInterstitial = true
-        if hasGoogle && deferredGoogleFallback.pendingFor(confirmedConsent) {
-            loadGoogleInterstitial()
-        } else if hasYandex && availability.shouldTryYandex {
-            loadYandexInterstitial()
-        } else if hasGoogle {
-            loadGoogleInterstitial()
-        } else {
-            isLoadingInterstitial = false
-        }
-    }
-
-    private func loadYandexInterstitial() {
-        guard let authority = captureAdLoadTicket() else {
-            isLoadingInterstitial = false
-            return
-        }
-        interstitialLeg += 1
-        let leg = interstitialLeg
-        // Yandex Mobile Ads 8.x: the loader has no delegate; it reports through the completion.
-        let loader = InterstitialAdLoader()
-        yandexLoader = loader
-        loader.loadAd(with: AdRequest(adUnitID: AdConfig.interstitial.yandex)) { [weak self] result in
-            guard let self, self.isAdLoadCurrent(authority) else { return }
-            switch result {
-            case .success(let ad):
-                self.yandexInterstitialLoaded(ad, leg: leg)
-            case .failure(let error):
-                self.yandexInterstitialFailed(error.localizedDescription, leg: leg)
-            }
-        }
-        scheduleLegTimeout(leg: leg) { [weak self] in
-            guard let self, self.isAdLoadCurrent(authority) else { return }
-            self.yandexInterstitialFailed("timed out", leg: leg)
-        }
-    }
-
-    private func yandexInterstitialLoaded(_ ad: YandexMobileAds.InterstitialAd, leg: Int) {
-        guard leg == interstitialLeg, isLoadingInterstitial else { return }
-        availability.recordYandexSuccess()
-        finishInterstitialLoad(.yandex(ad))
-    }
-
-    private func yandexInterstitialFailed(_ message: String, leg: Int) {
-        guard leg == interstitialLeg, isLoadingInterstitial else { return }
-        Self.log("Yandex interstitial failed, trying AdMob: \(message)")
-        // Retire the exact failed leg first. A late success/duplicate failure is ignored.
-        interstitialLeg += 1
-        isLoadingInterstitial = false
-        yandexLoader = nil
-        availability.recordYandexFailure(isOnline: availability.isOnline)
-        if !AdConfig.interstitial.admob.isEmpty, let proof = confirmedConsent,
-           current(proof.authority) {
-            deferredGoogleFallback.deferFor(proof)
-            // Rechecks foreground and ad availability; if denied, retain one undispatched fallback.
-            loadInterstitial()
-        }
-    }
-
-    private func loadGoogleInterstitial() {
-        guard let authority = captureAdLoadTicket() else {
-            isLoadingInterstitial = false
-            return // keep the current deferred fallback until actual admission
-        }
-        guard !AdConfig.interstitial.admob.isEmpty else {
-            interstitialLeg += 1
-            isLoadingInterstitial = false
-            return
-        }
-        _ = deferredGoogleFallback.takeFor(confirmedConsent)
-        interstitialLeg += 1
-        let leg = interstitialLeg
-        GoogleMobileAds.InterstitialAd.load(with: AdConfig.interstitial.admob, request: Request()) { [weak self] ad, error in
-            let message = error?.localizedDescription ?? "no ad"
-            Task { @MainActor [weak self] in
-                guard let self, self.isAdLoadCurrent(authority) else { return }
-                if let ad {
-                    self.googleInterstitialLoaded(ad, leg: leg)
-                } else {
-                    self.googleInterstitialFailed(message, leg: leg)
-                }
-            }
-        }
-        scheduleLegTimeout(leg: leg) { [weak self] in
-            guard let self, self.isAdLoadCurrent(authority) else { return }
-            self.googleInterstitialFailed("timed out", leg: leg)
-        }
-    }
-
-    private func googleInterstitialLoaded(_ ad: GoogleMobileAds.InterstitialAd, leg: Int) {
-        guard leg == interstitialLeg, isLoadingInterstitial else { return }
-        availability.recordAdsSuccess()
-        finishInterstitialLoad(.admob(ad))
-    }
-
-    private func googleInterstitialFailed(_ message: String, leg: Int) {
-        guard leg == interstitialLeg, isLoadingInterstitial else { return }
-        Self.log("AdMob interstitial failed: \(message)")
-        availability.recordAdsFailure(isOnline: availability.isOnline)
-        interstitialLeg += 1
-        isLoadingInterstitial = false
-    }
-
-    private func finishInterstitialLoad(_ ad: ReadyInterstitial) {
-        interstitialLeg += 1
-        isLoadingInterstitial = false
-        interstitial = LoadedInterstitial(ad: ad, loadedAt: now)
-    }
-
-    private func scheduleLegTimeout(leg: Int, onTimeout: @escaping @MainActor () -> Void) {
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: InterstitialPacing.legTimeout)
-            guard let self, self.interstitialLeg == leg, self.isLoadingInterstitial else { return }
-            onTimeout()
-        }
-    }
+    // No interstitial requests or presentations. Existing callers can finish
+    // normally without any ad delay if a future route calls these APIs.
+    func recordFinishedRound() {}
+    func showInterstitialIfDue(then completion: @escaping @MainActor () -> Void) { completion() }
 
     static func log(_ message: String) {
         #if DEBUG
@@ -581,49 +340,3 @@ private final class ResumeOnce: @unchecked Sendable {
         return true
     }
 }
-
-/// Bridges Yandex and AdMob interstitial callbacks to a single "closed" closure.
-@MainActor
-private final class InterstitialDelegate: NSObject, InterstitialAdDelegate, FullScreenContentDelegate {
-    private let onFinish: () -> Void
-    private var finished = false
-
-    init(onFinish: @escaping () -> Void) {
-        self.onFinish = onFinish
-    }
-
-    private func finish() {
-        guard !finished else { return }
-        finished = true
-        onFinish()
-    }
-
-    // Yandex (8.x delegate surface)
-    func interstitialAdDidShow(_ interstitialAd: YandexMobileAds.InterstitialAd) {}
-
-    func interstitialAdDidDismiss(_ interstitialAd: YandexMobileAds.InterstitialAd) {
-        finish()
-    }
-
-    func interstitialAdDidClick(_ interstitialAd: YandexMobileAds.InterstitialAd) {}
-
-    func interstitialAd(_ interstitialAd: YandexMobileAds.InterstitialAd, didTrackImpression impressionData: (any YandexMobileAds.ImpressionData)?) {}
-
-    func interstitialAd(_ interstitialAd: YandexMobileAds.InterstitialAd, didFailToShow error: Error) {
-        finish()
-    }
-
-    // AdMob
-    func adDidDismissFullScreenContent(_ ad: FullScreenPresentingAd) {
-        finish()
-    }
-
-    func ad(_ ad: FullScreenPresentingAd, didFailToPresentFullScreenContentWithError error: Error) {
-        finish()
-    }
-}
-
-// Google's ObjC ad objects are main-thread-only in practice and this app only touches them on
-// the main actor. Marking them unchecked Sendable lets the SDK's completion handlers hop to the
-// main actor under Swift 6 strict concurrency without a false-positive data-race diagnostic.
-extension GoogleMobileAds.InterstitialAd: @retroactive @unchecked Sendable {}

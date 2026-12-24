@@ -401,7 +401,7 @@ struct GrammarExercisePlayerView: View {
                 } else if settings.studyPlan.requiresUpgrade(
                     scope: scopeType, hasWriting: session?.items.contains { $0.type == .freeWrite } == true
                 ) {
-                    StudyUpgrade("Unlock free writing, unit tests and level exit tests. Topic tests stay free.").padding()
+                    StudyUpgrade("Free Writing").padding()
                 } else if completionError || !loadAdmission.matchesRoute(routeKey) ||
                     (ownerLatched && mountedOwner?.isCurrent(settings: settings, context: modelContext, origin: mountedOrigin) != true) {
                     ContentUnavailableView(AppLanguage.localized("Could not confirm saved practice. Close and reopen the round."),
@@ -480,6 +480,7 @@ struct GrammarExercisePlayerView: View {
                             repository: repository,
                             initialStep: launch.step
                         )
+                        .environment(\.inlineAdScope, nil)
                     } else {
                         VStack {
                             ContentUnavailableView(AppLanguage.localized("Could not load this practice round"),

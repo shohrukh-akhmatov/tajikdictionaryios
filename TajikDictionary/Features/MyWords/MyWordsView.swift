@@ -249,6 +249,7 @@ struct SavedWordsPane: View {
     @State private var searchText = ""
     @State private var studyReceipt: WordGameLaunchReceipt?
     @State private var savedPresentation: SavedWordPresentation?
+    @State private var savedPaneVisible = false
 
     private var rows: [MyWordDisplayRow] {
         let base: [MyWordDisplayRow]
@@ -432,12 +433,26 @@ struct SavedWordsPane: View {
                             }
                         }
                     }
+                    if AdConfig.isEnabled, renderedOrigin != nil, studyReceipt == nil,
+                       savedPresentation == nil {
+                        InlineBannerAd(placement: .savedList, admitted: {
+                            savedPaneVisible && studyReceipt == nil && savedPresentation == nil &&
+                                !rows.isEmpty && renderedOrigin?.isCurrent(settings: settings,
+                                    context: modelContext, origin: capturedOrigin) == true
+                        })
+                        .environment(\.defaultMinListRowHeight, 0)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    }
                 }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
                 .background(AppTheme.background)
             }
         }
+        .onAppear { savedPaneVisible = true }
+        .onDisappear { savedPaneVisible = false }
         .sheet(item: $savedPresentation) { presentation in
             SavedWordSnapshotSheet(presentation: presentation)
         }
@@ -453,6 +468,8 @@ struct SavedWordsPane: View {
             pos: nil,
             preview: row.preview
         )
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
 }

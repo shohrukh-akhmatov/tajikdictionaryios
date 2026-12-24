@@ -66,6 +66,10 @@ private struct FavoritesContent: View {
                                             pos: nil,
                                             preview: item.preview
                                         )
+                                        .padding(.leading, 16)
+                                        .padding(.vertical, 8)
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
 
@@ -75,12 +79,13 @@ private struct FavoritesContent: View {
                                         Image(systemName: "star.fill")
                                             .foregroundStyle(AppTheme.accent)
                                             .frame(width: 32, height: 32)
+                                            .padding(.trailing, 16)
+                                            .padding(.vertical, 8)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.adaptivePlain)
                                     .accessibilityLabel(AppLanguage.localized( "Remove"))
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
 
                                 if idx < favorites.count - 1 {
                                     Divider().padding(.horizontal, 16)

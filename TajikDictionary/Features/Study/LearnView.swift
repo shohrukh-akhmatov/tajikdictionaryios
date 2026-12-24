@@ -304,6 +304,8 @@ private struct LearnContent: View {
                                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
                                 }
                                 .padding(14)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.adaptivePlain)
 
@@ -396,6 +398,8 @@ private struct LearnContent: View {
                                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
                                 }
                                 .padding(14)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.adaptivePlain)
                         }
@@ -445,6 +449,12 @@ private struct LearnContent: View {
                             learningOptions
                         } else {
                             landingProgressLink
+                            if renderedProgressReceipt != nil {
+                                InlineBannerAd(placement: .learnProgress, admitted: {
+                                    !showLearningOptions && originIsCurrent &&
+                                        renderedProgressReceipt != nil && !gradedCompetingPresentation
+                                })
+                            }
                         }
                     }
                     .padding(16)
@@ -775,6 +785,8 @@ private struct LearnContent: View {
                     }
                 }
                 .padding(14)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
                 .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain)
@@ -799,6 +811,8 @@ private struct LearnContent: View {
             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(AppTheme.textSecondary)
         }
         .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func syncActiveProfileStats() {
@@ -1006,6 +1020,8 @@ private struct LearnContent: View {
                     .foregroundStyle(AppTheme.textSecondary)
             }
             .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
             .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.adaptivePlain)
@@ -1039,6 +1055,8 @@ private struct LearnContent: View {
                         .foregroundStyle(AppTheme.textSecondary)
                 }
                 .padding(14)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
                 .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)

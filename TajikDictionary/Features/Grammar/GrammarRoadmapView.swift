@@ -63,6 +63,7 @@ struct GrammarRoadmapView: View {
     @State private var checklistExpandedUnitIds: Set<String> = []
     @State private var activeSession: GrammarSessionLaunch?
     @State private var activeSessionRequest: GrammarRoadmapIndexRequest?
+    @State private var libraryVisible = false
 
 
     private enum IndexRead {
@@ -276,7 +277,7 @@ struct GrammarRoadmapView: View {
                                         .foregroundStyle(AppTheme.textSecondary)
                                 }
                                 Spacer()
-                                Button(settings.plusActive ? AppLanguage.localized("Start Test") : "Level Test · Plus") {
+                                Button(AppLanguage.localized("Start Test")) {
                                     guard hasCurrentIndex(for: request), selectedLevel == levelSummary.id else { return }
                                     activeSessionRequest = request
                                     activeSession = GrammarSessionLaunch(scopeType: "level_test", targetId: levelSummary.id)
@@ -284,6 +285,14 @@ struct GrammarRoadmapView: View {
                                 .buttonStyle(.adaptiveBorderedProminent)
                             }
                             .padding(14)
+                        }
+
+                        // One slot after the group of lessons and level exit
+                        // action; never inside a unit's tests or controls.
+                        if !units.isEmpty {
+                            InlineBannerAd(placement: .grammarLibrary, admitted: {
+                                libraryVisible && activeSession == nil && hasCurrentIndex(for: request)
+                            })
                         }
                     }
                 } else if case .unusable = currentRead {
@@ -299,6 +308,8 @@ struct GrammarRoadmapView: View {
         }
         .background(AppTheme.background)
         .navigationTitle(AppLanguage.localized("Grammar A0–C2"))
+        .onAppear { libraryVisible = true }
+        .onDisappear { libraryVisible = false }
         .task(id: request) {
             await loadIndex(for: request)
         }
@@ -313,6 +324,7 @@ struct GrammarRoadmapView: View {
                     scopeType: launch.scopeType,
                     targetId: launch.targetId
                 )
+                .environment(\.inlineAdScope, nil)
             }
         }
     }
@@ -424,6 +436,8 @@ struct GrammarRoadmapView: View {
                             .font(.caption.weight(.bold))
                             .foregroundStyle(AppTheme.textSecondary)
                     }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.adaptivePlain)
 
@@ -467,6 +481,8 @@ struct GrammarRoadmapView: View {
                                     .foregroundStyle(AppTheme.textSecondary)
                             }
                             .padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -502,7 +518,7 @@ struct GrammarRoadmapView: View {
                         .buttonStyle(.adaptiveBordered)
                         .frame(maxWidth: .infinity)
 
-                        Button(settings.plusActive ? AppLanguage.localized("Unit Test (75%)") : "Unit Test · Plus") {
+                        Button(AppLanguage.localized("Unit Test (75%)")) {
                             guard hasCurrentIndex(for: request), selectedLevel == unit.level else { return }
                             activeSessionRequest = request
                             activeSession = GrammarSessionLaunch(scopeType: "unit_test", targetId: unit.id)

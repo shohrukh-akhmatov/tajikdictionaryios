@@ -313,6 +313,8 @@ private struct LegacyVocabularyListContent: View {
                             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 2)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.adaptivePlain)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {

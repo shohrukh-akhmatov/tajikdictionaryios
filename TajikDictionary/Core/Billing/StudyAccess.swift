@@ -17,7 +17,10 @@ enum StudyPlan: Int, Comparable {
     var profileLimit: Int { self == .pro ? LearnerProfile.maxProfiles : 1 }
 
     func requiresUpgrade(scope: String, hasWriting: Bool) -> Bool {
-        self < .plus && (hasWriting || scope == "unit_test" || scope == "level_test")
+        // Unit and level checks are free, including their writing items.
+        // Standalone premium writing practice keeps its existing entitlement.
+        guard scope != "unit_test", scope != "level_test" else { return false }
+        return self < .plus && hasWriting
     }
 }
 

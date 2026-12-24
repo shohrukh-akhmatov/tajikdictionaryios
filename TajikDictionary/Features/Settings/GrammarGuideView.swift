@@ -64,6 +64,5 @@ struct GrammarGuideView: View {
         .background(AppTheme.background)
         .navigationTitle(AppLanguage.localized( "Tajik Alphabet & Grammar"))
         .navigationBarTitleDisplayMode(.inline)
-        .stickyBannerAd()
     }
 }

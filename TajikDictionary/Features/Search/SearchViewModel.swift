@@ -51,6 +51,13 @@ final class SearchViewModel {
     }
 
     var outcome: SearchOutcome = .empty
+    private var completedAdQuery: String?
+    private var completedAdMode: DictionaryMode?
+
+    func hasCurrentPopulatedResults(query: String, mode: DictionaryMode) -> Bool {
+        completedAdQuery == query && completedAdMode == mode &&
+            outcome.suggestedMode == nil && !outcome.results.isEmpty
+    }
     private(set) var wordOfTheDay: ExplorePicturedWord?
     private var searchRevision = 0
     private var wordRevision = 0
@@ -104,6 +111,8 @@ final class SearchViewModel {
     func runSearchNow(mode: DictionaryMode) async {
         guard !Task.isCancelled else { return }
         searchRevision += 1
+        completedAdQuery = nil
+        completedAdMode = nil
         let revision = searchRevision
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -115,6 +124,8 @@ final class SearchViewModel {
             let res = try await repository.search(query: activeQuery, mode: mode)
             if revision == searchRevision, !Task.isCancelled, query == activeQuery {
                 outcome = res
+                completedAdQuery = activeQuery
+                completedAdMode = mode
             }
         } catch {
             if revision == searchRevision, !Task.isCancelled, query == activeQuery {
@@ -130,6 +141,8 @@ final class SearchViewModel {
 
     private func scheduleSearch(currentMode: DictionaryMode? = nil) {
         searchRevision += 1
+        completedAdQuery = nil
+        completedAdMode = nil
         searchTask?.cancel()
         let currentQuery = query
         if currentQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

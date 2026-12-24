@@ -162,59 +162,67 @@ struct HistoryPane: View {
                 .background(AppTheme.background)
             } else {
                 ScrollView {
-                    AppCard {
-                        ForEach(Array(rows.enumerated()), id: \.element.entryId) { idx, item in
-                            let renderedRow = HistoryRemovalSnapshot(item)
-                            let favorite = byID[item.entryId]?.first
-                            let isSaved = favorite?.lang == item.lang && favorite?.headword == item.headword && favorite?.preview == item.preview
-                            HStack(spacing: 8) {
-                                NavigationLink(value: item.entryId) {
-                                    WordRowView(
-                                        language: item.language,
-                                        headword: item.lookupCount >= 2 ? "\(item.headword) · \(item.lookupCount)×" : item.headword,
-                                        pos: nil,
-                                        preview: item.preview
-                                    )
-                                }
-                                .buttonStyle(.plain)
+                    VStack(spacing: 14) {
+                        AppCard {
+                            ForEach(Array(rows.enumerated()), id: \.element.entryId) { idx, item in
+                                let renderedRow = HistoryRemovalSnapshot(item)
+                                let favorite = byID[item.entryId]?.first
+                                let isSaved = favorite?.lang == item.lang && favorite?.headword == item.headword && favorite?.preview == item.preview
+                                HStack(spacing: 8) {
+                                    NavigationLink(value: item.entryId) {
+                                        WordRowView(
+                                            language: item.language,
+                                            headword: item.lookupCount >= 2 ? "\(item.headword) · \(item.lookupCount)×" : item.headword,
+                                            pos: nil,
+                                            preview: item.preview
+                                        )
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
 
-                                Button {
-                                    guard let owner = renderedOwner, let visit = renderedVisit, let renderedRow else { return }
-                                    let request = HistoryRemovalRequest(owner: owner, visit: visit, revision: renderedRevision,
-                                        rows: [renderedRow], all: false)
-                                    guard requestCurrent(request, forRemoval: false) else { return }
-                                    toggleFavorite(item: item, isSaved: isSaved, request: request)
-                                } label: {
-                                    Image(systemName: isSaved ? "star.fill" : "star")
-                                        .font(.subheadline)
-                                        .foregroundStyle(isSaved ? AppTheme.accent : AppTheme.textSecondary)
-                                        .frame(width: 32, height: 32)
-                                }
-                                .buttonStyle(.adaptivePlain)
-                                .accessibilityLabel(isSaved ? AppLanguage.localized("Remove from saved words") : AppLanguage.localized("Save word"))
-                                .accessibilityValue(item.headword)
+                                    Button {
+                                        guard let owner = renderedOwner, let visit = renderedVisit, let renderedRow else { return }
+                                        let request = HistoryRemovalRequest(owner: owner, visit: visit, revision: renderedRevision,
+                                            rows: [renderedRow], all: false)
+                                        guard requestCurrent(request, forRemoval: false) else { return }
+                                        toggleFavorite(item: item, isSaved: isSaved, request: request)
+                                    } label: {
+                                        Image(systemName: isSaved ? "star.fill" : "star")
+                                            .font(.subheadline)
+                                            .foregroundStyle(isSaved ? AppTheme.accent : AppTheme.textSecondary)
+                                            .frame(width: 44, height: 44)
+                                    }
+                                    .buttonStyle(.adaptivePlain)
+                                    .accessibilityLabel(isSaved ? AppLanguage.localized("Remove from saved words") : AppLanguage.localized("Save word"))
+                                    .accessibilityValue(item.headword)
 
-                                Button {
-                                    guard let owner = renderedOwner, let visit = renderedVisit, let renderedRow else { return }
-                                    removeHistory(HistoryRemovalRequest(owner: owner, visit: visit, revision: renderedRevision,
-                                        rows: [renderedRow], all: false))
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                        .frame(width: 32, height: 32)
+                                    Button {
+                                        guard let owner = renderedOwner, let visit = renderedVisit, let renderedRow else { return }
+                                        removeHistory(HistoryRemovalRequest(owner: owner, visit: visit, revision: renderedRevision,
+                                            rows: [renderedRow], all: false))
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                            .frame(width: 44, height: 44)
+                                    }
+                                    .buttonStyle(.adaptivePlain)
+                                    .accessibilityLabel(AppLanguage.localized("Remove"))
+                                    .disabled(removalUnconfirmed)
                                 }
-                                .buttonStyle(.adaptivePlain)
-                                .accessibilityLabel(AppLanguage.localized("Remove"))
-                                .disabled(removalUnconfirmed)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
 
-                            if idx < rows.count - 1 {
-                                Divider().padding(.horizontal, 16)
+                                if idx < rows.count - 1 {
+                                    Divider().padding(.horizontal, 16)
+                                }
                             }
                         }
+                        InlineBannerAd(placement: .historyList, admitted: {
+                            admitsMounted && visibleRows?.isEmpty == false &&
+                                !showClearConfirm && clearRequest == nil && !removalUnconfirmed
+                        })
                     }
                     .padding(16)
                 }

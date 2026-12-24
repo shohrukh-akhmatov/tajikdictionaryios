@@ -283,11 +283,13 @@ struct QualifiedSavedSnapshotsView: View {
                            selection: QualifiedSavedLookupSelection) -> some View {
         let renderedGeneration = snapshotGeneration
         let renderedVisit = visit.token
-        return VStack(alignment: .leading, spacing: 4) {
+        let canLookup = !selection.availableModes.isEmpty
+        let label = VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: lang)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             Text(verbatim: headword).font(.headline)
+                .foregroundStyle(AppTheme.textPrimary)
             if !preview.isEmpty {
                 Text(verbatim: preview)
                     .font(.subheadline)
@@ -297,20 +299,36 @@ struct QualifiedSavedSnapshotsView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            if !selection.availableModes.isEmpty {
-                Button(selection.actionTitle) {
+            if canLookup {
+                HStack(spacing: 6) {
+                    Text(selection.actionTitle)
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.accent)
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+
+        return Group {
+            if canLookup {
+                Button {
                     guard current, let renderedVisit, visit.allows(renderedVisit),
                           snapshot != nil, snapshotGeneration == renderedGeneration, lookup == nil,
                           admission.reAdmitRegistration(settings: settings, context: context,
                                                         mountedOrigin: origin) else { return }
                     lookup = .init(admission: admission, parentVisit: visit, parentToken: renderedVisit, selection: selection)
+                } label: {
+                    label
                 }
-                .font(.subheadline.weight(.semibold))
-                .buttonStyle(.adaptiveBordered)
+                .buttonStyle(.adaptivePlain)
+            } else {
+                label
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
     }
 }
 

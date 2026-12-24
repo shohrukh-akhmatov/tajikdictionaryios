@@ -135,6 +135,67 @@ enum ReaderLibraryStorage {
     }
 }
 
+/// The Read tab is a browse-only library, not an active reading session.
+/// It owns one optional inline banner. Its buttons open the existing
+/// owner-gated Reader routes; the actual reading/exercises remain ad-free.
+struct ReadLibraryView: View {
+    let readerAvailable: Bool
+    let gradedReaderAvailable: Bool
+    let onOpenReader: () -> Void
+    let onOpenGradedReader: () -> Void
+    let onOpenYou: () -> Void
+    @Environment(SettingsStore.self) private var settings
+    @State private var visible = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    SectionHeader(title: AppLanguage.localized("Read"))
+                    Button(action: onOpenReader) {
+                        libraryCard(title: AppLanguage.localized("Contextual Reader"), icon: "doc.text")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!readerAvailable)
+                    Button(action: onOpenGradedReader) {
+                        libraryCard(title: AppLanguage.localized("Open Graded Readers"), icon: "books.vertical")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(settings.activeProfile.isChild || !gradedReaderAvailable)
+                    InlineBannerAd(placement: .readLibrary, admitted: { visible })
+                }
+                .padding(16)
+            }
+            .background(AppTheme.background)
+            .navigationTitle(AppLanguage.localized("Read"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    HeaderProfileActions(onOpenYou: onOpenYou)
+                }
+            }
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+        }
+    }
+
+    private func libraryCard(title: String, icon: String) -> some View {
+        AppCard {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.title2)
+                    .foregroundStyle(AppTheme.accent)
+                Text(title).font(.headline).foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(AppTheme.textSecondary)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+    }
+}
+
 @MainActor
 struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss

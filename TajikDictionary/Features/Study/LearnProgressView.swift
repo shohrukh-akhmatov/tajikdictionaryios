@@ -276,15 +276,15 @@ struct LearnProgressView: View {
 
     private var vocabularyProgressCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(AppLanguage.localized( "Vocabulary Progress"))
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.textPrimary)
-                Spacer()
-                if let admittedReceipt {
-                    NavigationLink {
-                        ProgressVocabularyPresentation(receipt: admittedReceipt)
-                    } label: {
+            if let admittedReceipt {
+                NavigationLink {
+                    ProgressVocabularyPresentation(receipt: admittedReceipt)
+                } label: {
+                    HStack {
+                        Text(AppLanguage.localized( "Vocabulary Progress"))
+                            .font(.headline)
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer()
                         HStack(spacing: 4) {
                             Text("\(AppLanguage.localized( "My Vocabulary")) (\(vocabularyCount))")
                             Image(systemName: "chevron.right")
@@ -293,7 +293,14 @@ struct LearnProgressView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.accent)
                     }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.adaptivePlain)
+            } else {
+                Text(AppLanguage.localized( "Vocabulary Progress"))
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.textPrimary)
             }
 
             HStack(spacing: 10) {

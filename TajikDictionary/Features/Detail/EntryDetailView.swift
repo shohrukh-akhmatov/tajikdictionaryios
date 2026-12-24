@@ -523,6 +523,19 @@ struct EntryDetailView: View {
     }
     private var cardProgress: FlashcardProgress? { progressItems.first }
 
+    /// Use the receipt captured before the detail load, never a new receipt
+    /// minted from a later owner or a reused numeric dictionary ID.
+    @MainActor
+    private func currentBannerDetail(_ rendered: EntryDetail, renderedReceipt: EntryDetailActionReceipt?) -> Bool {
+        guard entryDetailVisible, !isLoading, detail?.entry.id == rendered.entry.id,
+              rendered.entry.id == entryId, !showAiSheet, sentenceToExplain == nil,
+              saveError == nil, queuedNotice == nil,
+              let loaded = renderedReceipt, exampleNoticeOrigin == loaded,
+              loaded.role == .adult else { return false }
+        return loaded.isCurrent(settings: settings, context: modelContext,
+            mountedOrigin: savedWordOrigin, routeEntryID: entryId, routeVisitID: routeVisitID)
+    }
+
     var body: some View {
         Group {
             if isLoading {
@@ -537,15 +550,12 @@ struct EntryDetailView: View {
                     .background(AppTheme.background)
             }
         }
-        // The tab's pinned banner switches to the word-detail ad unit while this screen is shown.
         .onAppear {
             entryDetailVisible = true
-            AdsManager.shared.entryScreensVisible += 1
         }
         .onDisappear {
             entryDetailVisible = false
             exampleNoticeOrigin = nil
-            AdsManager.shared.entryScreensVisible = max(0, AdsManager.shared.entryScreensVisible - 1)
             SpeechSpeaker.shared.stop()
         }
         .navigationTitle(detail?.entry.headword ?? "")
@@ -714,6 +724,7 @@ struct EntryDetailView: View {
 
     @ViewBuilder
     private func detailScrollView(_ detail: EntryDetail) -> some View {
+        let renderedBannerReceipt = exampleNoticeOrigin
         let preferred = settings.mode.translationTarget(for: detail.entry.language)
         let excludedLanguage: Language? = switch detail.entry.language {
         case .tajik: .uzbek
@@ -850,6 +861,10 @@ struct EntryDetailView: View {
                     .padding(18)
                 }
 
+                InlineBannerAd(placement: .wordDetailCard, admitted: {
+                    currentBannerDetail(detail, renderedReceipt: renderedBannerReceipt)
+                })
+
                 // Homographs / Other parts of speech (e.g. соҳибӣ n. vs adj.)
                 if !detail.homographs.isEmpty {
                     SectionHeader(title: AppLanguage.localized( "Other meanings & parts of speech"))
@@ -879,6 +894,8 @@ struct EntryDetailView: View {
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
 
@@ -990,7 +1007,7 @@ struct EntryDetailView: View {
                                             HStack(spacing: 12) {
                                                 LanguageTag(language: tr.language)
                                                 VStack(alignment: .leading, spacing: 2) {
-                                                    HStack(spacing: 6) {
+                                                    let translationTitle = HStack(spacing: 6) {
                                                         Text(tr.headword)
                                                             .font(.body.weight(.medium))
                                                             .foregroundStyle(AppTheme.textPrimary)
@@ -1000,8 +1017,12 @@ struct EntryDetailView: View {
                                                         }
                                                     }
                                                     .contentShape(Rectangle())
-                                                    .onTapGesture {
-                                                        if blurThisRow { revealedL1 = true }
+                                                    // Only a hidden L1 title consumes a reveal tap.
+                                                    // Unblurred content belongs to the full-width NavigationLink.
+                                                    if blurThisRow {
+                                                        translationTitle.onTapGesture { revealedL1 = true }
+                                                    } else {
+                                                        translationTitle
                                                     }
                                                     if tr.language == .tajik {
                                                         let latin = TajikTransliterator.toLatin(tr.headword)
@@ -1019,6 +1040,8 @@ struct EntryDetailView: View {
                                                 }
                                                 Spacer(minLength: 0)
                                             }
+                                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                            .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
 
@@ -1142,6 +1165,18 @@ struct EntryDetailView: View {
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if !detail.examples.isEmpty || EntryDetailExampleSuggestionNotice.isVisible(
+                    loaded: exampleNoticeOrigin,
+                    current: EntryDetailActionReceipt.capture(settings: settings, context: modelContext,
+                        mountedOrigin: savedWordOrigin, routeEntryID: entryId, routeVisitID: routeVisitID),
+                    entryID: detail.entry.id, hasExamples: !detail.examples.isEmpty,
+                    foreground: entryDetailVisible && scenePhase == .active
+                ) {
+                    InlineBannerAd(placement: .wordDetailExamples, admitted: {
+                        currentBannerDetail(detail, renderedReceipt: renderedBannerReceipt)
+                    })
                 }
 
                 // Common phrases

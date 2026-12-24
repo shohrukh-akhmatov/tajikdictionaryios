@@ -63,6 +63,9 @@ struct TodayView: View {
     var onOpenFluencySprint: () -> Void = {}
     var onOpenGrammarTopic: (String) -> Void = { _ in }
     var embeddedInDictionary: Bool = false
+    // If the pictured word is absent, the one top home placement follows
+    // the first genuine learning card instead (never a duplicate).
+    var dictionaryWordBannerFallback: Bool = false
     /// Optional LU-01–05 controller; stays `nil` in production while editorial HOLD is active.
     var lookupToUseController: LookupToUseSessionController? = nil
 
@@ -298,6 +301,11 @@ struct TodayView: View {
                     }
 
                     fluencyRecipeCard(rendered)
+                    if embeddedInDictionary && dictionaryWordBannerFallback {
+                        InlineBannerAd(placement: .dictionaryHomeWord, admitted: {
+                            rendered.matches(currentDashboardReceipt)
+                        })
+                    }
 
                     if !recurringPatterns.isEmpty {
                         AppCard(backgroundColor: Color.orange.opacity(0.08), borderColor: Color.orange.opacity(0.28)) {
@@ -490,6 +498,12 @@ struct TodayView: View {
                             }
                         }
                         .padding(16)
+                    }
+
+                    if embeddedInDictionary {
+                        InlineBannerAd(placement: .dictionaryHomeWeeklyGoal, admitted: {
+                            rendered.matches(currentDashboardReceipt)
+                        })
                     }
 
                     if !dueGrammarTopics.isEmpty || !weakGrammarUnits.isEmpty {

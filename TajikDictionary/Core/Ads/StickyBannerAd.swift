@@ -4,45 +4,76 @@ import SwiftUI
 import UIKit
 @preconcurrency import YandexMobileAds
 
-/// A banner pinned to the bottom of the screen with the same Yandex → Google waterfall as the
-/// Android app's `PinnedBanner`:
-///
-/// - One network view at a time; each leg gets 30 s before the waterfall moves on.
-/// - Skips straight to Google while the Yandex breaker is open, and shows nothing while the
-///   whole-ads breaker is open (`AdsAvailability`).
-/// - Takes no height until a creative has loaded, so an offline user never sees an empty strip.
-///   When both networks fail it stays collapsed for the rest of this screen visit.
-/// - Hidden while the keyboard is up, so it never sits between the text field and the keys.
-/// - Switches to the word-detail ad unit while a word detail screen is pushed in this tab.
-struct StickyBannerAd: View {
-    var isActive: Bool = true
+/// Root-owned route scope. A missing environment, inactive tab or competing
+/// modal always denies. A leaf page adds its own exact live admission.
+struct InlineAdScope {
+    let placements: Set<BannerPlacement>
+    let current: @MainActor () -> Bool
+
+    @MainActor func allows(_ placement: BannerPlacement) -> Bool {
+        placements.contains(placement) && current()
+    }
+
+    @MainActor func restricting(_ local: @escaping @MainActor () -> Bool) -> InlineAdScope {
+        InlineAdScope(placements: placements, current: { current() && local() })
+    }
+}
+
+private struct InlineAdScopeKey: EnvironmentKey {
+    static var defaultValue: InlineAdScope? { nil }
+}
+
+extension EnvironmentValues {
+    var inlineAdScope: InlineAdScope? {
+        get { self[InlineAdScopeKey.self] }
+        set { self[InlineAdScopeKey.self] = newValue }
+    }
+}
+
+/// A single in-flow adaptive slot. No global tab banners; no keyboard-hidden
+/// UIView remains mounted. A current page predicate is checked again at SDK
+/// dispatch and at callbacks so stale outcomes cannot start another leg.
+struct InlineBannerAd: View {
+    let placement: BannerPlacement
+    let admitted: @MainActor () -> Bool
     @Environment(SettingsStore.self) private var settings: SettingsStore?
+    @Environment(\.inlineAdScope) private var scope
+    @Environment(\.scenePhase) private var scenePhase
     private let ads = AdsManager.shared
     @State private var keyboardVisible = false
+    @State private var mounted = false
+
+    @MainActor
+    private var current: Bool {
+        guard AdConfig.isEnabled, mounted, !keyboardVisible, scenePhase == .active,
+              UIApplication.shared.applicationState == .active,
+              scope?.allows(placement) == true, admitted(),
+              let settings, !settings.activeProfile.isChild, !settings.adsRemovedEffective,
+              !settings.plusActive, ads.canShowAds, !ads.isAdsSuppressed,
+              AdsAvailability.shared.isOnline, AdsAvailability.shared.shouldTryAds else { return false }
+        return true
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if isActive,
-               let authority = ads.captureAdLoadTicket(),
-               ads.canShowAds,
-               !ads.isAdsSuppressed,
-               !(settings?.adsRemovedEffective ?? false),
-               !(settings?.activeProfile.isChild ?? false),
-               AdsAvailability.shared.isOnline,
-               AdsAvailability.shared.shouldTryAds {
-                let isEntry = ads.entryScreensVisible > 0
-                let slot = isEntry ? AdConfig.entryBanner : AdConfig.banner
-                if !slot.yandex.isEmpty || !slot.admob.isEmpty {
-                    WaterfallBannerSlot(slot: slot, isHidden: keyboardVisible, authority: authority)
+        ZStack(alignment: .top) {
+            // Keep a zero-height lifecycle anchor while the slot is ineligible;
+            // no native ad view exists until the live allowlist grants it.
+            Color.clear.frame(height: 0).accessibilityHidden(true)
+            if current, let authority = ads.captureAdLoadTicket() {
+                let slot = AdConfig.slot(for: placement)
+                if slot.configured {
+                    WaterfallBannerSlot(slot: slot, authority: authority, admitted: { current })
                         .id(ObjectIdentifier(authority))
-                        .id(isEntry) // fresh waterfall when the ad unit changes
+                        .id(placement)
                 }
             }
         }
+        .onAppear { mounted = true }
+        .onDisappear { mounted = false }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
             keyboardVisible = false
         }
     }
@@ -50,17 +81,23 @@ struct StickyBannerAd: View {
 
 private struct WaterfallBannerSlot: View {
     let slot: AdConfig.Slot
-    let isHidden: Bool
     let authority: AdsManager.AdultAuthority
+    let admitted: @MainActor () -> Bool
 
     @State private var width = 0
     @State private var waterfall: BannerWaterfallState
     @State private var loadedHeight: CGFloat = 0
+    @State private var resetGeneration = UUID()
 
-    init(slot: AdConfig.Slot, isHidden: Bool, authority: AdsManager.AdultAuthority) {
+    private var currentLeg: BannerRenderLeg {
+        BannerRenderLeg(provider: waterfall.provider, attemptId: waterfall.attemptId,
+            width: width, resetGeneration: resetGeneration)
+    }
+
+    init(slot: AdConfig.Slot, authority: AdsManager.AdultAuthority, admitted: @escaping @MainActor () -> Bool) {
         self.slot = slot
-        self.isHidden = isHidden
         self.authority = authority
+        self.admitted = admitted
         _waterfall = State(
             initialValue: BannerWaterfallState.initial(
                 tryYandex: AdsAvailability.shared.shouldTryYandex,
@@ -73,8 +110,11 @@ private struct WaterfallBannerSlot: View {
     private static let minWidth = 32
 
     var body: some View {
+        // Capture the native generation for callbacks and timeouts. Width
+        // A -> B -> A may reuse the reducer attempt number but never this key.
+        let renderedLeg = currentLeg
         VStack(spacing: 0) {
-            if !isHidden && waterfall.loaded {
+            if waterfall.loaded {
                 Divider()
                 HStack {
                     Text(AppLanguage.localized("Ad"))
@@ -86,26 +126,28 @@ private struct WaterfallBannerSlot: View {
                 }
             }
             ZStack(alignment: .top) {
-                if width >= Self.minWidth, waterfall.provider != .exhausted {
+                if width >= Self.minWidth, waterfall.provider != .exhausted, admitted() {
                     BannerHost(
                         authority: authority,
+                        admitted: { renderedLeg == currentLeg && admitted() },
                         provider: waterfall.provider,
                         slot: slot,
                         width: CGFloat(width),
-                        attemptId: waterfall.attemptId,
-                        onEvent: handle,
-                        onHeight: { loadedHeight = $0 }
+                        attemptId: renderedLeg.attemptId,
+                        onEvent: { event, height in
+                            handle(event, height: height, renderedLeg: renderedLeg)
+                        }
                     )
-                    // A new provider view for every leg and every width.
-                    .id(LegKey(provider: waterfall.provider, attemptId: waterfall.attemptId, width: width))
+                    // A fresh native instance for every exact generation.
+                    .id(renderedLeg)
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: (!isHidden && waterfall.loaded) ? loadedHeight : 0, alignment: .top)
+            .frame(height: waterfall.loaded ? loadedHeight : 0, alignment: .top)
             .clipped()
-            .opacity(isHidden ? 0 : 1)
-            .allowsHitTesting(!isHidden)
+            .allowsHitTesting(waterfall.loaded)
         }
+        .padding(.vertical, waterfall.loaded ? 12 : 0)
         .background(AppTheme.background)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(AppLanguage.localized( "Advertisement"))
@@ -113,6 +155,7 @@ private struct WaterfallBannerSlot: View {
             Int(proxy.size.width.rounded())
         } action: { newWidth in
             guard newWidth != width else { return }
+            resetGeneration = UUID()
             width = newWidth
             // Rotation or a resized window: start the waterfall over at the new width.
             waterfall = .initial(
@@ -122,32 +165,45 @@ private struct WaterfallBannerSlot: View {
             )
             loadedHeight = 0
         }
-        .task(id: LegKey(provider: waterfall.provider, attemptId: waterfall.attemptId, width: waterfall.loaded ? -1 : width)) {
-            guard !waterfall.loaded, width >= Self.minWidth, waterfall.provider != .exhausted else { return }
-            let attemptId = waterfall.attemptId
-            let timeout = waterfall.provider == .yandex ? BannerWaterfall.yandexTimeout : BannerWaterfall.googleTimeout
+        .task(id: BannerTimeoutKey(leg: renderedLeg, loaded: waterfall.loaded)) {
+            guard renderedLeg == currentLeg, admitted(), !waterfall.loaded,
+                  renderedLeg.width >= Self.minWidth, renderedLeg.provider != .exhausted else { return }
+            let attemptId = renderedLeg.attemptId
+            let timeout = renderedLeg.provider == .yandex ? BannerWaterfall.yandexTimeout : BannerWaterfall.googleTimeout
             do {
                 try await Task.sleep(for: timeout)
             } catch {
                 return // the leg ended (loaded, failed, or the view went away)
             }
-            switch waterfall.provider {
+            guard renderedLeg == currentLeg, admitted(), !waterfall.loaded else { return }
+            switch renderedLeg.provider {
             case .yandex:
                 AdsManager.log("Yandex banner timed out")
-                handle(.yandexTimedOut(attemptId: attemptId))
+                handle(.yandexTimedOut(attemptId: attemptId), height: nil, renderedLeg: renderedLeg)
             case .google:
                 AdsManager.log("AdMob banner timed out")
-                handle(.googleTimedOut(attemptId: attemptId))
+                handle(.googleTimedOut(attemptId: attemptId), height: nil, renderedLeg: renderedLeg)
             case .exhausted:
                 break
             }
         }
     }
 
-    private func handle(_ event: BannerWaterfallEvent) {
-        guard AdsManager.shared.isAdLoadCurrent(authority) else { return }
+    private func handle(_ event: BannerWaterfallEvent, height: CGFloat?, renderedLeg: BannerRenderLeg) {
+        guard renderedLeg.accepts(event, current: currentLeg), admitted(),
+              AdsManager.shared.mayDispatchAdLoad(authority) else { return }
         let previous = waterfall
         let next = BannerWaterfall.reduce(previous, event, hasGoogleUnit: !slot.admob.isEmpty)
+        // Height belongs to the exact accepted loaded event, never a later
+        // provider/generation. A valid refresh of the same leg can resize.
+        switch event {
+        case .yandexLoaded where renderedLeg.provider == .yandex,
+             .googleLoaded where renderedLeg.provider == .google:
+            guard next.loaded, let height, height.isFinite, height > 0, height <= 150 else { return }
+            loadedHeight = height
+        default:
+            break
+        }
         guard next != previous else { return }
         let availability = AdsAvailability.shared
         let isOnline = availability.isOnline
@@ -162,43 +218,54 @@ private struct WaterfallBannerSlot: View {
     }
 }
 
-private struct LegKey: Hashable {
+struct BannerRenderLeg: Hashable {
     let provider: BannerProvider
     let attemptId: Int
     let width: Int
+    let resetGeneration: UUID
+
+    func accepts(_ event: BannerWaterfallEvent, current: Self) -> Bool {
+        self == current && event.attemptId == attemptId
+    }
+}
+
+private struct BannerTimeoutKey: Hashable {
+    let leg: BannerRenderLeg
+    let loaded: Bool
 }
 
 /// Hosts exactly one network's banner view for one waterfall leg.
 private struct BannerHost: UIViewRepresentable {
     let authority: AdsManager.AdultAuthority
+    let admitted: @MainActor () -> Bool
     let provider: BannerProvider
     let slot: AdConfig.Slot
     let width: CGFloat
     let attemptId: Int
-    let onEvent: @MainActor (BannerWaterfallEvent) -> Void
-    let onHeight: @MainActor (CGFloat) -> Void
+    let onEvent: @MainActor (BannerWaterfallEvent, CGFloat?) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(authority: authority, attemptId: attemptId, onEvent: onEvent, onHeight: onHeight)
+        Coordinator(authority: authority, admitted: admitted, attemptId: attemptId, onEvent: onEvent)
     }
 
     func makeUIView(context: Context) -> UIView {
         let container = UIView()
         container.clipsToBounds = true
         let coordinator = context.coordinator
-        guard AdsManager.shared.mayDispatchAdLoad(authority) else {
+        guard admitted(), AdsManager.shared.mayDispatchAdLoad(authority) else {
             coordinator.isActive = false
             return container
         }
         switch provider {
         case .yandex:
-            let view = BannerAdView(adSize: BannerAdSize.sticky(containerWidth: width))
+            let view = BannerAdView(adSize: BannerAdSize.inline(width: width, maxHeight: 150))
             coordinator.yandexView = view
             view.delegate = coordinator
             install(view, in: container)
             view.loadAd(with: AdRequest(adUnitID: slot.yandex))
         case .google:
-            let view = BannerView(adSize: currentOrientationAnchoredAdaptiveBanner(width: width))
+            let view = BannerView(adSize: inlineAdaptiveBanner(width: width, maxHeight: 150))
+            coordinator.googleView = view
             view.adUnitID = slot.admob
             view.rootViewController = UIApplication.topViewController()
             view.delegate = coordinator
@@ -211,17 +278,17 @@ private struct BannerHost: UIViewRepresentable {
     }
 
     func updateUIView(_ container: UIView, context: Context) {
-        guard AdsManager.shared.isAdLoadCurrent(authority) else {
-            context.coordinator.isActive = false
+        context.coordinator.admitted = admitted
+        guard admitted(), AdsManager.shared.mayDispatchAdLoad(authority) else {
+            context.coordinator.retire()
             container.subviews.forEach { $0.removeFromSuperview() }
             return
         }
         context.coordinator.onEvent = onEvent
-        context.coordinator.onHeight = onHeight
     }
 
     static func dismantleUIView(_ container: UIView, coordinator: Coordinator) {
-        coordinator.isActive = false
+        coordinator.retire()
         container.subviews.forEach { $0.removeFromSuperview() }
     }
 
@@ -236,29 +303,37 @@ private struct BannerHost: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, BannerAdViewDelegate, BannerViewDelegate {
-        var onEvent: @MainActor (BannerWaterfallEvent) -> Void
-        var onHeight: @MainActor (CGFloat) -> Void
+        var admitted: @MainActor () -> Bool
+        var onEvent: @MainActor (BannerWaterfallEvent, CGFloat?) -> Void
         weak var yandexView: BannerAdView?
+        weak var googleView: BannerView?
         var isActive = true
+
+        func retire() {
+            isActive = false
+            yandexView?.delegate = nil
+            googleView?.delegate = nil
+        }
         private let attemptId: Int
         private let authority: AdsManager.AdultAuthority
 
         init(
             authority: AdsManager.AdultAuthority,
+            admitted: @escaping @MainActor () -> Bool,
             attemptId: Int,
-            onEvent: @escaping @MainActor (BannerWaterfallEvent) -> Void,
-            onHeight: @escaping @MainActor (CGFloat) -> Void
+            onEvent: @escaping @MainActor (BannerWaterfallEvent, CGFloat?) -> Void
         ) {
             self.authority = authority
+            self.admitted = admitted
             self.attemptId = attemptId
             self.onEvent = onEvent
-            self.onHeight = onHeight
         }
 
         private func send(_ event: BannerWaterfallEvent, height: CGFloat? = nil) {
-            guard isActive, AdsManager.shared.isAdLoadCurrent(authority) else { return }
-            if let height { onHeight(height) }
-            onEvent(event)
+            guard isActive, admitted(), AdsManager.shared.mayDispatchAdLoad(authority) else { return }
+            // The reducer holder atomically admits the exact generation,
+            // event and height; callbacks cannot publish height on their own.
+            onEvent(event, height)
         }
 
         private nonisolated func runOnMain(_ work: @escaping @MainActor () -> Void) {
@@ -297,7 +372,7 @@ private struct BannerHost: UIViewRepresentable {
         nonisolated func bannerViewDidReceiveAd(_ bannerView: BannerView) {
             runOnMain { [weak self] in
                 guard let self else { return }
-                self.send(.googleLoaded(attemptId: self.attemptId), height: bannerView.adSize.size.height)
+                self.send(.googleLoaded(attemptId: self.attemptId), height: bannerView.intrinsicContentSize.height)
             }
         }
 
@@ -308,18 +383,6 @@ private struct BannerHost: UIViewRepresentable {
                 AdsManager.log("AdMob banner failed: \(message)")
                 self.send(.googleFailed(attemptId: self.attemptId))
             }
-        }
-    }
-}
-
-extension View {
-    /// Pins the waterfall banner below the screen content in its own layout slot (above the tab bar
-    /// in a tab), reserving exact height so it never overlaps scrollable lower content.
-    func stickyBannerAd(isActive: Bool = true) -> some View {
-        VStack(spacing: 0) {
-            self
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            StickyBannerAd(isActive: isActive)
         }
     }
 }
