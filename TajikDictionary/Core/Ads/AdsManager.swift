@@ -220,10 +220,10 @@ final class AdsManager {
         await finishConsentFlow(attempt, leaf: leaf)
     }
 
-    /// Settings → Privacy settings. A missing/error callback never counts as fresh consent.
-    func presentPrivacyOptions() async {
+    /// Settings → Privacy settings. This path never grants an ads-serving proof.
+    func presentPrivacyOptions(stillCurrentVisit: @MainActor () -> Bool) async -> ConsentManager.PrivacyManagementResult {
         guard let authority = adultAuthority, admitsAdSdkStart(authority), AdConfig.canLoadBanners,
-              consentAttempt == nil, !privacyFormShowing else { return }
+              stillCurrentVisit(), consentAttempt == nil, !privacyFormShowing else { return .unavailable }
         let attempt = ConsentAttempt(authority)
         consentAttempt = attempt
         confirmedConsent = nil
@@ -237,15 +237,29 @@ final class AdsManager {
             // Keep the physical operation pending and ads unavailable until the exact callback.
             if self.current(authority) { self.canShowAds = false }
         }
-        let confirmed = await ConsentManager.presentPrivacyOptions(stillCurrent: { [weak self] in
-            self?.consentAttempt === attempt && self?.current(authority) == true
-        }, mayPresent: { [weak self] in self?.admitsAdSdkStart(authority) == true })
+        let outcome = await ConsentManager.managePrivacy(stillCurrent: { [weak self] in
+            !Task.isCancelled && stillCurrentVisit() && !attempt.timedOut &&
+                self?.consentAttempt === attempt && self?.current(authority) == true
+        }, mayPresent: { [weak self] in
+            !Task.isCancelled && stillCurrentVisit() && !attempt.timedOut &&
+                self?.admitsAdSdkStart(authority) == true
+        })
         watchdog.cancel()
-        guard completeConsentAttempt(attempt, confirmed: confirmed) else {
-            if current(authority) { startupStatus = .consentUnavailable }
-            return
+        guard consentAttempt === attempt else { return .unavailable }
+        consentAttempt = nil
+        guard current(authority) else {
+            if current(adultAuthority) { consentDrainGeneration &+= 1 }
+            return .unavailable
         }
-        await finishConsentFlow(attempt)
+        privacyFormShowing = false
+        // UMP may now have fresh choices, including a denial. Never turn a
+        // Settings callback into an app ad proof or run finishConsentFlow here.
+        confirmedConsent = nil
+        canShowAds = false
+        isPrivacyOptionsRequired = ConsentManager.isPrivacyOptionsRequired
+        startupStatus = .awaitingBrowse
+        consentDrainGeneration &+= 1
+        return !Task.isCancelled && stillCurrentVisit() && !attempt.timedOut ? outcome : .unavailable
     }
 
     private func completeConsentAttempt(_ attempt: ConsentAttempt, confirmed: Bool) -> Bool {

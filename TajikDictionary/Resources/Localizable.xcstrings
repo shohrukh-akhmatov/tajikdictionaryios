@@ -3635,6 +3635,34 @@
         }
       }
     },
+    "Ad privacy options are not required right now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ad privacy options are not required right now."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сейчас настройки конфиденциальности рекламы не требуются."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ҳоло танзимоти махфияти реклама талаб карда намешаванд."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hozir reklama maxfiyligi sozlamalari talab qilinmaydi."
+          }
+        }
+      }
+    },
     "Ad providers unavailable" : {
       "localizations" : {
         "en" : {

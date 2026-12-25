@@ -94,14 +94,33 @@ final class SettingsExternalLinkGateTests: XCTestCase {
         XCTAssertNil(SettingsExternalLinkGate.adultURL(directRU, current: scope(kind: .adult, localeRevision: UUID()), language: .russian))
     }
 
-    func testAdsPrivacyAdmissionIsAdultOnlyAndRequiresCurrentSdkEligibility() {
+    func testAdsPrivacyAdmissionIsAdultOnlyEvenBeforeConsentRefresh() {
         let adult = scope(kind: .adult), child = scope()
-        XCTAssertTrue(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: adult, sdkChild: false, required: true))
-        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(child, current: child, sdkChild: false, required: true))
-        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: child, sdkChild: false, required: true))
-        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: nil, sdkChild: false, required: true))
-        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: adult, sdkChild: true, required: true))
-        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: adult, sdkChild: false, required: false))
+        XCTAssertTrue(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: adult, sdkChild: false))
+        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(child, current: child, sdkChild: false))
+        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: child, sdkChild: false))
+        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: nil, sdkChild: false))
+        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: adult, sdkChild: true))
+        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: scope(kind: .adult, visit: UUID()), sdkChild: false))
+        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: scope(kind: .adult, activation: UUID()), sdkChild: false))
+        XCTAssertFalse(SettingsExternalLinkGate.permitsAdsPrivacy(adult, current: scope(kind: .adult, localeRevision: UUID()), sdkChild: false))
+    }
+
+    func testPrivacyActionCannotReturnAfterRetirementOrModalABA() {
+        let adult = scope(kind: .adult)
+        let original = UUID(), successor = UUID()
+        func permits(_ active: UUID?, ready: Bool = true, mounted: Bool = true,
+                     current: SettingsExternalLinkScope?) -> Bool {
+            SettingsExternalLinkGate.permitsPrivacyAction(original, activeAction: active,
+                rendered: adult, current: current, presentationReady: ready,
+                mountedAuthority: mounted, sdkChild: false)
+        }
+        XCTAssertTrue(permits(original, current: adult))
+        XCTAssertFalse(permits(original, ready: false, current: adult))
+        XCTAssertFalse(permits(nil, current: adult))
+        XCTAssertFalse(permits(successor, current: adult))
+        XCTAssertFalse(permits(original, mounted: false, current: adult))
+        XCTAssertFalse(permits(original, current: scope(kind: .adult, visit: UUID())))
     }
 
     func testRoleProfileRestoreVisitContextAndLanguageCannotTransferApproval() {

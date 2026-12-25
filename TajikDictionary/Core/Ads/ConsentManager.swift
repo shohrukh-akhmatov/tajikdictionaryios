@@ -51,17 +51,47 @@ enum ConsentManager {
         ConsentInformation.shared.privacyOptionsRequirementStatus == .required
     }
 
-    static func presentPrivacyOptions(stillCurrent: @MainActor () -> Bool = { false },
-                                      mayPresent: @MainActor () -> Bool = { false }) async -> Bool {
-        guard stillCurrent(), let presenter = UIApplication.topViewController(), stillCurrent(), mayPresent() else { return false }
-        do {
-            try await ConsentForm.presentPrivacyOptionsForm(from: presenter)
-        } catch {
-            let err = error as NSError
-            logger.error("UMP privacy options error: \(err.domain, privacy: .public) code=\(err.code)")
-            return false
+    enum PrivacyManagementResult: Equatable {
+        case presented, notRequired, unavailable
+    }
+
+    /// Explicit Settings action only. Refresh status before using UMP forms.
+    /// A form's successful dismissal is not an ads-serving authorization.
+    static func managePrivacy(stillCurrent: @MainActor () -> Bool,
+                              mayPresent: @MainActor () -> Bool) async -> PrivacyManagementResult {
+        guard stillCurrent(), mayPresent() else { return .unavailable }
+        let parameters = RequestParameters()
+        #if DEBUG
+        if AdConfig.debugForceEEA {
+            let debug = DebugSettings()
+            debug.geography = .EEA
+            parameters.debugSettings = debug
         }
-        return stillCurrent() && ConsentInformation.shared.canRequestAds
+        #endif
+        do {
+            try await ConsentInformation.shared.requestConsentInfoUpdate(with: parameters)
+            guard stillCurrent(), mayPresent() else { return .unavailable }
+            if ConsentInformation.shared.consentStatus == .required {
+                let form = try await ConsentForm.load()
+                guard stillCurrent(), mayPresent(),
+                      let presenter = UIApplication.topViewController(),
+                      stillCurrent(), mayPresent() else { return .unavailable }
+                try await form.present(from: presenter)
+            } else if ConsentInformation.shared.privacyOptionsRequirementStatus == .required {
+                guard stillCurrent(), mayPresent(),
+                      let presenter = UIApplication.topViewController(),
+                      stillCurrent(), mayPresent() else { return .unavailable }
+                try await ConsentForm.presentPrivacyOptionsForm(from: presenter)
+            } else if ConsentInformation.shared.privacyOptionsRequirementStatus == .notRequired {
+                return .notRequired
+            } else {
+                return .unavailable
+            }
+        } catch {
+            logger.error("UMP privacy management did not complete")
+            return .unavailable
+        }
+        return stillCurrent() ? .presented : .unavailable
     }
 
     /// UMP decided no consent is needed here (outside GDPR regions). Used by `TcfConsentSignals`

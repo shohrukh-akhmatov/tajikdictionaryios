@@ -37,9 +37,16 @@ struct SettingsExternalLinkGate {
     }
 
     static func permitsAdsPrivacy(_ rendered: SettingsExternalLinkScope?, current: SettingsExternalLinkScope?,
-                                   sdkChild: Bool, required: Bool) -> Bool {
+                                   sdkChild: Bool) -> Bool {
         guard let rendered, rendered == current, rendered.owner.kind == .adult else { return false }
-        return !sdkChild && required
+        return !sdkChild
+    }
+
+    static func permitsPrivacyAction(_ action: UUID, activeAction: UUID?,
+                                     rendered: SettingsExternalLinkScope, current: SettingsExternalLinkScope?,
+                                     presentationReady: Bool, mountedAuthority: Bool, sdkChild: Bool) -> Bool {
+        activeAction == action && presentationReady && mountedAuthority &&
+            permitsAdsPrivacy(rendered, current: current, sdkChild: sdkChild)
     }
 
     mutating func beginChild(_ request: SettingsExternalLinkRequest, current: SettingsExternalLinkScope?,
@@ -168,6 +175,7 @@ struct SettingsView: View {
     @State private var parentLinkRequest: SettingsExternalLinkRequest?
     @State private var privacyActionID: UUID?
     @State private var privacyTask: Task<Void, Never>?
+    @State private var privacyMessage: String?
 
     private var currentExternalOwner: WordGameMountedOwner? {
         guard let origin = wordGameOrigin,
@@ -212,6 +220,7 @@ struct SettingsView: View {
         guard let request = settings.beginReminderPermission(rendered: rendered,
                                                              current: reminderScope,
                                                              foreground: reminderForeground) else { return }
+        retirePrivacyAction()
         Task { @MainActor in
             let granted = await AmbientNotificationManager.shared.requestLessonAuthorizationFromExplicitAction(
                 stillCurrent: {
@@ -257,6 +266,7 @@ struct SettingsView: View {
     private func beginBackup(_ kind: SettingsBackupPickerKind, rendered: SettingsBackupPickerScope?) {
         guard let operation = backupGate.begin(kind, rendered: rendered, current: backupScope,
                                                foreground: backupForeground) else { return }
+        retirePrivacyAction()
         backupMessage = nil
         if kind == .export {
             // Exact adult scope is already reserved before constructing private
@@ -409,9 +419,7 @@ struct SettingsView: View {
     private func retireExternalPendingActions() {
         externalLinkGate.retire()
         parentLinkRequest = nil
-        privacyTask?.cancel()
-        privacyTask = nil
-        privacyActionID = nil
+        retirePrivacyAction()
         retireBackupPicker()
     }
 
@@ -425,8 +433,10 @@ struct SettingsView: View {
                                                       language: renderedLanguage, url: url)
             let language = AppLanguage.current
             if let approved = SettingsExternalLinkGate.adultURL(request, current: externalScope, language: language) {
+                retirePrivacyAction()
                 openURL(approved)
             } else if externalLinkGate.beginChild(request, current: externalScope, language: language) {
+                retirePrivacyAction()
                 parentLinkRequest = request
             }
         } label: {
@@ -435,11 +445,31 @@ struct SettingsView: View {
         .disabled(scope == nil)
     }
 
+    private var privacyPresentationReady: Bool {
+        reminderForeground && privacyMessage == nil && !showProfileSwitcher && !showPlusSheet &&
+            parentLinkRequest == nil && externalLinkGate.presentedID == nil &&
+            supportPayload == nil && placementLaunch == nil && !backupPresented &&
+            backupGate.presented == nil && settings.reminderPermissionGate.outstanding == nil
+    }
+
+    private func retirePrivacyAction() {
+        privacyTask?.cancel()
+        privacyTask = nil
+        privacyActionID = nil
+        privacyMessage = nil
+    }
+
+    private func privacyActionIsCurrent(_ action: UUID, rendered: SettingsExternalLinkScope) -> Bool {
+        SettingsExternalLinkGate.permitsPrivacyAction(action, activeAction: privacyActionID,
+            rendered: rendered, current: externalScope, presentationReady: privacyPresentationReady,
+            mountedAuthority: settings.admitsMountedProfileAuthority(rendered.owner),
+            sdkChild: AdsManager.shared.isChildProfileActive)
+    }
+
     private func presentAdsPrivacy(_ rendered: SettingsExternalLinkScope?) {
-        guard let rendered, privacyActionID == nil,
+        guard let rendered, privacyActionID == nil, privacyPresentationReady,
               SettingsExternalLinkGate.permitsAdsPrivacy(rendered, current: externalScope,
-                  sdkChild: AdsManager.shared.isChildProfileActive,
-                  required: AdsManager.shared.isPrivacyOptionsRequired) else { return }
+                  sdkChild: AdsManager.shared.isChildProfileActive) else { return }
         let action = UUID()
         privacyActionID = action
         privacyTask = Task { @MainActor in
@@ -450,13 +480,18 @@ struct SettingsView: View {
                     privacyTask = nil
                 }
             }
-            guard !Task.isCancelled,
-                  SettingsExternalLinkGate.permitsAdsPrivacy(rendered, current: externalScope,
-                      sdkChild: AdsManager.shared.isChildProfileActive,
-                      required: AdsManager.shared.isPrivacyOptionsRequired) else { return }
-            // The SDK owns its subsequent asynchronous presentation; this
-            // admission is not a guarantee of its internal dispatch timing.
-            await AdsManager.shared.presentPrivacyOptions()
+            guard !Task.isCancelled, privacyActionIsCurrent(action, rendered: rendered) else { return }
+            let outcome = await AdsManager.shared.presentPrivacyOptions(stillCurrentVisit: {
+                !Task.isCancelled && privacyActionIsCurrent(action, rendered: rendered)
+            })
+            guard !Task.isCancelled, privacyActionIsCurrent(action, rendered: rendered) else { return }
+            switch outcome {
+            case .presented: break
+            case .notRequired:
+                privacyMessage = AppLanguage.localized("Ad privacy options are not required right now.")
+            case .unavailable:
+                privacyMessage = AppLanguage.localized("Ad consent unavailable")
+            }
         }
     }
 
@@ -506,6 +541,7 @@ struct SettingsView: View {
                         }
                         Spacer()
                         Button(settings.studyPlan != .free ? AppLanguage.localized("View") : AppLanguage.localized("Upgrade")) {
+                            retirePrivacyAction()
                             showPlusSheet = true
                         }
                         .buttonStyle(.adaptiveBordered)
@@ -543,6 +579,7 @@ struct SettingsView: View {
 
                 Section(AppLanguage.localized( "Learning")) {
                     Button {
+                        retirePrivacyAction()
                         showProfileSwitcher = true
                     } label: {
                         HStack(spacing: 12) {
@@ -621,6 +658,7 @@ struct SettingsView: View {
                         guard placementLaunch == nil, let renderedPlacement,
                               settings.isCurrentPracticeCheckLaunch(renderedPlacement, owningContext: modelContext,
                                                                     mountedOrigin: wordGameOrigin) else { return }
+                        retirePrivacyAction()
                         placementLaunch = renderedPlacement
                     } label: {
                         LabeledContent(
@@ -635,11 +673,13 @@ struct SettingsView: View {
                     } label: {
                         Label(AppLanguage.localized( "Flashcards"), systemImage: "graduationcap")
                     }
+                    .disabled(privacyActionID != nil)
                     NavigationLink {
                         GrammarGuideView()
                     } label: {
                         Label(AppLanguage.localized( "Tajik Alphabet & Grammar"), systemImage: "text.book.closed")
                     }
+                    .disabled(privacyActionID != nil)
                 }
 
                 Section(AppLanguage.localized( "Backup & Transfer")) {
@@ -703,6 +743,7 @@ struct SettingsView: View {
                                    value: AdsManager.shared.localizedDiagnosticStatus())
                     #endif
                     Button {
+                        retirePrivacyAction()
                         let diagnostics = SupportDiagnostics.buildSummary(extraContext: [
                             ("App language", settings.appLanguage.rawValue),
                             ("Dictionary mode", settings.mode.title),
@@ -730,14 +771,20 @@ struct SettingsView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     if SettingsExternalLinkGate.permitsAdsPrivacy(renderedExternalScope, current: externalScope,
-                        sdkChild: AdsManager.shared.isChildProfileActive,
-                        required: AdsManager.shared.isPrivacyOptionsRequired) {
+                        sdkChild: AdsManager.shared.isChildProfileActive) {
                         Button {
                             presentAdsPrivacy(renderedExternalScope)
                         } label: {
                             Label(AppLanguage.localized( "Privacy settings"), systemImage: "hand.raised")
                         }
                         .disabled(privacyActionID != nil)
+                        if privacyActionID != nil {
+                            HStack {
+                                ProgressView()
+                                Spacer()
+                                Button(AppLanguage.localized("Cancel")) { retirePrivacyAction() }
+                            }
+                        }
                     }
                 }
             }
@@ -764,15 +811,26 @@ struct SettingsView: View {
                 else if backupMessage?.scope != current { backupMessage = nil }
             }
             .onChange(of: backupScenePhase) { _, phase in
-                if phase != .active { retireReminderForThisVisit(showRetry: true) }
+                if phase != .active {
+                    retireReminderForThisVisit(showRetry: true)
+                    retirePrivacyAction()
+                }
                 if phase == .background { retireBackupPicker() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 // The process notification covers an inactive -> active cycle
                 // that a coalesced scene observation might otherwise miss.
                 retireReminderForThisVisit(showRetry: true)
+                retirePrivacyAction()
             }
             .onDisappear { retireExternalActions() }
+            .alert(AppLanguage.localized("Privacy settings"), isPresented: Binding(
+                get: { privacyMessage != nil }, set: { if !$0 { privacyMessage = nil } }
+            )) {
+                Button(AppLanguage.localized("OK"), role: .cancel) { privacyMessage = nil }
+            } message: {
+                Text(privacyMessage ?? "")
+            }
             .sheet(item: $parentLinkRequest, onDismiss: {
                 // beginChild refuses any successor until this dismissal returns.
                 // The held presentation ID belongs only to the dismissed sheet.
@@ -785,6 +843,7 @@ struct SettingsView: View {
                     // callback can never remint a new request.
                     if let approved = externalLinkGate.consumeChild(request, current: externalScope,
                                                                     language: AppLanguage.current) {
+                        retirePrivacyAction()
                         openURL(approved)
                     }
                     if parentLinkRequest?.id == request.id { parentLinkRequest = nil }
