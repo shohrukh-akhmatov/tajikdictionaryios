@@ -42,13 +42,19 @@ struct ExplorePicturedWord {
 
 /// A completed result is actionable only for this exact query, mode activation, and request.
 struct SearchFrameReceipt: Equatable {
+    static let maximumQueryBytes = 4_000
+
+    static func permitsQuery(_ query: String) -> Bool {
+        query.utf8.prefix(maximumQueryBytes + 1).count <= maximumQueryBytes
+    }
+
     let generation: UUID
     let queryBytes: Data
     let mode: DictionaryMode
     let modeActivation: UUID
 
     func matches(query: String, mode: DictionaryMode, modeActivation: UUID) -> Bool {
-        queryBytes == Data(query.utf8) && self.mode == mode && self.modeActivation == modeActivation
+        Self.permitsQuery(query) && queryBytes == Data(query.utf8) && self.mode == mode && self.modeActivation == modeActivation
     }
 }
 
@@ -125,9 +131,12 @@ final class SearchViewModel {
 
     /// Call before the debounce, even if the next query is empty.
     func beginSearch(query: String, mode: DictionaryMode, modeActivation: UUID) -> SearchFrameReceipt {
-        let receipt = SearchFrameReceipt(generation: UUID(), queryBytes: Data(query.utf8),
+        let admitted = SearchFrameReceipt.permitsQuery(query)
+        let receipt = SearchFrameReceipt(generation: UUID(), queryBytes: admitted ? Data(query.utf8) : Data(),
                                          mode: mode, modeActivation: modeActivation)
-        request = receipt
+        // Oversized edits retire the previous frame before any copy, normalization or SQL.
+        // The rejected placeholder receipt is never current and cannot run a query.
+        request = admitted ? receipt : nil
         completedFrame = nil
         failedReceipt = nil
         return receipt
@@ -135,6 +144,7 @@ final class SearchViewModel {
 
     func runSearchNow(_ receipt: SearchFrameReceipt) async {
         guard !Task.isCancelled, receipt == request,
+              receipt.queryBytes.count <= SearchFrameReceipt.maximumQueryBytes,
               let query = String(data: receipt.queryBytes, encoding: .utf8),
               !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         do {
