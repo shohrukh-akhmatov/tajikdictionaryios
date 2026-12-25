@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 extension LearnerProfile {
     var localizedDisplayName: String {
@@ -492,6 +493,18 @@ struct ProfileEditorLaunch: Identifiable {
     let receipt: SettingsStore.ProfileEditorReceipt
 }
 
+/// A live receipt proves the original target, while a foreground visit only
+/// admits current presentation. Inactivity alone must not regrant or erase it.
+enum ProfileEditorDisplayAdmission {
+    static func permits(receiptCurrent: Bool, visible: Bool, foreground: Bool, visit: UUID?) -> Bool {
+        receiptCurrent && visible && foreground && visit != nil
+    }
+
+    static func permitsAction(rendered: UUID?, current: UUID?, presentationCurrent: Bool) -> Bool {
+        presentationCurrent && rendered != nil && rendered == current
+    }
+}
+
 /// Sheet to create a new learner profile or edit/delete an existing profile.
 struct ProfileEditorSheet: View {
     let launch: ProfileEditorLaunch
@@ -499,6 +512,7 @@ struct ProfileEditorSheet: View {
 
     @Environment(SettingsStore.self) private var settings
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var name: String = ""
     @State private var avatar: String = LearnerProfile.defaultAvatar
@@ -506,91 +520,144 @@ struct ProfileEditorSheet: View {
     @State private var receipt: SettingsStore.ProfileEditorReceipt?
     @State private var didMount = false
     @State private var confirmDelete = false
+    @State private var visible = false
+    @State private var foregroundVisit: UUID?
+
+    private var receiptCurrent: Bool {
+        receipt.map { settings.isCurrentProfileEditor($0) } == true
+    }
+
+    private var foreground: Bool {
+        scenePhase == .active && UIApplication.shared.applicationState == .active
+    }
+
+    private var canDisplay: Bool {
+        ProfileEditorDisplayAdmission.permits(receiptCurrent: receiptCurrent,
+            visible: visible, foreground: foreground, visit: foregroundVisit)
+    }
+
+    private func canAct(_ renderedVisit: UUID?) -> Bool {
+        ProfileEditorDisplayAdmission.permitsAction(rendered: renderedVisit, current: foregroundVisit,
+            presentationCurrent: canDisplay)
+    }
 
     private var canDelete: Bool {
-        receipt.map { $0.mayDelete && settings.isCurrentProfileEditor($0) } == true && settings.profiles.count > 1
+        canDisplay && receipt?.mayDelete == true && settings.profiles.count > 1
+    }
+
+    private func suspendVisit() {
+        foregroundVisit = nil
+        confirmDelete = false
+    }
+
+    private func resumeVisitIfCurrent() {
+        guard visible, foreground, receiptCurrent, foregroundVisit == nil else { return }
+        foregroundVisit = UUID()
+    }
+
+    private func retireEditor() {
+        suspendVisit()
+        receipt = nil
+        name = ""
+        avatar = LearnerProfile.defaultAvatar
+        colorHex = LearnerProfile.defaultColor
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section(AppLanguage.localized( "Learner name")) {
-                    HStack(spacing: 12) {
-                        ProfileAvatarCircle(avatar: avatar, colorHex: colorHex, size: 48, fontSize: 24)
-                        TextField(AppLanguage.localized( "e.g. Zarina"), text: $name)
-                            .onChange(of: name) { _, newValue in
-                                if newValue.count > 24 {
-                                    name = String(newValue.prefix(24))
-                                }
-                            }
-                    }
-                }
-
-                Section(AppLanguage.localized( "Avatar")) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 10)], spacing: 10) {
-                        ForEach(LearnerProfile.avatars, id: \.self) { item in
-                            let selected = item == avatar
-                            let accent = Color.fromProfileHex(colorHex)
-                            Button {
-                                avatar = item
-                            } label: {
-                                Text(item)
-                                    .font(.title3)
-                                    .frame(width: 42, height: 42)
-                                    .background(selected ? accent.opacity(0.22) : AppTheme.cardSubtle, in: Circle())
-                                    .overlay(
-                                        Circle().strokeBorder(selected ? accent : .clear, lineWidth: 2)
-                                    )
-                            }
-                            .buttonStyle(.adaptivePlain)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Section(AppLanguage.localized( "Color")) {
-                    HStack(spacing: 14) {
-                        ForEach(LearnerProfile.colors, id: \.self) { hex in
-                            let c = Color.fromProfileHex(hex)
-                            let selected = hex.caseInsensitiveCompare(colorHex) == .orderedSame
-                            Button {
-                                colorHex = hex
-                            } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(c)
-                                        .frame(width: 34, height: 34)
-                                    if selected {
-                                        Image(systemName: "checkmark")
-                                            .font(.caption.weight(.bold))
-                                            .foregroundStyle(.white)
+        let renderedVisit = foregroundVisit
+        let renderedReceipt = receipt
+        return NavigationStack {
+            Group {
+                if canDisplay {
+                    Form {
+                        Section(AppLanguage.localized( "Learner name")) {
+                            HStack(spacing: 12) {
+                                ProfileAvatarCircle(avatar: avatar, colorHex: colorHex, size: 48, fontSize: 24)
+                                TextField(AppLanguage.localized( "e.g. Zarina"), text: Binding(
+                                    get: { canAct(renderedVisit) ? name : "" },
+                                    set: { proposed in
+                                        guard canAct(renderedVisit) else { return }
+                                        name = proposed
                                     }
+                                ))
+                                    .onChange(of: name) { _, newValue in
+                                        if canAct(renderedVisit), newValue.count > 24 {
+                                            name = String(newValue.prefix(24))
+                                        }
+                                    }
+                            }
+                        }
+
+                        Section(AppLanguage.localized( "Avatar")) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 10)], spacing: 10) {
+                                ForEach(LearnerProfile.avatars, id: \.self) { item in
+                                    let selected = item == avatar
+                                    let accent = Color.fromProfileHex(colorHex)
+                                    Button {
+                                        guard canAct(renderedVisit) else { return }
+                                        avatar = item
+                                    } label: {
+                                        Text(item)
+                                            .font(.title3)
+                                            .frame(width: 42, height: 42)
+                                            .background(selected ? accent.opacity(0.22) : AppTheme.cardSubtle, in: Circle())
+                                            .overlay(
+                                                Circle().strokeBorder(selected ? accent : .clear, lineWidth: 2)
+                                            )
+                                    }
+                                    .buttonStyle(.adaptivePlain)
                                 }
                             }
-                            .buttonStyle(.adaptivePlain)
+                            .padding(.vertical, 4)
                         }
-                    }
-                    .padding(.vertical, 4)
-                }
 
-                if didMount && receipt.map({ settings.isCurrentProfileEditor($0) }) != true {
-                    Section {
-                        Text(AppLanguage.localized("Saved data unavailable"))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if canDelete {
-                    Section {
-                        Button(role: .destructive) {
-                            confirmDelete = true
-                        } label: {
-                            Label(AppLanguage.localized( "Delete profile"), systemImage: "trash")
+                        Section(AppLanguage.localized( "Color")) {
+                            HStack(spacing: 14) {
+                                ForEach(LearnerProfile.colors, id: \.self) { hex in
+                                    let c = Color.fromProfileHex(hex)
+                                    let selected = hex.caseInsensitiveCompare(colorHex) == .orderedSame
+                                    Button {
+                                        guard canAct(renderedVisit) else { return }
+                                        colorHex = hex
+                                    } label: {
+                                        ZStack {
+                                            Circle()
+                                                .fill(c)
+                                                .frame(width: 34, height: 34)
+                                            if selected {
+                                                Image(systemName: "checkmark")
+                                                    .font(.caption.weight(.bold))
+                                                    .foregroundStyle(.white)
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.adaptivePlain)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+
+                        if canDelete {
+                            Section {
+                                Button(role: .destructive) {
+                                    guard canAct(renderedVisit), canDelete else { return }
+                                    confirmDelete = true
+                                } label: {
+                                    Label(AppLanguage.localized( "Delete profile"), systemImage: "trash")
+                                }
+                            }
                         }
                     }
+                } else if didMount && !receiptCurrent {
+                    ContentUnavailableView(AppLanguage.localized("Saved data unavailable"),
+                        systemImage: "exclamationmark.triangle",
+                        description: Text(AppLanguage.localized("Close this screen and try again.")))
+                } else {
+                    ProgressView()
                 }
             }
             .navigationTitle(
-                initialProfile == nil
+                canDisplay && initialProfile == nil
                     ? AppLanguage.localized( "Add learner")
                     : AppLanguage.localized( "Edit profile")
             )
@@ -601,52 +668,81 @@ struct ProfileEditorSheet: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(AppLanguage.localized( "Save")) {
+                        guard canAct(renderedVisit), let original = renderedReceipt,
+                              original == receipt, settings.isCurrentProfileEditor(original) else { return }
                         let finalName = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         let resolvedName = finalName.isEmpty ? LearnerProfile.defaultName : finalName
-                        guard let original = receipt else { return }
                         let storedName = initialProfile.map {
                             finalName == $0.localizedDisplayName ? $0.name : resolvedName
                         } ?? resolvedName
                         if settings.saveProfileEditor(original, name: storedName, avatar: avatar, colorHex: colorHex) {
                             dismiss()
                         } else {
-                            receipt = nil
+                            retireEditor()
                         }
                     }
                     .fontWeight(.semibold)
-                    .disabled(receipt.map { settings.isCurrentProfileEditor($0) } != true)
+                    .disabled(!canDisplay)
                 }
             }
             .onAppear {
-                guard !didMount else { return }
-                didMount = true
-                guard settings.isCurrentProfileEditor(launch.receipt) else { return }
-                receipt = launch.receipt
-                if let p = initialProfile {
-                    name = p.localizedDisplayName
-                    avatar = p.avatar
-                    colorHex = p.colorHex
-                } else {
-                    let count = settings.profiles.count
-                    name = ""
-                    avatar = LearnerProfile.avatars[count % LearnerProfile.avatars.count]
-                    colorHex = LearnerProfile.colors[count % LearnerProfile.colors.count]
+                visible = true
+                if !didMount {
+                    didMount = true
+                    guard settings.isCurrentProfileEditor(launch.receipt) else { return }
+                    receipt = launch.receipt
+                    if let p = initialProfile {
+                        name = p.localizedDisplayName
+                        avatar = p.avatar
+                        colorHex = p.colorHex
+                    } else {
+                        let count = settings.profiles.count
+                        name = ""
+                        avatar = LearnerProfile.avatars[count % LearnerProfile.avatars.count]
+                        colorHex = LearnerProfile.colors[count % LearnerProfile.colors.count]
+                    }
                 }
+                resumeVisitIfCurrent()
+            }
+            .onDisappear {
+                visible = false
+                suspendVisit()
+            }
+            .onChange(of: receiptCurrent) { _, current in
+                if didMount && !current { retireEditor() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { resumeVisitIfCurrent() }
+                else { suspendVisit() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                suspendVisit()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                resumeVisitIfCurrent()
             }
             .alert(
-                AppLanguage.localized( "Delete \(initialProfile?.localizedDisplayName ?? "")?"),
-                isPresented: $confirmDelete
+                canDisplay
+                    ? AppLanguage.localized("Delete \(initialProfile?.localizedDisplayName ?? "")?")
+                    : AppLanguage.localized("Saved data unavailable"),
+                isPresented: Binding(get: { canDisplay && confirmDelete }, set: { proposed in
+                    if !proposed { confirmDelete = false }
+                })
             ) {
                 Button(AppLanguage.localized( "Remove"), role: .destructive) {
-                    if let original = receipt, settings.deleteProfileFromEditor(original) {
+                    guard canAct(renderedVisit), canDelete, let original = renderedReceipt,
+                          original == receipt, settings.isCurrentProfileEditor(original) else { return }
+                    if settings.deleteProfileFromEditor(original) {
                         dismiss()
                     } else {
-                        receipt = nil
+                        retireEditor()
                     }
                 }
                 Button(AppLanguage.localized( "Cancel"), role: .cancel) {}
             } message: {
-                Text(AppLanguage.localized( "This removes all learning progress and saved words for \(initialProfile?.localizedDisplayName ?? "") on this device."))
+                if canDisplay {
+                    Text(AppLanguage.localized( "This removes all learning progress and saved words for \(initialProfile?.localizedDisplayName ?? "") on this device."))
+                }
             }
         }
     }
