@@ -1,6 +1,21 @@
 import AppIntents
 import Foundation
 
+/// Preserve one exact user lookup value; never let reserved query punctuation
+/// become a second field or bypass the existing strict ingress parser.
+enum SearchWordShortcutURL {
+    static func make(_ query: String?) -> URL? {
+        guard let query else { return nil }
+        var components = URLComponents()
+        components.scheme = BrandConfig.deepLinkScheme
+        components.host = "lookup"
+        components.queryItems = [URLQueryItem(name: "q", value: query)]
+        guard let url = components.url, case let .lookup(parsed)? = StrictAppLinks.parse(url),
+              parsed.utf8.elementsEqual(query.utf8) else { return nil }
+        return url
+    }
+}
+
 struct SearchWordIntent: AppIntent {
     static let title: LocalizedStringResource = "Search Dictionary"
     static let openAppWhenRun = true
@@ -10,8 +25,7 @@ struct SearchWordIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        let encoded = (query ?? "").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        if !encoded.isEmpty, let url = URL(string: "zabonomuz://lookup?q=\(encoded)") {
+        if let url = SearchWordShortcutURL.make(query) {
             NotificationCenter.default.post(name: .zabonomuzDeepLink, object: url)
         }
         return .result()
