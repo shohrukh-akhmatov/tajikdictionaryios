@@ -51,6 +51,46 @@ final class FavoritesBackupImportPreflightTests: XCTestCase {
         XCTAssertFalse(Preflight.isValidatedProfileExport(overComplex))
     }
 
+    func testExportRowBudgetMatchesConservativeMandatoryFieldBounds() throws {
+        let row = FavoritesBackup.Record(entryId: 0, lang: "", headword: "", preview: "", addedAt: 0)
+        let bytes = try JSONEncoder().encode(row)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let favorite = Preflight.ProfileExportRowBudget.Row.favorite.minimum
+        XCTAssertEqual(fields.count + 1, favorite.nodes)
+        XCTAssertGreaterThanOrEqual(bytes.count, favorite.bytes)
+        XCTAssertEqual(Preflight.ProfileExportRowBudget.Row.allCases.map { $0.minimum.nodes },
+                       [6, 23, 8, 12, 17, 10])
+        XCTAssertEqual(Preflight.ProfileExportRowBudget.Row.allCases.map { $0.minimum.bytes },
+                       [59, 359, 117, 189, 256, 125])
+    }
+
+    func testExportRowBudgetRejectsOnlyExceededLowerBoundAndDoesNotOverflow() {
+        typealias Budget = Preflight.ProfileExportRowBudget
+        for row in Budget.Row.allCases {
+            var budget = Budget()
+            let admitted = budget.maximumRows(of: row)
+            XCTAssertGreaterThan(admitted, 0)
+            XCTAssertFalse(budget.consume(Int.max, of: row))
+            XCTAssertFalse(budget.consume(-1, of: row))
+            XCTAssertEqual(budget.remainingNodes, Preflight.maxNodes)
+            XCTAssertEqual(budget.remainingBytes, Preflight.maxBytes)
+            XCTAssertTrue(budget.consume(admitted, of: row))
+            XCTAssertFalse(budget.consume(1, of: row))
+            XCTAssertTrue(budget.consume(0, of: row))
+        }
+    }
+
+    func testExportRowBudgetCombinesCountsAcrossProfilesAndKinds() {
+        var budget = Preflight.ProfileExportRowBudget()
+        XCTAssertTrue(budget.consume(5_000, of: .flashcard))
+        XCTAssertTrue(budget.consume(20_000, of: .favorite))
+        XCTAssertEqual(budget.remainingNodes, Preflight.maxNodes - 5_000 * 23 - 20_000 * 6)
+        XCTAssertEqual(budget.remainingBytes, Preflight.maxBytes - 5_000 * 359 - 20_000 * 59)
+        let additional = budget.maximumRows(of: .grammarTopic)
+        XCTAssertFalse(budget.consume(additional + 1, of: .grammarTopic))
+        XCTAssertTrue(budget.consume(additional, of: .grammarTopic))
+    }
+
     func testKnownLegacyAbsentVersionAndOpaqueUnknownFieldsRemainExact() {
         assertLegacy(#"[{"entryId":42,"unknown":-1.2e+99}]"#, .favoritesArray)
         assertLegacy("[]", .favoritesArray)

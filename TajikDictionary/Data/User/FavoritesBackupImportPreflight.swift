@@ -7,6 +7,44 @@ enum FavoritesBackupImportPreflight {
     static let maxDepth = 64
     static let maxNodes = 500_000
 
+    /// Lower bound on the emitted ProfileBackup v1 JSON, excluding outer
+    /// envelope, arrays, optional fields, string escaping and whitespace.
+    /// Every row is an object (one node) with mandatory scalar values
+    /// (one node each). Compact ASCII keys plus braces, colon, commas and
+    /// minimum one-byte values give the byte bound; real output is larger.
+    struct ProfileExportRowBudget {
+        enum Row: CaseIterable {
+            case favorite, flashcard, dailyLog, weeklyChallenge, grammarTopic, grammarAttempt
+
+            var minimum: (nodes: Int, bytes: Int) {
+                switch self {
+                case .favorite: return (6, 59)
+                case .flashcard: return (23, 359)
+                case .dailyLog: return (8, 117)
+                case .weeklyChallenge: return (12, 189)
+                case .grammarTopic: return (17, 256)
+                case .grammarAttempt: return (10, 125)
+                }
+            }
+        }
+
+        private(set) var remainingNodes = FavoritesBackupImportPreflight.maxNodes
+        private(set) var remainingBytes = FavoritesBackupImportPreflight.maxBytes
+
+        func maximumRows(of row: Row) -> Int {
+            let minimum = row.minimum
+            return min(remainingNodes / minimum.nodes, remainingBytes / minimum.bytes)
+        }
+
+        mutating func consume(_ count: Int, of row: Row) -> Bool {
+            guard count >= 0, count <= maximumRows(of: row) else { return false }
+            // Division check above also proves multiplication cannot overflow.
+            remainingNodes -= count * row.minimum.nodes
+            remainingBytes -= count * row.minimum.bytes
+            return true
+        }
+    }
+
     enum LegacyVersion: Equatable {
         case absent, v1, v2
     }

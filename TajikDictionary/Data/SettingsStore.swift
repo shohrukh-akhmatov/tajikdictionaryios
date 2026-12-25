@@ -2180,6 +2180,7 @@ final class SettingsStore {
         let activeID = before.observedActiveID
         var usedContainers = Set<ObjectIdentifier>()
         var entries: [FavoritesBackup.ProfileEntryBackup] = []
+        var budget = FavoritesBackupImportPreflight.ProfileExportRowBudget()
         for profile in exportedProfiles {
             let container = try modelContainer(for: profile.id)
             guard registeredModelContainerID(for: profile.id) == ObjectIdentifier(container),
@@ -2187,12 +2188,43 @@ final class SettingsStore {
                   !container.mainContext.hasChanges else { throw CocoaError(.fileWriteUnknown) }
             let ctx = ModelContext(container)
             ctx.autosaveEnabled = false
-            let favs = try ctx.fetch(FetchDescriptor<FavoriteItem>())
-            let cards = try ctx.fetch(FetchDescriptor<FlashcardProgress>())
-            let logs = try ctx.fetch(FetchDescriptor<DailyStudyLog>())
-            let weeklyRecords = try ctx.fetch(FetchDescriptor<WeeklyChallengeRecord>())
-                .sorted { $0.weekKey < $1.weekKey }
-            let grammar = try Self.grammarBackupRecords(in: ctx)
+            // Reject only cardinalities that cannot fit the existing checker.
+            // Count using this same owner-scoped context before materializing any
+            // rows; include every profile in the cumulative budget.
+            let favoriteCount = try ctx.fetchCount(FetchDescriptor<FavoriteItem>())
+            let cardCount = try ctx.fetchCount(FetchDescriptor<FlashcardProgress>())
+            let logCount = try ctx.fetchCount(FetchDescriptor<DailyStudyLog>())
+            let weeklyCount = try ctx.fetchCount(FetchDescriptor<WeeklyChallengeRecord>())
+            let topicCount = try ctx.fetchCount(FetchDescriptor<GrammarTopicProgressRecord>())
+            let attemptCount = try ctx.fetchCount(FetchDescriptor<GrammarTestAttemptRecord>())
+            guard budget.consume(favoriteCount, of: .favorite),
+                  budget.consume(cardCount, of: .flashcard),
+                  budget.consume(logCount, of: .dailyLog),
+                  budget.consume(weeklyCount, of: .weeklyChallenge),
+                  budget.consume(topicCount, of: .grammarTopic),
+                  budget.consume(attemptCount, of: .grammarAttempt)
+            else { throw CocoaError(.fileWriteUnknown) }
+
+            // Positive sentinel limit: the admitted counts are bounded by the
+            // checker, so count+1 cannot overflow. Refuse a changed count;
+            // never accept the result of a potentially truncating fetch.
+            // This is not a transaction guarantee for independent writers.
+            func fetchExact<Row: PersistentModel>(_ count: Int) throws -> [Row] {
+                var descriptor = FetchDescriptor<Row>()
+                descriptor.fetchLimit = count + 1
+                let rows = try ctx.fetch(descriptor)
+                guard rows.count == count else { throw CocoaError(.fileWriteUnknown) }
+                return rows
+            }
+
+            let favs: [FavoriteItem] = try fetchExact(favoriteCount)
+            let cards: [FlashcardProgress] = try fetchExact(cardCount)
+            let logs: [DailyStudyLog] = try fetchExact(logCount)
+            let weeklyRows: [WeeklyChallengeRecord] = try fetchExact(weeklyCount)
+            let weeklyRecords = weeklyRows.sorted { $0.weekKey < $1.weekKey }
+            let topics: [GrammarTopicProgressRecord] = try fetchExact(topicCount)
+            let attempts: [GrammarTestAttemptRecord] = try fetchExact(attemptCount)
+            let grammar = try Self.projectGrammarBackupRecords(topics: topics, attempts: attempts, context: ctx)
             let favRecords = try favs.map { item in
                 FavoritesBackup.Record(
                     entryId: item.entryId,
