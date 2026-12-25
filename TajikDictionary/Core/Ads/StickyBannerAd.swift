@@ -142,12 +142,43 @@ private struct InlineBannerStartupKey: Hashable {
     let drainGeneration: Int
 }
 
+/// One adaptive size per mounted slot. Geometry jitter, rotation and a return
+/// to the old width cannot generate another provider request during that mount.
+struct BannerMountWidth: Equatable {
+    static let minimumWidth = 300
+
+    enum Change: Equatable { case unchanged, admitted, retired }
+
+    private(set) var pinnedWidth: Int?
+    private(set) var retired = false
+
+    var currentWidth: Int { retired ? 0 : (pinnedWidth ?? 0) }
+
+    mutating func observe(_ width: Int) -> Change {
+        guard !retired else { return .unchanged }
+        if let pinnedWidth {
+            guard pinnedWidth != width else { return .unchanged }
+            retired = true
+            return .retired
+        }
+        guard width >= Self.minimumWidth else { return .unchanged }
+        pinnedWidth = width
+        return .admitted
+    }
+
+    static func measured(_ width: CGFloat) -> Int {
+        guard width.isFinite, width >= 0, width < CGFloat(Int.max) else { return 0 }
+        return Int(width.rounded(.down))
+    }
+}
+
 private struct WaterfallBannerSlot: View {
     let slot: AdConfig.Slot
     let authority: AdsManager.AdultAuthority
     let admitted: @MainActor () -> Bool
 
-    @State private var width = 0
+    @State private var mountWidth = BannerMountWidth()
+    private var width: Int { mountWidth.currentWidth }
     @State private var waterfall: BannerWaterfallState
     @State private var loadedHeight: CGFloat = 0
     @State private var resetGeneration = UUID()
@@ -183,7 +214,7 @@ private struct WaterfallBannerSlot: View {
         )
     }
 
-    private static let minWidth = 300
+    private static let minWidth = BannerMountWidth.minimumWidth
 
     var body: some View {
         // Capture the native generation for callbacks and timeouts. Width
@@ -235,18 +266,21 @@ private struct WaterfallBannerSlot: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(AppLanguage.localized( "Advertisement"))
         .onGeometryChange(for: Int.self) { proxy in
-            Int(proxy.size.width.rounded(.down))
+            BannerMountWidth.measured(proxy.size.width)
         } action: { newWidth in
-            // A narrower/zero-width container also retires the old native leg.
-            // Otherwise its in-flight callback could mount a full-width banner
-            // in a now-ineligible window.
-            guard newWidth != width else { return }
+            // Match Android: one eligible width per mount. Resizing retires the
+            // native leg (even if loaded or in flight), rather than repeatedly
+            // dispatching fresh requests while a window is being resized.
+            let change = mountWidth.observe(newWidth)
+            guard change != .unchanged else { return }
             resetGeneration = UUID()
             dispatchReceipt.clear()
-            width = newWidth
-            // Rotation or a resized window: start the waterfall over at the new width.
-            waterfall = Self.initial(slot: slot, authority: authority)
             loadedHeight = 0
+            if change == .admitted {
+                waterfall = Self.initial(slot: slot, authority: authority)
+            } else {
+                waterfall = .init(provider: .exhausted)
+            }
         }
         .task(id: BannerTimeoutKey(leg: renderedLeg, loaded: waterfall.loaded)) {
             guard renderedLeg == currentLeg, admitted(), !waterfall.loaded,

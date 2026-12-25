@@ -1,3 +1,4 @@
+import CoreGraphics
 import XCTest
 @testable import TajikDictionary
 
@@ -581,6 +582,40 @@ final class BannerPlacementPolicyTests: XCTestCase {
         XCTAssertEqual(BannerMeasuredHeight.firstValid([251, 0, 90, 120]), 90)
         XCTAssertEqual(BannerMeasuredHeight.firstValid([250]), 250)
         XCTAssertFalse(BannerMeasuredHeight.isValid(.infinity))
+    }
+
+    func testBannerMountPinsFirstEligibleWidthAndDuplicateGeometryDoesNotRemount() {
+        var width = BannerMountWidth()
+        XCTAssertEqual(width.observe(0), .unchanged)
+        XCTAssertEqual(width.observe(299), .unchanged)
+        XCTAssertEqual(width.currentWidth, 0)
+        XCTAssertEqual(width.observe(300), .admitted)
+        XCTAssertEqual(width.currentWidth, 300)
+        XCTAssertEqual(width.observe(300), .unchanged)
+        XCTAssertFalse(width.retired)
+    }
+
+    func testBannerMountWidthChangeRetiresUntilFreshMountEvenWhenWidthReturns() {
+        for changedWidth in [0, 299, 301, 640] {
+            var width = BannerMountWidth()
+            XCTAssertEqual(width.observe(300), .admitted)
+            XCTAssertEqual(width.observe(changedWidth), .retired)
+            XCTAssertTrue(width.retired)
+            XCTAssertEqual(width.currentWidth, 0)
+            XCTAssertEqual(width.observe(300), .unchanged)
+            XCTAssertEqual(width.observe(640), .unchanged)
+            XCTAssertEqual(width.currentWidth, 0)
+            var newMount = BannerMountWidth()
+            XCTAssertEqual(newMount.observe(640), .admitted)
+        }
+    }
+
+    func testBannerMountMeasuredWidthSafelyRejectsInvalidGeometry() {
+        XCTAssertEqual(BannerMountWidth.measured(.nan), 0)
+        XCTAssertEqual(BannerMountWidth.measured(.infinity), 0)
+        XCTAssertEqual(BannerMountWidth.measured(-1), 0)
+        XCTAssertEqual(BannerMountWidth.measured(CGFloat(Int.max)), 0)
+        XCTAssertEqual(BannerMountWidth.measured(300.9), 300)
     }
 
     func testInlineNativeLegRejectsOldWidthResetAndProviderCallbacks() {

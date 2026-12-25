@@ -22,6 +22,20 @@ private struct EarQuestionScope: Equatable {
     let practiceSession: UUID
 }
 
+private enum PronunciationLabFailure {
+    case microphonePermission, microphoneStart, audioUnavailable
+
+    // Fixed, app-localized failure messages only. Do not put NSError text,
+    // recording paths, asset filenames or media metadata into visible state.
+    var message: String {
+        switch self {
+        case .microphonePermission: return AppLanguage.localized("Microphone permission was not granted.")
+        case .microphoneStart: return AppLanguage.localized("Could not start the microphone.")
+        case .audioUnavailable: return AppLanguage.localized("Listening audio unavailable")
+        }
+    }
+}
+
 struct PronunciationLabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -37,7 +51,7 @@ struct PronunciationLabView: View {
     @State private var earTargetIsA = true
     @State private var earMountedVisit: UUID?
     @State private var earQuestionReceipt = UUID()
-    @State private var earFeedback: (isCorrect: Bool, message: String)?
+    @State private var earFeedback: (isCorrect: Bool, expected: String, ipa: String?)?
     @State private var earScore = 0
     @State private var earAttempts = 0
 
@@ -56,7 +70,7 @@ struct PronunciationLabView: View {
     @State private var recorderTimeout: Task<Void, Never>?
     @State private var ownedClip: ShadowOwnedClip?
     @State private var playbackPlayer: AVAudioPlayer?
-    @State private var micStatusMessage: String?
+    @State private var micStatusFailure: PronunciationLabFailure?
 
     private let minimalPairs: [MinimalPairItem] = [
         MinimalPairItem(id: "mp_short_long_i", wordA: "ship", ipaA: "/ʃɪp/", wordB: "sheep", ipaB: "/ʃiːp/", contrastNote: "Short relaxed /ɪ/ vs tense long /iː/. Keep 'ship' brief and open."),
@@ -95,15 +109,15 @@ struct PronunciationLabView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Mode", selection: Binding(get: { selectedTab }, set: selectLabTab)) {
-                    Text("Minimal Pairs").tag(0)
-                    Text("Ear Trainer").tag(1)
-                    Text("4s Shadowing").tag(2)
+                Picker(AppLanguage.localized("Mode"), selection: Binding(get: { selectedTab }, set: selectLabTab)) {
+                    Text(AppLanguage.localized("Minimal Pairs")).tag(0)
+                    Text(AppLanguage.localized("Ear Trainer")).tag(1)
+                    Text(AppLanguage.localized("4s Shadowing")).tag(2)
                 }
                 .pickerStyle(.segmented)
                 .padding()
 
-                Toggle("Slow Playback (0.75×)", isOn: $slowSpeed)
+                Toggle(AppLanguage.localized("Slow Playback (0.75×)"), isOn: $slowSpeed)
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal)
                     .padding(.bottom, 8)
@@ -125,11 +139,11 @@ struct PronunciationLabView: View {
                 }
             }
             .background(AppTheme.background)
-            .navigationTitle("Pronunciation Lab")
+            .navigationTitle(AppLanguage.localized("Pronunciation Lab"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
+                    Button(AppLanguage.localized("Close")) {
                         stopAllAudio()
                         dismiss()
                     }
@@ -217,11 +231,11 @@ struct PronunciationLabView: View {
         return VStack(spacing: 18) {
             AppCard(cornerRadius: 20) {
                 VStack(spacing: 14) {
-                    Text("Score: \(earScore) / \(earAttempts)")
+                    Text(AppLanguage.localized("Score: \(earScore) / \(earAttempts)"))
                         .font(.caption.bold())
                         .foregroundStyle(AppTheme.textSecondary)
 
-                    Text("Which word did you hear?")
+                    Text(AppLanguage.localized("Which word did you hear?"))
                         .font(.title3.bold())
 
                     Text(pair.contrastNote)
@@ -232,7 +246,7 @@ struct PronunciationLabView: View {
                     Button {
                         playCurrentEarTarget(pair: pair)
                     } label: {
-                        Label("Play Sound", systemImage: "play.circle.fill")
+                        Label(AppLanguage.localized("Play Sound"), systemImage: "play.circle.fill")
                             .font(.headline)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 8)
@@ -272,10 +286,14 @@ struct PronunciationLabView: View {
                     }
 
                     if let earFeedback {
-                        Text(earFeedback.message)
+                        let answer = earFeedback.ipa.map { "\(earFeedback.expected) (\($0))" } ?? earFeedback.expected
+                        let outcome = earFeedback.isCorrect
+                            ? AppLanguage.localized("Correct!") : AppLanguage.localized("Incorrect")
+                        let answerMessage = AppLanguage.localized("Answer: \(answer)")
+                        Text(verbatim: "\(outcome) \(answerMessage)")
                             .font(.subheadline.bold())
                             .foregroundStyle(earFeedback.isCorrect ? .green : .orange)
-                        Button("Next Pair") {
+                        Button(AppLanguage.localized("Next Pair")) {
                             advanceEarPair(expected: renderedQuestion, afterFeedback: true)
                         }
                         .buttonStyle(.adaptiveBorderedProminent)
@@ -301,7 +319,7 @@ struct PronunciationLabView: View {
         return VStack(spacing: 18) {
             AppCard(cornerRadius: 20) {
                 VStack(spacing: 14) {
-                    Text("Clip \(clipIndex + 1) / \(shadowingClips.count)")
+                    Text(AppLanguage.localized("Clip \(clipIndex + 1) / \(shadowingClips.count)"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.textSecondary)
 
@@ -316,6 +334,7 @@ struct PronunciationLabView: View {
                             Image(systemName: "chevron.left")
                         }
                         .buttonStyle(.adaptiveBordered)
+                        .accessibilityLabel(Text(AppLanguage.localized("Previous")))
 
                         Button {
                             guard let shownScope, currentShadowScope == shownScope, !isRecording else { return }
@@ -324,7 +343,7 @@ struct PronunciationLabView: View {
                             audioPlayer.setRate(slowSpeed ? 0.75 : 1.0)
                             audioPlayer.play(filename: clip.asset, admit: { currentShadowScope == shownScope && !isRecording })
                         } label: {
-                            Label("Listen Native", systemImage: "play.circle.fill")
+                            Label(AppLanguage.localized("Listen Native"), systemImage: "play.circle.fill")
                                 .font(.headline)
                         }
                         .buttonStyle(.adaptiveBorderedProminent)
@@ -335,10 +354,11 @@ struct PronunciationLabView: View {
                             Image(systemName: "chevron.right")
                         }
                         .buttonStyle(.adaptiveBordered)
+                        .accessibilityLabel(Text(AppLanguage.localized("Next")))
                     }
 
-                    if let err = audioPlayer.loadError {
-                        Text(err)
+                    if audioPlayer.loadError != nil {
+                        Text(PronunciationLabFailure.audioUnavailable.message)
                             .font(.caption)
                             .foregroundStyle(.orange)
                     }
@@ -373,14 +393,14 @@ struct PronunciationLabView: View {
                     Button {
                         playRecordedShadow(expectedURL: shownURL)
                     } label: {
-                        Label("Play Back Your Voice", systemImage: "waveform")
+                        Label(AppLanguage.localized("Play Back Your Voice"), systemImage: "waveform")
                             .font(.subheadline.weight(.semibold))
                     }
                     .buttonStyle(.adaptiveBordered)
                 }
 
-                if let micStatusMessage {
-                    Text(micStatusMessage)
+                if let micStatusFailure {
+                    Text(micStatusFailure.message)
                         .font(.caption)
                         .foregroundStyle(.orange)
                         .multilineTextAlignment(.center)
@@ -463,9 +483,9 @@ struct PronunciationLabView: View {
         let ok = choseA == earTargetIsA
         if ok {
             earScore += 1
-            earFeedback = (true, "Correct! That was '\(expected)'.")
+            earFeedback = (true, expected, nil)
         } else {
-            earFeedback = (false, "That was '\(expected)' (\(earTargetIsA ? pair.ipaA : pair.ipaB)).")
+            earFeedback = (false, expected, earTargetIsA ? pair.ipaA : pair.ipaB)
             settings.recordErrorEvent(
                 context: modelContext,
                 category: "pronunciation:\(pair.id)",
@@ -505,7 +525,7 @@ struct PronunciationLabView: View {
         guard let request = shadowMic.beginPermission(
             expectedScope: expectedScope, currentScope: currentShadowScope
         ) else { return }
-        micStatusMessage = nil
+        micStatusFailure = nil
         AVAudioApplication.requestRecordPermission { granted in
             Task { @MainActor in
                 self.completeShadowPermission(request, granted: granted)
@@ -519,7 +539,7 @@ struct PronunciationLabView: View {
         case .ignored:
             return
         case .denied:
-            micStatusMessage = "Microphone permission is required to record your pronunciation."
+            micStatusFailure = .microphonePermission
         case .record(let take):
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("zabonomuz_shadow_clip-\(take.id.uuidString).m4a")
@@ -536,8 +556,8 @@ struct PronunciationLabView: View {
                       pendingRecordingURL == url, gate.permits(take.id) else {
                     return
                 }
-                if let error {
-                    failRecording(take: take, url: url, message: error.localizedDescription)
+                if error != nil {
+                    failRecording(take: take, url: url)
                     return
                 }
                 let settingsBox = PronunciationSendableBox<[String: Any]>(value: [
@@ -574,8 +594,8 @@ struct PronunciationLabView: View {
                                 return
                             }
                             switch result {
-                            case .failure(let error):
-                                failRecording(take: take, url: url, message: error.localizedDescription)
+                            case .failure:
+                                failRecording(take: take, url: url)
                             case .success(let box):
                                 // Store the exact prepared recorder before queuing its one-shot start.
                                 // Retirement can now synchronously revoke and queue its stop.
@@ -588,7 +608,7 @@ struct PronunciationLabView: View {
                                                   take.scope == currentShadowScope,
                                                   pendingRecordingURL == url, gate.permits(take.id) else { return }
                                             guard started == true else {
-                                                failRecording(take: take, url: url, message: "Could not start recording.")
+                                                failRecording(take: take, url: url)
                                                 return
                                             }
                                             pendingRecordingURL = nil
@@ -612,10 +632,10 @@ struct PronunciationLabView: View {
         }
     }
 
-    private func failRecording(take: ShadowMicTake, url: URL, message: String) {
+    private func failRecording(take: ShadowMicTake, url: URL) {
         guard shadowMic.activeTake?.id == take.id, pendingRecordingURL == url else { return }
         finishRecording(takeID: take.id)
-        micStatusMessage = "Could not start recording: \(message)"
+        micStatusFailure = .microphoneStart
     }
 
     private func finishRecording(takeID: UUID) {
@@ -693,13 +713,14 @@ struct PronunciationLabView: View {
             if activeRecorder != nil, let abandonedURL { try? FileManager.default.removeItem(at: abandonedURL) }
         }
         releaseOwnedClip()
-        micStatusMessage = nil
+        micStatusFailure = nil
     }
 
     private func playRecordedShadow(expectedURL: URL) {
         guard hasRecordedClip, let ownedClip, ownedClip.url == expectedURL,
               ownedClip.scope == currentShadowScope else { return }
         let expectedScope = ownedClip.scope
+        micStatusFailure = nil
         retireWordAudio()
         stopOwnedPlayback()
         let id = UUID()
@@ -713,9 +734,9 @@ struct PronunciationLabView: View {
         }
         AudioSessionCoordinator.shared.activate(category: .playback, mode: .default, options: []) { error in
             guard current() else { return }
-            if let error {
+            if error != nil {
                 stopOwnedPlayback()
-                micStatusMessage = "Playback failed: \(error.localizedDescription)"
+                micStatusFailure = .audioUnavailable
                 return
             }
             AudioSessionCoordinator.shared.performPlaybackWork {
@@ -741,9 +762,9 @@ struct PronunciationLabView: View {
                             return
                         }
                         switch result {
-                        case .failure(let error):
+                        case .failure:
                             stopOwnedPlayback()
-                            micStatusMessage = "Playback failed: \(error.localizedDescription)"
+                            micStatusFailure = .audioUnavailable
                         case .success(let box):
                             playbackPlayer = box.value
                             AudioSessionCoordinator.shared.performPlaybackWork {
@@ -752,7 +773,7 @@ struct PronunciationLabView: View {
                                     MainActor.assumeIsolated {
                                         guard current(), started != true else { return }
                                         stopOwnedPlayback()
-                                        micStatusMessage = "Playback could not start."
+                                        micStatusFailure = .audioUnavailable
                                     }
                                 }
                             }
