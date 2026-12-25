@@ -283,6 +283,59 @@ struct StudyClassicMountAdmission {
     }
 }
 
+/// Immutable authority of the rendered Classic Flashcards control. Parent
+/// visibility is required at dispatch, not after its normal navigation push.
+struct StudyClassicLaunchReceipt: Identifiable, Hashable {
+    let id = UUID()
+    let origin: WordGameLaunchOrigin
+    let repositoryID: ObjectIdentifier
+    let parentVisit: UUID
+    let sourceRevision: UUID
+    let source: GameDeckSource
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+
+    var initialTopic: String? {
+        if case .topic(let name) = source { return name }
+        return nil
+    }
+
+    static func sameSource(_ lhs: GameDeckSource, _ rhs: GameDeckSource) -> Bool {
+        switch (lhs, rhs) {
+        case (.topic(let a), .topic(let b)):
+            return a.utf8.elementsEqual(b.utf8)
+        case (.examPack(let aTag, let aLabel), .examPack(let bTag, let bLabel)):
+            return aTag.utf8.elementsEqual(bTag.utf8) && aLabel.utf8.elementsEqual(bLabel.utf8)
+        default: return lhs == rhs
+        }
+    }
+
+    func matchesMount(origin observed: WordGameLaunchOrigin?, repositoryID observedRepository: ObjectIdentifier?) -> Bool {
+        guard let observed, observed == origin else { return false }
+        return observed.owner.profileID.utf8.elementsEqual(origin.owner.profileID.utf8) &&
+            observedRepository == repositoryID
+    }
+
+    func admitsTap(parentVisit observedVisit: UUID?, sourceRevision observedRevision: UUID,
+                   source observedSource: GameDeckSource, origin observed: WordGameLaunchOrigin?,
+                   repositoryID observedRepository: ObjectIdentifier?, foreground: Bool,
+                   optionsVisible: Bool, otherPresentation: Bool) -> Bool {
+        foreground && optionsVisible && !otherPresentation && observedVisit == parentVisit &&
+            observedRevision == sourceRevision && Self.sameSource(source, observedSource) &&
+            matchesMount(origin: observed, repositoryID: observedRepository)
+    }
+
+    func admitsInitialMount(pending: Self?, mountedID: UUID?, sourceRevision observedRevision: UUID,
+                            source observedSource: GameDeckSource, origin observed: WordGameLaunchOrigin?,
+                            repositoryID observedRepository: ObjectIdentifier?, foreground: Bool,
+                            optionsVisible: Bool, otherPresentation: Bool) -> Bool {
+        pending?.id == id && mountedID == nil && foreground && optionsVisible && !otherPresentation &&
+            observedRevision == sourceRevision && Self.sameSource(source, observedSource) &&
+            matchesMount(origin: observed, repositoryID: observedRepository)
+    }
+}
+
 private enum StudyDeck: Hashable {
     case frequency
     case illustrated
@@ -293,7 +346,8 @@ private enum StudyDeck: Hashable {
 @MainActor
 struct StudyView: View {
     @ScaledMetric(relativeTo: .title) private var textSize34: CGFloat = 34
-    var initialTopic: String? = nil
+    let launchReceipt: StudyClassicLaunchReceipt
+    let admitInitialMount: () -> Bool
 
     @Environment(\.dictionaryRepository) private var repository
     @Environment(\.modelContext) private var modelContext
@@ -326,9 +380,10 @@ struct StudyView: View {
     /// Horizontal distance after which releasing the card counts as a swipe.
     private let swipeThreshold: CGFloat = 110
 
-    init(initialTopic: String? = nil) {
-        self.initialTopic = initialTopic
-        _selectedDeck = State(initialValue: initialTopic.map { .topic($0) } ?? .frequency)
+    init(launchReceipt: StudyClassicLaunchReceipt, admitInitialMount: @escaping () -> Bool) {
+        self.launchReceipt = launchReceipt
+        self.admitInitialMount = admitInitialMount
+        _selectedDeck = State(initialValue: launchReceipt.initialTopic.map { .topic($0) } ?? .frequency)
     }
 
     private var selectedTopicName: String? {
@@ -546,8 +601,15 @@ struct StudyView: View {
             visible = true
             if !capturedInitialOwner {
                 capturedInitialOwner = true
-                originalOwner = StudyClassicMountAdmission.capture(settings: settings, context: modelContext,
-                                                                   origin: mountedOrigin)?.owner
+                // The first mount must adopt the handed-off original authority.
+                // It must never mint a replacement owner/session from current state.
+                if scenePhase == .active, UIApplication.shared.applicationState == .active,
+                   let captured = StudyClassicMountAdmission.capture(settings: settings, context: modelContext,
+                                                                     origin: mountedOrigin),
+                   launchReceipt.matchesMount(origin: captured, repositoryID: repository.map { ObjectIdentifier($0) }),
+                   admitInitialMount() {
+                    originalOwner = captured.owner
+                }
             }
             visit = UUID()
             beginReload()
@@ -628,7 +690,8 @@ struct StudyView: View {
         guard visible, visit != nil, scenePhase == .active, UIApplication.shared.applicationState == .active,
               !writeUnconfirmed, !modelContext.hasChanges, let originalOwner,
               let observed = StudyClassicMountAdmission.capture(settings: settings, context: modelContext, origin: mountedOrigin),
-              observed.owner == originalOwner else { return nil }
+              observed.owner == originalOwner,
+              observed.owner.profileID.utf8.elementsEqual(originalOwner.profileID.utf8) else { return nil }
         return observed
     }
 
