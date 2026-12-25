@@ -15,6 +15,8 @@ struct PlusPaywallSheetView: View {
     @State private var didMount = false
     @State private var presentationID: UUID?
     @State private var mountedReceipt: PaywallAdultReceipt?
+    @State private var operationSceneID: ObjectIdentifier?
+    @State private var operationEpoch = UUID()
     private let upgradeAdmission: StudyUpgradePaywallAdmission?
 
     // Existing unrelated callers retain the original mount admission. The
@@ -45,15 +47,36 @@ struct PlusPaywallSheetView: View {
     }
 
     @MainActor
+    private var liveOperationSceneID: ObjectIdentifier? {
+        // Match the root's fail-closed presenter policy: never adopt another
+        // window's active scene when the original mounted scene is uncertain.
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard scenes.count == 1, let scene = scenes.first, scene.activationState == .foregroundActive,
+              scene.windows.filter(\.isKeyWindow).count == 1 else { return nil }
+        return ObjectIdentifier(scene)
+    }
+
+    @MainActor
+    private func operationCurrent(_ receipt: PaywallAdultReceipt, epoch: UUID) -> Bool {
+        PaywallStoreOperationAdmission.permits(expected: receipt, current: currentReceipt(),
+            expectedScene: operationSceneID, observedScene: liveOperationSceneID,
+            renderedEpoch: epoch, liveEpoch: operationEpoch, sceneActive: scenePhase == .active,
+            applicationActive: UIApplication.shared.applicationState == .active)
+    }
+
+    @MainActor
     private func retireReceipt() {
         if let mountedReceipt { store.retire(mountedReceipt) }
         mountedReceipt = nil
+        operationSceneID = nil
+        operationEpoch = UUID()
     }
 
     var body: some View {
         let renderedOwner = observedOwner
         let renderedPresentation = presentationID
         let receipt = currentReceipt()
+        let renderedOperationEpoch = operationEpoch
         NavigationStack {
             if let receipt {
                 ScrollView {
@@ -114,17 +137,18 @@ struct PlusPaywallSheetView: View {
                                     .font(.headline)
                                     .foregroundStyle(AppTheme.textPrimary)
                                 Button {
-                                    guard currentReceipt() == receipt else { return }
+                                    guard operationCurrent(receipt, epoch: renderedOperationEpoch) else { return }
                                     Task {
                                         await store.restore(settings: settings, receipt: receipt, context: modelContext,
-                                                            mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
+                                                            mountedOrigin: mountedOrigin, currentReceipt: currentReceipt,
+                                                            operationCurrent: { operationCurrent(receipt, epoch: renderedOperationEpoch) })
                                     }
                                 } label: {
                                     Label(AppLanguage.localized("Restore purchases"), systemImage: "arrow.clockwise")
                                         .frame(maxWidth: .infinity)
                                 }
                                 .buttonStyle(.adaptiveBordered)
-                                .disabled(store.isPurchasing || store.catalogRequestInFlight)
+                                .disabled(store.isPurchasing || store.catalogRequestInFlight || !operationCurrent(receipt, epoch: renderedOperationEpoch))
                             }
                             .padding(16)
                         }
@@ -194,6 +218,9 @@ struct PlusPaywallSheetView: View {
             if presentationID == nil { presentationID = upgradeAdmission?.request.receipt.id ?? UUID() }
             guard !didMount, let presentationID else { return }
             didMount = true
+            if scenePhase == .active, UIApplication.shared.applicationState == .active {
+                operationSceneID = liveOperationSceneID
+            }
             if let upgradeAdmission {
                 guard upgradeAdmissionCurrent else { return }
                 mountedReceipt = upgradeAdmission.request.receipt
@@ -213,6 +240,18 @@ struct PlusPaywallSheetView: View {
         }
         .onChange(of: upgradeAdmissionCurrent) { _, allowed in
             if !allowed { retireReceipt() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { operationEpoch = UUID() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            operationEpoch = UUID()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { notification in
+            if let scene = notification.object as? UIWindowScene,
+               ObjectIdentifier(scene) == operationSceneID {
+                operationEpoch = UUID()
+            }
         }
         .onChange(of: isPresented) { _, presented in
             if !presented {
@@ -249,7 +288,8 @@ struct PlusPaywallSheetView: View {
     }
 
     private func catalogControl(receipt: PaywallAdultReceipt) -> some View {
-        AppCard {
+        let epoch = operationEpoch
+        return AppCard {
             VStack(alignment: .leading, spacing: 10) {
                 Text(AppLanguage.localized("See your App Store prices"))
                     .font(.headline)
@@ -259,10 +299,11 @@ struct PlusPaywallSheetView: View {
                     .foregroundStyle(AppTheme.textSecondary)
                 // Catalog requests remain explicit adult actions, never mount-triggered.
                 Button {
-                    guard currentReceipt() == receipt else { return }
+                    guard operationCurrent(receipt, epoch: epoch) else { return }
                     Task {
                         await store.loadProducts(settings: settings, receipt: receipt, context: modelContext,
-                                                 mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
+                                                 mountedOrigin: mountedOrigin, currentReceipt: currentReceipt,
+                                                 operationCurrent: { operationCurrent(receipt, epoch: epoch) })
                     }
                 } label: {
                     Label(AppLanguage.localized("View plans"), systemImage: "arrow.down.circle")
@@ -272,7 +313,12 @@ struct PlusPaywallSheetView: View {
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
                 .tint(AppTheme.accent)
-                .disabled(store.isPurchasing || store.catalogIsLoading(for: receipt))
+                .disabled(store.isPurchasing || store.catalogIsLoading(for: receipt) || !operationCurrent(receipt, epoch: epoch))
+                if operationSceneID == nil {
+                    Text(AppLanguage.localized("Close this screen and try again."))
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
                 if store.catalogIsLoading(for: receipt) {
                     ProgressView(AppLanguage.localized("Loading App Store prices…"))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -348,15 +394,17 @@ struct PlusPaywallSheetView: View {
 
     @ViewBuilder
     private func purchaseRows(_ plans: [PlusProductId], receipt: PaywallAdultReceipt) -> some View {
+        let epoch = operationEpoch
         ForEach(plans) { item in
             if let product = subscriptionProduct(item, receipt: receipt),
                let period = product.subscription?.subscriptionPeriod {
                 let billing = period.formatted(product.subscriptionPeriodFormatStyle)
                 Button {
-                    guard currentReceipt() == receipt else { return }
+                    guard operationCurrent(receipt, epoch: epoch) else { return }
                     Task {
                         await store.purchase(item, settings: settings, receipt: receipt, context: modelContext,
-                                             mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
+                                             mountedOrigin: mountedOrigin, currentReceipt: currentReceipt,
+                                             operationCurrent: { operationCurrent(receipt, epoch: epoch) })
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
@@ -372,7 +420,8 @@ struct PlusPaywallSheetView: View {
                     .padding(.vertical, 5)
                 }
                 .buttonStyle(.adaptiveBordered)
-                .disabled(store.isPurchasing || store.catalogRequestInFlight || !store.canPurchase(item, in: settings.studyPlan, adsRemoved: settings.adsRemoved))
+                .disabled(store.isPurchasing || store.catalogRequestInFlight || !operationCurrent(receipt, epoch: epoch) ||
+                          !store.canPurchase(item, in: settings.studyPlan, adsRemoved: settings.adsRemoved))
             }
         }
     }

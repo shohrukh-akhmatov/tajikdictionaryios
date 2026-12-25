@@ -53,6 +53,19 @@ struct PaywallAdultReceipt: Equatable {
     }
 }
 
+/// This gate is only for initiating an OS operation. An already submitted
+/// StoreKit transaction is still finished and its account entitlement
+/// reconciled even when the app is temporarily inactive or the paywall closes.
+enum PaywallStoreOperationAdmission {
+    static func permits(expected: PaywallAdultReceipt, current: PaywallAdultReceipt?,
+                        expectedScene: ObjectIdentifier?, observedScene: ObjectIdentifier?,
+                        renderedEpoch: UUID, liveEpoch: UUID,
+                        sceneActive: Bool, applicationActive: Bool) -> Bool {
+        sceneActive && applicationActive && expected.owner.kind == .adult && expected == current &&
+            expectedScene != nil && expectedScene == observedScene && renderedEpoch == liveEpoch
+    }
+}
+
 enum PaywallRestoreStatus {
     static func message(syncSucceeded: Bool, plan: StudyPlan, adsRemoved: Bool) -> String {
         guard syncSucceeded else { return AppLanguage.localized("Purchases could not be restored. Please try again.") }
@@ -205,9 +218,10 @@ final class StoreKitManager {
 
     func loadProducts(settings: SettingsStore, receipt: PaywallAdultReceipt, context: ModelContext,
                       mountedOrigin: SavedWordProfileOrigin?,
-                      currentReceipt: @MainActor () -> PaywallAdultReceipt?) async {
+                      currentReceipt: @MainActor () -> PaywallAdultReceipt?,
+                      operationCurrent: @MainActor () -> Bool) async {
         guard admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt),
-              !Task.isCancelled, !isPurchasing, !catalogIsLoading(for: receipt) else { return }
+              operationCurrent(), !Task.isCancelled, !isPurchasing, !catalogIsLoading(for: receipt) else { return }
         let request = UUID()
         catalogRequestID = request
         catalogReceipt = receipt
@@ -219,6 +233,9 @@ final class StoreKitManager {
             if catalogRequestID == request { isLoadingCatalog = false }
         }
         do {
+            guard operationCurrent(), !Task.isCancelled,
+                  admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin,
+                           currentReceipt: currentReceipt) else { return }
             let loaded = try await Product.products(for: PlusProductId.allCases.map(\.rawValue))
             guard catalogRequestID == request, catalogReceipt == receipt, !Task.isCancelled,
                   admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt) else { return }
@@ -234,7 +251,8 @@ final class StoreKitManager {
     func purchase(_ productId: PlusProductId, settings: SettingsStore,
                   receipt: PaywallAdultReceipt, context: ModelContext,
                   mountedOrigin: SavedWordProfileOrigin?,
-                  currentReceipt: @MainActor () -> PaywallAdultReceipt?) async {
+                  currentReceipt: @MainActor () -> PaywallAdultReceipt?,
+                  operationCurrent: @MainActor () -> Bool) async {
         func ownsUI() -> Bool {
             admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
         }
@@ -243,7 +261,7 @@ final class StoreKitManager {
             statusReceipt = receipt
             statusMessage = message
         }
-        guard ownsUI(), !Task.isCancelled, productId.isSubscription, productId != .family,
+        guard ownsUI(), operationCurrent(), !Task.isCancelled, productId.isSubscription, productId != .family,
               productId.plan != .adFree || AdConfig.isEnabled,
               !isPurchasing, !isLoadingCatalog, canPurchase(productId, in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
         guard let product = visibleProducts(for: receipt).first(where: { $0.id == productId.rawValue }) else {
@@ -254,7 +272,7 @@ final class StoreKitManager {
         isPurchasing = true
         defer { isPurchasing = false }
         do {
-            guard ownsUI(), !Task.isCancelled else { return }
+            guard ownsUI(), operationCurrent(), !Task.isCancelled else { return }
             let result = try await product.purchase()
             switch result {
             case .success(let verification):
@@ -295,17 +313,18 @@ final class StoreKitManager {
 
     func restore(settings: SettingsStore, receipt: PaywallAdultReceipt, context: ModelContext,
                  mountedOrigin: SavedWordProfileOrigin?,
-                 currentReceipt: @MainActor () -> PaywallAdultReceipt?) async {
+                 currentReceipt: @MainActor () -> PaywallAdultReceipt?,
+                 operationCurrent: @MainActor () -> Bool) async {
         func ownsUI() -> Bool {
             admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt)
         }
-        guard ownsUI(), !Task.isCancelled, !isPurchasing, !isLoadingCatalog else { return }
+        guard ownsUI(), operationCurrent(), !Task.isCancelled, !isPurchasing, !isLoadingCatalog else { return }
         statusReceipt = receipt
         statusMessage = nil
         isPurchasing = true
         defer { isPurchasing = false }
         do {
-            guard ownsUI(), !Task.isCancelled else { return }
+            guard ownsUI(), operationCurrent(), !Task.isCancelled else { return }
             try await AppStore.sync()
             // Account-wide recomputation follows a successful authorized sync even if the
             // view has left; stale success UI is never transferred to another learner.
