@@ -108,10 +108,19 @@ struct WritingStudioCheck: Equatable {
 /// Admission for one advisory result. The installed daily budget is only
 /// consumed after an exact current, non-cancelled evaluation succeeds.
 enum WritingStudioFeedbackAdmission {
+    // Match the existing Sentence Check's offline analyzer ceiling. A prefix
+    // probe does not allocate a second copy of a potentially enormous paste.
+    static let maximumDraftBytes = 4_000
+
+    static func fitsDraftLimit(_ text: String) -> Bool {
+        text.utf8.prefix(maximumDraftBytes + 1).count <= maximumDraftBytes
+    }
+
     static func canEvaluate(request: WritingStudioCheck?, current: WritingStudioCheck?,
                             completed: WritingStudioCheck?, isCancelled: Bool = false,
                             remaining: Int?) -> Bool {
-        guard let request, request.admits(current, isCancelled: isCancelled),
+        guard let request, request.draft.count <= maximumDraftBytes,
+              request.admits(current, isCancelled: isCancelled),
               completed != request, remaining.map({ $0 > 0 }) ?? true else { return false }
         return String(decoding: request.draft, as: UTF8.self).contains(where: { $0.isLetter || $0.isNumber })
     }
@@ -314,7 +323,8 @@ struct WritingStudioView: View {
     }
 
     private var currentCheck: WritingStudioCheck? {
-        guard ownsMountedStore, let owner, let visit else { return nil }
+        guard ownsMountedStore, let owner, let visit,
+              WritingStudioFeedbackAdmission.fitsDraftLimit(userText) else { return nil }
         return WritingStudioCheck(owner: owner, visit: visit, revision: revision,
                                   draft: Array(userText.utf8), level: selectedLevel,
                                   promptID: useDueWords ? "due-\(topic.rawValue)" : activePrompt.id,
@@ -553,6 +563,9 @@ struct WritingStudioView: View {
     private var studio: some View {
         let renderedVisit = visit
         let renderedCheck = currentCheck
+        // Keep the original editable draft; only optional analysis and word
+        // projections are unavailable while it exceeds the local ceiling.
+        let boundedDraft = WritingStudioFeedbackAdmission.fitsDraftLimit(userText) ? userText : nil
         let renderedTimer = timer
         return NavigationStack {
             ScrollView {
@@ -606,13 +619,15 @@ struct WritingStudioView: View {
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textSecondary)
 
-                                let matched = dueWords.filter { WritingDuePolicy.containsStored($0, in: userText) }.count
-                                Text("Word matches: \(matched)/\(dueWords.count)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(AppTheme.textSecondary)
+                                if let boundedDraft {
+                                    let matched = dueWords.filter { WritingDuePolicy.containsStored($0, in: boundedDraft) }.count
+                                    Text("Word matches: \(matched)/\(dueWords.count)")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
                                 FlowLayout(spacing: 6) {
                                     ForEach(dueWords, id: \.self) { word in
-                                        let used = WritingDuePolicy.containsStored(word, in: userText)
+                                        let used = boundedDraft.map { WritingDuePolicy.containsStored(word, in: $0) } == true
                                         Text(word)
                                             .font(.caption.bold())
                                             .padding(.horizontal, 8)
@@ -637,7 +652,7 @@ struct WritingStudioView: View {
 
                                 FlowLayout(spacing: 6) {
                                     ForEach(activePrompt.targetWords, id: \.self) { w in
-                                        let used = WritingDuePolicy.contains(w, in: userText)
+                                        let used = boundedDraft.map { WritingDuePolicy.contains(w, in: $0) } == true
                                         Text(w)
                                             .font(.caption2.bold())
                                             .padding(.horizontal, 8)
@@ -658,11 +673,17 @@ struct WritingStudioView: View {
                             .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(AppTheme.border))
 
-                        let words = WritingDuePolicy.tokens(userText).count
                         HStack {
-                            Text("Word count: \(words)")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
+                            if let boundedDraft {
+                                let words = WritingDuePolicy.tokens(boundedDraft).count
+                                Text("Word count: \(words)")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            } else {
+                                Text(AppLanguage.localized("Please check a shorter passage."))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
                             Spacer()
                             if useDueWords && timer.displaySeconds == 0 {
                                 Text("Time up — submit whenever ready!")
