@@ -442,61 +442,99 @@ struct IpaChipRowView: View {
     }
 }
 
-struct InlineWordLookupSheet: View {
+/// One modal preview's original lesson/step, physical owner and dictionary
+/// package. This receipt is read-only and grants no saved-word authority.
+struct GrammarInlineLookupAdmission: Identifiable, Equatable {
+    let id: UUID
     let word: String
+    let owner: GrammarLessonVisitOrigin
+    let parentVisit: UUID
+    let retryGeneration: UUID
+    let step: Int
+    let stepNavigation: UUID
+    let dictionaryRepositoryID: ObjectIdentifier
+
+    func matches(active: Self?, owner: GrammarLessonVisitOrigin?, parentVisit: UUID,
+                 retryGeneration: UUID, step: Int, stepNavigation: UUID,
+                 repositoryID: ObjectIdentifier?, foreground: Bool) -> Bool {
+        guard foreground, let active, let owner else { return false }
+        return active == self && active.word.utf8.elementsEqual(word.utf8) &&
+            self.owner == owner && self.owner.launch.owner.profileID.utf8.elementsEqual(owner.launch.owner.profileID.utf8) &&
+            self.parentVisit == parentVisit &&
+            self.retryGeneration == retryGeneration && self.step == step &&
+            self.stepNavigation == stepNavigation && dictionaryRepositoryID == repositoryID
+    }
+}
+
+@MainActor
+struct InlineWordLookupSheet: View {
+    let admission: GrammarInlineLookupAdmission
+    let parentCurrent: @MainActor () -> Bool
     @Environment(\.dictionaryRepository) private var repository
-    @Environment(SettingsStore.self) private var settings
-    @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
-    @State private var hits: [SearchResult] = []
-    @State private var savedIds: Set<Int64> = []
+    private enum LoadResult {
+        case loading, unavailable, loaded([SearchResult])
+    }
+
+    @State private var result: LoadResult = .loading
+    @State private var attempted = false
+
+    private var current: Bool {
+        parentCurrent() &&
+            repository.map { ObjectIdentifier($0) } == admission.dictionaryRepositoryID
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if hits.isEmpty {
-                    Text("No exact dictionary match found for \"\(word)\".")
-                        .foregroundStyle(AppTheme.textSecondary)
+                if !current {
+                    ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
                 } else {
-                    ForEach(hits.prefix(5)) { hit in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(hit.headword).font(.headline)
-                                Text(hit.preview).font(.caption).foregroundStyle(AppTheme.textSecondary)
-                            }
-                            Spacer()
-                            if savedIds.contains(hit.id) {
-                                Text("Saved").font(.caption.weight(.semibold)).foregroundStyle(AppTheme.success)
-                            } else {
-                                Button("Save") {
-                                    let fav = FavoriteItem(
-                                        entryId: hit.id,
-                                        lang: hit.language.rawValue,
-                                        headword: hit.headword,
-                                        preview: hit.preview
-                                    )
-                                    modelContext.insert(fav)
-                                    try? modelContext.save()
-                                    savedIds.insert(hit.id)
+                    switch result {
+                    case .loading:
+                        ProgressView()
+                    case .unavailable:
+                        ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
+                    case .loaded(let hits):
+                        if hits.isEmpty {
+                            Text(String(format: AppLanguage.localized("No exact dictionary match found for \"%@\"."), admission.word))
+                                .foregroundStyle(AppTheme.textSecondary)
+                        } else {
+                            ForEach(Array(hits.prefix(5).enumerated()), id: \.offset) { _, hit in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(hit.headword).font(.headline)
+                                    Text(hit.preview).font(.caption).foregroundStyle(AppTheme.textSecondary)
                                 }
-                                .buttonStyle(.adaptiveBorderedProminent)
                             }
+                            Text(AppLanguage.localized("Open the dictionary to save words."))
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
                         }
                     }
                 }
             }
-            .navigationTitle("Lookup: \(word)")
+            .navigationTitle(String(format: AppLanguage.localized("Lookup: %@"), admission.word))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button(AppLanguage.localized("Close")) { dismiss() }
                 }
             }
-            .task {
-                if let outcome = try? await repository?.search(query: word, mode: settings.studyMode, limit: 5),
-                   !Task.isCancelled {
-                    hits = outcome.results
+            .task(id: admission.id) {
+                guard !attempted, !Task.isCancelled else { return }
+                attempted = true
+                guard current, let repository else {
+                    result = .unavailable
+                    return
+                }
+                do {
+                    let outcome = try await repository.search(query: admission.word, mode: admission.owner.launch.mode, limit: 5)
+                    guard current else { return }
+                    result = Task.isCancelled ? .unavailable : .loaded(outcome.results)
+                } catch {
+                    guard current else { return }
+                    result = .unavailable
                 }
             }
         }

@@ -226,6 +226,7 @@ private struct GrammarTopicLessonRoute: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.savedWordProfileOrigin) private var mountedOrigin
+    @Environment(\.dictionaryRepository) private var dictionaryRepository
     @Environment(\.scenePhase) private var scenePhase
     @Query private var progressRecords: [GrammarTopicProgressRecord]
 
@@ -236,7 +237,7 @@ private struct GrammarTopicLessonRoute: View {
     @State private var stepNavigation = UUID()
     @State private var visit = GrammarLessonVisitFence<GrammarLessonVisitOrigin>()
     @State private var stageWriteUnconfirmed = false
-    @State private var activeLookup: LookupToken?
+    @State private var activeLookup: GrammarInlineLookupAdmission?
     @State private var activeSession: LessonSessionPresentation?
     @State private var presentedSessionID: UUID?
     @State private var parentVisit = UUID()
@@ -417,7 +418,7 @@ private struct GrammarTopicLessonRoute: View {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(AppLanguage.localized("Guided Discovery")).font(.headline)
                                 if canAct(scope) {
-                                    Text(AppLanguage.localized("Tip: Tap any word below for an instant dictionary lookup & save."))
+                                    Text(AppLanguage.localized("Tip: Tap a word below for an instant dictionary lookup."))
                                         .font(.caption)
                                         .foregroundStyle(AppTheme.accent)
                                 }
@@ -649,12 +650,16 @@ private struct GrammarTopicLessonRoute: View {
             }
         }
         .sheet(item: $activeLookup) { token in
-            if activeLookup?.id == token.id && allowsPresentation(token.owner) {
-                InlineWordLookupSheet(word: token.word)
+            if lookupCurrent(token) {
+                InlineWordLookupSheet(admission: token, parentCurrent: { lookupCurrent(token) })
+                    .id(token.id)
             } else {
                 VStack(spacing: 12) {
                     Text(AppLanguage.localized("Saved data unavailable"))
-                    Button(AppLanguage.localized("Back")) { activeLookup = nil }
+                    Button(AppLanguage.localized("Back")) {
+                        guard activeLookup?.id == token.id else { return }
+                        activeLookup = nil
+                    }
                 }
             }
         }
@@ -905,13 +910,29 @@ private struct GrammarTopicLessonRoute: View {
     }
 
     private func lookupHandler(_ scope: LoadScope) -> ((String) -> Void)? {
-        guard canAct(scope) else { return nil }
+        guard canAct(scope), let dictionaryRepository else { return nil }
+        let displayedStep = stepIndex
+        let displayedNavigation = stepNavigation
+        let displayedParent = parentVisit
+        let repositoryID = ObjectIdentifier(dictionaryRepository)
         return { word in
             guard canAct(scope), let owner = scope.owner,
+                  displayedStep == stepIndex, displayedNavigation == stepNavigation, displayedParent == parentVisit,
+                  self.dictionaryRepository.map({ ObjectIdentifier($0) }) == repositoryID,
                   !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             stepNavigation = UUID()
-            activeLookup = LookupToken(word: word, owner: owner)
+            activeLookup = .init(id: UUID(), word: word, owner: owner, parentVisit: parentVisit,
+                                 retryGeneration: retryGeneration, step: stepIndex,
+                                 stepNavigation: stepNavigation, dictionaryRepositoryID: repositoryID)
         }
+    }
+
+    private func lookupCurrent(_ token: GrammarInlineLookupAdmission) -> Bool {
+        allowsPresentation(token.owner) && activeSession == nil && presentedSessionID == nil &&
+            masterySuccessor.pending == nil &&
+            token.matches(active: activeLookup, owner: observedOwner, parentVisit: parentVisit,
+                          retryGeneration: retryGeneration, step: stepIndex, stepNavigation: stepNavigation,
+                          repositoryID: dictionaryRepository.map { ObjectIdentifier($0) }, foreground: foreground)
     }
 
     private func launchSession(scopeType: String, targetId: String, scope: LoadScope) {
@@ -1023,12 +1044,6 @@ private struct GrammarTopicLessonRoute: View {
         )
         if !confirmed { stageWriteUnconfirmed = true }
     }
-}
-
-private struct LookupToken: Identifiable {
-    let id = UUID()
-    let word: String
-    let owner: GrammarLessonVisitOrigin
 }
 
 private extension Array {
