@@ -146,18 +146,6 @@ struct LegacyVocabularyPresentation: Identifiable, Equatable {
     }
 }
 
-private enum LegacyVocabularyUnavailableReason {
-    case practice
-    case lookup
-
-    var title: String {
-        switch self {
-        case .practice: return AppLanguage.localized("Could not load this practice round")
-        case .lookup: return AppLanguage.localized("Dictionary lookup unavailable.")
-        }
-    }
-}
-
 @MainActor
 private struct LegacyVocabularyListContent: View {
     @Environment(\.modelContext) private var modelContext
@@ -174,7 +162,6 @@ private struct LegacyVocabularyListContent: View {
     @State private var visit = UUID()
     @State private var selectedSnapshot: LegacyVocabularyPresentation?
     @State private var unavailable = false
-    @State private var unavailableReason: LegacyVocabularyUnavailableReason = .practice
 
     private var now: Date { .now }
 
@@ -205,10 +192,6 @@ private struct LegacyVocabularyListContent: View {
         }
     }
 
-    private var hasWeakWords: Bool {
-        mountCurrent() && progress.map(LegacyVocabularySnapshot.init).contains { $0.weak(at: now) }
-    }
-
     private func currentRow(_ expected: LegacyVocabularySnapshot) -> LegacyVocabularySnapshot? {
         guard mountCurrent() else { return nil }
         let rows = progress.filter { $0.entryId == expected.entryID }
@@ -228,25 +211,14 @@ private struct LegacyVocabularyListContent: View {
         unavailable = false
     }
 
-    private func openStoredSnapshot(_ route: LegacyVocabularyPresentation, practice: Bool) {
+    private func openStoredSnapshot(_ route: LegacyVocabularyPresentation) {
         guard selectedSnapshot == nil, presentationCurrent(route) else { return }
         guard LegacyVocabularyReadStorage.read(route.row, in: modelContext.container,
                 current: { presentationCurrent(route) }) != nil, presentationCurrent(route) else {
-            if presentationCurrent(route) {
-                unavailableReason = practice ? .practice : .lookup
-                unavailable = true
-            }
+            if presentationCurrent(route) { unavailable = true }
             return
         }
-        if practice {
-            // No approved exact stored-priority launch currently exists.
-            // Never reset mastery, force a due date or pass an unqualified
-            // numeric ID into the WordGame.
-            unavailableReason = .practice
-            unavailable = true
-        } else {
-            selectedSnapshot = route
-        }
+        selectedSnapshot = route
     }
 
     var body: some View {
@@ -280,6 +252,15 @@ private struct LegacyVocabularyListContent: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
             }
 
+            // Legacy snapshots are read-only; no qualified stored-priority
+            // launch exists for the old numeric IDs.
+            if !progress.isEmpty {
+                Label(AppLanguage.localized("Saved-word practice unavailable"), systemImage: "lock")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityElement(children: .combine)
+            }
+
             if filteredItems.isEmpty {
                 ContentUnavailableView(
                     AppLanguage.localized("No words match"), systemImage: "books.vertical",
@@ -289,7 +270,7 @@ private struct LegacyVocabularyListContent: View {
                 ForEach(filteredItems) { item in
                     let route = LegacyVocabularyPresentation(id: UUID(), owner: renderedOrigin, visit: renderedVisit, row: item)
                     Button {
-                        openStoredSnapshot(route, practice: false)
+                        openStoredSnapshot(route)
                     } label: {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
@@ -317,12 +298,6 @@ private struct LegacyVocabularyListContent: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.adaptivePlain)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button { openStoredSnapshot(route, practice: true) } label: {
-                            Label(AppLanguage.localized("Practice"), systemImage: "arrow.counterclockwise")
-                        }
-                        .tint(.orange)
-                    }
                 }
             }
             }
@@ -337,15 +312,6 @@ private struct LegacyVocabularyListContent: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if mountCurrent() { StudyLanguageMenu(title: AppLanguage.localized("My Vocabulary")) }
-            }
-            if hasWeakWords {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(AppLanguage.localized("Drill Weak")) {
-                        guard mountCurrent(), renderedVisit == visit, renderedOrigin == currentOrigin else { return }
-                        unavailableReason = .practice
-                        unavailable = true // no numeric priority remap or destructive queue
-                    }
-                }
             }
         }
         .sheet(item: $selectedSnapshot, onDismiss: { selectedSnapshot = nil }) { route in
@@ -381,7 +347,7 @@ private struct LegacyVocabularyListContent: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .alert(unavailableReason.title, isPresented: $unavailable) {
+        .alert(AppLanguage.localized("Dictionary lookup unavailable."), isPresented: $unavailable) {
             Button(AppLanguage.localized("Done"), role: .cancel) {}
         }
         .onAppear {
