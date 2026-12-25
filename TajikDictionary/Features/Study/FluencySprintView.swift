@@ -248,6 +248,54 @@ enum FluencyLocalDeck {
     }
 }
 
+struct FluencySprintLoadIdentity: Equatable {
+    let visit: UUID
+    let origin: WordGameLaunchOrigin
+    let repositoryID: ObjectIdentifier?
+}
+
+struct FluencySprintLoadScope: Equatable {
+    let generation: UUID
+    let identity: FluencySprintLoadIdentity
+}
+
+/// Retain the one physical read slot until the actual asynchronous return.
+struct FluencySprintLoadAdmission {
+    struct Attempt: Equatable {
+        let id: UUID
+        let scope: FluencySprintLoadScope
+    }
+    enum Finish: Equatable { case ignored, current, retired }
+    private(set) var active: Attempt?
+
+    mutating func begin(scope: FluencySprintLoadScope?) -> Attempt? {
+        guard active == nil, let scope, scope.identity.repositoryID != nil else { return nil }
+        let attempt = Attempt(id: UUID(), scope: scope)
+        active = attempt
+        return attempt
+    }
+
+    func admits(_ attempt: Attempt, current: FluencySprintLoadScope?) -> Bool {
+        active == attempt && attempt.scope == current
+    }
+
+    mutating func finish(_ attempt: Attempt, current: FluencySprintLoadScope?) -> Finish {
+        guard active == attempt else { return .ignored }
+        active = nil
+        return attempt.scope == current ? .current : .retired
+    }
+
+    static func samePhysicalOwner(_ lhs: WordGameMountedOwner, _ rhs: WordGameMountedOwner) -> Bool {
+        lhs == rhs && lhs.profileID.utf8.elementsEqual(rhs.profileID.utf8)
+    }
+
+    static func foregroundVisit(_ existing: UUID?, visible: Bool, active: Bool,
+                                originalOwnerCurrent: Bool, retired: Bool) -> UUID? {
+        guard visible, active, originalOwnerCurrent, !retired else { return nil }
+        return existing ?? UUID()
+    }
+}
+
 @MainActor
 struct FluencySprintView: View {
     var initialCheckpointData: Data? = nil
@@ -276,7 +324,11 @@ struct FluencySprintView: View {
     @State private var timerTask: Task<Void, Never>?
     @State private var deadline: ContinuousClock.Instant?
     @State private var initialOwner: WordGameMountedOwner?
+    @State private var initialRepository: ObjectIdentifier?
+    @State private var routeRetired = false
     @State private var capturedInitialOwner = false
+    @State private var requestedLoadIdentity: FluencySprintLoadIdentity?
+    @State private var loadAdmission = FluencySprintLoadAdmission()
     @State private var visible = false
     @State private var visit: UUID?
     @State private var generation = UUID()
@@ -298,19 +350,24 @@ struct FluencySprintView: View {
         let renderedQuestion = currentIndex
         let renderedGeneration = generation
         let renderedVisit = visit
+        let observedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin)
+        let observedRepository = repository.map { ObjectIdentifier($0) }
         return NavigationStack {
             VStack(spacing: 18) {
-                if isLoading && currentMountedOrigin() != nil {
+                if isLoading && currentLoadScope() != nil {
                     ProgressView("Preparing 45s Fluency Sprint…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if unavailable || !loadedCurrent() {
                     ContentUnavailableView {
                         Label(AppLanguage.localized("Could not load this practice round"), systemImage: "exclamationmark.circle")
                     } actions: {
-                        if currentMountedOrigin() != nil {
+                        if retryAvailable {
                             Button(AppLanguage.localized("Retry practice round")) {
-                                guard generation == renderedGeneration, visit == renderedVisit else { return }
-                                beginReload()
+                                guard generation == renderedGeneration, visit == renderedVisit, retryAvailable,
+                                      originalPhysicalOrigin() == observedOrigin,
+                                      repository.map({ ObjectIdentifier($0) }) == observedRepository,
+                                      unavailable || !loadedCurrent(), !(isLoading && currentLoadScope() != nil) else { return }
+                                requestCurrentLoad(force: true)
                             }
                             .buttonStyle(.adaptiveBordered)
                         }
@@ -402,18 +459,34 @@ struct FluencySprintView: View {
                 if !capturedInitialOwner {
                     capturedInitialOwner = true
                     initialOwner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: mountedOrigin)
+                    initialRepository = initialOwner == nil ? nil : repository.map { ObjectIdentifier($0) }
                 }
-                visit = UUID()
-                beginReload()
+                resumeForeground()
             }
-            .task(id: renderedGeneration) { await loadSprintItems(renderedGeneration) }
-            .onChange(of: settings.studyMode) { _, _ in beginReload() }
-            .onChange(of: settings.practiceSessionID) { _, _ in beginReload() }
-            .onChange(of: settings.activeProfileId) { _, _ in beginReload() }
-            .onChange(of: settings.savedWordActivation) { _, _ in beginReload() }
+            .onChange(of: observedOrigin) { _, observed in
+                if let initialOwner, let observed,
+                   !FluencySprintLoadAdmission.samePhysicalOwner(observed.owner, initialOwner) {
+                    retireRoute()
+                } else {
+                    resumeForeground()
+                }
+            }
+            .onChange(of: observedRepository) { _, observed in
+                if let initialRepository, let observed, initialRepository != observed {
+                    retireRoute()
+                } else {
+                    resumeForeground()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retireVisit()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                resumeForeground()
+            }
             .onChange(of: scenePhase) { _, phase in
-                visit = phase == .active && visible ? UUID() : nil
-                beginReload()
+                if phase == .active { resumeForeground() }
+                else { retireVisit() }
             }
             .onDisappear {
                 visible = false
@@ -479,16 +552,40 @@ struct FluencySprintView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func currentMountedOrigin() -> WordGameLaunchOrigin? {
-        guard visible, visit != nil, scenePhase == .active, UIApplication.shared.applicationState == .active,
-              !modelContext.hasChanges, let initialOwner,
+    private var foreground: Bool {
+        visible && scenePhase == .active && UIApplication.shared.applicationState == .active
+    }
+
+    private func originalPhysicalOrigin() -> WordGameLaunchOrigin? {
+        guard !routeRetired, let initialOwner,
               let current = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
-              current.owner == initialOwner else { return nil }
+              FluencySprintLoadAdmission.samePhysicalOwner(current.owner, initialOwner),
+              settings.admitsMountedProfileAuthority(initialOwner) else { return nil }
         return current
     }
 
+    private func currentMountedOrigin() -> WordGameLaunchOrigin? {
+        guard foreground, visit != nil, !modelContext.hasChanges else { return nil }
+        return originalPhysicalOrigin()
+    }
+
+    private var retryAvailable: Bool {
+        guard foreground, visit != nil, originalPhysicalOrigin() != nil else { return false }
+        if let initialRepository, let repository { return initialRepository == ObjectIdentifier(repository) }
+        return true // missing repository/dirty context can repair without rebinding
+    }
+
+    private func currentLoadScope() -> FluencySprintLoadScope? {
+        guard let visit, let origin = currentMountedOrigin(), let repository,
+              let initialRepository, ObjectIdentifier(repository) == initialRepository,
+              let identity = requestedLoadIdentity,
+              identity == .init(visit: visit, origin: origin, repositoryID: initialRepository) else { return nil }
+        return .init(generation: generation, identity: identity)
+    }
+
     private func loadedCurrent() -> Bool {
-        guard let origin = loadedOrigin, let repository, let loadedRepository else { return false }
+        guard let origin = loadedOrigin, let repository, let loadedRepository,
+              initialRepository == loadedRepository else { return false }
         return currentMountedOrigin() == origin && ObjectIdentifier(repository) == loadedRepository
     }
 
@@ -518,16 +615,16 @@ struct FluencySprintView: View {
         return !context.hasChanges && currentMountedOrigin()?.mode == mode
     }
 
-    private func loadSprintItems(_ expectedGeneration: UUID) async {
-        guard !Task.isCancelled, generation == expectedGeneration, let expectedVisit = visit,
-              let origin = currentMountedOrigin(), let repository else { return }
+    private func loadSprintItems(_ attempt: FluencySprintLoadAdmission.Attempt,
+                                 repository: DictionaryRepository) async {
+        let origin = attempt.scope.identity.origin
         let repoID = ObjectIdentifier(repository)
         let mode = origin.mode
         func admitsLoad() -> Bool {
-            !Task.isCancelled && generation == expectedGeneration && visit == expectedVisit &&
-                currentMountedOrigin() == origin && self.repository.map { ObjectIdentifier($0) } == repoID
+            !Task.isCancelled && loadAdmission.admits(attempt, current: currentLoadScope()) &&
+                attempt.scope.identity.repositoryID == repoID
         }
-        defer { if admitsLoad() { isLoading = false } }
+        guard admitsLoad() else { return }
         guard let rows = try? captureStoredRows(), admitsLoad() else {
             if admitsLoad() { unavailable = true }
             return
@@ -608,9 +705,76 @@ struct FluencySprintView: View {
         lastChoiceFeedback = nil
     }
 
+    private func resumeForeground() {
+        guard foreground else { return }
+        let next = FluencySprintLoadAdmission.foregroundVisit(visit, visible: visible, active: foreground,
+            originalOwnerCurrent: originalPhysicalOrigin() != nil, retired: routeRetired)
+        guard let next else { retireVisit(); unavailable = true; isLoading = false; return }
+        if visit != next {
+            requestedLoadIdentity = nil
+            visit = next
+        }
+        requestCurrentLoad()
+    }
+
+    private func retireRoute() {
+        routeRetired = true
+        retireVisit()
+        unavailable = true
+        isLoading = false
+    }
+
     private func retireVisit() {
+        // Repeated scene/UIKit signals for the same interruption are idempotent.
+        guard visit != nil || requestedLoadIdentity != nil || isRunning || isLoading else { return }
         visit = nil
+        requestedLoadIdentity = nil
         beginReload()
+        unavailable = true
+    }
+
+    private func requestCurrentLoad(force: Bool = false) {
+        guard foreground, let visit, let origin = originalPhysicalOrigin() else {
+            isLoading = false
+            unavailable = true
+            return
+        }
+        let repoID = repository.map { ObjectIdentifier($0) }
+        if let repoID {
+            if let initialRepository, initialRepository != repoID { retireRoute(); return }
+            if initialRepository == nil { initialRepository = repoID }
+        }
+        let identity = FluencySprintLoadIdentity(visit: visit, origin: origin, repositoryID: repoID)
+        // Same input events do not implicitly retry failed/short/ready rounds.
+        guard force || requestedLoadIdentity != identity else { return }
+        requestedLoadIdentity = identity
+        beginReload()
+        guard currentLoadScope() != nil else { unavailable = true; return }
+        isLoading = true
+        startPendingLoad()
+    }
+
+    private func startPendingLoad() {
+        guard isLoading else { return }
+        guard let scope = currentLoadScope(), let repository else {
+            isLoading = false
+            unavailable = true
+            return
+        }
+        guard let attempt = loadAdmission.begin(scope: scope) else { return }
+        Task { @MainActor in
+            await loadSprintItems(attempt, repository: repository)
+            switch loadAdmission.finish(attempt, current: currentLoadScope()) {
+            case .current:
+                isLoading = false
+                if !loadedCurrent() { unavailable = true }
+            case .retired:
+                // Slot returned; only a still-current pending input can begin.
+                startPendingLoad()
+            case .ignored:
+                break
+            }
+        }
     }
 
     private func beginReload() {
@@ -624,7 +788,7 @@ struct FluencySprintView: View {
         correctCount = 0
         timeRemaining = 45
         awaitingLaunch = false
-        isLoading = true
+        isLoading = false
         unavailable = false
     }
 
