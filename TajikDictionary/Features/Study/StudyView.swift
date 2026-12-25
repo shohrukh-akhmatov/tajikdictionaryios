@@ -336,6 +336,49 @@ struct StudyClassicLaunchReceipt: Identifiable, Hashable {
     }
 }
 
+/// Topic metadata is a separate read-only request from card loading. Its
+/// receipt prevents a stale mode, repository, visit or retry from publishing
+/// or offering a topic to a replacement practice round.
+struct StudyClassicTopicRequest: Equatable {
+    let revision: UUID
+    let visit: UUID
+    let origin: WordGameLaunchOrigin
+    let repositoryID: ObjectIdentifier
+
+    func matches(revision observedRevision: UUID, visit observedVisit: UUID?,
+                 origin observedOrigin: WordGameLaunchOrigin?, repositoryID observedRepository: ObjectIdentifier?) -> Bool {
+        guard let observedOrigin, observedOrigin == origin else { return false }
+        return revision == observedRevision && visit == observedVisit &&
+            observedOrigin.owner.profileID.utf8.elementsEqual(origin.owner.profileID.utf8) &&
+            repositoryID == observedRepository
+    }
+}
+
+enum StudyClassicTopicResult: Equatable {
+    case loaded(StudyClassicTopicRequest, [TopicCount])
+    case failed(StudyClassicTopicRequest)
+
+    static func validated(_ request: StudyClassicTopicRequest, rows: [TopicCount]) -> Self {
+        var ids = Set<String>()
+        guard rows.allSatisfy({ row in
+            !row.topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                row.count > 0 && ids.insert(row.topic).inserted
+        }) else { return .failed(request) }
+        return .loaded(request, rows)
+    }
+
+    var request: StudyClassicTopicRequest {
+        switch self {
+        case .loaded(let request, _), .failed(let request): return request
+        }
+    }
+
+    func offers(_ topic: String) -> Bool {
+        guard case .loaded(_, let topics) = self else { return false }
+        return topics.contains { $0.topic.utf8.elementsEqual(topic.utf8) }
+    }
+}
+
 private enum StudyDeck: Hashable {
     case frequency
     case illustrated
@@ -357,7 +400,8 @@ struct StudyView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedDeck: StudyDeck
-    @State private var topics: [TopicCount] = []
+    @State private var topicRevision = UUID()
+    @State private var topicResult: StudyClassicTopicResult?
     @State private var cards: [StudyOwnedDeckCard] = []
     @State private var currentIndex = 0
     @State private var flipped = false
@@ -394,6 +438,7 @@ struct StudyView: View {
     var body: some View {
         let renderedGeneration = generation
         let renderedVisit = visit
+        let renderedTopicRevision = topicRevision
         VStack(spacing: 12) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -414,10 +459,26 @@ struct StudyView: View {
                         .padding(.vertical, 6)
                         .background(Color.secondary.opacity(0.12), in: Capsule())
                         .accessibilityElement(children: .combine)
-                    ForEach(topics) { item in
-                        deckPill(title: TopicLocalization.displayName(for: item.topic), active: selectedDeck == .topic(item.topic)) {
-                            selectDeck(.topic(item.topic), generation: renderedGeneration, visit: renderedVisit)
+                    if let result = currentTopicResult() {
+                        switch result {
+                        case .loaded(let request, let topics):
+                            ForEach(topics) { item in
+                                deckPill(title: TopicLocalization.displayName(for: item.topic), active: selectedDeck == .topic(item.topic)) {
+                                    selectTopic(item.topic, request: request, generation: renderedGeneration, visit: renderedVisit)
+                                }
+                            }
+                        case .failed(let request):
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(AppLanguage.localized("Could not load practice topics."))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                Button(AppLanguage.localized("Retry")) { retryTopics(request) }
+                                    .buttonStyle(.adaptiveBordered)
+                            }
                         }
+                    } else if acceptingCurrentMount() != nil {
+                        ProgressView()
+                            .accessibilityLabel(AppLanguage.localized("Topics"))
                     }
                 }
                 .padding(.horizontal)
@@ -612,21 +673,30 @@ struct StudyView: View {
                 }
             }
             visit = UUID()
-            beginReload()
+            retireTopicsAndReload()
         }
         .task(id: renderedGeneration) { await reloadCards(renderedGeneration) }
-        .onChange(of: settings.studyMode) { _, _ in beginReload() }
-        .onChange(of: settings.practiceSessionID) { _, _ in beginReload() }
-        .onChange(of: settings.savedWordActivation) { _, _ in beginReload() }
-        .onChange(of: settings.activeProfileId) { _, _ in beginReload() }
+        .task(id: renderedTopicRevision) { await reloadTopics(renderedTopicRevision) }
+        .onChange(of: settings.studyMode) { _, _ in
+            // A topic chosen in the old language is not a choice for a new one.
+            if case .topic = selectedDeck { selectedDeck = .frequency }
+            retireTopicsAndReload()
+        }
+        .onChange(of: repository.map { ObjectIdentifier($0) }) { _, _ in
+            if case .topic = selectedDeck { selectedDeck = .frequency }
+            retireTopicsAndReload()
+        }
+        .onChange(of: settings.practiceSessionID) { _, _ in retireTopicsAndReload() }
+        .onChange(of: settings.savedWordActivation) { _, _ in retireTopicsAndReload() }
+        .onChange(of: settings.activeProfileId) { _, _ in retireTopicsAndReload() }
         .onChange(of: scenePhase) { _, phase in
             visit = phase == .active && visible ? UUID() : nil
-            beginReload()
+            retireTopicsAndReload()
         }
         .onDisappear {
             visible = false
             visit = nil
-            beginReload()
+            retireTopicsAndReload()
         }
     }
 
@@ -706,6 +776,54 @@ struct StudyView: View {
             token.matches(visit: visit, generation: generation, index: currentIndex, card: cards[currentIndex].card)
     }
 
+    private func currentTopicResult() -> StudyClassicTopicResult? {
+        guard let topicResult, admitsTopicRequest(topicResult.request) else { return nil }
+        return topicResult
+    }
+
+    private func admitsTopicRequest(_ request: StudyClassicTopicRequest) -> Bool {
+        request.matches(revision: topicRevision, visit: visit, origin: acceptingCurrentMount(),
+                        repositoryID: repository.map { ObjectIdentifier($0) })
+    }
+
+    private func selectTopic(_ topic: String, request: StudyClassicTopicRequest,
+                             generation expected: UUID, visit expectedVisit: UUID?) {
+        guard let result = currentTopicResult(), result.request == request, result.offers(topic) else { return }
+        selectDeck(.topic(topic), generation: expected, visit: expectedVisit)
+    }
+
+    private func retryTopics(_ request: StudyClassicTopicRequest) {
+        guard case .failed(let current)? = currentTopicResult(), current == request else { return }
+        retireTopics()
+    }
+
+    private func retireTopics() {
+        topicRevision = UUID()
+        topicResult = nil
+    }
+
+    private func retireTopicsAndReload() {
+        retireTopics()
+        beginReload()
+    }
+
+    private func reloadTopics(_ revision: UUID) async {
+        guard !Task.isCancelled, revision == topicRevision, let visit,
+              let origin = acceptingCurrentMount(), let repository else { return }
+        let request = StudyClassicTopicRequest(revision: revision, visit: visit, origin: origin,
+                                               repositoryID: ObjectIdentifier(repository))
+        do {
+            let rows = try await repository.topics(mode: request.origin.mode)
+            guard !Task.isCancelled, admitsTopicRequest(request) else { return }
+            topicResult = StudyClassicTopicResult.validated(request, rows: rows)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, admitsTopicRequest(request) else { return }
+            topicResult = .failed(request)
+        }
+    }
+
     private func selectDeck(_ deck: StudyDeck, generation expected: UUID, visit expectedVisit: UUID?) {
         guard expected == generation, expectedVisit == visit,
               deck != .saved, deck != selectedDeck, acceptingCurrentMount() != nil else { return }
@@ -780,12 +898,6 @@ struct StudyView: View {
         guard let stored = try? readProgress(), admitsLoad() else {
             if admitsLoad() { unavailable = true }
             return
-        }
-
-        if topics.isEmpty {
-            let availableTopics = (try? await repository.topics()) ?? []
-            guard admitsLoad() else { return }
-            topics = availableTopics
         }
 
         let candidates: [WordCardCandidate]

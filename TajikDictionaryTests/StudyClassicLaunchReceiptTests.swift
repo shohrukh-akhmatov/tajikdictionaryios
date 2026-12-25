@@ -83,4 +83,50 @@ final class StudyClassicLaunchReceiptTests: XCTestCase {
         XCTAssertFalse(expected.matchesMount(origin: origin(profile: "café"),
             repositoryID: ObjectIdentifier(objects[3])))
     }
+
+    func testTopicRequestUsesExactModeOwnerRepositoryVisitAndRetryRevision() {
+        let expected = StudyClassicTopicRequest(revision: revision, visit: visit, origin: origin(mode: .tjRu),
+            repositoryID: ObjectIdentifier(objects[3]))
+        func matches(_ observed: WordGameLaunchOrigin?, revision candidate: UUID? = nil,
+                     visit currentVisit: UUID? = nil, repository: Int = 3) -> Bool {
+            expected.matches(revision: candidate ?? revision, visit: currentVisit ?? visit,
+                origin: observed, repositoryID: ObjectIdentifier(objects[repository]))
+        }
+        XCTAssertEqual(expected.origin.mode, .tjRu)
+        XCTAssertTrue(matches(origin(mode: .tjRu)))
+        XCTAssertFalse(matches(origin()))
+        XCTAssertFalse(matches(origin(mode: .tjRu), revision: UUID()))
+        XCTAssertFalse(matches(origin(mode: .tjRu), visit: UUID()))
+        XCTAssertFalse(matches(origin(mode: .tjRu), repository: 4))
+        XCTAssertFalse(matches(origin(profile: "other", mode: .tjRu)))
+        XCTAssertFalse(matches(origin(epoch: UUID(), mode: .tjRu)))
+        XCTAssertFalse(matches(origin(sessionOverride: UUID(), mode: .tjRu)))
+        XCTAssertFalse(matches(nil))
+        XCTAssertFalse(expected.matches(revision: revision, visit: nil, origin: origin(mode: .tjRu),
+                                       repositoryID: ObjectIdentifier(objects[3])))
+    }
+
+    func testTopicFailureAndSuccessfulEmptyNeverOfferStaleOrNonidenticalTopic() {
+        let expected = StudyClassicTopicRequest(revision: revision, visit: visit, origin: origin(),
+            repositoryID: ObjectIdentifier(objects[3]))
+        let failure = StudyClassicTopicResult.failed(expected)
+        let empty = StudyClassicTopicResult.loaded(expected, [])
+        let loaded = StudyClassicTopicResult.loaded(expected, [.init(topic: "cafe\u{301}", count: 3)])
+        XCTAssertNotEqual(failure, empty)
+        XCTAssertFalse(failure.offers("cafe\u{301}"))
+        XCTAssertFalse(empty.offers("cafe\u{301}"))
+        XCTAssertTrue(loaded.offers("cafe\u{301}"))
+        XCTAssertFalse(loaded.offers("café"))
+        XCTAssertFalse(loaded.offers("another"))
+        XCTAssertEqual(loaded.request, expected)
+
+        XCTAssertEqual(StudyClassicTopicResult.validated(expected, rows: []), empty)
+        XCTAssertEqual(StudyClassicTopicResult.validated(expected, rows: [.init(topic: "ok", count: 1)]),
+                       .loaded(expected, [.init(topic: "ok", count: 1)]))
+        XCTAssertEqual(StudyClassicTopicResult.validated(expected, rows: [.init(topic: " ", count: 1)]), failure)
+        XCTAssertEqual(StudyClassicTopicResult.validated(expected, rows: [.init(topic: "ok", count: 0)]), failure)
+        XCTAssertEqual(StudyClassicTopicResult.validated(expected, rows: [.init(topic: "cafe\u{301}", count: 1),
+                                                                          .init(topic: "café", count: 2)]), failure)
+    }
+
 }
