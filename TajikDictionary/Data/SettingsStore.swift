@@ -1304,6 +1304,10 @@ final class SettingsStore {
     var hasCompletedPlacement: Bool { practiceState.report != nil }
     private(set) var practiceState = PracticeState()
     private(set) var practiceSessionID = UUID()
+    // In-memory invalidation only; never persisted or used as a learner identity.
+    private(set) var grammarEvidenceRevision = UUID()
+
+    func invalidateGrammarEvidence() { grammarEvidenceRevision = UUID() }
 
     private func practiceKey(_ profile: String, _ mode: DictionaryMode) -> String {
         "english_practice_v1_\(profile)_\(mode.rawValue)"
@@ -2339,25 +2343,9 @@ final class SettingsStore {
             let config = ModelConfiguration(schema: schema, url: url)
             container = try ModelContainer(for: schema, configurations: [config])
         }
-        try Self.reconcileDiagnosticPasses(in: container.mainContext)
+        // Opening a store is not permission to rewrite historical grammar evidence.
         containersByProfile[profileId] = container
         return container
-    }
-
-    static func reconcileDiagnosticPasses(in context: ModelContext) throws {
-        let topics = try context.fetch(FetchDescriptor<GrammarTopicProgressRecord>(
-            predicate: #Predicate { $0.testedOut == true }
-        ))
-        guard !topics.isEmpty else { return }
-        let attempts = try context.fetch(FetchDescriptor<GrammarTestAttemptRecord>())
-        let earned = Set(attempts.filter { $0.scope == "topic" && $0.passed && $0.totalCount > 0 }.map(\.targetId))
-        for topic in topics {
-            topic.testedOut = false
-            if topic.bestScorePct == 0 && !earned.contains(topic.topicId) {
-                topic.passed = false
-            }
-        }
-        try context.save()
     }
 
     static func learningDirectoryURL() -> URL {

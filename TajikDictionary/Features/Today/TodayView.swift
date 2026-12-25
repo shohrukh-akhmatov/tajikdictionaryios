@@ -318,6 +318,28 @@ struct TodayView: View {
     @State private var suggestionRequest: UUID?
     @State private var suggestionTask: Task<Void, Never>?
     @State private var suggestionRefresh = UUID()
+    @State private var grammarEvidenceRetry = UUID()
+    @State private var grammarEvidenceRead: GrammarEvidenceRead?
+    @State private var grammarEvidenceFailed: GrammarEvidenceRequest?
+    // Only the immutable small identity index is retained, not the decoded course body.
+    @State private var grammarCourseTargets: [GrammarRoadmapActionPolicy.TopicIdentity]?
+
+    private struct GrammarEvidenceRequest: Equatable {
+        let receipt: TodayDashboardReceipt
+        let revision: UUID
+        let retry: UUID
+        let scheduled: [GrammarRoadmapActionPolicy.TopicIdentity]
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.receipt.matches(rhs.receipt) && lhs.revision == rhs.revision &&
+                lhs.retry == rhs.retry && lhs.scheduled == rhs.scheduled
+        }
+    }
+    private struct GrammarEvidenceRead {
+        let request: GrammarEvidenceRequest
+        let targets: [GrammarRoadmapActionPolicy.TopicIdentity]
+        let proofs: GrammarRecordedEvidence.Map
+    }
 
     private var habit: WeeklyHabitProgress {
         ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
@@ -336,11 +358,88 @@ struct TodayView: View {
             base: mode.base, dailyGoal: settings.dailyGoal, dueLimit: selectedCards, now: now)
     }
 
+    private var grammarEvidenceRequest: GrammarEvidenceRequest? {
+        guard let receipt = currentDashboardReceipt, settings.studyMode.supportsEnglishPractice,
+              !modelContext.hasChanges else { return nil }
+        let groups = Dictionary(grouping: grammarProgress, by: \.topicId)
+        let scheduled = groups.values.compactMap { matches -> GrammarRoadmapActionPolicy.TopicIdentity? in
+            guard matches.count == 1, let row = matches.first,
+                  row.nextReviewAt?.timeIntervalSinceReferenceDate.isFinite == true else { return nil }
+            return GrammarRecordedEvidence.identity(row)
+        }.sorted { $0.topicID.utf8.lexicographicallyPrecedes($1.topicID.utf8) }
+        guard !scheduled.isEmpty, scheduled.count <= GrammarRecordedEvidence.maximumTargets else { return nil }
+        return .init(receipt: receipt, revision: settings.grammarEvidenceRevision, retry: grammarEvidenceRetry,
+                     scheduled: scheduled)
+    }
+
+    private func loadGrammarEvidence(_ request: GrammarEvidenceRequest?) async {
+        guard let request, grammarEvidenceRequest == request else { return }
+        let targets: [GrammarRoadmapActionPolicy.TopicIdentity]
+        if let cached = grammarCourseTargets {
+            targets = cached
+        } else {
+            // No grammar body is decoded for a fresh learner or unscheduled store.
+            guard let course = try? GrammarRepository().loadIndex(),
+                  let exact = GrammarRecordedEvidence.courseTargets(course) else {
+                if !Task.isCancelled, grammarEvidenceRequest == request { grammarEvidenceFailed = request }
+                return
+            }
+            guard !Task.isCancelled, grammarEvidenceRequest == request else { return }
+            grammarCourseTargets = exact
+            targets = exact
+        }
+        let reader = ModelContext(modelContext.container)
+        reader.autosaveEnabled = false
+        var proofs: GrammarRecordedEvidence.Map = [:]
+        do {
+            for (index, identity) in request.scheduled.enumerated() where targets.contains(identity) {
+                if index.isMultiple(of: 8) {
+                    await Task.yield()
+                    guard !Task.isCancelled, grammarEvidenceRequest == request else { return }
+                }
+                let target = GrammarRecordedEvidence.Target(.topic, identity.topicID)
+                proofs[target] = try GrammarRecordedEvidence.read(target, in: reader, includeBest: false)
+            }
+            guard !Task.isCancelled, grammarEvidenceRequest == request else { return }
+            grammarEvidenceRead = .init(request: request, targets: targets, proofs: proofs)
+            grammarEvidenceFailed = nil
+        } catch {
+            guard !Task.isCancelled, grammarEvidenceRequest == request else { return }
+            grammarEvidenceRead = nil
+            grammarEvidenceFailed = request
+        }
+    }
+
     private var dueGrammarTopics: [GrammarTopicProgressRecord] {
-        let now = Date.now
-        return grammarProgress
-            .filter { ($0.passed || $0.nextReviewAt != nil) && ($0.nextReviewAt ?? .distantFuture) <= now }
-            .sorted { ($0.nextReviewAt ?? .distantPast) < ($1.nextReviewAt ?? .distantPast) }
+        guard let read = grammarEvidenceRead, grammarEvidenceRequest == read.request else { return [] }
+        let scoped = GrammarRecordedEvidence.scopedRows(grammarProgress, available: read.targets)
+        return GrammarRecordedEvidence.sortedDue(scoped, now: .now, evidence: read.proofs)
+    }
+
+    private func openConfirmedGrammarReview(_ rendered: TodayDashboardReceipt,
+                                            due: [GrammarRoadmapActionPolicy.TopicIdentity]) {
+        guard rendered.matches(currentDashboardReceipt), !due.isEmpty,
+              let read = grammarEvidenceRead, grammarEvidenceRequest == read.request else { return }
+        let reader = ModelContext(modelContext.container)
+        reader.autosaveEnabled = false
+        do {
+            // Refresh exact current scheduled rows at the explicit tap; no
+            // unbounded attempt history is loaded and no new due set is adopted.
+            let rows = try GrammarRecordedEvidence.readRows(in: reader, targets: read.targets)
+            let now = Date.now
+            var proofs: GrammarRecordedEvidence.Map = [:]
+            for row in rows where row.nextReviewAt.map({ $0 <= now }) ?? false {
+                let target = GrammarRecordedEvidence.Target(.topic, row.topicId)
+                proofs[target] = try GrammarRecordedEvidence.read(target, in: reader, includeBest: false)
+            }
+            let confirmed = GrammarRecordedEvidence.sortedDue(rows, now: now, evidence: proofs)
+                .map(GrammarRecordedEvidence.identity)
+            guard rendered.matches(currentDashboardReceipt), grammarEvidenceRequest == read.request,
+                  confirmed == due else { grammarEvidenceRetry = UUID(); return }
+            onOpenGrammarFsrsReview()
+        } catch {
+            grammarEvidenceRetry = UUID()
+        }
     }
 
     private var weakGrammarUnits: [String] {
@@ -502,6 +601,7 @@ struct TodayView: View {
 
     var body: some View {
         @Bindable var settings = settings
+        let renderedGrammarRequest = grammarEvidenceRequest
         Group {
         if embeddedInDictionary {
             dashboardStack
@@ -534,6 +634,9 @@ struct TodayView: View {
             }
         }
         }
+        .task(id: renderedGrammarRequest) {
+            await loadGrammarEvidence(renderedGrammarRequest)
+        }
         .onAppear {
             mountAdmission.begin(witness: initialMountWitness)
             dashboardVisible = true
@@ -549,6 +652,8 @@ struct TodayView: View {
             cancelSuggestion()
             dashboardVisible = false
             dashboardVisit = nil
+            grammarEvidenceRead = nil
+            grammarEvidenceFailed = nil
             showFluencyOptions = false
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
@@ -600,6 +705,7 @@ struct TodayView: View {
         let priority = priorityOffers(for: rendered.origin.mode, now: now)
         let hasNewLookups = !autoCaptureIds(for: rendered.origin.mode).isEmpty
         let renderedSize = selectedCards
+        let dueGrammarTopics = self.dueGrammarTopics.map(GrammarRecordedEvidence.identity)
         return VStack(alignment: .leading, spacing: 14) {
             if !embeddedInDictionary {
                 Button { perform(rendered, onOpenSearch) } label: {
@@ -843,6 +949,16 @@ struct TodayView: View {
                         })
                     }
 
+                    if let failed = grammarEvidenceFailed, grammarEvidenceRequest == failed {
+                        HStack {
+                            Text(AppLanguage.localized("Saved data unavailable"))
+                                .font(.subheadline)
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Spacer()
+                            Button(AppLanguage.localized("Retry")) { grammarEvidenceRetry = UUID() }
+                                .buttonStyle(.adaptiveBordered)
+                        }
+                    }
                     if !dueGrammarTopics.isEmpty || !weakGrammarUnits.isEmpty {
                         AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.38)) {
                             HStack(spacing: 12) {
@@ -868,7 +984,7 @@ struct TodayView: View {
                                 Spacer()
                                 if !dueGrammarTopics.isEmpty {
                                     Button(AppLanguage.localized("Review")) {
-                                        perform(rendered, onOpenGrammarFsrsReview)
+                                        openConfirmedGrammarReview(rendered, due: dueGrammarTopics)
                                     }
                                     .buttonStyle(.adaptiveBorderedProminent)
                                 } else if let firstWeak = weakGrammarUnits.first {

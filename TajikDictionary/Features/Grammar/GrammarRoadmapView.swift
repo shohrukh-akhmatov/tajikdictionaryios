@@ -1,6 +1,8 @@
+import Combine
 import Foundation
 import SwiftData
 import SwiftUI
+import UIKit
 
 struct GrammarRoadmapIndexRequest: Equatable {
     let initialUnitId: String?
@@ -96,6 +98,16 @@ enum GrammarRoadmapActionPolicy {
         return .init(due: due, actionable: actionable)
     }
 
+    /// A pending, unique presentation may outlive the source view's own
+    /// full-screen-cover transition, but no ordinary route retirement can.
+    static func admitsReviewReceipt(expectedVisit: UUID, currentVisit: UUID?, visible: Bool,
+                                    receiptID: UUID, ownPresentationRetirementID: UUID?,
+                                    expectedRevision: UUID, currentRevision: UUID, foreground: Bool) -> Bool {
+        guard foreground, expectedRevision == currentRevision else { return false }
+        if visible { return currentVisit == expectedVisit }
+        return currentVisit == nil && ownPresentationRetirementID == receiptID
+    }
+
     /// A delayed Review tap must not use a changed or now empty due snapshot.
     /// Interleave only a clean set; otherwise choose one exact unambiguous topic.
     static func reviewTarget(rendered: ReviewSnapshot, current: ReviewSnapshot) -> String? {
@@ -113,7 +125,12 @@ struct GrammarRoadmapView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var mountedOrigin
     @Query private var progressRecords: [GrammarTopicProgressRecord]
-    @Query(sort: \GrammarTestAttemptRecord.createdAt, order: .reverse) private var testAttempts: [GrammarTestAttemptRecord]
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var evidenceVisit: UUID?
+    @State private var earnedRead: EarnedRead?
+    @State private var pendingReviewReceipt: ReviewLaunchReceipt?
+    @State private var ownPresentationRetirementID: UUID?
+    @State private var admittedReviewLaunchID: UUID?
 
     @State private var repository = GrammarRepository()
     @State private var indexRead: IndexRead = .idle
@@ -159,29 +176,134 @@ struct GrammarRoadmapView: View {
         return indexRead.request == request ? indexRead : .loading(request)
     }
 
-    private var progressByTopic: [String: GrammarTopicProgressRecord] {
-        Dictionary(progressRecords.map { ($0.topicId, $0) }, uniquingKeysWith: { a, _ in a })
+    private struct EarnedRequest: Equatable {
+        let owner: WordGameLaunchOrigin
+        let index: GrammarRoadmapIndexRequest
+        let visit: UUID
+        let revision: UUID
+        let retry: UUID
+        let level: Data
+        let targets: [GrammarRecordedEvidence.Target]
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.owner == rhs.owner && lhs.owner.owner.profileID.utf8.elementsEqual(rhs.owner.owner.profileID.utf8) &&
+                lhs.index == rhs.index && lhs.visit == rhs.visit && lhs.revision == rhs.revision &&
+                lhs.retry == rhs.retry && lhs.level == rhs.level && lhs.targets == rhs.targets
+        }
+    }
+    private struct EarnedRead {
+        let request: EarnedRequest
+        let proofs: GrammarRecordedEvidence.Map?
     }
 
-    private func dueRecords(in rows: [GrammarTopicProgressRecord], now: Date) -> [GrammarTopicProgressRecord] {
-        rows
-            .filter { ($0.passed || $0.nextReviewAt != nil) && ($0.nextReviewAt ?? .distantFuture) <= now }
-            .sorted { lhs, rhs in
-                let a = lhs.nextReviewAt ?? .distantPast, b = rhs.nextReviewAt ?? .distantPast
-                if a != b { return a < b }
-                if !lhs.topicId.utf8.elementsEqual(rhs.topicId.utf8) {
-                    return lhs.topicId.utf8.lexicographicallyPrecedes(rhs.topicId.utf8)
-                }
-                if !lhs.unitId.utf8.elementsEqual(rhs.unitId.utf8) {
-                    return lhs.unitId.utf8.lexicographicallyPrecedes(rhs.unitId.utf8)
-                }
-                return lhs.levelId.utf8.lexicographicallyPrecedes(rhs.levelId.utf8)
-            }
+    private struct ReviewLaunchReceipt {
+        let id: UUID
+        let request: EarnedRequest
+        let rendered: GrammarRoadmapActionPolicy.ReviewSnapshot
+        let target: Data
+    }
+
+    private var isReviewForeground: Bool {
+        scenePhase == .active && UIApplication.shared.applicationState == .active
+    }
+
+    private func retireEvidenceRoute(allowOwnPresentation: Bool) {
+        if allowOwnPresentation, let pending = pendingReviewReceipt, activeSession?.reviewReceiptID == pending.id {
+            ownPresentationRetirementID = pending.id
+        } else {
+            pendingReviewReceipt = nil
+            ownPresentationRetirementID = nil
+        }
+        evidenceVisit = nil
+        earnedRead = nil
+    }
+
+    private func activateEvidenceRouteIfVisible() {
+        if libraryVisible, isReviewForeground, evidenceVisit == nil { evidenceVisit = UUID() }
+    }
+
+    private func clearReviewPresentation() {
+        pendingReviewReceipt = nil
+        ownPresentationRetirementID = nil
+        admittedReviewLaunchID = nil
+    }
+
+    private func receiptCurrent(_ receipt: ReviewLaunchReceipt, launch: GrammarSessionLaunch) -> Bool {
+        guard activeSession?.reviewReceiptID == receipt.id,
+              launch.reviewReceiptID == receipt.id, launch.scopeType == "fsrs_review",
+              receipt.target == Data(launch.targetId.utf8), activeSessionRequest == receipt.request.index,
+              hasCurrentIndex(for: receipt.request.index), reviewOwnerMatches(receipt.request.owner),
+              launch.reviewOwner == receipt.request.owner, receipt.request.level == Data(selectedLevel.utf8),
+              receipt.request.retry == dueActionRefresh else { return false }
+        return GrammarRoadmapActionPolicy.admitsReviewReceipt(expectedVisit: receipt.request.visit,
+            currentVisit: evidenceVisit, visible: libraryVisible, receiptID: receipt.id,
+            ownPresentationRetirementID: ownPresentationRetirementID,
+            expectedRevision: receipt.request.revision, currentRevision: settings.grammarEvidenceRevision,
+            foreground: isReviewForeground)
+    }
+
+    private func admitReviewPresentation(_ launch: GrammarSessionLaunch) {
+        guard let receipt = pendingReviewReceipt, receipt.id == launch.reviewReceiptID else { return }
+        // Consume exactly once, before admitting the player. No refresh may
+        // replace the immutable due set or turn this into another launch.
+        defer { pendingReviewReceipt = nil; ownPresentationRetirementID = nil }
+        guard receiptCurrent(receipt, launch: launch), case .ready(_, let course) = currentRead,
+              let current = confirmedReviewSnapshot(for: course, owner: receipt.request.owner),
+              let target = GrammarRoadmapActionPolicy.reviewTarget(rendered: receipt.rendered, current: current),
+              receipt.target == Data(target.utf8), receiptCurrent(receipt, launch: launch) else { return }
+        admittedReviewLaunchID = receipt.id
     }
 
     private var mountedPersonalRowsCurrent: Bool {
-        TodayQueryRowsAdmission.allCurrent(progressRecords, context: modelContext) &&
-            TodayQueryRowsAdmission.allCurrent(testAttempts, context: modelContext)
+        !modelContext.hasChanges && TodayQueryRowsAdmission.allCurrent(progressRecords, context: modelContext)
+    }
+
+    private var evidenceRequest: EarnedRequest? {
+        guard libraryVisible, scenePhase == .active, UIApplication.shared.applicationState == .active,
+              let visit = evidenceVisit, let owner = observedReviewOwner,
+              case .ready(let index, let course) = currentRead,
+              let available = GrammarRecordedEvidence.courseTargets(course) else { return nil }
+        let rows = GrammarRecordedEvidence.scopedRows(progressRecords, available: available)
+        // Only touched topics in the selected level and existing schedules
+        // anywhere in the course need attempt lookup. Never hydrate history.
+        var targets = rows.compactMap { row -> GrammarRecordedEvidence.Target? in
+            let visible = row.levelId.utf8.elementsEqual(selectedLevel.utf8)
+            return visible || row.nextReviewAt != nil ? .init(.topic, row.topicId) : nil
+        }
+        // A genuine zero-score test produces no mastery badge. A positive
+        // score or real pass is always represented by the actual writer.
+        if let level = course.levels.first(where: { $0.id.utf8.elementsEqual(selectedLevel.utf8) }) {
+            targets.append(.init(.level, level.id))
+        }
+        guard targets.count <= GrammarRecordedEvidence.maximumTargets else { return nil }
+        return .init(owner: owner, index: index, visit: visit, revision: settings.grammarEvidenceRevision,
+                     retry: dueActionRefresh, level: Data(selectedLevel.utf8), targets: targets)
+    }
+
+    private func loadEvidence(_ request: EarnedRequest?) async {
+        guard let request, evidenceRequest == request else { return }
+        let reader = ModelContext(modelContext.container)
+        reader.autosaveEnabled = false
+        var proofs: GrammarRecordedEvidence.Map = [:]
+        do {
+            for (index, target) in request.targets.enumerated() {
+                if index.isMultiple(of: 8) {
+                    await Task.yield()
+                    guard !Task.isCancelled, evidenceRequest == request else { return }
+                }
+                proofs[target] = try GrammarRecordedEvidence.read(target, in: reader)
+            }
+            guard !Task.isCancelled, evidenceRequest == request else { return }
+            earnedRead = .init(request: request, proofs: proofs)
+        } catch {
+            guard !Task.isCancelled, evidenceRequest == request else { return }
+            earnedRead = .init(request: request, proofs: nil)
+        }
+    }
+
+    private var currentProofs: GrammarRecordedEvidence.Map? {
+        guard let request = evidenceRequest, earnedRead?.request == request else { return nil }
+        return earnedRead?.proofs
     }
 
     private var observedReviewOwner: WordGameLaunchOrigin? {
@@ -198,31 +320,35 @@ struct GrammarRoadmapView: View {
     }
 
     private func reviewSnapshot(for course: GrammarCourseIndex, rows: [GrammarTopicProgressRecord],
+                                proofs: GrammarRecordedEvidence.Map,
                                 now: Date = .now) -> GrammarRoadmapActionPolicy.ReviewSnapshot {
-        typealias Identity = GrammarRoadmapActionPolicy.TopicIdentity
-        func identity(_ row: GrammarTopicProgressRecord) -> Identity {
-            .init(topicID: row.topicId, unitID: row.unitId, levelID: row.levelId)
+        guard let available = GrammarRecordedEvidence.courseTargets(course) else {
+            return .init(due: [], actionable: [])
         }
-        let available = course.units.flatMap { unit in
-            unit.topics.compactMap { topic -> Identity? in
-                guard topic.unitId.utf8.elementsEqual(unit.id.utf8),
-                      topic.level.utf8.elementsEqual(unit.level.utf8) else { return nil }
-                return .init(topicID: topic.id, unitID: unit.id, levelID: unit.level)
-            }
-        }
-        return GrammarRoadmapActionPolicy.reviewSnapshot(due: dueRecords(in: rows, now: now).map(identity),
-            allRows: rows.map(identity), available: available)
+        let scoped = GrammarRecordedEvidence.scopedRows(rows, available: available)
+        return GrammarRoadmapActionPolicy.reviewSnapshot(
+            due: GrammarRecordedEvidence.sortedDue(scoped, now: now, evidence: proofs).map(GrammarRecordedEvidence.identity),
+            allRows: rows.map(GrammarRecordedEvidence.identity), available: available)
     }
 
     private func confirmedReviewSnapshot(for course: GrammarCourseIndex, owner: WordGameLaunchOrigin)
         -> GrammarRoadmapActionPolicy.ReviewSnapshot? {
-        guard reviewOwnerMatches(owner) else { return nil }
+        guard reviewOwnerMatches(owner), let available = GrammarRecordedEvidence.courseTargets(course) else { return nil }
         let reader = ModelContext(modelContext.container)
         reader.autosaveEnabled = false
-        guard let rows = try? reader.fetch(FetchDescriptor<GrammarTopicProgressRecord>()),
-              TodayQueryRowsAdmission.allCurrent(rows, context: reader),
-              reviewOwnerMatches(owner) else { return nil }
-        return reviewSnapshot(for: course, rows: rows)
+        do {
+            // One explicit tap may do bounded targeted progress reads for the
+            // known course, never a full-history attempt load.
+            let rows = try GrammarRecordedEvidence.readRows(in: reader, targets: available)
+            let now = Date.now
+            var proofs: GrammarRecordedEvidence.Map = [:]
+            for row in rows where row.nextReviewAt.map({ $0 <= now }) ?? false {
+                let target = GrammarRecordedEvidence.Target(.topic, row.topicId)
+                proofs[target] = try GrammarRecordedEvidence.read(target, in: reader, includeBest: false)
+            }
+            guard reviewOwnerMatches(owner) else { return nil }
+            return reviewSnapshot(for: course, rows: rows, proofs: proofs, now: now)
+        } catch { return nil }
     }
 
     private var weakUnitIds: [String] {
@@ -231,10 +357,6 @@ struct GrammarRoadmapView: View {
 
     private var weakUnitSet: Set<String> {
         Set(weakUnitIds)
-    }
-
-    private var passedLevelIds: Set<String> {
-        Set(testAttempts.filter { $0.scope == "level" && $0.passed }.map(\.targetId))
     }
 
     var body: some View {
@@ -248,6 +370,7 @@ struct GrammarRoadmapView: View {
 
     private var englishRoadmap: some View {
         let request = loadRequest
+        let renderedEvidenceRequest = evidenceRequest
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if case .ready(_, let course) = currentRead {
@@ -255,15 +378,25 @@ struct GrammarRoadmapView: View {
                     // after a denied stale tap without reloading the curriculum.
                     let _ = dueActionRefresh
                     let personalOwner = observedReviewOwner
-                    let renderedReview = personalOwner.map { _ in reviewSnapshot(for: course, rows: progressRecords) }
+                    let proofs = currentProofs
+                    let renderedReview = proofs.map { reviewSnapshot(for: course, rows: progressRecords, proofs: $0) }
+                    let currentProgress = personalOwner.flatMap { _ in
+                        GrammarRecordedEvidence.courseTargets(course).map {
+                            Dictionary(uniqueKeysWithValues: GrammarRecordedEvidence.scopedRows(progressRecords, available: $0).map { ($0.topicId, $0) })
+                        }
+                    }
                     let actionableWeakUnitIDs = personalOwner == nil ? [] :
                         GrammarRoadmapActionPolicy.actionableIDs(weakUnitIds, available: course.units.map(\.id))
-                    if personalOwner == nil {
+                    if personalOwner == nil || (earnedRead != nil && earnedRead?.request == renderedEvidenceRequest && proofs == nil) {
                         Text(AppLanguage.localized("Saved data unavailable"))
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
+                        if personalOwner != nil, renderedEvidenceRequest != nil {
+                            Button(AppLanguage.localized("Retry")) { dueActionRefresh = UUID() }
+                                .buttonStyle(.adaptiveBordered)
+                        }
                     }
-                    if let renderedOwner = personalOwner, let renderedReview, !renderedReview.actionable.isEmpty {
+                    if let renderedOwner = personalOwner, let renderedEvidenceRequest, let renderedReview, !renderedReview.actionable.isEmpty {
                         let actionableDueIDs = renderedReview.actionable
                         AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.45)) {
                             HStack {
@@ -280,15 +413,22 @@ struct GrammarRoadmapView: View {
                                 }
                                 Spacer()
                                 Button(AppLanguage.localized("Review")) {
-                                    guard libraryVisible, activeSession == nil, hasCurrentIndex(for: request),
+                                    guard libraryVisible, isReviewForeground, activeSession == nil, hasCurrentIndex(for: request),
+                                          evidenceRequest == renderedEvidenceRequest, currentProofs != nil,
                                           reviewOwnerMatches(renderedOwner) else { return }
                                     guard let current = confirmedReviewSnapshot(for: course, owner: renderedOwner),
-                                          let target = GrammarRoadmapActionPolicy.reviewTarget(rendered: renderedReview, current: current) else {
+                                          let target = GrammarRoadmapActionPolicy.reviewTarget(rendered: renderedReview, current: current),
+                                          evidenceRequest == renderedEvidenceRequest, currentProofs != nil else {
                                         dueActionRefresh = UUID()
                                         return
                                     }
+                                    let receipt = ReviewLaunchReceipt(id: UUID(), request: renderedEvidenceRequest,
+                                        rendered: renderedReview, target: Data(target.utf8))
+                                    clearReviewPresentation()
+                                    pendingReviewReceipt = receipt
                                     activeSessionRequest = request
-                                    activeSession = GrammarSessionLaunch(scopeType: "fsrs_review", targetId: target, reviewOwner: renderedOwner)
+                                    activeSession = GrammarSessionLaunch(scopeType: "fsrs_review", targetId: target,
+                                        reviewOwner: renderedOwner, reviewReceiptID: receipt.id)
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
                             }
@@ -391,7 +531,7 @@ struct GrammarRoadmapView: View {
                                 Text(levelSummary.description)
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textSecondary)
-                                if personalOwner != nil, passedLevelIds.contains(levelSummary.id) {
+                                if personalOwner != nil, proofs?[.init(.level, levelSummary.id)]?.passed == true {
                                     Label(AppLanguage.localized("Course Level Completed"), systemImage: "checkmark.seal.fill")
                                         .font(.caption.weight(.bold))
                                         .foregroundStyle(AppTheme.success)
@@ -403,7 +543,7 @@ struct GrammarRoadmapView: View {
                         let units = course.units.filter { $0.level == selectedLevel }
                         ForEach(units) { unit in
                             unitCard(unit: unit, isFirst: unit.id == units.first?.id, request: request,
-                                personalProgressCurrent: personalOwner != nil)
+                                progress: currentProgress, proofs: proofs)
                         }
 
                         AppCard(backgroundColor: AppTheme.secondary.opacity(0.10)) {
@@ -447,31 +587,64 @@ struct GrammarRoadmapView: View {
         }
         .background(AppTheme.background)
         .navigationTitle(AppLanguage.localized("Grammar A0–C2"))
-        .onAppear { libraryVisible = true }
-        .onDisappear { libraryVisible = false }
+        .onAppear {
+            libraryVisible = true
+            // A new source appearance cannot revive a pending old tap.
+            pendingReviewReceipt = nil
+            ownPresentationRetirementID = nil
+            if activeSession == nil { admittedReviewLaunchID = nil }
+            evidenceVisit = isReviewForeground ? UUID() : nil
+            earnedRead = nil
+        }
+        .onDisappear {
+            libraryVisible = false
+            retireEvidenceRoute(allowOwnPresentation: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            retireEvidenceRoute(allowOwnPresentation: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            activateEvidenceRouteIfVisible()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { activateEvidenceRouteIfVisible() }
+            else { retireEvidenceRoute(allowOwnPresentation: false) }
+        }
+        .task(id: renderedEvidenceRequest) {
+            await loadEvidence(renderedEvidenceRequest)
+        }
         .task(id: request) {
             await loadIndex(for: request)
         }
         .onChange(of: request) { _, _ in
             activeSession = nil
             activeSessionRequest = nil
+            clearReviewPresentation()
         }
-        .fullScreenCover(item: $activeSession) { launch in
-            if let activeSessionRequest, hasCurrentIndex(for: activeSessionRequest),
-               launch.reviewOwner.map(reviewOwnerMatches) ?? true {
-                GrammarExercisePlayerView(
-                    repository: repository,
-                    scopeType: launch.scopeType,
-                    targetId: launch.targetId
-                )
-                .environment(\.inlineAdScope, nil)
-            } else {
-                VStack(spacing: 12) {
-                    ContentUnavailableView(AppLanguage.localized("Could not load this practice round"),
-                        systemImage: "exclamationmark.triangle")
-                    Button(AppLanguage.localized("Close")) { activeSession = nil }
-                        .buttonStyle(.adaptiveBordered)
+        .fullScreenCover(item: $activeSession, onDismiss: clearReviewPresentation) { launch in
+            Group {
+                if let activeSessionRequest, hasCurrentIndex(for: activeSessionRequest),
+                   launch.reviewOwner.map(reviewOwnerMatches) ?? true,
+                   launch.scopeType != "fsrs_review" || (launch.reviewReceiptID != nil && launch.reviewReceiptID == admittedReviewLaunchID) {
+                    GrammarExercisePlayerView(
+                        repository: repository,
+                        scopeType: launch.scopeType,
+                        targetId: launch.targetId
+                    )
+                    .environment(\.inlineAdScope, nil)
+                } else if let receipt = pendingReviewReceipt, receipt.id == launch.reviewReceiptID {
+                    ProgressView()
+                } else {
+                    VStack(spacing: 12) {
+                        ContentUnavailableView(AppLanguage.localized("Could not load this practice round"),
+                            systemImage: "exclamationmark.triangle")
+                        Button(AppLanguage.localized("Close")) { activeSession = nil }
+                            .buttonStyle(.adaptiveBordered)
+                    }
                 }
+            }
+            .task(id: launch.id) {
+                if launch.scopeType == "fsrs_review" { admitReviewPresentation(launch) }
             }
         }
     }
@@ -549,9 +722,11 @@ struct GrammarRoadmapView: View {
 
     @ViewBuilder
     private func unitCard(unit: GrammarUnitIndex, isFirst: Bool, request: GrammarRoadmapIndexRequest,
-                          personalProgressCurrent: Bool) -> some View {
-        let progress = personalProgressCurrent ? progressByTopic : nil
-        let passedCount = progress.map { rows in unit.topics.filter { rows[$0.id]?.passed == true }.count }
+                          progress: [String: GrammarTopicProgressRecord]?, proofs: GrammarRecordedEvidence.Map?) -> some View {
+        let personalProgressCurrent = progress != nil
+        let passedCount = proofs.map { earned in
+            unit.topics.filter { earned[.init(.topic, $0.id)]?.passed == true }.count
+        }
         let isExpanded = expandedUnitId == unit.id || (expandedUnitId == nil && isFirst)
 
         AppCard {
@@ -599,6 +774,7 @@ struct GrammarRoadmapView: View {
                     ForEach(unit.topics) { topic in
                         Divider()
                         let st = progress?[topic.id]
+                        let earned = proofs?[.init(.topic, topic.id)]
                         NavigationLink {
                             if hasCurrentIndex(for: request), selectedLevel == unit.level {
                                 GrammarTopicLessonView(topicId: topic.id, repository: repository)
@@ -607,7 +783,7 @@ struct GrammarRoadmapView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
-                                        if st?.passed == true {
+                                        if earned?.passed == true {
                                             Image(systemName: "checkmark.circle.fill")
                                                 .foregroundStyle(AppTheme.success)
                                         }
@@ -623,7 +799,7 @@ struct GrammarRoadmapView: View {
                                     }
                                 }
                                 Spacer()
-                                Text(badgeLabel(for: topic, status: st))
+                                Text(badgeLabel(for: topic, status: st, earned: earned))
                                     .font(.caption2.weight(.semibold))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
@@ -684,11 +860,13 @@ struct GrammarRoadmapView: View {
         }
     }
 
-    private func badgeLabel(for topic: GrammarTopicIndex, status: GrammarTopicProgressRecord?) -> String {
+    private func badgeLabel(for topic: GrammarTopicIndex, status: GrammarTopicProgressRecord?,
+                            earned: GrammarRecordedEvidence.Summary?) -> String {
         guard let status else { return "~\(topic.estimatedMinutes)m" }
-        if status.testedOut { return AppLanguage.localized("Tested Out") }
-        if (status.passed || status.nextReviewAt != nil), let due = status.nextReviewAt, due <= .now { return AppLanguage.localized("Due") }
-        if status.passed { return "\(status.bestScorePct)%" }
+        if let earned, GrammarRecordedEvidence.isDue(status, now: .now, earnedPass: earned.passed) {
+            return AppLanguage.localized("Due")
+        }
+        if earned?.passed == true, let score = earned?.bestScorePct { return "\(score)%" }
         if status.lessonStageMask > 0 { return AppLanguage.localized("In Progress") }
         return "~\(topic.estimatedMinutes)m"
     }
@@ -698,5 +876,6 @@ struct GrammarSessionLaunch: Identifiable {
     let scopeType: String
     let targetId: String
     var reviewOwner: WordGameLaunchOrigin? = nil
-    var id: String { "\(scopeType):\(targetId)" }
+    var reviewReceiptID: UUID? = nil
+    var id: String { reviewReceiptID?.uuidString ?? "\(scopeType):\(targetId)" }
 }

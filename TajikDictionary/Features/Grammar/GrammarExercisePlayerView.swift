@@ -159,7 +159,8 @@ enum GrammarExerciseCompletionStorage {
         let rows = try context.fetch(d)
         guard rows.count <= 1 else { throw Failure.ambiguous }
         if let record = rows.first {
-            guard record.unitId == unit, record.levelId == level else { throw Failure.ambiguous }
+            guard record.topicId.utf8.elementsEqual(id.utf8), record.unitId.utf8.elementsEqual(unit.utf8),
+                  record.levelId.utf8.elementsEqual(level.utf8) else { throw Failure.ambiguous }
             return record
         }
         guard !requireExisting else { throw Failure.unavailable }
@@ -200,7 +201,11 @@ enum GrammarExerciseCompletionStorage {
             var d = FetchDescriptor<GrammarTopicProgressRecord>(predicate: #Predicate { $0.topicId == id })
             d.fetchLimit = 2
             let rows = try reader.fetch(d)
-            return rows.count == 1 && rows.first.map(TopicSnapshot.init) == expected
+            guard rows.count == 1, let row = rows.first,
+                  row.topicId.utf8.elementsEqual(expected.id.utf8),
+                  row.unitId.utf8.elementsEqual(expected.unit.utf8),
+                  row.levelId.utf8.elementsEqual(expected.level.utf8) else { return false }
+            return TopicSnapshot(row) == expected
         }
     }
 
@@ -1410,29 +1415,41 @@ struct GrammarExercisePlayerView: View {
                 // Capture immutable due evidence from the actual mounted store,
                 // not a potentially stale environment-context object.
                 let reviewLoadContext = ModelContext(modelContext.container)
+                reviewLoadContext.autosaveEnabled = false
                 let reviewLoadedAt = Date.now
                 @MainActor
                 func dueSnapshot(for detail: GrammarTopicDetail) -> GrammarExerciseCompletionStorage.TopicSnapshot? {
                     guard let row = try? GrammarExerciseCompletionStorage.topic(in: reviewLoadContext,
                         id: detail.index.id, unit: detail.index.unitId, level: detail.index.level,
                         requireExisting: true),
-                        let due = row.nextReviewAt, due <= reviewLoadedAt
+                        let earned = try? GrammarRecordedEvidence.hasPass(.init(.topic, detail.index.id), in: reviewLoadContext),
+                        GrammarRecordedEvidence.isDue(row, now: reviewLoadedAt, earnedPass: earned)
                     else { return nil }
                     return GrammarExerciseCompletionStorage.TopicSnapshot(row)
                 }
                 if targetId == "interleaved" {
                     let now = reviewLoadedAt
-                    let allProgress = (try? reviewLoadContext.fetch(FetchDescriptor<GrammarTopicProgressRecord>())) ?? []
-                    let dueList = allProgress
-                        .filter { ($0.passed || $0.nextReviewAt != nil) && ($0.nextReviewAt ?? .distantFuture) <= now }
-                        .sorted { ($0.nextReviewAt ?? .distantPast) < ($1.nextReviewAt ?? .distantPast) }
-                        .prefix(3)
+                    guard let course = try? repository.loadIndex(),
+                          let targets = GrammarRecordedEvidence.courseTargets(course),
+                          let currentRows = try? GrammarRecordedEvidence.readRows(in: reviewLoadContext, targets: targets)
+                    else { return nil }
+                    let dueList = currentRows
+                        .filter { row in
+                            guard let due = row.nextReviewAt, due.timeIntervalSinceReferenceDate.isFinite else { return false }
+                            return due <= now
+                        }
+                        .sorted { lhs, rhs in
+                            let a = lhs.nextReviewAt ?? .distantFuture, b = rhs.nextReviewAt ?? .distantFuture
+                            if a != b { return a < b }
+                            return lhs.topicId.utf8.lexicographicallyPrecedes(rhs.topicId.utf8)
+                        }
                     var topicQueues: [(GrammarTopicDetail, [GrammarItem])] = []
                     var kpMap: [String: String] = [:]
                     var snapshots: [String: GrammarExerciseCompletionStorage.TopicSnapshot] = [:]
                     for rec in dueList {
+                        if topicQueues.count == 3 { break }
                         if let detail = try? repository.loadTopic(id: rec.topicId),
-                           detail.index.id == rec.topicId, let snapshot = dueSnapshot(for: detail) {
+                           detail.index.id.utf8.elementsEqual(rec.topicId.utf8), let snapshot = dueSnapshot(for: detail) {
                             let q = Array(prioritizedItems(topic: detail).prefix(3))
                             if !q.isEmpty {
                                 topicQueues.append((detail, q))
@@ -1471,7 +1488,8 @@ struct GrammarExercisePlayerView: View {
                         items: interleaved
                     )
                 } else {
-                    guard let topic = try? repository.loadTopic(id: targetId), topic.index.id == targetId,
+                    guard let topic = try? repository.loadTopic(id: targetId),
+                          topic.index.id.utf8.elementsEqual(targetId.utf8),
                           let snapshot = dueSnapshot(for: topic) else { return nil }
                     let pool = Array(prioritizedItems(topic: topic).prefix(6))
                     let kp = topic.sections["Key Points"] ?? ""
@@ -1528,6 +1546,9 @@ struct GrammarExercisePlayerView: View {
         }
 
         let now = Date.now
+        // Even an unconfirmed save may have committed. Retire cached read
+        // evidence on any completion attempt that reaches the writer.
+        defer { settings.invalidateGrammarEvidence() }
         do {
             try Storage.commit(in: modelContext.container, current: { finishEntitled(session, visit: visit, index: index) }) { writer in
                 var checks: [Storage.Readback] = []
@@ -1563,7 +1584,9 @@ struct GrammarExercisePlayerView: View {
                         let record = try Storage.topic(in: writer, id: tid, unit: detail.index.unitId,
                             level: detail.index.level, requireExisting: true)
                         guard let captured = session.fsrsTopicSnapshots[tid],
-                              Storage.currentDue(captured, record: record, now: now)
+                              Storage.currentDue(captured, record: record, now: now),
+                              try GrammarRecordedEvidence.hasPass(.init(.topic, tid), in: writer),
+                              GrammarRecordedEvidence.isDue(record, now: now, earnedPass: true)
                         else { throw Storage.Failure.unavailable }
                         let correctCount = indices.filter { gradedItems[$0] == true }.count
                         let ratio = Double(correctCount) / Double(indices.count)
@@ -1571,7 +1594,7 @@ struct GrammarExercisePlayerView: View {
                         let anyGuessed = guessedCount > 0 && guessedCount >= correctCount
                         let rating: FsrsRating = ratio < 0.65 ? .again : ((ratio < 0.85 || anyGuessed) ? .hard : (ratio >= 0.95 ? .easy : .good))
                         let fsrsState = FsrsState(stabilityDays: record.stabilityDays, difficulty: record.difficulty,
-                            reps: record.repetitions, lapses: record.lapses, vocabState: record.passed ? .review : .learning)
+                            reps: record.repetitions, lapses: record.lapses, vocabState: .review)
                         let elapsed = record.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / 86_400.0) } ?? 0.0
                         let scheduled = FsrsScheduler.review(current: fsrsState, rating: rating, elapsedDays: elapsed,
                             context: ReviewContext(skill: .production))
@@ -1595,6 +1618,16 @@ struct GrammarExercisePlayerView: View {
                     let total = autoIndices.count
                     let pct = (correctCount * 100) / total
                     let passed = (Double(correctCount) / Double(total)) >= session.passMark
+                    // A genuine prior pass must precede this new attempt.
+                    // A raw legacy passed flag is not prior evidence.
+                    let priorEvidence: GrammarRecordedEvidence.Summary?
+                    if session.testScope == "topic" {
+                        priorEvidence = try GrammarRecordedEvidence.readForTopicRetest(.init(.topic, session.targetId), in: writer)
+                    } else {
+                        priorEvidence = nil
+                    }
+                    let priorEarned = priorEvidence?.passed == true
+                    let priorAttempt = priorEvidence?.hasRecordedAttempt == true
                     let missedData = try JSONEncoder().encode(Array(Set(missedByIndex.values)).sorted())
                     guard let missedJson = String(data: missedData, encoding: .utf8) else { throw Storage.Failure.unavailable }
                     let attempt = GrammarTestAttemptRecord(id: sessionId, scope: session.testScope, targetId: session.targetId,
@@ -1616,12 +1649,14 @@ struct GrammarExercisePlayerView: View {
                     if session.testScope == "topic" {
                         let record = try Storage.topic(in: writer, id: session.targetId,
                             unit: session.unitId, level: session.levelId, requireExisting: false)
-                        let fsrsState = record.stabilityDays > 0 || record.repetitions > 0
+                        // A diagnostic-only historical scheduler state is not
+                        // inherited by the first genuinely recorded test.
+                        let fsrsState = priorAttempt && (record.stabilityDays > 0 || record.repetitions > 0)
                             ? FsrsState(stabilityDays: record.stabilityDays, difficulty: record.difficulty,
-                                reps: record.repetitions, lapses: record.lapses, vocabState: record.passed ? .review : .learning)
+                                reps: record.repetitions, lapses: record.lapses, vocabState: priorEarned ? .review : .learning)
                             : FsrsState()
                         let rating: FsrsRating = !passed ? .again : (pct >= 95 ? .easy : .good)
-                        let elapsed = record.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / 86_400.0) } ?? 0.0
+                        let elapsed = priorAttempt ? (record.lastReviewedAt.map { max(0.0, now.timeIntervalSince($0) / 86_400.0) } ?? 0.0) : 0.0
                         let scheduled = FsrsScheduler.review(current: fsrsState, rating: rating, elapsedDays: elapsed, skill: .production)
                         record.bestScorePct = max(record.bestScorePct, pct)
                         record.passed = record.passed || passed
@@ -1634,9 +1669,9 @@ struct GrammarExercisePlayerView: View {
                         record.repetitions = scheduled.state.reps
                         record.lapses = scheduled.state.lapses
                         record.lastReviewedAt = now
-                        if record.passed {
+                        if GrammarRecordedEvidence.shouldScheduleAfterTest(priorEarned: priorEarned, passed: passed) {
                             record.nextReviewAt = max(now.addingTimeInterval(86_400), scheduled.nextReviewAt)
-                        }
+                        } // Preserve an unproven historical date without making it actionable.
                         record.weakTargetsJson = missedJson
                         record.updatedAt = now
                         checks.append(Storage.verifyTopic(record))

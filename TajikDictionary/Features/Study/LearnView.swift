@@ -121,7 +121,6 @@ private struct LearnContent: View {
     @Query private var progress: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
-    @Query private var grammarProgress: [GrammarTopicProgressRecord]
 
     @State private var learnTopicRevision = UUID()
     @State private var learnTopicResult: StudyClassicTopicResult?

@@ -197,6 +197,187 @@ enum GrammarLessonStageWriter {
     }
 }
 
+/// Read-only recorded test evidence; no diagnostic flag, raw score or due date constitutes a test.
+enum GrammarRecordedEvidence {
+    enum Scope: String, Hashable { case topic, level }
+    struct Target: Hashable {
+        let scope: Scope
+        let bytes: Data
+        init(_ scope: Scope, _ id: String) { self.scope = scope; self.bytes = Data(id.utf8) }
+        var id: String { String(decoding: bytes, as: UTF8.self) }
+    }
+    struct Summary: Equatable {
+        let bestScorePct: Int
+        let passed: Bool
+        let hasRecordedAttempt: Bool
+    }
+    typealias Map = [Target: Summary]
+    // Current bundled curriculum has 233 topics; no unbounded target reads.
+    static let maximumTargets = 1024
+
+    private static func descriptor(_ target: Target, passedOnly: Bool) -> FetchDescriptor<GrammarTestAttemptRecord> {
+        let id = target.id, scope = target.scope.rawValue
+        var d: FetchDescriptor<GrammarTestAttemptRecord>
+        if passedOnly {
+            d = FetchDescriptor(predicate: #Predicate<GrammarTestAttemptRecord> { row in
+                row.targetId == id && row.scope == scope && row.passed && row.totalCount > 0 &&
+                row.correctCount > 0 && row.correctCount <= row.totalCount && row.scorePct >= 0 && row.scorePct <= 100
+            })
+        } else {
+            d = FetchDescriptor(predicate: #Predicate<GrammarTestAttemptRecord> { row in
+                row.targetId == id && row.scope == scope && row.totalCount > 0 && row.correctCount >= 0 &&
+                row.correctCount <= row.totalCount && row.scorePct >= 0 && row.scorePct <= 100
+            })
+        }
+        d.sortBy = [SortDescriptor(\GrammarTestAttemptRecord.scorePct, order: .reverse),
+                    SortDescriptor(\GrammarTestAttemptRecord.id)]
+        d.fetchLimit = 1
+        return d
+    }
+
+    @MainActor
+    private static func candidate(_ target: Target, passedOnly: Bool, in context: ModelContext) throws
+        -> GrammarTestAttemptRecord? {
+        let rows = try context.fetch(descriptor(target, passedOnly: passedOnly))
+        guard rows.count == 1, let row = rows.first,
+              TodayQueryRowsAdmission.allCurrent(rows, context: context), !row.id.isEmpty,
+              row.targetId.utf8.elementsEqual(target.bytes),
+              row.scope.utf8.elementsEqual(target.scope.rawValue.utf8),
+              GrammarLessonEarnedBadge.exactRecordedScore(correct: row.correctCount, total: row.totalCount) == row.scorePct,
+              !passedOnly || (row.passed && row.correctCount > 0) else { return nil }
+        return row
+    }
+
+    /// Also used in an already fenced completion transaction; no writes here.
+    @MainActor
+    static func hasPass(_ target: Target, in context: ModelContext) throws -> Bool {
+        try candidate(target, passedOnly: true, in: context) != nil
+    }
+
+    @MainActor
+    static func read(_ target: Target, in context: ModelContext, includeBest: Bool = true) throws -> Summary {
+        let pass = try candidate(target, passedOnly: true, in: context)
+        let best: GrammarTestAttemptRecord?
+        if includeBest && target.scope == .topic {
+            best = try candidate(target, passedOnly: false, in: context)
+        } else { best = nil }
+        return .init(bestScorePct: max(pass?.scorePct ?? 0, best?.scorePct ?? 0), passed: pass != nil,
+                     hasRecordedAttempt: pass != nil || best != nil)
+    }
+
+    /// The writer must distinguish a physically empty query from malformed
+    /// prior evidence. A filtered read projection is deliberately not sufficient
+    /// authority to replace an existing FSRS schedule.
+    enum WriterFailure: Error { case ambiguousPriorAttempt }
+
+    @MainActor
+    private static func writerCandidate(_ target: Target, passedOnly: Bool, in context: ModelContext) throws
+        -> GrammarTestAttemptRecord? {
+        let id = target.id, scope = target.scope.rawValue
+        var d: FetchDescriptor<GrammarTestAttemptRecord>
+        if passedOnly {
+            d = FetchDescriptor(predicate: #Predicate<GrammarTestAttemptRecord> { row in
+                row.targetId == id && row.scope == scope && row.passed
+            })
+        } else {
+            d = FetchDescriptor(predicate: #Predicate<GrammarTestAttemptRecord> { row in
+                row.targetId == id && row.scope == scope
+            })
+        }
+        // No validity filter: even corrupt counts or an out-of-range score
+        // must not become indistinguishable from a genuinely absent attempt.
+        d.sortBy = [SortDescriptor(\GrammarTestAttemptRecord.scorePct, order: .reverse),
+                    SortDescriptor(\GrammarTestAttemptRecord.id)]
+        d.fetchLimit = 1
+        let rows = try context.fetch(d)
+        if rows.isEmpty { return nil }
+        guard rows.count == 1, let row = rows.first,
+              TodayQueryRowsAdmission.allCurrent(rows, context: context), !row.id.isEmpty,
+              row.targetId.utf8.elementsEqual(target.bytes),
+              row.scope.utf8.elementsEqual(target.scope.rawValue.utf8),
+              GrammarLessonEarnedBadge.exactRecordedScore(correct: row.correctCount, total: row.totalCount) == row.scorePct,
+              !row.passed || row.correctCount > 0,
+              !passedOnly || row.passed else { throw WriterFailure.ambiguousPriorAttempt }
+        return row
+    }
+
+    /// At most two bounded raw candidate reads. If either is ambiguous,
+    /// abort before any test/XP/progress write; do not treat it as first study.
+    @MainActor
+    static func readForTopicRetest(_ target: Target, in context: ModelContext) throws -> Summary {
+        guard target.scope == .topic else { throw WriterFailure.ambiguousPriorAttempt }
+        let best = try writerCandidate(target, passedOnly: false, in: context)
+        let pass = try writerCandidate(target, passedOnly: true, in: context)
+        return .init(bestScorePct: max(best?.scorePct ?? 0, pass?.scorePct ?? 0), passed: pass != nil,
+                     hasRecordedAttempt: best != nil || pass != nil)
+    }
+
+    static func courseTargets(_ course: GrammarCourseIndex) -> [GrammarRoadmapActionPolicy.TopicIdentity]? {
+        guard GrammarRoadmapIndexPolicy.isUsable(course) else { return nil }
+        let targets = course.units.flatMap { unit in
+            unit.topics.compactMap { topic -> GrammarRoadmapActionPolicy.TopicIdentity? in
+                guard topic.unitId.utf8.elementsEqual(unit.id.utf8),
+                      topic.level.utf8.elementsEqual(unit.level.utf8) else { return nil }
+                return .init(topicID: topic.id, unitID: unit.id, levelID: unit.level)
+            }
+        }
+        guard targets.count == course.units.reduce(0, { $0 + $1.topics.count }), targets.count <= maximumTargets,
+              course.levels.count <= maximumTargets - targets.count else { return nil }
+        return targets
+    }
+
+    @MainActor
+    static func identity(_ row: GrammarTopicProgressRecord) -> GrammarRoadmapActionPolicy.TopicIdentity {
+        .init(topicID: row.topicId, unitID: row.unitId, levelID: row.levelId)
+    }
+
+    /// Only unique exact curriculum/store identities. No first-wins duplicates.
+    @MainActor
+    static func scopedRows(_ rows: [GrammarTopicProgressRecord],
+                           available: [GrammarRoadmapActionPolicy.TopicIdentity]) -> [GrammarTopicProgressRecord] {
+        let byID = Dictionary(grouping: rows, by: \.topicId)
+        return available.compactMap { target in
+            guard let matches = byID[target.topicID], matches.count == 1, let row = matches.first,
+                  identity(row) == target else { return nil }
+            return row
+        }
+    }
+
+    static func shouldScheduleAfterTest(priorEarned: Bool, passed: Bool) -> Bool {
+        priorEarned || passed
+    }
+
+    @MainActor
+    static func isDue(_ row: GrammarTopicProgressRecord, now: Date, earnedPass: Bool) -> Bool {
+        guard earnedPass, let due = row.nextReviewAt, due.timeIntervalSinceReferenceDate.isFinite else { return false }
+        return due <= now
+    }
+
+    @MainActor
+    static func sortedDue(_ rows: [GrammarTopicProgressRecord], now: Date, evidence: Map) -> [GrammarTopicProgressRecord] {
+        rows.filter { isDue($0, now: now, earnedPass: evidence[Target(.topic, $0.topicId)]?.passed == true) }
+            .sorted { lhs, rhs in
+                let a = lhs.nextReviewAt ?? .distantFuture, b = rhs.nextReviewAt ?? .distantFuture
+                if a != b { return a < b }
+                return lhs.topicId.utf8.lexicographicallyPrecedes(rhs.topicId.utf8)
+            }
+    }
+
+    /// Targeted progress reads only, at most two matches per exact curriculum identity.
+    @MainActor
+    static func readRows(in context: ModelContext,
+                         targets: [GrammarRoadmapActionPolicy.TopicIdentity]) throws -> [GrammarTopicProgressRecord] {
+        guard targets.count <= maximumTargets else { throw CocoaError(.fileReadUnknown) }
+        var rows: [GrammarTopicProgressRecord] = []
+        for target in targets {
+            let matches = try context.fetch(GrammarLessonEarnedBadge.progressDescriptor(topicID: target.topicID))
+            guard TodayQueryRowsAdmission.allCurrent(matches, context: context) else { throw CocoaError(.fileReadUnknown) }
+            if matches.count == 1, let row = matches.first, identity(row) == target { rows.append(row) }
+        }
+        return rows
+    }
+}
+
 /// Bounded read-only badge projection. An old diagnostic flag (or a flag
 /// already cleared by a historical startup reconciliation) is not a test.
 /// Never rewrite the raw lesson record or its scheduling fields here.
