@@ -121,4 +121,28 @@ final class EarTrainerErrorAdmissionTests: XCTestCase {
             XCTAssertFalse(borrowed.hasChanges)
         }
     }
+
+    func testEarTabVisitIsStableAcrossRenderingAndRotatesOnReentry() throws {
+        let settingsIdentity = NSObject(), context = NSObject(), container = NSObject()
+        let exact = WordGameLaunchOrigin(owner: WordGameMountedOwner(
+            settingsID: ObjectIdentifier(settingsIdentity), profileID: "fixture", createdAtMs: 1,
+            kind: .adult, activation: UUID(), contextID: ObjectIdentifier(context),
+            containerID: ObjectIdentifier(container)), practiceSessionID: UUID(), mode: .tjEn)
+        func reconcile(_ old: UUID?, owner: WordGameLaunchOrigin? = nil,
+                       mounted: Bool = true, active: Bool = true, selected: Bool = true) -> UUID? {
+            EarQuestionScope.reconciledVisit(old, owner: exact, observed: owner,
+                mounted: mounted, foreground: active, earSelected: selected)
+        }
+        let visit = try XCTUnwrap(reconcile(nil, owner: exact))
+        XCTAssertEqual(reconcile(visit, owner: exact), visit)
+        XCTAssertEqual(reconcile(visit, owner: exact), visit)
+        XCTAssertNil(reconcile(visit, owner: exact, mounted: false))
+        XCTAssertNil(reconcile(visit, owner: exact, active: false))
+        XCTAssertNil(reconcile(visit, owner: exact, selected: false))
+        XCTAssertNil(reconcile(visit))
+        let afterRetirement = try XCTUnwrap(reconcile(nil, owner: exact))
+        XCTAssertNotEqual(afterRetirement, visit)
+        XCTAssertNil(EarQuestionScope.reconciledVisit(nil, owner: nil, observed: exact,
+            mounted: true, foreground: true, earSelected: true))
+    }
 }

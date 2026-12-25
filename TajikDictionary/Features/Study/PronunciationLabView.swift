@@ -21,6 +21,15 @@ struct EarQuestionScope: Equatable {
     let targetIsA: Bool
     let owner: WordGameLaunchOrigin
 
+    /// Mint only at stable lab/selection/foreground boundaries. Repeated
+    /// notifications or a change in the conditional content keep the visit.
+    static func reconciledVisit(_ existing: UUID?, owner: WordGameLaunchOrigin?,
+                                observed: WordGameLaunchOrigin?, mounted: Bool,
+                                foreground: Bool, earSelected: Bool) -> UUID? {
+        guard mounted, foreground, earSelected, let owner, observed == owner else { return nil }
+        return existing ?? UUID()
+    }
+
     static func admit(visit: UUID?, question: UUID, pairID: String, targetIsA: Bool,
                       owner: WordGameLaunchOrigin?, observed: WordGameLaunchOrigin?,
                       mounted: Bool, foreground: Bool, earSelected: Bool) -> Self? {
@@ -168,18 +177,24 @@ struct PronunciationLabView: View {
                     didLatchEarOrigin = true
                     earOrigin = observedEarOrigin
                 }
-                if selectedTab == 1 && earMountedVisit == nil { earMountedVisit = UUID() }
+                reconcileEarVisit()
                 if selectedTab == 2 { shadowVisitID = UUID() }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active, labIsMounted, selectedTab == 2, shadowVisitID == nil {
-                    shadowVisitID = UUID()
-                } else if phase != .active {
+                if phase == .active {
+                    reconcileEarVisit()
+                    if labIsMounted, selectedTab == 2, shadowVisitID == nil {
+                        shadowVisitID = UUID()
+                    }
+                } else {
                     retireForegroundAudio()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 retireForegroundAudio()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                reconcileEarVisit()
             }
             .onChange(of: settings.practiceSessionID) { _, _ in
                 retireWordAudio()
@@ -191,6 +206,8 @@ struct PronunciationLabView: View {
             }
             .onChange(of: observedEarOrigin) { _, observed in
                 guard didLatchEarOrigin, earOrigin != observed else { return }
+                // A replaced or unproven owner cannot regain this mounted lab.
+                earOrigin = nil
                 earMountedVisit = nil
                 earQuestionReceipt = UUID()
                 earFeedback = nil
@@ -254,15 +271,16 @@ struct PronunciationLabView: View {
     private var earTrainerView: some View {
         let pair = minimalPairs[earIndex % minimalPairs.count]
         let renderedQuestion = currentEarQuestion
-        return Group {
+        // Keep the presentation container stable when optional admission or
+        // feedback changes; the lab owns visit creation/retirement, not this
+        // conditional child's appearance/disappearance.
+        return ZStack {
             if renderedQuestion != nil {
                 earTrainerContent(pair: pair, renderedQuestion: renderedQuestion)
             } else {
                 ContentUnavailableView(AppLanguage.localized("Saved data unavailable"), systemImage: "ear")
             }
         }
-        .onAppear { earMountedVisit = UUID() }
-        .onDisappear { earMountedVisit = nil }
     }
 
     private func earTrainerContent(pair: MinimalPairItem, renderedQuestion: EarQuestionScope?) -> some View {
@@ -489,6 +507,7 @@ struct PronunciationLabView: View {
     }
 
     private func retireForegroundAudio() {
+        earMountedVisit = nil
         earQuestionReceipt = UUID()
         shadowVisitID = nil
         clearShadowRecording()
@@ -506,6 +525,13 @@ struct PronunciationLabView: View {
               mountedOrigin.profileID.utf8.elementsEqual(proof.owner.profileID.utf8),
               settings.admitsMountedProfileAuthority(proof.owner) else { return nil }
         return proof
+    }
+
+    private func reconcileEarVisit() {
+        earMountedVisit = EarQuestionScope.reconciledVisit(earMountedVisit,
+            owner: earOrigin, observed: observedEarOrigin, mounted: labIsMounted,
+            foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
+            earSelected: selectedTab == 1)
     }
 
     private var currentEarQuestion: EarQuestionScope? {
@@ -561,6 +587,7 @@ struct PronunciationLabView: View {
             clearShadowRecording()
         }
         selectedTab = tab
+        reconcileEarVisit()
         if tab == 2 && labIsMounted { shadowVisitID = UUID() }
     }
 
