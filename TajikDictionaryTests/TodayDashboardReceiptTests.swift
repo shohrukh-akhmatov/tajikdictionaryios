@@ -163,6 +163,35 @@ final class TodayDashboardReceiptTests: XCTestCase {
         XCTAssertEqual(counts.appLearned, 2)
     }
     @MainActor
+    func testRecentErrorProjectionPreservesExactRollingWindowAcrossClockChanges() {
+        let now = Date(timeIntervalSince1970: 2_000_000)
+        let cutoff = now.addingTimeInterval(-14 * FsrsScheduler.daySeconds)
+        func record(_ category: String, _ date: Date) -> ErrorEventRecord {
+            ErrorEventRecord(category: category, source: "fixture", itemId: "test",
+                sessionId: "fixture-round", expectedText: "fixture", actualText: "fixture", createdAt: date)
+        }
+        let older = (0..<600).map { _ in record("grammar:old", cutoff.addingTimeInterval(-1)) }
+        let recent = [record("grammar:topic", cutoff), record("grammar:topic", cutoff.addingTimeInterval(1)),
+                      record("grammar:topic", now), record("grammar:topic", now.addingTimeInterval(1)),
+                      record(" ", now)]
+        let rows = older + recent
+        let all = rows.map { ZeroWillpowerEngine.ErrorEventSnapshot(category: $0.category, source: $0.source,
+                    itemId: $0.itemId, createdAt: $0.createdAt) }
+        let projected = TodayRecentErrorProjection.snapshots(rows, now: now)
+        XCTAssertEqual(projected.count, recent.count)
+        XCTAssertEqual(projected.first?.createdAt, cutoff)
+        // Exact existing algorithm, including future timestamps and threshold.
+        let expected = ZeroWillpowerEngine.detectRecurringErrorPatterns(events: all, now: now)
+        XCTAssertEqual(TodayRecentErrorProjection.patterns(rows, now: now), expected)
+        XCTAssertEqual(expected.first?.count, 4)
+        for changed in [now.addingTimeInterval(-2), now.addingTimeInterval(2), now.addingTimeInterval(30 * FsrsScheduler.daySeconds)] {
+            XCTAssertEqual(TodayRecentErrorProjection.patterns(rows, now: changed),
+                ZeroWillpowerEngine.detectRecurringErrorPatterns(events: all, now: changed))
+        }
+        XCTAssertEqual(rows.count, 605)
+    }
+
+    @MainActor
     func testPersonalRowsRequireExactLiveMountedModelContext() throws {
         let store = try ModelContainer(for: FlashcardProgress.self,
             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
