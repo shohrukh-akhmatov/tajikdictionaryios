@@ -9180,6 +9180,35 @@
         }
       }
     },
+    "Could not load practice topics." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load practice topics."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось загрузить темы для практики."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Бор кардани мавзӯъҳои машқ муяссар нашуд."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mashq mavzularini yuklab bo‘lmadi."
+          }
+        }
+      }
+    },
     "Could not load the grammar curriculum." : {
       "localizations" : {
         "en" : {
