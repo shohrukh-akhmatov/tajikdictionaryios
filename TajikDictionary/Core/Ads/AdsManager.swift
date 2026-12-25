@@ -365,7 +365,7 @@ final class AdsManager {
         Self.log("Initializing ad SDKs")
         applyYandexConsent()
         await requestTrackingAuthorizationIfNeeded(proof, leaf: leaf)
-        guard consentAllowsInitialization(proof, leaf: leaf) else {
+        guard !Task.isCancelled, consentAllowsInitialization(proof, leaf: leaf) else {
             if current(proof.authority), confirmedConsent === proof {
                 startupStatus = .awaitingBrowse
                 Self.log("Ad consent deferred; awaiting browse")
@@ -405,15 +405,15 @@ final class AdsManager {
 
     private func requestTrackingAuthorizationIfNeeded(_ proof: ConsentAttempt,
                                                       leaf: (@MainActor () -> Bool)?) async {
-        guard consentAllowsInitialization(proof, leaf: leaf),
+        guard !Task.isCancelled, consentAllowsInitialization(proof, leaf: leaf),
               ATTrackingManager.trackingAuthorizationStatus == .notDetermined,
               Self.mayRequestTrackingAuthorization(
                   signals: TcfConsentSignals.from(),
                   consentNotRequired: ConsentManager.isConsentNotRequired
               ),
               UIApplication.shared.applicationState == .active else { return }
-        try? await Task.sleep(for: .milliseconds(700))
-        guard consentAllowsInitialization(proof, leaf: leaf),
+        do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+        guard !Task.isCancelled, consentAllowsInitialization(proof, leaf: leaf),
               UIApplication.shared.applicationState == .active,
               ATTrackingManager.trackingAuthorizationStatus == .notDetermined else { return }
         _ = await ATTrackingManager.requestTrackingAuthorization()
