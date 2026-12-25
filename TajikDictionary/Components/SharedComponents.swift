@@ -932,6 +932,14 @@ struct NoSuggestionsTextField: UIViewRepresentable {
 }
 
 
+/// The assessment keeps oversized raw drafts editable. Avoid asking TextKit
+/// to measure their entire document with an unbounded proposed height.
+enum AssessmentEditorMeasurementBudget {
+    static func permitsFullMeasurement(_ raw: String) -> Bool {
+        raw.utf8.prefix(4_001).count <= 4_000
+    }
+}
+
 /// Multiline grammar-assessment entry. Keep regular writing tools' keyboards
 /// untouched. UITextView retains ordinary language input and multiline Return.
 struct NoSuggestionsAssessmentEditor: UIViewRepresentable {
@@ -979,8 +987,14 @@ struct NoSuggestionsAssessmentEditor: UIViewRepresentable {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
         let line = uiView.font?.lineHeight ?? 22
         let inset = uiView.textContainerInset.top + uiView.textContainerInset.bottom
+        let maximumHeight = CGFloat(maxLines) * line + inset
+        // Use the native field's actual text, including active IME composition,
+        // not only the last committed SwiftUI binding. Preserve all raw text.
+        guard AssessmentEditorMeasurementBudget.permitsFullMeasurement(uiView.text ?? "") else {
+            return CGSize(width: width, height: maximumHeight)
+        }
         let wanted = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        return CGSize(width: width, height: min(max(wanted, CGFloat(minLines) * line + inset), CGFloat(maxLines) * line + inset))
+        return CGSize(width: width, height: min(max(wanted, CGFloat(minLines) * line + inset), maximumHeight))
     }
 
     static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
