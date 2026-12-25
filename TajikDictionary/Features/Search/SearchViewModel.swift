@@ -42,10 +42,10 @@ struct ExplorePicturedWord {
 
 /// A completed result is actionable only for this exact query, mode activation, and request.
 struct SearchFrameReceipt: Equatable {
-    static let maximumQueryBytes = 4_000
+    static let maximumQueryBytes = DictionarySearchQueryBudget.maximumBytes
 
     static func permitsQuery(_ query: String) -> Bool {
-        query.utf8.prefix(maximumQueryBytes + 1).count <= maximumQueryBytes
+        DictionarySearchQueryBudget.admits(query)
     }
 
     let generation: UUID

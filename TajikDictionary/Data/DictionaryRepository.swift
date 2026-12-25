@@ -1,5 +1,18 @@
 import Foundation
 
+/// One raw UTF-8 admission for every dictionary-search entry point, before normalization or SQL.
+enum DictionarySearchQueryBudget {
+    static let maximumBytes = 4_000
+
+    static func admits(_ query: String) -> Bool {
+        query.utf8.prefix(maximumBytes + 1).count <= maximumBytes
+    }
+}
+
+enum DictionarySearchAdmissionError: Error, Equatable {
+    case queryTooLong
+}
+
 /// Thread-safe read-only repository over the bundled `dictionary.sqlite`.
 actor DictionaryRepository {
     private static let detailChunkSize = 500
@@ -188,6 +201,7 @@ actor DictionaryRepository {
     }
 
     func search(query rawQuery: String, mode: DictionaryMode, limit: Int = 50) throws -> SearchOutcome {
+        guard DictionarySearchQueryBudget.admits(rawQuery) else { throw DictionarySearchAdmissionError.queryTooLong }
         let key = TextNormalizer.searchKey(rawQuery)
         if key.isEmpty { return .empty }
 

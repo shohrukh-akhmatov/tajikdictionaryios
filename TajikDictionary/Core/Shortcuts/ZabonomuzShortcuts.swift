@@ -5,7 +5,9 @@ import Foundation
 /// become a second field or bypass the existing strict ingress parser.
 enum SearchWordShortcutURL {
     static func make(_ query: String?) -> URL? {
-        guard let query else { return nil }
+        // The existing strict parser admits at most 256 decoded UTF-8 bytes.
+        // Check before constructing/escaping a URL from an external Shortcut parameter.
+        guard let query, query.utf8.prefix(257).count <= 256 else { return nil }
         var components = URLComponents()
         components.scheme = BrandConfig.deepLinkScheme
         components.host = "lookup"

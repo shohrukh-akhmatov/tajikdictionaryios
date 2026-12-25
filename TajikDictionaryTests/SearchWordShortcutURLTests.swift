@@ -27,5 +27,7 @@ final class SearchWordShortcutURLTests: XCTestCase {
         XCTAssertNil(SearchWordShortcutURL.make(String(repeating: "a", count: 257)))
         XCTAssertNotNil(SearchWordShortcutURL.make(String(repeating: "я", count: 128)))
         XCTAssertNil(SearchWordShortcutURL.make(String(repeating: "я", count: 129)))
+        XCTAssertNil(SearchWordShortcutURL.make(String(repeating: " ", count: 20_000)))
+        XCTAssertNil(SearchWordShortcutURL.make(String(repeating: "é", count: 10_000)))
     }
 }
