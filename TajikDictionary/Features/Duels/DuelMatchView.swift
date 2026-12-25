@@ -32,8 +32,9 @@ struct LocalDuelTimerKey: Equatable {
 
     static func eligible(launchID: UUID, round: Int, startedRound: Int?, turnSeq: Int,
                          local: Bool, myTurn: Bool, botThinking: Bool, ongoing: Bool,
-                         deadline: TimeInterval) -> Self? {
-        guard local, startedRound == round, myTurn, !botThinking, ongoing, deadline > 0 else { return nil }
+                         deadline: TimeInterval, duration: TimeInterval) -> Self? {
+        guard local, startedRound == round, myTurn, !botThinking, ongoing,
+              deadline.isFinite, deadline > 0, duration.isFinite, duration > 0 else { return nil }
         return .init(launchID: launchID, round: round, turnSeq: turnSeq)
     }
 }
@@ -876,7 +877,9 @@ struct DuelMatchView: View {
         LocalDuelTimerKey.eligible(launchID: config.id, round: botRestartNonce,
             startedRound: startedBotRound, turnSeq: turnSeq, local: !config.isOnline,
             myTurn: isMyTurn, botThinking: isBotThinking, ongoing: matchEndedReason == nil,
-            deadline: botTurnDeadlineEpoch)
+            deadline: botTurnDeadlineEpoch,
+            duration: DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy,
+                                                         matchFormat: matchFormat, turnSeq: turnSeq))
     }
 
     /// Both the timer and submission call this against the same live MainActor

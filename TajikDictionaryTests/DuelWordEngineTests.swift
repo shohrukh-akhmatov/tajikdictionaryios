@@ -287,10 +287,11 @@ final class LocalDuelDeadlineTests: XCTestCase {
         let launch = UUID()
         func key(local: Bool = true, started: Int? = 2, round: Int = 2, turn: Int = 3,
                  player: Bool = true, thinking: Bool = false, ongoing: Bool = true,
-                 deadline: TimeInterval = 100, launchID: UUID? = nil) -> LocalDuelTimerKey? {
+                 deadline: TimeInterval = 100, duration: TimeInterval = 15,
+                 launchID: UUID? = nil) -> LocalDuelTimerKey? {
             LocalDuelTimerKey.eligible(launchID: launchID ?? launch, round: round,
                 startedRound: started, turnSeq: turn, local: local, myTurn: player,
-                botThinking: thinking, ongoing: ongoing, deadline: deadline)
+                botThinking: thinking, ongoing: ongoing, deadline: deadline, duration: duration)
         }
         let active = key()
         XCTAssertNotNil(active)
@@ -302,6 +303,11 @@ final class LocalDuelDeadlineTests: XCTestCase {
         XCTAssertNil(key(ongoing: false))
         XCTAssertNil(key(deadline: 0))
         XCTAssertNil(key(deadline: -1))
+        XCTAssertNil(key(duration: 0), "Untimed policy cannot reuse a positive stale deadline")
+        XCTAssertNil(key(deadline: .infinity))
+        XCTAssertNil(key(duration: .infinity))
+        XCTAssertNil(key(deadline: .nan))
+        XCTAssertNil(key(duration: .nan))
         XCTAssertNotEqual(active, key(turn: 5))
         XCTAssertNotEqual(active, key(started: 3, round: 3))
         XCTAssertNotEqual(active, key(launchID: UUID()))
@@ -312,7 +318,7 @@ final class LocalDuelDeadlineTests: XCTestCase {
         func key(_ deadline: TimeInterval, ongoing: Bool = true) -> LocalDuelTimerKey? {
             LocalDuelTimerKey.eligible(launchID: launch, round: 1, startedRound: 1,
                 turnSeq: 3, local: true, myTurn: true, botThinking: false,
-                ongoing: ongoing, deadline: deadline)
+                ongoing: ongoing, deadline: deadline, duration: 15)
         }
         let active = key(100)
         XCTAssertNotNil(active)
