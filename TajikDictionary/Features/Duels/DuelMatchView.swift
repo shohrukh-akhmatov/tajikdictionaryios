@@ -849,11 +849,15 @@ struct DuelMatchView: View {
                 return
             }
             localError = nil
+            let nextSeq = turnSeq + 1
+            let nextMinimum = DuelWordEngine.minimumWordLengthAfterAcceptedEvents(
+                matchFormat: matchFormat, completedEvents: nextSeq, currentMinLength: minWordLength)
             let next = engine.pickFallbackNextLetter(
                 lang: duelLanguage, preferred: reply.next, usedLemmaIds: usedLemmaIds.union([reply.id]),
-                minLength: minWordLength, topicFilter: topicFilter
+                minLength: nextMinimum, topicFilter: topicFilter
             ).0
-            turnSeq += 1
+            turnSeq = nextSeq
+            minWordLength = nextMinimum
             chainMoves.append(BoardChainMove(
                 turnSeq: turnSeq, isMine: false, playerLabel: config.botDifficulty.opponentLabel,
                 displayWord: reply.display, normWord: reply.norm, startLetter: reply.start,
@@ -919,13 +923,17 @@ struct DuelMatchView: View {
             : typedWord.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
 
+        let newSeq = turnSeq + 1
+        let nextMinimum = DuelWordEngine.minimumWordLengthAfterAcceptedEvents(
+            matchFormat: matchFormat, completedEvents: newSeq, currentMinLength: minWordLength)
         switch engine.validateLocalMove(
             lang: duelLanguage,
             rawInput: raw,
             requiredLetter: requiredLetter,
             usedLemmaIds: usedLemmaIds,
             minLength: minWordLength,
-            topicFilter: topicFilter
+            topicFilter: topicFilter,
+            nextMinLength: nextMinimum
         ) {
         case .rejected(let reason, _, _):
             if reason == .wrongStartLetter {
@@ -940,7 +948,6 @@ struct DuelMatchView: View {
             typedWord = ""
 
             if !config.isOnline {
-                let newSeq = turnSeq + 1
                 chainMoves.append(
                     BoardChainMove(
                         turnSeq: newSeq,
@@ -955,9 +962,7 @@ struct DuelMatchView: View {
                 )
                 turnSeq = newSeq
                 requiredLetter = nextLetter
-                if matchFormat == "escalating" {
-                    minWordLength = newSeq >= 24 ? 5 : (newSeq >= 12 ? 4 : 2)
-                }
+                minWordLength = nextMinimum
                 isMyTurn = false
                 // The player's clock stops as soon as a valid word is submitted.
                 botTurnDeadlineEpoch = 0
@@ -1010,8 +1015,13 @@ struct DuelMatchView: View {
             }
             let resolvedNorm = resolved.normWord
             let resolvedDisplay = resolved.displayWord
-            let minLen = (match.matchFormat == "escalating" && m.turnSeq >= 24) ? 5
-                : (match.matchFormat == "escalating" && m.turnSeq >= 12) ? 4 : 2
+            guard let minLen = DuelWordEngine.minimumWordLengthForObservedEvent(
+                matchFormat: match.matchFormat, eventSeq: m.turnSeq) else {
+                disputeBanner = AppLanguage.localized("Opponent move could not be verified. Reporting is unavailable.")
+                eventHistory.hold()
+                eventAvailable = false
+                return
+            }
             let check = engine.verifyPeerMove(lang: match.language, submittedText: resolvedNorm,
                 expectedStartLetter: expectedStart, claimedLemmaEntryId: m.lemmaEntryId,
                 claimedNextLetter: m.nextLetter, usedLemmaIds: runningUsed, minLength: minLen,
