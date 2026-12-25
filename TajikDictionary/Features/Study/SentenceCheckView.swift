@@ -77,7 +77,8 @@ struct SentenceCheckView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
     @State private var checked: [CheckedSentenceResult] = []
-    @State private var isChecking = false
+    @State private var analysisSlot = WritingStudioAnalysisSlot()
+    private var isChecking: Bool { analysisSlot.isBusy }
     @State private var checkTask: Task<Void, Never>?
     @State private var message: String?
     @State private var owner: WritingStudioOwner?
@@ -85,7 +86,6 @@ struct SentenceCheckView: View {
     @State private var visible = false
     @State private var visit: UUID?
     @State private var revision = UUID()
-    @State private var activeCheckID: UUID?
     @State private var completedRequest: SentenceCheckRequest?
     var word: String? = nil
 
@@ -180,8 +180,12 @@ struct SentenceCheckView: View {
                     } else {
                         Button { check(rendered) } label: {
                             HStack(spacing: 8) {
-                                if isChecking { ProgressView().controlSize(.small) }
-                                Text(AppLanguage.localized("Check grammar"))
+                                if isChecking {
+                                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                                }
+                                Text(isChecking
+                                     ? AppLanguage.localized("Analyzing tokens & grammar offline…")
+                                     : AppLanguage.localized("Check grammar"))
                             }
                         }
                         .buttonStyle(.adaptiveBorderedProminent)
@@ -206,10 +210,9 @@ struct SentenceCheckView: View {
     }
 
     private func cancelCheck() {
-        activeCheckID = nil
+        // Logical retirement must not free the physical grammar-thread slot.
+        // The matching continuation releases it when native work actually ends.
         checkTask?.cancel()
-        checkTask = nil
-        isChecking = false
     }
 
     private func suspendVisit() {
@@ -262,21 +265,20 @@ struct SentenceCheckView: View {
             message = quotaMessage(sentences.count)
             return
         }
-        let checkID = UUID()
-        activeCheckID = checkID
+        guard let checkID = analysisSlot.begin() else { return }
         message = nil
-        isChecking = true
         checkTask = Task { @MainActor in
+            guard !Task.isCancelled else {
+                finishCheck(checkID)
+                return
+            }
             let results = await HarperGrammarChecker.runOnGrammarThread {
                 sentences.enumerated().map { index, sentence in
                     CheckedSentenceResult(id: index, sentence: sentence, issues: SentenceCheck.issues(in: sentence))
                 }
             }
             // An obsolete completion cannot clear a later check's spinner.
-            guard activeCheckID == checkID else { return }
-            activeCheckID = nil
-            checkTask = nil
-            isChecking = false
+            guard finishCheck(checkID) else { return }
             let allowanceDate = Date.now
             guard request == currentRequest, !Task.isCancelled,
                   completedRequest != request, results.map(\.sentence) == sentences else { return }
@@ -293,5 +295,12 @@ struct SentenceCheckView: View {
             checked = results
             completedRequest = request
         }
+    }
+
+    @discardableResult
+    private func finishCheck(_ id: UUID) -> Bool {
+        guard analysisSlot.finish(id) else { return false }
+        checkTask = nil
+        return true
     }
 }

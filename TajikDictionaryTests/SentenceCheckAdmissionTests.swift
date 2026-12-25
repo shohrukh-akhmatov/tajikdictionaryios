@@ -83,4 +83,31 @@ final class SentenceCheckAdmissionTests: XCTestCase {
         XCTAssertTrue(SentenceCheckAdmission.accept(request: value, current: value,
             completed: nil, isCancelled: false, count: 2, resultsCount: 2, remaining: nil, consume: { true }))
     }
+
+    func testRetiredSentenceCheckHoldsPhysicalSlotWithoutSpending() throws {
+        var slot = WritingStudioAnalysisSlot()
+        let old = request()
+        let first = try XCTUnwrap(slot.begin())
+        let edited = request(revision: UUID(), draft: "Another question?")
+        // Edit, suspend or owner retirement logically cancels first; none
+        // releases the physical slot or starts another native check.
+        for _ in 0..<5 {
+            XCTAssertNil(slot.begin())
+            XCTAssertEqual(slot.ticket, first)
+        }
+        var spends = 0
+        let consume = { spends += 1; return true }
+        XCTAssertFalse(SentenceCheckAdmission.accept(request: old, current: edited,
+            completed: nil, isCancelled: true, count: 2, resultsCount: 2, remaining: 3, consume: consume))
+        XCTAssertEqual(spends, 0)
+        XCTAssertTrue(slot.finish(first))
+        let second = try XCTUnwrap(slot.begin())
+        XCTAssertNotEqual(first, second)
+        XCTAssertFalse(slot.finish(first))
+        XCTAssertEqual(slot.ticket, second)
+        XCTAssertTrue(slot.finish(second))
+        XCTAssertTrue(SentenceCheckAdmission.accept(request: edited, current: edited,
+            completed: nil, isCancelled: false, count: 1, resultsCount: 1, remaining: 3, consume: consume))
+        XCTAssertEqual(spends, 1)
+    }
 }
