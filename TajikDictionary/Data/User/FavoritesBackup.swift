@@ -385,6 +385,109 @@ enum FavoritesBackup {
         let profiles: [ProfileEntryBackup]
     }
 
+    /// A necessary (not sufficient) lower bound for the existing strict JSON
+    /// export checker. Count row syntax/scalar minima first, then disjoint
+    /// emitted string content and selected non-row scalars. Do not normalize,
+    /// truncate or build escaped copies of learner strings. The final checker
+    /// still owns the exact encoded size and structural limits.
+    private static func admitProfileEncoding(
+        profiles: [ProfileEntryBackup], activeProfileId: String,
+        platform: String, appVersion: String
+    ) throws {
+        var rows = FavoritesBackupImportPreflight.ProfileExportRowBudget()
+        for entry in profiles {
+            guard rows.consume(entry.favorites.count, of: .favorite),
+                  rows.consume(entry.flashcards.count, of: .flashcard),
+                  rows.consume(entry.dailyLogs.count, of: .dailyLog),
+                  rows.consume(entry.weeklyChallenges.count, of: .weeklyChallenge),
+                  rows.consume(entry.grammarTopicProgress.count, of: .grammarTopic),
+                  rows.consume(entry.grammarTestAttempts.count, of: .grammarAttempt)
+            else { throw CocoaError(.fileWriteUnknown) }
+        }
+
+        var remaining = rows.remainingBytes
+        func take(_ bytes: Int) throws {
+            guard bytes >= 0, bytes <= remaining else { throw CocoaError(.fileWriteUnknown) }
+            remaining -= bytes
+        }
+
+        func takeString(_ value: String, rowValue: Bool = false) throws {
+            // The row minimum already includes one byte for each mandatory
+            // value; its first quote accounts for that byte. JSON strings
+            // also have a closing quote and never encode their UTF-8 content
+            // in fewer bytes. Non-row fields have neither quote budgeted.
+            try take(rowValue ? 1 : 2)
+            // Inspect at most the remaining budget plus one byte, without
+            // allocating a UTF-8 buffer, to reject even a very large input.
+            try take(value.utf8.prefix(remaining + 1).count)
+        }
+
+        try takeString(profileBackupFormat)
+        try takeString(activeProfileId)
+        try takeString(platform)
+        try takeString(appVersion)
+
+        for entry in profiles {
+            let profile = entry.profile
+            try takeString(profile.id)
+            try takeString(profile.name)
+            try takeString(profile.avatar)
+            try takeString(profile.colorHex)
+            try takeString(profile.kind.rawValue)
+
+            let settings = entry.settings
+            try takeString(settings.studyMode)
+            if let level = settings.placementLevel { try takeString(level) }
+            if let report = settings.diagnosticPlacement {
+                try takeString(report.grammarLevel)
+                try takeString(report.vocabLevel)
+                if let level = report.listeningLevel { try takeString(level) }
+                for value in report.testedOutGrammarUnitIds { try takeString(value) }
+                for value in report.weakGrammarUnitIds { try takeString(value) }
+            }
+            if let reports = settings.practiceReports {
+                for (key, value) in reports {
+                    try takeString(key)
+                    // JSONEncoder's default Data strategy is base64; compute
+                    // only the encoded character count, safely bounded before
+                    // the multiplication. Do not allocate the base64 string.
+                    guard value.count <= remaining else { throw CocoaError(.fileWriteUnknown) }
+                    try take(2)
+                    try take(((value.count + 2) / 3) * 4)
+                }
+            }
+
+            for favorite in entry.favorites {
+                try takeString(favorite.lang, rowValue: true)
+                try takeString(favorite.headword, rowValue: true)
+                try takeString(favorite.preview, rowValue: true)
+            }
+            for card in entry.flashcards {
+                try takeString(card.lang, rowValue: true)
+                try takeString(card.headword, rowValue: true)
+                try takeString(card.preview, rowValue: true)
+                try takeString(card.vocabState, rowValue: true)
+            }
+            for log in entry.dailyLogs { try takeString(log.dateKey, rowValue: true) }
+            for challenge in entry.weeklyChallenges { try takeString(challenge.weekKey, rowValue: true) }
+            // This array is not part of the row budget. Every emitted integer
+            // takes at least one ASCII digit; ignore separators and signs.
+            try take(entry.deletedFavoriteIds.count)
+            for topic in entry.grammarTopicProgress {
+                try takeString(topic.topicId, rowValue: true)
+                try takeString(topic.unitId, rowValue: true)
+                try takeString(topic.levelId, rowValue: true)
+                try takeString(topic.weakTargetsJson, rowValue: true)
+            }
+            for attempt in entry.grammarTestAttempts {
+                try takeString(attempt.id, rowValue: true)
+                try takeString(attempt.scope, rowValue: true)
+                try takeString(attempt.targetId, rowValue: true)
+                try takeString(attempt.missedTargetsJson, rowValue: true)
+            }
+        }
+    }
+
     static func encodeProfiles(
         profiles: [ProfileEntryBackup],
         activeProfileId: String,
@@ -392,6 +495,8 @@ enum FavoritesBackup {
         appVersion: String = "1.0",
         exportedAt: Date = .now
     ) throws -> Data {
+        try admitProfileEncoding(profiles: profiles, activeProfileId: activeProfileId,
+                                 platform: platform, appVersion: appVersion)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(
