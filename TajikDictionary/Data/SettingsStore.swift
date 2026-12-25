@@ -296,18 +296,6 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.autoLearnAllLookups) }
     }
 
-    /// Active Sprinter exam deadline plan: `ielts`, `toefl`, `torfl_patent` (empty when none).
-    var sprinterExamTag: String {
-        get { defaults.string(forKey: Keys.sprinterExamTag) ?? "" }
-        set { defaults.set(newValue, forKey: Keys.sprinterExamTag) }
-    }
-
-    /// Exam date as days since 1970-01-01 (0 when no plan is active).
-    var sprinterTargetEpochDay: Int {
-        get { defaults.integer(forKey: Keys.sprinterTargetEpochDay) }
-        set { defaults.set(max(0, newValue), forKey: Keys.sprinterTargetEpochDay) }
-    }
-
     /// Opt-in, anonymous aggregate funnel metrics (no PII). Off by default.
     var analyticsOptIn: Bool {
         get { defaults.bool(forKey: Keys.analyticsOptIn) }
@@ -340,14 +328,132 @@ final class SettingsStore {
         return "BD-" + String(clean.prefix(6)).uppercased()
     }
 
-    func setSprinterPlan(examTag: String, targetEpochDay: Int) {
-        sprinterExamTag = examTag
-        sprinterTargetEpochDay = targetEpochDay
+    enum SprinterExam: String, Codable, Hashable {
+        case ielts, toefl
+        case torflPatent = "torfl_patent"
+
+        var label: String {
+            switch self {
+            case .ielts: return AppLanguage.localized("IELTS Academic")
+            case .toefl: return AppLanguage.localized("TOEFL Core")
+            case .torflPatent: return AppLanguage.localized("TORFL / work permit")
+            }
+        }
     }
 
-    func clearSprinterPlan() {
-        defaults.removeObject(forKey: Keys.sprinterExamTag)
-        defaults.removeObject(forKey: Keys.sprinterTargetEpochDay)
+    struct SprinterPlan: Equatable, Codable {
+        let exam: SprinterExam
+        let targetEpochDay: Int
+
+        // Gregorian year 9999 upper bound; valid plans derive from local civil day.
+        private static let latestEpochDay = 2_932_896
+        var isValid: Bool { (1...Self.latestEpochDay).contains(targetEpochDay) }
+
+        static func make(mode: DictionaryMode, duration: Int, today: Int) -> Self? {
+            guard duration == 14 || duration == 30 else { return nil }
+            let exam: SprinterExam
+            switch mode.partner {
+            case .english: exam = .ielts
+            case .russian: exam = .torflPatent
+            default: return nil
+            }
+            let (target, overflow) = today.addingReportingOverflow(duration)
+            guard !overflow, today >= 0 else { return nil }
+            let plan = Self(exam: exam, targetEpochDay: target)
+            return plan.isValid ? plan : nil
+        }
+
+        func daysLeft(today: Int) -> Int? {
+            guard isValid else { return nil }
+            if today >= targetEpochDay { return 0 }
+            let (days, overflow) = targetEpochDay.subtractingReportingOverflow(today)
+            return overflow ? nil : days
+        }
+    }
+
+    struct SprinterPlanRecord: Codable {
+        let profileID: String
+        let createdAtMs: Int64
+        let revision: UUID
+        let plan: SprinterPlan?
+    }
+
+    struct SprinterPlanPreimage: Equatable {
+        let raw: Data?
+        let plan: SprinterPlan?
+
+        static func capture(rawObject: Any?, profileID: String, createdAtMs: Int64) -> Self? {
+            guard let rawObject else { return .init(raw: nil, plan: nil) }
+            guard let raw = rawObject as? Data, raw.count <= 4096,
+                  let record = try? JSONDecoder().decode(SprinterPlanRecord.self, from: raw),
+                  record.profileID.utf8.elementsEqual(profileID.utf8),
+                  record.createdAtMs == createdAtMs,
+                  record.plan?.isValid != false else { return nil }
+            return .init(raw: raw, plan: record.plan)
+        }
+    }
+
+    private(set) var sprinterPlanRevision = UUID()
+
+    struct SprinterPlanFrame: Equatable {
+        let origin: WordGameLaunchOrigin
+        let accessActivation: UUID
+        let planRevision: UUID
+        let preimage: SprinterPlanPreimage
+    }
+
+    enum SprinterPlanWriteOutcome: Equatable {
+        case confirmed, unavailable, unconfirmed
+    }
+
+    // Device-global v2 fields lack learner provenance. Preserve those bytes,
+    // never adopt or rewrite them as the active learner's plan.
+    static func sprinterStorageKey(profileID: String, createdAtMs: Int64) -> String {
+        "sprinter_plan_v3_\(profileID.utf8.count)_\(profileID)_\(createdAtMs)"
+    }
+
+    func captureSprinterPlan(origin: WordGameLaunchOrigin, context: ModelContext,
+                             mountedOrigin: SavedWordProfileOrigin?) -> SprinterPlanFrame? {
+        guard plusActive, origin.isCurrent(settings: self, context: context, origin: mountedOrigin),
+              admitsMountedProfileAuthority(origin.owner) else { return nil }
+        let owner = origin.owner
+        let key = Self.sprinterStorageKey(profileID: owner.profileID, createdAtMs: owner.createdAtMs)
+        guard let preimage = SprinterPlanPreimage.capture(rawObject: defaults.object(forKey: key),
+                profileID: owner.profileID, createdAtMs: owner.createdAtMs) else { return nil }
+        return .init(origin: origin, accessActivation: writingAccessActivation,
+                     planRevision: sprinterPlanRevision, preimage: preimage)
+    }
+
+    func writeSprinterPlan(expected: SprinterPlanFrame, context: ModelContext,
+                           mountedOrigin: SavedWordProfileOrigin?, duration: Int?,
+                           now: Date = .now) -> SprinterPlanWriteOutcome {
+        guard captureSprinterPlan(origin: expected.origin, context: context, mountedOrigin: mountedOrigin) == expected
+        else { return .unavailable }
+        let plan: SprinterPlan?
+        if let duration {
+            guard expected.preimage.plan == nil,
+                  let admitted = SprinterPlan.make(mode: expected.origin.mode, duration: duration,
+                                                   today: Self.todayEpochDay(now: now)) else { return .unavailable }
+            plan = admitted
+        } else {
+            guard expected.preimage.plan != nil else { return .unavailable }
+            plan = nil
+        }
+        let owner = expected.origin.owner
+        let key = Self.sprinterStorageKey(profileID: owner.profileID, createdAtMs: owner.createdAtMs)
+        // Clear writes an explicit empty generation, rather than reclaiming an
+        // old absent preimage. This rejects create-clear-create ABA callbacks.
+        let record = SprinterPlanRecord(profileID: owner.profileID, createdAtMs: owner.createdAtMs,
+                                        revision: UUID(), plan: plan)
+        guard let encoded = try? JSONEncoder().encode(record), encoded.count <= 4096,
+              captureSprinterPlan(origin: expected.origin, context: context, mountedOrigin: mountedOrigin) == expected
+        else { return .unavailable }
+        defaults.set(encoded, forKey: key)
+        sprinterPlanRevision = UUID()
+        guard let observed = captureSprinterPlan(origin: expected.origin, context: context, mountedOrigin: mountedOrigin),
+              observed.accessActivation == expected.accessActivation,
+              observed.preimage.raw == encoded, observed.preimage.plan == plan else { return .unconfirmed }
+        return .confirmed
     }
 
     /// Epoch seconds when the free trial started (0 when none).
@@ -1918,9 +2024,10 @@ final class SettingsStore {
 
     @discardableResult
     func deleteProfile(id: String, now: Date = .now) -> Bool {
-        guard profiles.count > 1, profiles.contains(where: { $0.id == id }) else { return false }
+        guard profiles.count > 1, let deleted = profiles.first(where: { $0.id == id }) else { return false }
         profiles.removeAll { $0.id == id }
         clearScopedKeys(for: id)
+        defaults.removeObject(forKey: Self.sprinterStorageKey(profileID: deleted.id, createdAtMs: deleted.createdAtMs))
         profileStats.removeValue(forKey: id)
         containersByProfile.removeValue(forKey: id)
         Self.deleteStoreFiles(for: id)
