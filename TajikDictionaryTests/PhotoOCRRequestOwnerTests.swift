@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import XCTest
 @testable import TajikDictionary
 
@@ -58,6 +60,58 @@ final class PhotoOCRRequestOwnerTests: XCTestCase {
         owner.present()
         _ = try XCTUnwrap(owner.select(in: owner.visit))
         XCTAssertFalse(owner.ownsLookup(later, selectionID: replacementWord, currentSelectionID: replacementWord))
+    }
+
+    @MainActor
+    func testNativeOCRLeaseRequiresActualExactDrainAcrossDismissal() throws {
+        let gate = PhotoOCRWorkGate()
+        var oldView = PhotoOCRRequestOwner()
+        oldView.present()
+        let old = try XCTUnwrap(oldView.select(in: oldView.visit))
+        XCTAssertTrue(gate.reserve(old))
+        XCTAssertTrue(gate.isBusy)
+        oldView.close()
+        XCTAssertFalse(oldView.owns(old))
+        var newView = PhotoOCRRequestOwner()
+        newView.present()
+        let new = try XCTUnwrap(newView.select(in: newView.visit))
+        XCTAssertFalse(gate.reserve(new))
+        gate.finish(UUID())
+        XCTAssertEqual(gate.activeRequest, old)
+        gate.finish(old)
+        XCTAssertTrue(gate.reserve(new))
+        gate.finish(old)
+        XCTAssertEqual(gate.activeRequest, new)
+        gate.finish(new)
+        XCTAssertFalse(gate.isBusy)
+    }
+
+    func testPhotoOCRRejectsOversizeBeforeNativeDecode() {
+        XCTAssertFalse(PhotoOCRImageBudget.admitsBytes(0))
+        XCTAssertTrue(PhotoOCRImageBudget.admitsBytes(PhotoOCRImageBudget.maxEncodedBytes))
+        XCTAssertFalse(PhotoOCRImageBudget.admitsBytes(PhotoOCRImageBudget.maxEncodedBytes + 1))
+        XCTAssertTrue(PhotoOCRImageBudget.admitsDimensions(width: 8_000, height: 6_000))
+        XCTAssertFalse(PhotoOCRImageBudget.admitsDimensions(width: 12_000, height: 12_000))
+        XCTAssertFalse(PhotoOCRImageBudget.admitsDimensions(width: .max, height: 1))
+        XCTAssertFalse(PhotoOCRImageBudget.admitsDimensions(width: 1, height: 0))
+        XCTAssertNil(PhotoOCRImageBudget.thumbnail(Data("invalid-image".utf8)))
+    }
+
+    func testImageIOCreatesBoundedTransformedThumbnail() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 3_200, height: 64,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let source = try XCTUnwrap(context.makeImage())
+        let png = try XCTUnwrap(CFDataCreateMutable(nil, 0))
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(png, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, source, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let image = try XCTUnwrap(PhotoOCRImageBudget.thumbnail(png as Data))
+        XCTAssertGreaterThan(image.width, 0)
+        XCTAssertLessThan(image.width, source.width)
+        XCTAssertLessThanOrEqual(image.width, PhotoOCRImageBudget.maxThumbnailDimension)
+        XCTAssertGreaterThan(image.height, 0)
+        XCTAssertLessThanOrEqual(image.height, PhotoOCRImageBudget.maxThumbnailDimension)
     }
 
     func testEmptyAndPunctuationOnlyRecognitionProduceNoLookupTokens() {

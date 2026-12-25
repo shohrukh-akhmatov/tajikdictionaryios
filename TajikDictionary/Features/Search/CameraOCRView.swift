@@ -1,3 +1,5 @@
+import ImageIO
+import Observation
 import PhotosUI
 import SwiftData
 import SwiftUI
@@ -90,9 +92,83 @@ struct PhotoOCRWordToken: Equatable, Sendable {
     }
 }
 
+/// A process-local lease covers both photo transfer and one synchronous
+/// native Vision operation. Cancellation cannot release it until the actual
+/// worker drains, even if the original view has already been dismissed.
+@MainActor
+@Observable
+final class PhotoOCRWorkGate {
+    static let shared = PhotoOCRWorkGate()
+    private(set) var activeRequest: UUID?
+
+    var isBusy: Bool { activeRequest != nil }
+
+    func reserve(_ request: UUID) -> Bool {
+        guard activeRequest == nil else { return false }
+        activeRequest = request
+        return true
+    }
+
+    func finish(_ request: UUID) {
+        guard activeRequest == request else { return }
+        activeRequest = nil
+    }
+}
+
+/// Bound the encoded payload and source dimensions before any full image
+/// decode; Vision receives a transformed bounded thumbnail, not a UIImage
+/// created on the main actor. The transfer itself may still allocate its Data.
+enum PhotoOCRImageBudget {
+    static let maxEncodedBytes = 24 * 1_024 * 1_024
+    static let maxSourceDimension = 12_000
+    static let maxSourcePixels = 50_000_000
+    static let maxThumbnailDimension = 3_000
+
+    static func admitsBytes(_ count: Int) -> Bool {
+        count > 0 && count <= maxEncodedBytes
+    }
+
+    static func admitsDimensions(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width <= maxSourceDimension &&
+            height <= maxSourceDimension && width <= maxSourcePixels / height
+    }
+
+    private static func dimension(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber else { return nil }
+        let d = number.doubleValue
+        guard d.isFinite, d >= 1, d <= Double(maxSourceDimension),
+              d.rounded(.towardZero) == d else { return nil }
+        return Int(d)
+    }
+
+    static func thumbnail(_ data: Data) -> CGImage? {
+        guard admitsBytes(data.count),
+              let source = CGImageSourceCreateWithData(data as CFData,
+                  [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0,
+                  [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any],
+              let width = dimension(properties[kCGImagePropertyPixelWidth]),
+              let height = dimension(properties[kCGImagePropertyPixelHeight]),
+              admitsDimensions(width: width, height: height)
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxThumbnailDimension
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              image.width > 0, image.height > 0,
+              image.width <= maxThumbnailDimension, image.height <= maxThumbnailDimension
+        else { return nil }
+        return image
+    }
+}
+
 private enum PhotoOCRResult: Sendable {
     case words([PhotoOCRWordToken])
     case noText
+    case imageUnavailable
     case failed
 }
 
@@ -102,6 +178,7 @@ private struct OcrLookupWord: Identifiable {
     let request: UUID
 }
 
+@MainActor
 struct CameraOCRView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.modelContext) private var modelContext
@@ -115,6 +192,7 @@ struct CameraOCRView: View {
     @Environment(\.isPresented) private var isPresented
     @State private var owner = PhotoOCRRequestOwner()
     @State private var recognitionTask: Task<Void, Never>?
+    private let work = PhotoOCRWorkGate.shared
     @State private var recognizedWords: [PhotoOCRWordToken] = []
     @State private var isProcessing = false
     @State private var errorMessage: LocalizedStringKey?
@@ -149,12 +227,12 @@ struct CameraOCRView: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
-                            .disabled(!liveRoute || presentedVisit == nil)
+                            .disabled(!liveRoute || presentedVisit == nil || work.isBusy)
                         }
                         .padding(20)
                     }
 
-                    if liveRoute && isProcessing {
+                    if liveRoute && (isProcessing || work.isBusy) {
                         HStack(spacing: 10) {
                             ProgressView()
                             Text("Recognizing text on-device…")
@@ -275,9 +353,11 @@ struct CameraOCRView: View {
 
     @MainActor
     private func startRecognition(_ item: PhotosPickerItem, in presentedVisit: UUID?) {
-        guard isPresented, routeAuthorized, let token = owner.select(in: presentedVisit) else { return }
-        recognitionTask?.cancel()
-        // The binding admits the selection before any asynchronous work is scheduled.
+        guard !work.isBusy, isPresented, routeAuthorized,
+              let token = owner.select(in: presentedVisit), work.reserve(token) else { return }
+        // The binding admits the selection and the global work lease before
+        // any asynchronous work is scheduled. A prior canceled native request
+        // must finish draining before the user can explicitly choose again.
         selectedWord = nil
         recognizedWords = []
         errorMessage = nil
@@ -287,13 +367,16 @@ struct CameraOCRView: View {
 
     @MainActor
     private func runVisionOcr(item: PhotosPickerItem, token: UUID) async {
-        guard owns(token), !Task.isCancelled else { return }
+        // Install release before the cancellation/owner guard so cancellation
+        // before first execution cannot strand the process-wide work lease.
         defer {
+            work.finish(token)
             if owns(token), !Task.isCancelled {
                 isProcessing = false
                 recognitionTask = nil
             }
         }
+        guard work.activeRequest == token, owns(token), !Task.isCancelled else { return }
 
         let data: Data?
         do {
@@ -304,12 +387,16 @@ struct CameraOCRView: View {
             return
         }
         guard owns(token), !Task.isCancelled else { return }
-        guard let data, let cgImage = UIImage(data: data)?.cgImage else {
+        guard let data, PhotoOCRImageBudget.admitsBytes(data.count) else {
             errorMessage = "Could not load the selected image."
             return
         }
 
         let recognition = Task.detached(priority: .userInitiated) { () -> PhotoOCRResult in
+            guard !Task.isCancelled else { return .failed }
+            // ImageIO metadata, thumbnail decode and all Vision work remain
+            // on this single native worker. No CGImage crosses actors.
+            guard let cgImage = PhotoOCRImageBudget.thumbnail(data) else { return .imageUnavailable }
             guard !Task.isCancelled else { return .failed }
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
@@ -318,6 +405,7 @@ struct CameraOCRView: View {
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
             do {
                 try handler.perform([request])
+                guard !Task.isCancelled else { return .failed }
                 let lines = (request.results ?? []).compactMap { obs in
                     obs.topCandidates(1).first?.string
                 }
@@ -339,6 +427,8 @@ struct CameraOCRView: View {
             recognizedWords = words
         case .noText:
             errorMessage = "No readable text found in this photo."
+        case .imageUnavailable:
+            errorMessage = "Could not load the selected image."
         case .failed:
             errorMessage = "Could not recognize text in the selected image."
         }
