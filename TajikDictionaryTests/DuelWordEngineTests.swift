@@ -487,4 +487,38 @@ extension DuelWordEngineTests {
         XCTAssertTrue(LocalDuelInputAdmission.canSubmit("word"))
     }
 
+
+    func testDuelGlossPairMatchesAndroidAndUsesUzbekEnglish() {
+        XCTAssertEqual(DuelGlossPair.mode(duelLanguage: "en", studyMode: .uzEn), .uzEn)
+        XCTAssertEqual(DuelGlossPair.mode(duelLanguage: "en", studyMode: .uzRu), .uzEn)
+        XCTAssertEqual(DuelGlossPair.mode(duelLanguage: "en", studyMode: .ruEn), .ruEn)
+        XCTAssertEqual(DuelGlossPair.mode(duelLanguage: "en", studyMode: .tjRu), .tjEn)
+        XCTAssertEqual(DuelGlossPair.mode(duelLanguage: "ru", studyMode: .uzEn), .uzRu)
+        XCTAssertEqual(DuelGlossPair.mode(duelLanguage: "ru", studyMode: .ruEn), .ruEn)
+        XCTAssertEqual(DuelGlossPair.mode(duelLanguage: "ru", studyMode: .tjEn), .tjRu)
+    }
+
+    func testDuelGlossRequestRejectsSameSizeReplacementAndRetiredScope() {
+        let repo = NSObject(), other = NSObject(), launch = UUID()
+        func scope(repository: NSObject? = nil, mode: DictionaryMode = .uzEn,
+                   online: Bool = false, round: Int = 1, match: String? = nil,
+                   launchID: UUID? = nil) -> DuelGlossScope {
+            .init(repositoryID: ObjectIdentifier(repository ?? repo), mode: mode, online: online,
+                  launchID: launchID ?? launch, localRound: round, matchID: match)
+        }
+        let request = DuelGlossRequest(scope: scope(), lemmaIDs: [nil, 0, 1, 1, 2, -1])
+        XCTAssertEqual(request.visibleIDs, [1, 2])
+        XCTAssertTrue(request.admits(.init(scope: scope(), lemmaIDs: [1, 2]), id: 2))
+        XCTAssertFalse(request.admits(.init(scope: scope(), lemmaIDs: [1, 3]), id: 1))
+        XCTAssertFalse(request.admits(.init(scope: scope(), lemmaIDs: [2, 1]), id: 1))
+        XCTAssertFalse(request.admits(.init(scope: scope(mode: .tjEn), lemmaIDs: [1, 2]), id: 1))
+        XCTAssertFalse(request.admits(.init(scope: scope(repository: other), lemmaIDs: [1, 2]), id: 1))
+        XCTAssertFalse(request.admits(.init(scope: scope(round: 2), lemmaIDs: [1, 2]), id: 1))
+        XCTAssertFalse(request.admits(.init(scope: scope(online: true), lemmaIDs: [1, 2]), id: 1))
+        XCTAssertFalse(request.admits(.init(scope: scope(match: "new"), lemmaIDs: [1, 2]), id: 1))
+        XCTAssertFalse(request.admits(.init(scope: scope(launchID: UUID()), lemmaIDs: [1, 2]), id: 1))
+        XCTAssertFalse(request.admits(request, id: 3))
+        XCTAssertFalse(request.admits(nil, id: 1))
+    }
+
 }

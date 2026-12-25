@@ -78,6 +78,58 @@ enum LocalDuelDeadline {
     }
 }
 
+/// Glosses follow the exact native study pair, including Uzbek-English and
+/// the explicit same-target fallback used by Android.
+enum DuelGlossPair {
+    static func mode(duelLanguage: String, studyMode: DictionaryMode) -> DictionaryMode {
+        let target: Language = duelLanguage == "ru" ? .russian : .english
+        let base = studyMode.base
+        if base == target { return target == .russian ? .ruEn : .tjEn }
+        if let exact = DictionaryMode.allCases.first(where: { $0.base == base && $0.partner == target }) {
+            return exact
+        }
+        if target == .russian { return base == .uzbek ? .uzRu : .tjRu }
+        switch base {
+        case .russian: return .ruEn
+        case .uzbek: return .uzEn
+        default: return .tjEn
+        }
+    }
+}
+
+struct DuelGlossScope: Equatable {
+    let repositoryID: ObjectIdentifier
+    let mode: DictionaryMode
+    let online: Bool
+    let launchID: UUID
+    let localRound: Int
+    let matchID: String?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.repositoryID == rhs.repositoryID && lhs.mode == rhs.mode &&
+            lhs.online == rhs.online && lhs.launchID == rhs.launchID &&
+            lhs.localRound == rhs.localRound && sameDuelWireOptionalString(lhs.matchID, rhs.matchID)
+    }
+}
+
+struct DuelGlossRequest: Equatable {
+    let scope: DuelGlossScope
+    let visibleIDs: [Int64]
+
+    init(scope: DuelGlossScope, lemmaIDs: [Int64?]) {
+        self.scope = scope
+        var seen = Set<Int64>()
+        self.visibleIDs = lemmaIDs.compactMap { id in
+            guard let id, id > 0, seen.insert(id).inserted else { return nil }
+            return id
+        }
+    }
+
+    func admits(_ current: Self?, id: Int64) -> Bool {
+        self == current && id > 0 && visibleIDs.contains(id)
+    }
+}
+
 struct BoardChainMove: Identifiable {
     var id: String { "\(turnSeq)_\(normWord)" }
     let turnSeq: Int
@@ -344,6 +396,7 @@ struct DuelMatchView: View {
 
     @State private var chainMoves: [BoardChainMove] = []
     @State private var glossCache: [Int64: String] = [:]
+    @State private var glossCacheScope: DuelGlossScope?
     @State private var activeMatch: SupabaseSyncClient.RemoteDuelMatch?
     @State private var requiredLetter = "a"
     @State private var minWordLength = 2
@@ -441,6 +494,7 @@ struct DuelMatchView: View {
             activeMatch = nil
             chainMoves.removeAll()
             glossCache.removeAll()
+            glossCacheScope = nil
             disputeBanner = nil
             matchEndedReason = nil
             matchWon = nil
@@ -462,16 +516,23 @@ struct DuelMatchView: View {
     private var topicFilter: String { activeMatch?.topicFilter ?? config.topicFilter }
     private var targetLanguageObj: Language { duelLanguage == "ru" ? .russian : .english }
 
-    private var glossMode: DictionaryMode {
-        if duelLanguage == "ru" {
-            return settings.studyMode.languages.contains(.tajik) ? .tjRu : .ruEn
-        } else {
-            return settings.studyMode.languages.contains(.russian) ? .ruEn : .tjEn
-        }
+    private var currentGlossRequest: DuelGlossRequest? {
+        guard let repository, !config.isOnline || currentOnlineObservation() else { return nil }
+        let scope = DuelGlossScope(repositoryID: ObjectIdentifier(repository),
+            mode: DuelGlossPair.mode(duelLanguage: duelLanguage, studyMode: settings.studyMode),
+            online: config.isOnline, launchID: config.id, localRound: botRestartNonce, matchID: activeMatch?.id)
+        return .init(scope: scope, lemmaIDs: chainMoves.map(\.lemmaEntryId))
+    }
+
+    private func admittedGlossCache(for request: DuelGlossRequest?) -> [Int64: String] {
+        guard let request, request.scope == glossCacheScope else { return [:] }
+        return glossCache
     }
 
     var body: some View {
         let timerKey = localTimerKey
+        let renderedGlossRequest = currentGlossRequest
+        let renderedGlossCache = admittedGlossCache(for: renderedGlossRequest)
         return NavigationStack {
             VStack(spacing: 0) {
                 if config.isOnline && !currentOnlineObservation() {
@@ -541,7 +602,7 @@ struct DuelMatchView: View {
                     ScrollView {
                         LazyVStack(spacing: 10) {
                             ForEach(chainMoves) { move in
-                                chainTile(move)
+                                chainTile(move, glosses: renderedGlossCache)
                                     .id(move.id)
                             }
                         }
@@ -552,7 +613,7 @@ struct DuelMatchView: View {
                             withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
                         }
                     }
-                    .task(id: chainMoves.count) { await refreshGlosses() }
+                    .task(id: renderedGlossRequest) { await refreshGlosses(renderedGlossRequest) }
                 }
                 .background(AppTheme.background)
 
@@ -644,7 +705,7 @@ struct DuelMatchView: View {
                 if !config.isOnline || currentOnlineObservation() {
                 UsedWordsSheetView(
                     moves: chainMoves,
-                    glossCache: glossCache,
+                    glossCache: admittedGlossCache(for: currentGlossRequest),
                     showsLocalSaveNotice: !config.isOnline
                 )
                 }
@@ -657,7 +718,7 @@ struct DuelMatchView: View {
                     duelLanguage: duelLanguage,
                     turnSeconds: Int(DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: 0)),
                     moves: chainMoves,
-                    glossCache: glossCache,
+                    glossCache: admittedGlossCache(for: currentGlossRequest),
                     practiceBot: config.isOnline ? nil : config.botDifficulty,
                     isVoided: config.isOnline && activeMatch?.status == "voided",
                     // No participant/owner-bound feedback acknowledgment is available.
@@ -770,8 +831,8 @@ struct DuelMatchView: View {
         .background(AppTheme.cardSubtle)
     }
 
-    private func chainTile(_ move: BoardChainMove) -> some View {
-        let gloss = move.lemmaEntryId.flatMap { glossCache[$0] } ?? ""
+    private func chainTile(_ move: BoardChainMove, glosses: [Int64: String]) -> some View {
+        let gloss = move.lemmaEntryId.flatMap { glosses[$0] } ?? ""
         return HStack {
             if move.isMine { Spacer(minLength: 36) }
             VStack(alignment: .leading, spacing: 4) {
@@ -1189,15 +1250,37 @@ struct DuelMatchView: View {
         }
     }
 
-    private func refreshGlosses() async {
-        guard let repository, !config.isOnline || currentOnlineObservation() else { return }
+    private func refreshGlosses(_ request: DuelGlossRequest?) async {
+        guard !Task.isCancelled, let request, request == currentGlossRequest,
+              let repository, ObjectIdentifier(repository) == request.scope.repositoryID else { return }
         let binding = eventBinding
-        for mv in chainMoves {
-            guard let id = mv.lemmaEntryId, id > 0, glossCache[id] == nil else { continue }
-            guard !Task.isCancelled else { return }
-            if let p = try? await repository.preview(id: id, mode: glossMode), !Task.isCancelled, !p.isEmpty,
-               !config.isOnline || (binding != nil && eventBinding == binding && currentOnlineObservation()) {
-                glossCache[id] = p
+        if glossCacheScope != request.scope {
+            glossCache = [:]
+            glossCacheScope = request.scope
+        }
+        let visible = Set(request.visibleIDs)
+        if glossCache.keys.contains(where: { !visible.contains($0) }) {
+            glossCache = glossCache.filter { visible.contains($0.key) }
+        }
+        func admits(_ id: Int64) -> Bool {
+            !Task.isCancelled && request.admits(currentGlossRequest, id: id) &&
+                glossCacheScope == request.scope &&
+                (!request.scope.online || (binding != nil && eventBinding == binding && currentOnlineObservation()))
+        }
+        for id in request.visibleIDs {
+            guard admits(id) else { return }
+            if glossCache[id] != nil { continue }
+            do {
+                let preview = try await repository.preview(id: id, mode: request.scope.mode)
+                guard admits(id) else { return }
+                // Cache a successful empty read too; an error or cancellation
+                // is not a negative dictionary result.
+                glossCache[id] = preview
+            } catch is CancellationError {
+                return
+            } catch {
+                // Retry only on the next real chain/scope change.
+                continue
             }
         }
     }
