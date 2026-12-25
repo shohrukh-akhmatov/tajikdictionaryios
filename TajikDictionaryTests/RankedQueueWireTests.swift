@@ -17,18 +17,20 @@ final class RankedQueueWireTests: XCTestCase {
                      uid: "firebase-uid", installID: "registered-install", ownerEpoch: epoch)
     }
 
-    private func key(language: String = "en", topic: String = "", champ: Bool = false) -> RankedQueueKey {
-        .init(generation: UUID(), language: language, timerPolicy: "per_turn_45s",
+    private func key(language: String = "en", topic: String = "", champ: Bool = false,
+                     timer: String = "per_turn_30s") -> RankedQueueKey {
+        .init(generation: UUID(), language: language, timerPolicy: timer,
               matchFormat: "classic", topicFilter: topic, championship: champ)
     }
 
-    private func ticket(_ status: String, generation: String? = nil) -> Data {
-        Data("{\"status\":\"\(status)\",\"ticketGeneration\":\"\(generation ?? server)\",\"expiresAtMs\":123456}".utf8)
+    private func ticket(_ status: String, generation: String? = nil, expiry: Int = 123456) -> Data {
+        Data("{\"status\":\"\(status)\",\"ticketGeneration\":\"\(generation ?? server)\",\"expiresAtMs\":\(expiry)}".utf8)
     }
 
-    private func offered(yours: Bool = false, theirs: Bool = false, id: String? = nil) -> Data {
+    private func offered(yours: Bool = false, theirs: Bool = false, id: String? = nil,
+                         expiry: Int = 123456, alias: String = "Дилноза") -> Data {
         let both = yours && theirs
-        return Data("{\"status\":\"\(both ? "both_ready" : "reservation")\",\"ticketGeneration\":\"\(server)\",\"reservationId\":\"\(id ?? reservation)\",\"expiresAtMs\":123456,\"yourReady\":\(yours),\"opponentReady\":\(theirs),\"opponentAlias\":\"Дилноза\",\"startAuthorized\":\(both)}".utf8)
+        return Data("{\"status\":\"\(both ? "both_ready" : "reservation")\",\"ticketGeneration\":\"\(server)\",\"reservationId\":\"\(id ?? reservation)\",\"expiresAtMs\":\(expiry),\"yourReady\":\(yours),\"opponentReady\":\(theirs),\"opponentAlias\":\"\(alias)\",\"startAuthorized\":\(both)}".utf8)
     }
 
     private func object(_ data: Data) throws -> [String: Any] {
@@ -62,10 +64,13 @@ final class RankedQueueWireTests: XCTestCase {
         XCTAssertEqual(Set(body.keys), ["action", "installId", "opId", "language", "timerPolicy", "matchFormat", "championship"])
         XCTAssertEqual(body["opId"] as? String, local.generation.uuidString.lowercased())
         XCTAssertEqual(body["matchFormat"] as? String, "classic")
+        XCTAssertEqual(body["timerPolicy"] as? String, "per_turn_30s")
         XCTAssertNil(body["ticketGeneration"])
         XCTAssertNil(RankedQueueWire.enqueue(key(language: "ru"), installID: "registered-install"))
         XCTAssertNil(RankedQueueWire.enqueue(key(topic: "unknown"), installID: "registered-install"))
         XCTAssertNil(RankedQueueWire.enqueue(key(champ: true), installID: "registered-install"))
+        XCTAssertNil(RankedQueueWire.enqueue(key(timer: "per_turn_45s"), installID: "registered-install"))
+        XCTAssertNil(RankedQueueWire.enqueue(key(timer: "per_turn_60s"), installID: "registered-install"))
         XCTAssertNil(RankedQueueWire.enqueue(local, installID: "__internal__"))
         let cancel = try object(XCTUnwrap(RankedQueueWire.command(.cancel, installID: "registered-install", generation: server)))
         XCTAssertEqual(Set(cancel.keys), ["action", "installId", "ticketGeneration"])
@@ -94,26 +99,32 @@ final class RankedQueueWireTests: XCTestCase {
             "{\"status\":\"reservation\",\"ticketGeneration\":\"\(server)\",\"reservationId\":\"\(reservation)\",\"expiresAtMs\":123,\"yourReady\":false,\"opponentReady\":false,\"opponentAlias\":\"Learner\",\"startAuthorized\":true}"
         ] { XCTAssertNil(RankedQueueWire.decode(Data(raw.utf8)), raw) }
         XCTAssertNil(RankedQueueWire.decode(offered(id: server)))
+        XCTAssertNil(RankedQueueWire.decode(offered(alias: "e\u{301}")))
+        XCTAssertNotEqual(RankedQueueWire.decode(offered(alias: "가가")),
+                          RankedQueueWire.decode(offered(alias: "\u{1100}\u{1161}\u{1100}\u{1161}")))
         XCTAssertNil(RankedQueueWire.decode(Data(repeating: 32, count: 4097)))
     }
 
     func testQueueCancelRecoveryUsesOnlyExactServerGenerationAndTerminalReply() async throws {
         let b = binding(), local = key()
-        let port = Port(b, replies: [ticket("queued"), ticket("cancelled", generation: otherServer), ticket("cancelled")])
+        let port = Port(b, replies: [ticket("queued"), ticket("cancelled", generation: otherServer),
+            ticket("cancelled", expiry: 123457), ticket("cancelled")])
         let service = try XCTUnwrap(RankedQueueWireService(port: port))
         if case .waiting(let echoed) = await service.enqueue(local, admits: { true }) {
             XCTAssertEqual(echoed, local)
         } else { XCTFail("Expected verified queue acknowledgement") }
         if case .unconfirmed = await service.cancel(local, admits: { true }) {} else { XCTFail("Wrong ticket cleared") }
+        if case .unconfirmed = await service.recover(local, admits: { true }) {} else { XCTFail("Changed ticket expiry cleared") }
         if case .cleared(let echoed) = await service.recover(local, admits: { true }) {
             XCTAssertEqual(echoed, local)
         } else { XCTFail("Exact terminal recovery required") }
-        XCTAssertEqual(port.calls.count, 3)
+        XCTAssertEqual(port.calls.count, 4)
         let commands = try port.calls.map(object)
         XCTAssertEqual(commands[0]["opId"] as? String, local.generation.uuidString.lowercased())
         XCTAssertEqual(commands[1]["ticketGeneration"] as? String, server)
         XCTAssertEqual(commands[2]["ticketGeneration"] as? String, server)
         XCTAssertEqual(commands[2]["action"] as? String, "cancel")
+        XCTAssertEqual(commands[3]["ticketGeneration"] as? String, server)
     }
 
     func testUnknownInitialAckAndUndispatchedReplyNeverReenqueueOrClear() async throws {
@@ -142,6 +153,49 @@ final class RankedQueueWireTests: XCTestCase {
         let replay = await service.ready(preview, admits: { true })
         XCTAssertNil(replay)
         XCTAssertEqual(try port.calls.map { try object($0)["action"] as? String }, ["enqueue", "preview", "ready"])
+    }
+
+    func testReservationIdentityExpiryAliasAndReadyBitsCannotRegress() async throws {
+        let local = key()
+        let port = Port(binding(), replies: [
+            offered(theirs: true), offered(theirs: true, alias: "Other"),
+            offered(theirs: true, expiry: 123457), offered(),
+            offered(theirs: true), offered(yours: true, theirs: true),
+            offered(theirs: true), offered(theirs: true), offered(yours: true, theirs: true)
+        ])
+        let service = try XCTUnwrap(RankedQueueWireService(port: port))
+        if case .unconfirmed = await service.enqueue(local, admits: { true }) {} else { XCTFail("Reservation not active match") }
+        for _ in 0..<3 {
+            let changed = await service.preview(local, admits: { true })
+            XCTAssertNil(changed)
+        }
+        let same = await service.preview(local, admits: { true })
+        let preview = try XCTUnwrap(same)
+        let ready = await service.ready(preview, admits: { true })
+        XCTAssertEqual(ready?.state, .bothReady)
+        if case .unconfirmed = await service.observe(local, admits: { true }) {} else { XCTFail("Old reservation not active match") }
+        let stale = await service.preview(local, admits: { true })
+        XCTAssertNil(stale)
+        let confirmed = await service.preview(local, admits: { true })
+        XCTAssertTrue(confirmed?.reservation.yourReady == true)
+        XCTAssertTrue(confirmed?.reservation.opponentReady == true)
+        XCTAssertEqual(port.calls.count, 9)
+    }
+
+    func testCancelCannotAdoptReservationAndExplicitDeclineNeedsExactTerminalReceipt() async throws {
+        let local = key()
+        let port = Port(binding(), replies: [offered(), offered(), ticket("cancelled"), ticket("cancelled"), ticket("declined")])
+        let service = try XCTUnwrap(RankedQueueWireService(port: port))
+        if case .unconfirmed = await service.enqueue(local, admits: { true }) {} else { XCTFail("Reservation not active match") }
+        if case .unconfirmed = await service.cancel(local, admits: { true }) {} else { XCTFail("Nonterminal cancel accepted") }
+        if case .unconfirmed = await service.cancel(local, admits: { true }) {} else { XCTFail("Queued terminal cannot clear reservation") }
+        if case .unconfirmed = await service.decline(local, admits: { true }) {} else { XCTFail("Wrong terminal action accepted") }
+        if case .cleared(let echoed) = await service.decline(local, admits: { true }) { XCTAssertEqual(echoed, local) }
+        else { XCTFail("Expected exact confirmed decline") }
+        let commands = try port.calls.map(object)
+        XCTAssertEqual(commands[3]["action"] as? String, "decline")
+        XCTAssertEqual(commands[3]["reservationId"] as? String, reservation)
+        XCTAssertEqual(commands[4]["ticketGeneration"] as? String, server)
     }
 
     func testReplacedBindingOrRetiredCallerCannotPublish() async throws {

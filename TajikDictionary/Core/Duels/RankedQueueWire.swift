@@ -18,6 +18,15 @@ enum RankedQueueWire {
         let opponentAlias: String
         /// Server reservation admission only; not a live match/start receipt.
         let startAuthorized: Bool
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            DuelEventWire.same(lhs.ticketGeneration, rhs.ticketGeneration) &&
+                DuelEventWire.same(lhs.reservationID, rhs.reservationID) &&
+                lhs.expiresAtMs == rhs.expiresAtMs && lhs.state == rhs.state &&
+                lhs.yourReady == rhs.yourReady && lhs.opponentReady == rhs.opponentReady &&
+                DuelEventWire.same(lhs.opponentAlias, rhs.opponentAlias) &&
+                lhs.startAuthorized == rhs.startAuthorized
+        }
     }
 
     enum Reply: Equatable {
@@ -32,7 +41,8 @@ enum RankedQueueWire {
     }
 
     static func validKey(_ key: RankedQueueKey) -> Bool {
-        key.language == "en" && ["per_turn_30s", "per_turn_45s", "per_turn_60s"].contains(key.timerPolicy) &&
+        // Current public start materialization is casual EN/30s only.
+        key.language == "en" && key.timerPolicy == "per_turn_30s" &&
             ["classic", "escalating", "three_lives"].contains(key.matchFormat) &&
             key.topicFilter.isEmpty && !key.championship
     }
@@ -141,9 +151,10 @@ enum RankedQueueWire {
         // permits only Unicode letters/numbers, ASCII space, hyphen, underscore.
         guard (2...16).contains(value.utf16.count) else { return false }
         return value.unicodeScalars.allSatisfy { scalar in
-            if scalar == " " || scalar == "-" || scalar == "_" || CharacterSet.letters.contains(scalar) { return true }
+            if scalar == " " || scalar == "-" || scalar == "_" { return true }
             switch scalar.properties.generalCategory {
-            case .decimalNumber, .letterNumber, .otherNumber: return true
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .decimalNumber, .letterNumber, .otherNumber: return true
             default: return false
             }
         }
@@ -228,6 +239,7 @@ final class RankedQueueWireService: RankedQueueService {
     private struct Ticket {
         let key: RankedQueueKey
         var serverGeneration: String?
+        var ticketExpiry: Int64?
         var reservation: RankedQueueWire.Reservation?
     }
 
@@ -276,7 +288,7 @@ final class RankedQueueWireService: RankedQueueService {
     func enqueue(_ key: RankedQueueKey, admits: @escaping @MainActor () -> Bool) async -> RankedQueueReply {
         guard ticket == nil, inFlight == nil, bindingCurrent(), admits(), !Task.isCancelled,
               let body = RankedQueueWire.enqueue(key, installID: binding.installID) else { return .unconfirmed }
-        ticket = Ticket(key: key, serverGeneration: nil, reservation: nil)
+        ticket = Ticket(key: key, serverGeneration: nil, ticketExpiry: nil, reservation: nil)
         guard let reply = await exchange(body, key: key, admits: admits) else { return .unconfirmed }
         return adopt(reply, key: key, initial: true, action: .enqueue)
     }
@@ -307,26 +319,29 @@ final class RankedQueueWireService: RankedQueueService {
 
     private func adopt(_ reply: RankedQueueWire.Reply, key: RankedQueueKey,
                        initial: Bool, action: RankedQueueWire.Action) -> RankedQueueReply {
-        guard ticket?.key == key, bindingCurrent() else { return .unconfirmed }
-        func admitGeneration(_ generation: String) -> Bool {
-            if let known = ticket?.serverGeneration { return DuelEventWire.same(known, generation) }
-            guard initial, action == .enqueue else { return false }
-            ticket?.serverGeneration = generation
-            return true
+        guard var entry = ticket, entry.key == key, bindingCurrent() else { return .unconfirmed }
+        func generationMatches(_ generation: String) -> Bool {
+            if let known = entry.serverGeneration { return DuelEventWire.same(known, generation) }
+            return initial && action == .enqueue
         }
         switch reply {
         case .error: return .unconfirmed
-        case .ticket(let state, let generation, _):
-            // Only these three actual terminal/search states are defined by
-            // the current backend. Cancel must never reinterpret queued.
-            guard admitGeneration(generation) else { return .unconfirmed }
+        case .ticket(let state, let generation, let expiresAtMs):
+            // Ticket expiry is immutable; reservation expiry is a separate
+            // server value. No response can replace previously admitted evidence.
+            guard generationMatches(generation),
+                  entry.ticketExpiry.map({ $0 == expiresAtMs }) ?? true else { return .unconfirmed }
             switch state {
             case .queued:
-                guard action == .enqueue || action == .status, ticket?.reservation == nil else { return .unconfirmed }
+                guard action == .enqueue || action == .status, entry.reservation == nil else { return .unconfirmed }
+                entry.serverGeneration = generation
+                entry.ticketExpiry = expiresAtMs
+                ticket = entry
                 return .waiting(key)
             case .cancelled, .declined:
                 guard action == .enqueue || action == .status || action == .cancel ||
-                    (action == .decline && state == .declined) else { return .unconfirmed }
+                    (action == .decline && state == .declined),
+                    entry.reservation == nil || state == .declined else { return .unconfirmed }
                 ticket = nil
                 previewReceipt = nil
                 return .cleared(key)
@@ -334,10 +349,18 @@ final class RankedQueueWireService: RankedQueueService {
             }
         case .reservation(let reservation):
             guard action != .cancel, action != .decline,
-                  admitGeneration(reservation.ticketGeneration),
-                  ticket?.reservation.map({ DuelEventWire.same($0.reservationID, reservation.reservationID) }) ?? true
-            else { return .unconfirmed }
-            ticket?.reservation = reservation
+                  action != .ready || reservation.yourReady,
+                  generationMatches(reservation.ticketGeneration) else { return .unconfirmed }
+            if let previous = entry.reservation {
+                guard DuelEventWire.same(previous.reservationID, reservation.reservationID),
+                      previous.expiresAtMs == reservation.expiresAtMs,
+                      DuelEventWire.same(previous.opponentAlias, reservation.opponentAlias),
+                      !previous.yourReady || reservation.yourReady,
+                      !previous.opponentReady || reservation.opponentReady else { return .unconfirmed }
+            }
+            entry.serverGeneration = reservation.ticketGeneration
+            entry.reservation = reservation
+            ticket = entry
             // Old UI has no reservation/explicit-ready page. Never map this
             // to an active match, or auto-ready on its behalf.
             return .unconfirmed
