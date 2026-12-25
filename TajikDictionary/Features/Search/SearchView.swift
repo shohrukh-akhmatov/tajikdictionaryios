@@ -85,7 +85,14 @@ struct SearchView: View {
 
     @MainActor
     private var dictionaryHomeCurrent: Bool {
-        repository != nil && scenePhase == .active && navigationPath.isEmpty &&
+        repository != nil && scenePhase == .active && introReminderIdle
+    }
+
+    // Notification permission is local and needs no repository, ad SDK or
+    // child scene-phase readiness. The root separately verifies foreground.
+    @MainActor
+    private var introReminderIdle: Bool {
+        navigationPath.isEmpty &&
             supportPayload == nil && photoOCRReceipt == nil && deepLinkEntryId == nil &&
             requestedSegment == nil && activeSegment == .explore &&
             SearchFrameReceipt.permitsQuery(query) && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -102,6 +109,8 @@ struct SearchView: View {
         }
         onAdsBrowseEvent?(.mounted(.init(visit: visit, owner: owner, isCurrent: {
             adsBrowseVisit == visit && adsBrowseOwner == owner && adsBrowseReady
+        }, isIntroIdle: {
+            adsBrowseVisit == visit && adsBrowseOwner == owner && introReminderIdle
         })))
     }
 
@@ -265,6 +274,9 @@ struct SearchView: View {
                 if let visit = adsBrowseVisit { publishAdsBrowseVisit(visit) }
             }
             .onChange(of: adsBrowseReady) { _, _ in
+                if let visit = adsBrowseVisit { onAdsBrowseEvent?(.changed(visit)) }
+            }
+            .onChange(of: introReminderIdle) { _, _ in
                 if let visit = adsBrowseVisit { onAdsBrowseEvent?(.changed(visit)) }
             }
             .navigationTitle(AppLanguage.localized( "Dictionary"))

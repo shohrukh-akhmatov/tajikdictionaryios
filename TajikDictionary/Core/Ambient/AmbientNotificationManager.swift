@@ -354,8 +354,14 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
         defer { if explicitPermissionID == permissionID { explicitPermissionID = nil } }
         let center = UNUserNotificationCenter.current()
         let status = await center.notificationSettings()
+        #if DEBUG
+        print("[IntroReminder] OS status: \(status.authorizationStatus.rawValue)")
+        #endif
         guard status.authorizationStatus == .notDetermined, !Task.isCancelled,
               stillCurrent(), willPrompt() else { return false }
+        #if DEBUG
+        print("[IntroReminder] requesting OS permission")
+        #endif
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         guard granted, !Task.isCancelled, didReturnPrompt() else { return false }
         let confirmed = await center.notificationSettings()

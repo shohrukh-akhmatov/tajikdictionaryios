@@ -53,6 +53,9 @@ struct RootAdsBrowseReceipt {
     let visit: UUID
     let owner: WordGameMountedOwner
     let isCurrent: @MainActor () -> Bool
+    // Local permission requires an idle mounted route, not a loaded dictionary
+    // or a bound advertising SDK authority.
+    let isIntroIdle: @MainActor () -> Bool
 }
 
 enum RootAdsBrowseEvent {
@@ -105,6 +108,18 @@ final class RootAdsMount {
     func browseVisit(expected: WordGameMountedOwner) -> UUID? {
         guard let receipt = dictionaryBrowse, owns(expected, observed: receipt.owner) else { return nil }
         return receipt.visit
+    }
+
+    func introBrowseVisit(expected: WordGameMountedOwner) -> UUID? {
+        guard visible, expected.kind == .adult, let receipt = dictionaryBrowse,
+              receipt.owner == expected else { return nil }
+        return receipt.visit
+    }
+
+    func permitsIntroReminder(expected: WordGameMountedOwner, visit: UUID, rootReady: Bool) -> Bool {
+        guard rootReady, introBrowseVisit(expected: expected) == visit,
+              let receipt = dictionaryBrowse else { return false }
+        return receipt.isIntroIdle()
     }
 
     func owns(_ expected: WordGameMountedOwner, observed: WordGameMountedOwner?) -> Bool {
@@ -646,7 +661,7 @@ struct RootView: View {
 
     @MainActor
     private var introReminderBaseRouteCurrent: Bool {
-        rootAdsMount.visible && defaultTabApplied && settings.onboardingReleaseReady &&
+        rootAdsMount.visible && settings.onboardingReleaseReady &&
             selectedTab == .dictionary && !privateCompetingModal && !inlineKeyboardVisible &&
             privateCallIngress.pending == nil && privateCallIngress.handoff == nil &&
             pendingDuelInviteCode.isEmpty && deepLinkEntryId == nil && requestedSearchSegment == nil
@@ -656,8 +671,8 @@ struct RootView: View {
     private var introReminderRouteCurrent: Bool {
         guard introReminderBaseRouteCurrent, let owner = rootAdsOwner,
               let expected = introReminderBrowseVisit,
-              rootAdsMount.browseVisit(expected: owner) == expected else { return false }
-        return rootAdsMount.permitsBrowseStartup(expected: owner, rootBrowseReady: true)
+              rootAdsMount.introBrowseVisit(expected: owner) == expected else { return false }
+        return rootAdsMount.permitsIntroReminder(expected: owner, visit: expected, rootReady: true)
     }
 
     @MainActor
@@ -671,6 +686,9 @@ struct RootView: View {
             preferenceRevision: settings.reminderPreferenceRevision, language: settings.appLanguage)
         introReminder.arm(completion)
         guard introReminder.completion == completion else { return }
+        #if DEBUG
+        print("[IntroReminder] armed")
+        #endif
         // Bound the own-cover/dismissal/remount settle period. No prompt is
         // reissued if SwiftUI never returns a usable foreground root.
         introReminderSettleTask = Task { @MainActor in
@@ -709,6 +727,9 @@ struct RootView: View {
     private func retireIntroReminder() {
         guard introReminder.completion != nil else { return }
         let phase = introReminder.phase
+        #if DEBUG
+        print("[IntroReminder] retired phase: \(String(describing: phase))")
+        #endif
         let request = introReminderOSRequest
         introReminder.retire()
         introReminderTask?.cancel()
@@ -740,10 +761,21 @@ struct RootView: View {
         guard let completion = introReminder.completion, introReminder.phase == .awaitingMount else { return }
         guard introReminderCompletionCurrent(completion) else { retireIntroReminder(); return }
         guard introReminderBaseRouteCurrent, introReminderForeground,
-              let receipt = introReminder.bind(completion, visit: reminderRootVisit, foreground: true) else { return }
+              let owner = rootAdsOwner,
+              let visit = rootAdsMount.introBrowseVisit(expected: owner) else { return }
+        // A present but non-idle child denotes actual navigation, not a slow
+        // repository/ad SDK. Never wait for the user to return to an old route.
+        guard rootAdsMount.permitsIntroReminder(expected: owner, visit: visit, rootReady: true) else {
+            retireIntroReminder()
+            return
+        }
+        guard let receipt = introReminder.bind(completion, visit: reminderRootVisit, foreground: true) else { return }
+        introReminderBrowseVisit = visit
+        #if DEBUG
+        print("[IntroReminder] idle root bound")
+        #endif
         introReminderSettleTask?.cancel()
         introReminderSettleTask = nil
-        observeIntroReminderBrowse()
         beginIntroReminderDelay(receipt)
     }
 
@@ -751,19 +783,16 @@ struct RootView: View {
     private func observeIntroReminderBrowse() {
         guard let receipt = introReminder.receipt, introReminderOwnerCurrent(receipt),
               let owner = rootAdsOwner else { return }
-        let visit = rootAdsMount.browseVisit(expected: owner)
+        let visit = rootAdsMount.introBrowseVisit(expected: owner)
         if let expected = introReminderBrowseVisit, visit != expected {
             // Actual replacement/retirement of the child route is not the
             // permission sheet's transient scene-inactive readiness.
             retireIntroReminder()
             return
         }
-        if introReminder.phase == .waiting, introReminderBrowseVisit == nil,
-           let visit, rootAdsMount.permitsBrowseStartup(expected: owner, rootBrowseReady: introReminderBaseRouteCurrent) {
-            introReminderBrowseVisit = visit
-        }
-        if (introReminder.phase == .waiting || introReminder.phase == .checking),
-           introReminderBrowseVisit != nil, !introReminderRouteCurrent {
+        // Idle route proof no longer depends on transient scene activity.
+        // A real navigation change retires every phase, including OS return.
+        if introReminderBrowseVisit != nil, !introReminderRouteCurrent {
             retireIntroReminder()
         }
     }
@@ -838,7 +867,7 @@ struct RootView: View {
               let request = introReminderOSRequest else { return }
         guard introReminderOwnerCurrent(receipt), introReminderBaseRouteCurrent,
               let expected = introReminderBrowseVisit, let owner = rootAdsOwner,
-              rootAdsMount.browseVisit(expected: owner) == expected else { retireIntroReminder(); return }
+              rootAdsMount.introBrowseVisit(expected: owner) == expected else { retireIntroReminder(); return }
         // A child browse callback can lag the active foreground notification.
         // Retain the exact grant only until that same browse visit becomes
         // ready; a competing route or background event retires it instead.

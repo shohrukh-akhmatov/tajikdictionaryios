@@ -62,7 +62,7 @@ final class RootAdsMountTests: XCTestCase {
         let firstVisit = UUID()
         var pageCurrent = true
         gate.applyBrowseEvent(.mounted(.init(visit: firstVisit, owner: current,
-                                            isCurrent: { pageCurrent })))
+                                            isCurrent: { pageCurrent }, isIntroIdle: { pageCurrent })))
         XCTAssertTrue(gate.permitsBrowseStartup(expected: current, rootBrowseReady: true))
         XCTAssertFalse(gate.permitsBrowseStartup(expected: current, rootBrowseReady: false))
         pageCurrent = false // Child route changed before the root observer ran.
@@ -71,7 +71,7 @@ final class RootAdsMountTests: XCTestCase {
         let replacement = UUID()
         let otherOwner = owner(settings, context, container, activation: UUID())
         gate.applyBrowseEvent(.mounted(.init(visit: replacement, owner: otherOwner,
-                                            isCurrent: { true })))
+                                            isCurrent: { true }, isIntroIdle: { true })))
         XCTAssertFalse(gate.applyBrowseEvent(.retired(firstVisit)))
         XCTAssertFalse(gate.permitsBrowseStartup(expected: current, rootBrowseReady: true))
         gate.owner = otherOwner
@@ -82,6 +82,30 @@ final class RootAdsMountTests: XCTestCase {
         // which is not made dependent on the Dictionary browse receipt.
         XCTAssertTrue(gate.permitsPresentation(liveReady: true, connectedSceneCount: 1,
             foregroundScene: true, keyWindowCount: 1))
+    }
+
+    func testIntroReminderUsesIdleVisitWithoutAdStartupOrRepositoryReadiness() {
+        let settings = NSObject(), context = NSObject(), container = NSObject()
+        let current = owner(settings, context, container, activation: UUID())
+        let gate = RootAdsMount()
+        gate.visible = true
+        let visit = UUID()
+        var idle = true
+        gate.applyBrowseEvent(.mounted(.init(visit: visit, owner: current,
+                                            isCurrent: { false }, isIntroIdle: { idle })))
+        XCTAssertNil(gate.owner) // No ad authority is bound.
+        XCTAssertFalse(gate.permitsBrowseStartup(expected: current, rootBrowseReady: true))
+        XCTAssertEqual(gate.introBrowseVisit(expected: current), visit)
+        XCTAssertTrue(gate.permitsIntroReminder(expected: current, visit: visit, rootReady: true))
+        XCTAssertFalse(gate.permitsIntroReminder(expected: current, visit: UUID(), rootReady: true))
+        let other = owner(settings, context, container, activation: UUID())
+        XCTAssertFalse(gate.permitsIntroReminder(expected: other, visit: visit, rootReady: true))
+        XCTAssertFalse(gate.permitsIntroReminder(expected: current, visit: visit, rootReady: false))
+        idle = false
+        XCTAssertFalse(gate.permitsIntroReminder(expected: current, visit: visit, rootReady: true))
+        idle = true
+        XCTAssertTrue(gate.applyBrowseEvent(.retired(visit)))
+        XCTAssertFalse(gate.permitsIntroReminder(expected: current, visit: visit, rootReady: true))
     }
 
     func testFreshDefaultRegistryAdmitsExactAdultButRootStillRejectsUnregisteredStore() throws {
