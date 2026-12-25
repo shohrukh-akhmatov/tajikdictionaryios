@@ -179,8 +179,13 @@ struct GrammarRoadmapView: View {
             }
     }
 
+    private var mountedPersonalRowsCurrent: Bool {
+        TodayQueryRowsAdmission.allCurrent(progressRecords, context: modelContext) &&
+            TodayQueryRowsAdmission.allCurrent(testAttempts, context: modelContext)
+    }
+
     private var observedReviewOwner: WordGameLaunchOrigin? {
-        guard let mountedOrigin,
+        guard mountedPersonalRowsCurrent, let mountedOrigin,
               let observed = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
               mountedOrigin.profileID.utf8.elementsEqual(observed.owner.profileID.utf8),
               settings.admitsMountedProfileAuthority(observed.owner) else { return nil }
@@ -215,6 +220,7 @@ struct GrammarRoadmapView: View {
         let reader = ModelContext(modelContext.container)
         reader.autosaveEnabled = false
         guard let rows = try? reader.fetch(FetchDescriptor<GrammarTopicProgressRecord>()),
+              TodayQueryRowsAdmission.allCurrent(rows, context: reader),
               reviewOwnerMatches(owner) else { return nil }
         return reviewSnapshot(for: course, rows: rows)
     }
@@ -248,11 +254,17 @@ struct GrammarRoadmapView: View {
                     // A time-only due boundary need not change @Query. Recompute
                     // after a denied stale tap without reloading the curriculum.
                     let _ = dueActionRefresh
-                    let renderedReview = reviewSnapshot(for: course, rows: progressRecords)
-                    let actionableDueIDs = renderedReview.actionable
-                    let actionableWeakUnitIDs = GrammarRoadmapActionPolicy.actionableIDs(weakUnitIds,
-                        available: course.units.map(\.id))
-                    if let renderedOwner = observedReviewOwner, !actionableDueIDs.isEmpty {
+                    let personalOwner = observedReviewOwner
+                    let renderedReview = personalOwner.map { _ in reviewSnapshot(for: course, rows: progressRecords) }
+                    let actionableWeakUnitIDs = personalOwner == nil ? [] :
+                        GrammarRoadmapActionPolicy.actionableIDs(weakUnitIds, available: course.units.map(\.id))
+                    if personalOwner == nil {
+                        Text(AppLanguage.localized("Saved data unavailable"))
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    if let renderedOwner = personalOwner, let renderedReview, !renderedReview.actionable.isEmpty {
+                        let actionableDueIDs = renderedReview.actionable
                         AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.45)) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -284,7 +296,7 @@ struct GrammarRoadmapView: View {
                         }
                     }
 
-                    if !actionableWeakUnitIDs.isEmpty {
+                    if let renderedPersonalOwner = personalOwner, !actionableWeakUnitIDs.isEmpty {
                         AppCard(backgroundColor: AppTheme.secondary.opacity(0.10)) {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(AppLanguage.localized("Diagnostic Focus Units"))
@@ -299,6 +311,7 @@ struct GrammarRoadmapView: View {
                                             if let unitMeta = course.unit(id: uId) {
                                                 Button {
                                                     guard libraryVisible, activeSession == nil, hasCurrentIndex(for: request),
+                                                          reviewOwnerMatches(renderedPersonalOwner),
                                                           GrammarRoadmapActionPolicy.actionableIDs(weakUnitIds,
                                                               available: course.units.map(\.id)).contains(uId) else { return }
                                                     selectedLevel = unitMeta.level
@@ -323,9 +336,10 @@ struct GrammarRoadmapView: View {
                                 Text(AppLanguage.localized("Find or change your starting level"))
                                     .font(.subheadline.weight(.semibold))
                                 Text(
-                                    settings.placementLevel.map {
-                                        String(format: AppLanguage.localized("Current placement: %@ · Jump to any level below"), $0.rawValue)
-                                    } ?? AppLanguage.localized("Start at A0 or take the placement check anytime.")
+                                    personalOwner == nil ? AppLanguage.localized("Saved data unavailable") :
+                                        (settings.placementLevel.map {
+                                            String(format: AppLanguage.localized("Current placement: %@ · Jump to any level below"), $0.rawValue)
+                                        } ?? AppLanguage.localized("Start at A0 or take the placement check anytime."))
                                 )
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textSecondary)
@@ -377,7 +391,7 @@ struct GrammarRoadmapView: View {
                                 Text(levelSummary.description)
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textSecondary)
-                                if passedLevelIds.contains(levelSummary.id) {
+                                if personalOwner != nil, passedLevelIds.contains(levelSummary.id) {
                                     Label(AppLanguage.localized("Course Level Completed"), systemImage: "checkmark.seal.fill")
                                         .font(.caption.weight(.bold))
                                         .foregroundStyle(AppTheme.success)
@@ -388,7 +402,8 @@ struct GrammarRoadmapView: View {
 
                         let units = course.units.filter { $0.level == selectedLevel }
                         ForEach(units) { unit in
-                            unitCard(unit: unit, isFirst: unit.id == units.first?.id, request: request)
+                            unitCard(unit: unit, isFirst: unit.id == units.first?.id, request: request,
+                                personalProgressCurrent: personalOwner != nil)
                         }
 
                         AppCard(backgroundColor: AppTheme.secondary.opacity(0.10)) {
@@ -533,10 +548,10 @@ struct GrammarRoadmapView: View {
     }
 
     @ViewBuilder
-    private func unitCard(unit: GrammarUnitIndex, isFirst: Bool, request: GrammarRoadmapIndexRequest) -> some View {
-        let progress = progressByTopic
-        let passedCount = unit.topics.filter { progress[$0.id]?.passed == true }.count
-        let ratio = unit.topics.isEmpty ? 0 : Double(passedCount) / Double(unit.topics.count)
+    private func unitCard(unit: GrammarUnitIndex, isFirst: Bool, request: GrammarRoadmapIndexRequest,
+                          personalProgressCurrent: Bool) -> some View {
+        let progress = personalProgressCurrent ? progressByTopic : nil
+        let passedCount = progress.map { rows in unit.topics.filter { rows[$0.id]?.passed == true }.count }
         let isExpanded = expandedUnitId == unit.id || (expandedUnitId == nil && isFirst)
 
         AppCard {
@@ -551,7 +566,7 @@ struct GrammarRoadmapView: View {
                                 Text("\(unit.id) · \(unit.title)")
                                     .font(.subheadline.weight(.bold))
                                     .foregroundStyle(AppTheme.textPrimary)
-                                if weakUnitSet.contains(unit.id) {
+                                if personalProgressCurrent, weakUnitSet.contains(unit.id) {
                                     Text(AppLanguage.localized("Focus"))
                                         .font(.caption2.weight(.bold))
                                         .foregroundStyle(AppTheme.secondary)
@@ -560,9 +575,11 @@ struct GrammarRoadmapView: View {
                                         .background(AppTheme.secondary.opacity(0.14), in: Capsule())
                                 }
                             }
-                            Text(String(format: AppLanguage.localized("%d topics · ~%d min · %d/%d passed"), unit.topics.count, unit.estimatedMinutes, passedCount, unit.topics.count))
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
+                            if let passedCount {
+                                Text(String(format: AppLanguage.localized("%d topics · ~%d min · %d/%d passed"), unit.topics.count, unit.estimatedMinutes, passedCount, unit.topics.count))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
                         }
                         Spacer()
                         Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
@@ -574,12 +591,14 @@ struct GrammarRoadmapView: View {
                 }
                 .buttonStyle(.adaptivePlain)
 
-                ProgressView(value: ratio)
+                if let passedCount, !unit.topics.isEmpty {
+                    ProgressView(value: Double(passedCount) / Double(unit.topics.count))
+                }
 
                 if isExpanded {
                     ForEach(unit.topics) { topic in
                         Divider()
-                        let st = progress[topic.id]
+                        let st = progress?[topic.id]
                         NavigationLink {
                             if hasCurrentIndex(for: request), selectedLevel == unit.level {
                                 GrammarTopicLessonView(topicId: topic.id, repository: repository)

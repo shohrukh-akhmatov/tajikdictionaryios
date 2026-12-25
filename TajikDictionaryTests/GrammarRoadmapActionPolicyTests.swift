@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 @testable import TajikDictionary
 
@@ -69,5 +70,29 @@ final class GrammarRoadmapActionPolicyTests: XCTestCase {
         XCTAssertEqual(source, before)
         XCTAssertTrue(GrammarRoadmapActionPolicy.actionableIDs(["unknown"],
             available: ["unit-A"]).isEmpty)
+    }
+
+    @MainActor
+    func testPersonalGrammarRowsMustBelongToTheMountedContextAndRemainLive() throws {
+        let container = try ModelContainer(for: GrammarTopicProgressRecord.self, GrammarTestAttemptRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let mounted = ModelContext(container), foreign = ModelContext(container)
+        mounted.autosaveEnabled = false
+        foreign.autosaveEnabled = false
+        let a = GrammarTopicProgressRecord(topicId: "a", unitId: "unit", levelId: "A0")
+        let b = GrammarTopicProgressRecord(topicId: "b", unitId: "unit", levelId: "A0")
+        let test = GrammarTestAttemptRecord(scope: "level", targetId: "A0", scorePct: 100,
+            correctCount: 1, totalCount: 1, passed: true)
+        mounted.insert(a)
+        foreign.insert(b)
+        foreign.insert(test)
+        XCTAssertTrue(TodayQueryRowsAdmission.allCurrent([a], context: mounted))
+        XCTAssertFalse(TodayQueryRowsAdmission.allCurrent([a, b], context: mounted))
+        XCTAssertFalse(TodayQueryRowsAdmission.allCurrent([test], context: mounted))
+        XCTAssertTrue(TodayQueryRowsAdmission.allCurrent([test], context: foreign))
+        XCTAssertTrue(TodayQueryRowsAdmission.allCurrent([GrammarTopicProgressRecord](), context: mounted))
+        try mounted.save()
+        mounted.delete(a)
+        XCTAssertFalse(TodayQueryRowsAdmission.allCurrent([a], context: mounted))
     }
 }
