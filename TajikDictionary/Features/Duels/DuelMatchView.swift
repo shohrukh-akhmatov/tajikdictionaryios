@@ -22,6 +22,23 @@ struct LocalDuelTurnReceipt: Equatable {
     let deadline: TimeInterval
 }
 
+/// A local timer runs only for an admitted timed player turn. A three-lives
+/// expiry may advance the deadline within the same turn; keep that timer key
+/// stable so rollover is not dependent on a SwiftUI body refresh.
+struct LocalDuelTimerKey: Equatable {
+    let launchID: UUID
+    let round: Int
+    let turnSeq: Int
+
+    static func eligible(launchID: UUID, round: Int, startedRound: Int?, turnSeq: Int,
+                         local: Bool, myTurn: Bool, botThinking: Bool, ongoing: Bool,
+                         deadline: TimeInterval, duration: TimeInterval) -> Self? {
+        guard local, startedRound == round, myTurn, !botThinking, ongoing,
+              deadline.isFinite, deadline > 0, duration.isFinite, duration > 0 else { return nil }
+        return .init(launchID: launchID, round: round, turnSeq: turnSeq)
+    }
+}
+
 enum LocalDuelDeadline {
     static let grace: TimeInterval = 0.85
 
@@ -436,7 +453,8 @@ struct DuelMatchView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let timerKey = localTimerKey
+        return NavigationStack {
             VStack(spacing: 0) {
                 if config.isOnline && !currentOnlineObservation() {
                     ContentUnavailableView(AppLanguage.localized("Match state could not be confirmed."), systemImage: "wifi.slash")
@@ -669,8 +687,9 @@ struct DuelMatchView: View {
             .task(id: eventGeneration) {
                 if config.isOnline { await observeOnlineEvents() }
             }
-            .task(id: "\(turnSeq)-\(isMyTurn)-\(matchEndedReason ?? "")") {
-                if !config.isOnline { await runTimerLoop() }
+            .task(id: timerKey) {
+                guard let timerKey else { return }
+                await runTimerLoop(expected: timerKey)
             }
         }
     }
@@ -852,6 +871,15 @@ struct DuelMatchView: View {
     private var localTurnReceipt: LocalDuelTurnReceipt {
         LocalDuelTurnReceipt(round: botRestartNonce, turnSeq: turnSeq,
                              lives: myLives, deadline: botTurnDeadlineEpoch)
+    }
+
+    private var localTimerKey: LocalDuelTimerKey? {
+        LocalDuelTimerKey.eligible(launchID: config.id, round: botRestartNonce,
+            startedRound: startedBotRound, turnSeq: turnSeq, local: !config.isOnline,
+            myTurn: isMyTurn, botThinking: isBotThinking, ongoing: matchEndedReason == nil,
+            deadline: botTurnDeadlineEpoch,
+            duration: DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy,
+                                                         matchFormat: matchFormat, turnSeq: turnSeq))
     }
 
     /// Both the timer and submission call this against the same live MainActor
@@ -1111,10 +1139,12 @@ struct DuelMatchView: View {
         initialDeadline.cancel()
     }
 
-    private func runTimerLoop() async {
-        guard !config.isOnline else { return }
-        while !Task.isCancelled && matchEndedReason == nil {
+    private func runTimerLoop(expected: LocalDuelTimerKey) async {
+        // Immediately check the original wall-clock deadline on an eligible
+        // start or reappearance. Never pause or extend it for optimization.
+        while !Task.isCancelled && localTimerKey == expected {
             adjudicateLocalDeadline(now: Date().timeIntervalSince1970)
+            guard !Task.isCancelled, localTimerKey == expected else { return }
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
         }
     }
