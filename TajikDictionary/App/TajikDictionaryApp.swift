@@ -25,6 +25,29 @@ private enum AppTab: Hashable {
     case duels
 }
 
+/// A link that opens a root cover must be admitted at its original visible root.
+enum RootLinkCoverAdmission {
+    static func admit(rendered: GlobalQuickLookupRootFrame?,
+                      observed: GlobalQuickLookupRootFrame?,
+                      routeEpochCurrent: Bool, competingPresentation: Bool) -> GlobalQuickLookupRootFrame? {
+        guard routeEpochCurrent, !competingPresentation,
+              let rendered, rendered == observed else { return nil }
+        return rendered
+    }
+
+    /// Explicit route retirement rotates only the generation. It does not permit
+    /// a link to acquire a replacement root, owner, repository or scene.
+    static func remainsCurrent(_ admitted: GlobalQuickLookupRootFrame,
+                               observed: GlobalQuickLookupRootFrame?,
+                               competingPresentation: Bool) -> Bool {
+        guard !competingPresentation, let observed else { return false }
+        return admitted.rootVisit == observed.rootVisit &&
+            admitted.route == observed.route && admitted.sceneID == observed.sceneID &&
+            admitted.owner == observed.owner && admitted.repositoryID == observed.repositoryID &&
+            admitted.mode == observed.mode && admitted.modeActivation == observed.modeActivation
+    }
+}
+
 /// An exact Search root visit supplies live child-route admission, not a cached Bool.
 struct RootAdsBrowseReceipt {
     let visit: UUID
@@ -1091,11 +1114,31 @@ struct RootView: View {
             revokeQuickLookupRoute()
             return
         }
+        // A second cover must not race the dismissal of an already-presented
+        // sheet. Retire the prior route even on rejection, but do not queue or
+        // bind the rejected link to a later root or learner.
+        let opensCover: Bool
+        switch parsed {
+        case .some(.practice): opensCover = true
+        case .some(.grammar(let id)): opensCover = id != nil
+        default: opensCover = false
+        }
+        let admittedCoverRoot = opensCover ? RootLinkCoverAdmission.admit(
+            rendered: renderedLookupRoot, observed: currentQuickLookupRootFrame,
+            routeEpochCurrent: renderedPrivateVisit == privateCallIngress.rootVisit &&
+                renderedPrivateEpoch == privateCallIngress.routeEpoch,
+            competingPresentation: privateCompetingModal
+        ) : nil
+
         revokeQuickLookupRoute()
         // Even malformed or competing VIEW deliveries retire the prior
         // ephemeral capability; no behavior change for existing valid routes.
         privateCallIngress.revokeRoute()
         guard let route = parsed else { return }
+        func coverRootIsCurrent(_ admitted: GlobalQuickLookupRootFrame) -> Bool {
+            RootLinkCoverAdmission.remainsCurrent(admitted, observed: currentQuickLookupRootFrame,
+                                                  competingPresentation: privateCompetingModal)
+        }
         switch route {
         case .dictionaryEntry(let id):
             selectedTab = .dictionary
@@ -1104,16 +1147,21 @@ struct RootView: View {
             return // handled only by the original warm-root admission above
         case .grammar(let id):
             guard canOpenAdultLinkRoute else { return }
-            selectedTab = .grammar
-            if let id { requestedGrammarTopic = GrammarTopicSheetTarget(id: id) }
+            if let id {
+                guard let admittedCoverRoot, coverRootIsCurrent(admittedCoverRoot) else { return }
+                selectedTab = .grammar
+                requestedGrammarTopic = GrammarTopicSheetTarget(id: id)
+            } else {
+                selectedTab = .grammar
+            }
         case .watch:
             // Retain the link parser/content for the future video release, but
             // never open the unfinished Watch library or its player from a link.
             return
         case .practice:
-            // This explicit incoming action may capture the actual current mounted owner.
-            guard quickPractice == nil,
-                  let origin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
+            guard let admittedCoverRoot, coverRootIsCurrent(admittedCoverRoot),
+                  let origin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: savedWordOrigin),
+                  origin.owner == admittedCoverRoot.owner else { return }
             quickPractice = origin.receipt(source: .smartMix, roundSize: 5)
         case .duelsBoard:
             guard canOpenAdultLinkRoute else { return }
