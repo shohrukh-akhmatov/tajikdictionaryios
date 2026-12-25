@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Describes this bundle's own code, which performs no tracking itself:
+	     Jahon presents the ATT prompt and hosts the ad SDKs, while tracking and
+	     tracking domains are declared in those SDKs' own manifests (matching
+	     Somoni's approved setup). Leaving NSPrivacyTracking false here avoids
+	     ITMS-91056 from declaring tracking with an empty NSPrivacyTrackingDomains.
+	     App Store Connect's privacy questionnaire is separate and covers SDKs. -->
 	<key>NSPrivacyTracking</key>
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>

@@ -116,6 +116,35 @@
           }
         }
       }
+    },
+    "NSUserTrackingUsageDescription" : {
+      "comment" : "Privacy - Tracking Usage Description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow tracking so the ads you see in Jahon are more relevant. Your searches and saved words stay on your device."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешите отслеживание, чтобы реклама в Jahon была более релевантной. Ваши запросы и сохранённые слова не покидают устройство."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Иҷозат диҳед, ки таблиғот дар Jahon ба шумо мувофиқтар бошад. Ҷустуҷӯҳо ва калимаҳои сабтшудаи шумо дар дастгоҳатон мемонанд."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jahon ilovasidagi reklamalar sizga mosroq bo‘lishi uchun kuzatuvga ruxsat bering. Qidiruvlaringiz va saqlangan so‘zlaringiz qurilmangizda qoladi."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

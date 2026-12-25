@@ -39,11 +39,15 @@ enum PlusProductId: String, CaseIterable, Identifiable {
 /// restoration still recognize every historical product identifier.
 enum StudyPlanOfferPolicy {
     static let offersEnabled = true
-    static func offeredProducts(enabled: Bool = offersEnabled) -> [PlusProductId] {
-        enabled ? [.monthly, .yearly] : []
+    static func offeredProducts(enabled: Bool = offersEnabled,
+                                adsEnabled: Bool = AdConfig.isEnabled) -> [PlusProductId] {
+        guard enabled else { return [] }
+        return adsEnabled ? [.monthly, .yearly, .adFreeMonthly, .adFreeYearly] : [.monthly, .yearly]
     }
-    static func permitsNewPurchase(_ product: PlusProductId, enabled: Bool = offersEnabled) -> Bool {
-        offeredProducts(enabled: enabled).contains(product)
+    static func permitsNewPurchase(_ product: PlusProductId,
+                                   enabled: Bool = offersEnabled,
+                                   adsEnabled: Bool = AdConfig.isEnabled) -> Bool {
+        offeredProducts(enabled: enabled, adsEnabled: adsEnabled).contains(product)
     }
 }
 

@@ -100,6 +100,17 @@ struct PlusPaywallSheetView: View {
                                 purchaseRows([.monthly, .yearly], receipt: receipt)
                             }
 
+                            if AdConfig.isEnabled {
+                                planCard(
+                                    title: AppLanguage.localized("Remove Ads"),
+                                    subtitle: AppLanguage.localized("Ad-free study on one profile."),
+                                    icon: "checkmark.shield"
+                                ) {
+                                    benefit("checkmark.shield", AppLanguage.localized("Study without ads."))
+                                    purchaseRows([.adFreeMonthly, .adFreeYearly], receipt: receipt)
+                                }
+                            }
+
                             planCard(
                                 title: AppLanguage.localized("Free access"),
                                 subtitle: AppLanguage.localized("Core learning stays free."),

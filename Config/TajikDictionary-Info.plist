@@ -18,10 +18,14 @@
 	</array>
 	<key>FirebaseMessagingAutoInitEnabled</key>
 	<false/>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>GADDelayAppMeasurementInit</key>
 	<true/>
 	<key>GADApplicationIdentifier</key>
 	<string>ca-app-pub-3940256099942544~1458002511</string>
+	<key>NSUserTrackingUsageDescription</key>
+	<string>Allow tracking so the ads you see in Jahon are more relevant. Your searches and saved words stay on your device.</string>
 	<key>SKAdNetworkItems</key>
 	<array>
 		<dict>

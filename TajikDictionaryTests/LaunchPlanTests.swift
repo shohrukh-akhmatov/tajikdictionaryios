@@ -20,7 +20,7 @@ final class LaunchPlanTests: XCTestCase {
         let products = try XCTUnwrap(catalog.subscriptionGroups.first?.subscriptions)
         let expected: [PlusProductId: String] = [
             .adFreeMonthly: "0.99", .adFreeYearly: "9.99",
-            .monthly: "1.99", .yearly: "19.99",
+            .monthly: "2.99", .yearly: "29.99",
             .proMonthly: "3.99", .proYearly: "39.99",
         ]
         XCTAssertEqual(Set(products.map(\.productID)), Set(expected.keys.map(\.rawValue)))
@@ -37,11 +37,19 @@ final class LaunchPlanTests: XCTestCase {
         XCTAssertTrue(StudyPlanOfferPolicy.offersEnabled)
         XCTAssertEqual(StudyPlanOfferPolicy.offeredProducts(), [.monthly, .yearly])
         XCTAssertTrue(StudyPlanOfferPolicy.offeredProducts(enabled: false).isEmpty)
+        XCTAssertEqual(
+            StudyPlanOfferPolicy.offeredProducts(enabled: true, adsEnabled: true),
+            [.monthly, .yearly, .adFreeMonthly, .adFreeYearly]
+        )
+        XCTAssertTrue(StudyPlanOfferPolicy.offeredProducts(enabled: false, adsEnabled: true).isEmpty)
         for product in PlusProductId.allCases {
             let isPlus = product == .monthly || product == .yearly
+            let isPlusOrAdFree = isPlus || product == .adFreeMonthly || product == .adFreeYearly
             XCTAssertEqual(StudyPlanOfferPolicy.permitsNewPurchase(product), isPlus)
+            XCTAssertEqual(StudyPlanOfferPolicy.permitsNewPurchase(product, adsEnabled: true), isPlusOrAdFree)
             XCTAssertEqual(StoreKitManager.shared.canPurchase(product, in: .free, adsRemoved: false), isPlus)
             XCTAssertFalse(StudyPlanOfferPolicy.permitsNewPurchase(product, enabled: false))
+            XCTAssertFalse(StudyPlanOfferPolicy.permitsNewPurchase(product, enabled: false, adsEnabled: true))
         }
         XCTAssertEqual(PlusProductId(rawValue: "jahon_pro_monthly")?.plan, .pro)
         XCTAssertEqual(PlusProductId(rawValue: "zabonomuz_plus_family")?.plan, .pro)

@@ -810,6 +810,8 @@ struct NoSuggestionsTextField: UIViewRepresentable {
         field.inputAssistantItem.leadingBarButtonGroups = []
         field.inputAssistantItem.trailingBarButtonGroups = []
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
         field.addTarget(context.coordinator, action: #selector(Coordinator.textDidChange(_:)), for: .editingChanged)
         field.delegate = context.coordinator
         configure(field)
@@ -827,6 +829,27 @@ struct NoSuggestionsTextField: UIViewRepresentable {
         }
         coordinator.updating = false
         coordinator.synchronizeFocus(uiView)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? {
+        let fallbackHeight = ceil((uiView.font?.lineHeight ?? 22) + (borderStyle == .roundedRect ? 14 : 0))
+        let fittedWidth: CGFloat
+        let fittedHeight: CGFloat
+        if AssessmentEditorMeasurementBudget.permitsFullMeasurement(uiView.text ?? "") {
+            let raw = uiView.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+            fittedWidth = raw.width.isFinite && raw.width > 0 ? ceil(raw.width) : 160
+            fittedHeight = raw.height.isFinite && raw.height > 0 ? ceil(raw.height) : fallbackHeight
+        } else {
+            fittedWidth = 160
+            fittedHeight = fallbackHeight
+        }
+        let width: CGFloat
+        if let proposedWidth = proposal.width {
+            width = proposedWidth.isFinite ? max(0, proposedWidth) : proposedWidth
+        } else {
+            width = fittedWidth
+        }
+        return CGSize(width: width, height: fittedHeight)
     }
 
     private func configure(_ field: UITextField) {

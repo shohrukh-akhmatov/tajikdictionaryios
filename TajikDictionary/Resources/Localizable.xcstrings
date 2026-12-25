@@ -1,151 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "This feature is not available right now.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This feature is not available right now."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Эта функция пока недоступна."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ин имконият ҳоло дастрас нест."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu imkoniyat hozircha mavjud emas."
-          }
-        }
-      }
-    },
-    "Daily sentence check limit reached. Try again tomorrow.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Daily sentence check limit reached. Try again tomorrow."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Дневной лимит проверки предложений исчерпан. Попробуйте завтра."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Меъёри ҳаррӯзаи санҷиши ҷумлаҳо ба охир расид. Пагоҳ боз кӯшиш кунед."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunlik gap tekshiruvi limiti tugadi. Ertaga yana urinib ko‘ring."
-          }
-        }
-      }
-    },
-    "Daily writing feedback limit reached. Keep drafting and try again tomorrow.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Daily writing feedback limit reached. Keep drafting and try again tomorrow."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Дневной лимит проверки письма исчерпан. Продолжайте писать и попробуйте завтра."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Меъёри ҳаррӯзаи санҷиши навиштор ба охир расид. Навиштанро идома диҳед ва пагоҳ боз кӯшиш кунед."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Kunlik yozuv tekshiruvi limiti tugadi. Yozishni davom ettiring va ertaga yana urinib ko‘ring."
-          }
-        }
-      }
-    },
-    "Today’s translation limit is reached. Keep reading and try again tomorrow.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today’s translation limit is reached. Keep reading and try again tomorrow."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Дневной лимит переводов исчерпан. Продолжайте читать и попробуйте завтра."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Меъёри тарҷумаҳои имрӯза ба охир расид. Хонданро идома диҳед ва пагоҳ боз кӯшиш кунед."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bugungi tarjima limiti tugadi. O‘qishni davom ettiring va ertaga yana urinib ko‘ring."
-          }
-        }
-      }
-    },
-    "Export is too large. Narrow the list or use the local backup in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export is too large. Narrow the list or use the local backup in Settings."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Экспорт слишком велик. Сузьте список или используйте локальную копию в настройках."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ҳаҷми содирот хеле калон аст. Рӯйхатро маҳдуд кунед ё нусхаи маҳаллиро дар танзимот истифода баред."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eksport hajmi juda katta. Ro‘yxatni qisqartiring yoki sozlamalardagi mahalliy zaxira nusxasidan foydalaning."
-          }
-        }
-      }
-    },
     "" : {
 
     },
@@ -174,267 +29,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : " · Eng uzuni: %@"
-          }
-        }
-      }
-    },
-    "IELTS Academic" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IELTS Academic"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IELTS Academic"
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IELTS Academic"
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IELTS Academic"
-          }
-        }
-      }
-    },
-    "TOEFL Core" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TOEFL Core"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TOEFL Core"
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TOEFL Core"
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TOEFL Core"
-          }
-        }
-      }
-    },
-    "TORFL / work permit" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TORFL / work permit"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ТРКИ / разрешение на работу"
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ТРКИ / иҷозатномаи кор"
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "TRKI / ishlash ruxsatnomasi"
-          }
-        }
-      }
-    },
-    "Intensive practice (%@): deadline passed (0 days left)." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intensive practice (%@): deadline passed (0 days left)."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Интенсивная практика (%@): срок истёк (0 дней)."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Машқи пуршиддат (%@): муҳлат гузашт (0 рӯз монд)."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intensiv mashq (%@): muddat o‘tdi (0 kun qoldi)."
-          }
-        }
-      }
-    },
-    "Intensive practice (%@): deadline passed (0 days left). Clear to set a new plan." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intensive practice (%@): deadline passed (0 days left). Clear to set a new plan."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Интенсивная практика (%@): срок истёк (0 дней). Очистите план, чтобы создать новый."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Машқи пуршиддат (%@): муҳлат гузашт (0 рӯз монд). Нақшаро тоза кунед, то навашро созед."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intensiv mashq (%@): muddat o‘tdi (0 kun qoldi). Yangi reja tuzish uchun uni tozalang."
-          }
-        }
-      }
-    },
-    "Intensive practice plan unavailable. Reopen Learn to try again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intensive practice plan unavailable. Reopen Learn to try again."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "План интенсивной практики недоступен. Откройте раздел «Учёба» заново."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нақшаи машқи пуршиддат дастрас нест. Бахши «Омӯзиш»-ро дубора кушоед."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intensiv mashq rejasi mavjud emas. O‘rganish bo‘limini qayta oching."
-          }
-        }
-      }
-    },
-    "Could not confirm the plan. Check it before retrying." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not confirm the plan. Check it before retrying."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не удалось подтвердить план. Проверьте его перед повторной попыткой."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Тасдиқи нақша муяссар нашуд. Пеш аз кӯшиши дубора онро санҷед."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rejani tasdiqlab bo‘lmadi. Qayta urinishdan oldin uni tekshiring."
-          }
-        }
-      }
-    },
-    "Today's check allowance is unavailable. Your draft remains editable." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Today's check allowance is unavailable. Your draft remains editable."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сегодняшний лимит проверок недоступен. Вы можете продолжать редактировать черновик."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Имкони санҷиши имрӯза дастрас нест. Шумо метавонед таҳрири сиёҳнависро идома диҳед."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bugungi tekshiruv imkoniyati mavjud emas. Qoralamani tahrirlashda davom etishingiz mumkin."
-          }
-        }
-      }
-    },
-    "Today's translation allowance is unavailable." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Today's translation allowance is unavailable."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сегодняшний лимит переводов недоступен."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Имкони тарҷумаи имрӯза дастрас нест."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bugungi tarjima imkoniyati mavjud emas."
           }
         }
       }
@@ -9335,93 +8929,6 @@
         }
       }
     },
-    "Tip: Tap a word below for an instant dictionary lookup." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tip: Tap a word below for an instant dictionary lookup."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Совет: нажмите на слово ниже, чтобы сразу найти его в словаре."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Маслиҳат: калимаи поёнро зер кунед, то онро фавран дар луғат ёбед."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Maslahat: so‘zni lug‘atdan darhol topish uchun quyidagi so‘zga bosing."
-          }
-        }
-      }
-    },
-    "Open the dictionary to save words." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open the dictionary to save words."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Откройте словарь, чтобы сохранять слова."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Барои захира кардани калимаҳо луғатро кушоед."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "So‘zlarni saqlash uchun lug‘atni oching."
-          }
-        }
-      }
-    },
-    "Could not load graded stories." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not load graded stories."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не удалось загрузить адаптированные рассказы."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ҳикояҳои мутобиқшударо бор кардан муяссар нашуд."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Darajaga mos hikoyalarni yuklab bo‘lmadi."
-          }
-        }
-      }
-    },
     "Could not confirm saved change. Please reopen this word." : {
       "localizations" : {
         "en" : {
@@ -9560,6 +9067,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kutubxonadagi oʻzgarish tasdiqlanmadi. Oʻqish boʻlimini qayta oching."
+          }
+        }
+      }
+    },
+    "Could not confirm the plan. Check it before retrying." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not confirm the plan. Check it before retrying."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось подтвердить план. Проверьте его перед повторной попыткой."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тасдиқи нақша муяссар нашуд. Пеш аз кӯшиши дубора онро санҷед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rejani tasdiqlab bo‘lmadi. Qayta urinishdan oldin uni tekshiring."
+          }
+        }
+      }
+    },
+    "Could not load graded stories." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load graded stories."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось загрузить адаптированные рассказы."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ҳикояҳои мутобиқшударо бор кардан муяссар нашуд."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Darajaga mos hikoyalarni yuklab bo‘lmadi."
           }
         }
       }
@@ -10294,6 +9859,35 @@
         }
       }
     },
+    "Daily sentence check limit reached. Try again tomorrow." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daily sentence check limit reached. Try again tomorrow."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дневной лимит проверки предложений исчерпан. Попробуйте завтра."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Меъёри ҳаррӯзаи санҷиши ҷумлаҳо ба охир расид. Пагоҳ боз кӯшиш кунед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunlik gap tekshiruvi limiti tugadi. Ertaga yana urinib ko‘ring."
+          }
+        }
+      }
+    },
     "Daily word goal" : {
       "localizations" : {
         "en" : {
@@ -10346,6 +9940,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kundalik soʻz mashqi"
+          }
+        }
+      }
+    },
+    "Daily writing feedback limit reached. Keep drafting and try again tomorrow." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daily writing feedback limit reached. Keep drafting and try again tomorrow."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дневной лимит проверки письма исчерпан. Продолжайте писать и попробуйте завтра."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Меъёри ҳаррӯзаи санҷиши навиштор ба охир расид. Навиштанро идома диҳед ва пагоҳ боз кӯшиш кунед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunlik yozuv tekshiruvi limiti tugadi. Yozishni davom ettiring va ertaga yana urinib ko‘ring."
           }
         }
       }
@@ -12334,6 +11957,64 @@
         }
       }
     },
+    "Enter a shorter learning plan (up to 120 characters)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a shorter learning plan (up to 120 characters)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите более короткий план обучения (до 120 символов)."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нақшаи кӯтоҳтари омӯзишро ворид кунед (то 120 аломат)."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qisqaroq o‘quv rejasini kiriting (120 belgigacha)."
+          }
+        }
+      }
+    },
+    "Enter an English sentence to check." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter an English sentence to check."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите английское предложение для проверки."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Барои санҷиш ҷумлаеро ба забони англисӣ ворид кунед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tekshirish uchun inglizcha gap kiriting."
+          }
+        }
+      }
+    },
     "Enter English word" : {
       "localizations" : {
         "en" : {
@@ -12420,6 +12101,7 @@
       }
     },
     "Estimate" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -12442,6 +12124,7 @@
       }
     },
     "Estimated words known" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12586,6 +12269,7 @@
       }
     },
     "Everyday Tajik recognized" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12667,64 +12351,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Plus imkoniyatlari va bu telefonda alohida natijalarga ega 3 tagacha profil."
-          }
-        }
-      }
-    },
-    "Your learning plan is unavailable. Reopen You to try again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your learning plan is unavailable. Reopen You to try again."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ваш план обучения недоступен. Откройте раздел «Вы» заново."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нақшаи омӯзишии шумо дастрас нест. Бахши «Шумо»-ро дубора кушоед."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O‘quv rejangiz mavjud emas. «Siz» bo‘limini qayta oching."
-          }
-        }
-      }
-    },
-    "Enter a shorter learning plan (up to 120 characters)." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter a shorter learning plan (up to 120 characters)."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Введите более короткий план обучения (до 120 символов)."
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нақшаи кӯтоҳтари омӯзишро ворид кунед (то 120 аломат)."
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Qisqaroq o‘quv rejasini kiriting (120 belgigacha)."
           }
         }
       }
@@ -13126,6 +12752,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "CSV / Anki eksporti"
+          }
+        }
+      }
+    },
+    "Export is too large. Narrow the list or use the local backup in Settings." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export is too large. Narrow the list or use the local backup in Settings."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экспорт слишком велик. Сузьте список или используйте локальную копию в настройках."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ҳаҷми содирот хеле калон аст. Рӯйхатро маҳдуд кунед ё нусхаи маҳаллиро дар танзимот истифода баред."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eksport hajmi juda katta. Ro‘yxatni qisqartiring yoki sozlamalardagi mahalliy zaxira nusxasidan foydalaning."
           }
         }
       }
@@ -15914,6 +15569,35 @@
         }
       }
     },
+    "IELTS Academic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IELTS Academic"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IELTS Academic"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IELTS Academic"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IELTS Academic"
+          }
+        }
+      }
+    },
     "If–Then Learning Plan" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16246,6 +15930,93 @@
         }
       }
     },
+    "Intensive practice (%@): deadline passed (0 days left)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensive practice (%@): deadline passed (0 days left)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Интенсивная практика (%@): срок истёк (0 дней)."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Машқи пуршиддат (%@): муҳлат гузашт (0 рӯз монд)."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensiv mashq (%@): muddat o‘tdi (0 kun qoldi)."
+          }
+        }
+      }
+    },
+    "Intensive practice (%@): deadline passed (0 days left). Clear to set a new plan." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensive practice (%@): deadline passed (0 days left). Clear to set a new plan."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Интенсивная практика (%@): срок истёк (0 дней). Очистите план, чтобы создать новый."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Машқи пуршиддат (%@): муҳлат гузашт (0 рӯз монд). Нақшаро тоза кунед, то навашро созед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensiv mashq (%@): muddat o‘tdi (0 kun qoldi). Yangi reja tuzish uchun uni tozalang."
+          }
+        }
+      }
+    },
+    "Intensive practice plan unavailable. Reopen Learn to try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensive practice plan unavailable. Reopen Learn to try again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "План интенсивной практики недоступен. Откройте раздел «Учёба» заново."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нақшаи машқи пуршиддат дастрас нест. Бахши «Омӯзиш»-ро дубора кушоед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensiv mashq rejasi mavjud emas. O‘rganish bo‘limini qayta oching."
+          }
+        }
+      }
+    },
     "Interactive Transcript (Tap any word to look up)" : {
       "localizations" : {
         "ru" : {
@@ -16568,6 +16339,7 @@
       }
     },
     "Jahon Pro" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -17702,6 +17474,7 @@
     },
     "Level %lld · %@" : {
       "comment" : "Share card subtitle: XP level number and its title.",
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -19678,6 +19451,7 @@
     },
     "My Tajik progress" : {
       "comment" : "Share card headline when there is no active streak.",
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -20759,35 +20533,6 @@
         }
       }
     },
-    "Not measured · previous audio evidence unavailable" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not measured · previous audio evidence unavailable"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не измерено · нет данных о предыдущем прослушивании"
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Санҷида нашуд · далели шунидани пешина дастрас нест"
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O‘lchanmadi · avvalgi tinglash dalili mavjud emas"
-          }
-        }
-      }
-    },
     "Not measured · not offered" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -20813,6 +20558,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O‘lchanmadi · taklif qilinmadi"
+          }
+        }
+      }
+    },
+    "Not measured · previous audio evidence unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not measured · previous audio evidence unavailable"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не измерено · нет данных о предыдущем прослушивании"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Санҷида нашуд · далели шунидани пешина дастрас нест"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O‘lchanmadi · avvalgi tinglash dalili mavjud emas"
           }
         }
       }
@@ -21958,6 +21732,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Oʻyinni ochish"
+          }
+        }
+      }
+    },
+    "Open the dictionary to save words." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the dictionary to save words."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте словарь, чтобы сохранять слова."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Барои захира кардани калимаҳо луғатро кушоед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "So‘zlarni saqlash uchun lug‘atni oching."
           }
         }
       }
@@ -23213,6 +23016,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ovozni ijro etish"
+          }
+        }
+      }
+    },
+    "Please check a shorter passage." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please check a shorter passage."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверьте более короткий отрывок."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лутфан, матни кӯтоҳтарро санҷед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iltimos, qisqaroq matnni tekshiring."
+          }
+        }
+      }
+    },
+    "Please enter a shorter answer." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please enter a shorter answer."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пожалуйста, введите более короткий ответ."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лутфан, ҷавоби кӯтоҳтар ворид кунед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iltimos, qisqaroq javob kiriting."
           }
         }
       }
@@ -25275,7 +25136,6 @@
       }
     },
     "Refresh" : {
-      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -27146,35 +27006,6 @@
         }
       }
     },
-    "Saved-word practice unavailable" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saved-word practice unavailable"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Тренировка сохранённых слов недоступна"
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Машқи вожаҳои захирашуда дастнорас аст"
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saqlangan soʻzlarni mashq qilish hozircha mavjud emas"
-          }
-        }
-      }
-    },
     "Saved data unavailable" : {
       "localizations" : {
         "en" : {
@@ -27312,6 +27143,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lugʻat identifikatori bilan saqlangan"
+          }
+        }
+      }
+    },
+    "Saved-word practice unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved-word practice unavailable"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тренировка сохранённых слов недоступна"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Машқи вожаҳои захирашуда дастнорас аст"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saqlangan soʻzlarni mashq qilish hozircha mavjud emas"
           }
         }
       }
@@ -28050,6 +27910,7 @@
       }
     },
     "Sentence Dictation Drill · Plus" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -29950,6 +29811,7 @@
       }
     },
     "Start with 5 easy reviews to pick up where you left off." : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -30681,6 +30543,7 @@
       }
     },
     "Subscriptions" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -30703,6 +30566,7 @@
       }
     },
     "Subscriptions & Support" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -31956,6 +31820,7 @@
       }
     },
     "Tested Out" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -32395,6 +32260,64 @@
         }
       }
     },
+    "This feature is not available right now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This feature is not available right now."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта функция пока недоступна."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ин имконият ҳоло дастрас нест."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu imkoniyat hozircha mavjud emas."
+          }
+        }
+      }
+    },
+    "This passage has %lld sentences. Shorten it to fit today’s allowance. No checks were used." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This passage has %lld sentences. Shorten it to fit today’s allowance. No checks were used."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Количество предложений: %lld. Сократите текст до доступного сегодня лимита. Проверки не потрачены."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ин матн %lld ҷумла дорад. Онро кӯтоҳ кунед, то ба меъёри имрӯза мувофиқат кунад. Ягон санҷиш истифода нашуд."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu matnda %lld ta gap bor. Bugungi limitga sig‘ishi uchun uni qisqartiring. Hech qanday tekshiruv sarflanmadi."
+          }
+        }
+      }
+    },
     "This phrase practice is not available for the current profile." : {
       "localizations" : {
         "en" : {
@@ -32650,7 +32573,37 @@
         }
       }
     },
+    "Tip: Tap a word below for an instant dictionary lookup." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tip: Tap a word below for an instant dictionary lookup."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Совет: нажмите на слово ниже, чтобы сразу найти его в словаре."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Маслиҳат: калимаи поёнро зер кунед, то онро фавран дар луғат ёбед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maslahat: so‘zni lug‘atdan darhol topish uchun quyidagi so‘zga bosing."
+          }
+        }
+      }
+    },
     "Tip: Tap any word below for an instant dictionary lookup & save." : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -32788,6 +32741,35 @@
         }
       }
     },
+    "Today's check allowance is unavailable. Your draft remains editable." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's check allowance is unavailable. Your draft remains editable."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сегодняшний лимит проверок недоступен. Вы можете продолжать редактировать черновик."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Имкони санҷиши имрӯза дастрас нест. Шумо метавонед таҳрири сиёҳнависро идома диҳед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bugungi tekshiruv imkoniyati mavjud emas. Qoralamani tahrirlashda davom etishingiz mumkin."
+          }
+        }
+      }
+    },
     "Today's goal" : {
       "localizations" : {
         "en" : {
@@ -32812,6 +32794,93 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bugungi maqsad"
+          }
+        }
+      }
+    },
+    "Today's translation allowance is unavailable." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's translation allowance is unavailable."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сегодняшний лимит переводов недоступен."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Имкони тарҷумаи имрӯза дастрас нест."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bugungi tarjima imkoniyati mavjud emas."
+          }
+        }
+      }
+    },
+    "Today’s translation limit is reached. Keep reading and try again tomorrow." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today’s translation limit is reached. Keep reading and try again tomorrow."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дневной лимит переводов исчерпан. Продолжайте читать и попробуйте завтра."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Меъёри тарҷумаҳои имрӯза ба охир расид. Хонданро идома диҳед ва пагоҳ боз кӯшиш кунед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bugungi tarjima limiti tugadi. O‘qishni davom ettiring va ertaga yana urinib ko‘ring."
+          }
+        }
+      }
+    },
+    "TOEFL Core" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOEFL Core"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOEFL Core"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOEFL Core"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOEFL Core"
           }
         }
       }
@@ -32961,7 +33030,6 @@
     },
     "Topics" : {
       "comment" : "A section header for the list of topics.",
-      "extractionState" : "stale",
       "isCommentAutoGenerated" : true,
       "localizations" : {
         "en" : {
@@ -32986,6 +33054,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mavzular"
+          }
+        }
+      }
+    },
+    "TORFL / work permit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TORFL / work permit"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ТРКИ / разрешение на работу"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ТРКИ / иҷозатномаи кор"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TRKI / ishlash ruxsatnomasi"
           }
         }
       }
@@ -34383,6 +34480,7 @@
       }
     },
     "Upgrade" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -34860,6 +34958,7 @@
       }
     },
     "View" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -34960,6 +35059,7 @@
       }
     },
     "Vocabulary practice estimate" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -38084,6 +38184,35 @@
         }
       }
     },
+    "Your learning plan is unavailable. Reopen You to try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your learning plan is unavailable. Reopen You to try again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваш план обучения недоступен. Откройте раздел «Вы» заново."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нақшаи омӯзишии шумо дастрас нест. Бахши «Шумо»-ро дубора кушоед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O‘quv rejangiz mavjud emas. «Siz» bo‘limini qayta oching."
+          }
+        }
+      }
+    },
     "Your reply…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -38409,122 +38538,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "хонаи калон (katta uy), китоби ман (mening kitobim)"
-          }
-        }
-      }
-    },
-    "Please enter a shorter answer.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Please enter a shorter answer."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Пожалуйста, введите более короткий ответ."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Лутфан, ҷавоби кӯтоҳтар ворид кунед."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Iltimos, qisqaroq javob kiriting."
-          }
-        }
-      }
-    },
-    "Please check a shorter passage.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Please check a shorter passage."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверьте более короткий отрывок."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Лутфан, матни кӯтоҳтарро санҷед."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Iltimos, qisqaroq matnni tekshiring."
-          }
-        }
-      }
-    },
-    "Enter an English sentence to check.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter an English sentence to check."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Введите английское предложение для проверки."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Барои санҷиш ҷумлаеро ба забони англисӣ ворид кунед."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tekshirish uchun inglizcha gap kiriting."
-          }
-        }
-      }
-    },
-    "This passage has %lld sentences. Shorten it to fit today’s allowance. No checks were used.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This passage has %lld sentences. Shorten it to fit today’s allowance. No checks were used."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Количество предложений: %lld. Сократите текст до доступного сегодня лимита. Проверки не потрачены."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ин матн %lld ҷумла дорад. Онро кӯтоҳ кунед, то ба меъёри имрӯза мувофиқат кунад. Ягон санҷиш истифода нашуд."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu matnda %lld ta gap bor. Bugungi limitga sig‘ishi uchun uni qisqartiring. Hech qanday tekshiruv sarflanmadi."
           }
         }
       }

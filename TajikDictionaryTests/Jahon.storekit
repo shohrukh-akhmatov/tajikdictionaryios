@@ -60,16 +60,21 @@
         {
           "adHocOffers": [],
           "codeOffers": [],
-          "displayPrice": "1.99",
+          "displayPrice": "2.99",
           "familyShareable": false,
           "groupNumber": 2,
           "internalID": "420000003",
           "introductoryOffer": null,
           "localizations": [
             {
-              "description": "Online backup, writing, grammar checks and translations.",
-              "displayName": "Jahon Plus monthly",
+              "description": "Ad-free study, unlimited grammar & writing tools.",
+              "displayName": "Jahon Plus Monthly",
               "locale": "en_US"
+            },
+            {
+              "description": "Без рекламы, безлимит грамматики, письма и чтения.",
+              "displayName": "Jahon Plus — 1 месяц",
+              "locale": "ru"
             }
           ],
           "productID": "zabonomuz_plus_monthly",
@@ -82,16 +87,21 @@
         {
           "adHocOffers": [],
           "codeOffers": [],
-          "displayPrice": "19.99",
+          "displayPrice": "29.99",
           "familyShareable": false,
           "groupNumber": 2,
           "internalID": "420000004",
           "introductoryOffer": null,
           "localizations": [
             {
-              "description": "Online backup, writing, grammar checks and translations.",
-              "displayName": "Jahon Plus yearly",
+              "description": "Ad-free study, unlimited grammar & writing tools.",
+              "displayName": "Jahon Plus Yearly",
               "locale": "en_US"
+            },
+            {
+              "description": "Без рекламы, безлимит грамматики, письма и чтения.",
+              "displayName": "Jahon Plus — 1 год",
+              "locale": "ru"
             }
           ],
           "productID": "zabonomuz_plus_yearly",
@@ -111,9 +121,14 @@
           "introductoryOffer": null,
           "localizations": [
             {
-              "description": "Ad-free study for one learner.",
-              "displayName": "Jahon Remove Ads monthly",
+              "description": "Study without banner ads across the entire app.",
+              "displayName": "Remove Ads Monthly",
               "locale": "en_US"
+            },
+            {
+              "description": "Занимайтесь без рекламных баннеров в приложении.",
+              "displayName": "Без рекламы — 1 месяц",
+              "locale": "ru"
             }
           ],
           "productID": "jahon_adfree_monthly",
@@ -133,9 +148,14 @@
           "introductoryOffer": null,
           "localizations": [
             {
-              "description": "Ad-free study for one learner.",
-              "displayName": "Jahon Remove Ads yearly",
+              "description": "Study without banner ads across the entire app.",
+              "displayName": "Remove Ads Yearly",
               "locale": "en_US"
+            },
+            {
+              "description": "Занимайтесь без рекламных баннеров в приложении.",
+              "displayName": "Без рекламы — 1 год",
+              "locale": "ru"
             }
           ],
           "productID": "jahon_adfree_yearly",
