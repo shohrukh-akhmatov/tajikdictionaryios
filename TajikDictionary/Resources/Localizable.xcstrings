@@ -26653,6 +26653,35 @@
         }
       }
     },
+    "Saved-word practice unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved-word practice unavailable"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тренировка сохранённых слов недоступна"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Машқи вожаҳои захирашуда дастнорас аст"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saqlangan soʻzlarni mashq qilish hozircha mavjud emas"
+          }
+        }
+      }
+    },
     "Saved data unavailable" : {
       "localizations" : {
         "en" : {

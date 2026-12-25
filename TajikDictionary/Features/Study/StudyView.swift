@@ -262,6 +262,27 @@ enum StudyClassicOwnedWriter {
     }
 }
 
+/// A mounted classic-study route must prove its exact registered learner, not
+/// merely match a fallback profile returned by the display registry.
+struct StudyClassicMountAdmission {
+    static func admits(_ owner: WordGameMountedOwner, mountedProfileID: String,
+                       activeProfileID: String, registryAdmitted: Bool) -> Bool {
+        registryAdmitted && mountedProfileID.utf8.elementsEqual(owner.profileID.utf8) &&
+            activeProfileID.utf8.elementsEqual(owner.profileID.utf8)
+    }
+
+    @MainActor
+    static func capture(settings: SettingsStore, context: ModelContext,
+                        origin: SavedWordProfileOrigin?) -> WordGameLaunchOrigin? {
+        guard let origin,
+              let captured = WordGameLaunchOrigin.capture(settings: settings, context: context, origin: origin),
+              admits(captured.owner, mountedProfileID: origin.profileID,
+                     activeProfileID: settings.activeProfileId,
+                     registryAdmitted: settings.admitsMountedProfileAuthority(captured.owner)) else { return nil }
+        return captured
+    }
+}
+
 private enum StudyDeck: Hashable {
     case frequency
     case illustrated
@@ -329,9 +350,15 @@ struct StudyView: View {
                             selectDeck(.illustrated, generation: renderedGeneration, visit: renderedVisit)
                         }
                     }
-                    deckPill(title: AppLanguage.localized( "Saved"), active: selectedDeck == .saved) {
-                        selectDeck(.saved, generation: renderedGeneration, visit: renderedVisit)
-                    }
+                    // Saved classic practice remains held until a qualified
+                    // saved-word writer exists. Do not offer a dead-end button.
+                    Label(AppLanguage.localized("Saved-word practice unavailable"), systemImage: "lock")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                        .accessibilityElement(children: .combine)
                     ForEach(topics) { item in
                         deckPill(title: TopicLocalization.displayName(for: item.topic), active: selectedDeck == .topic(item.topic)) {
                             selectDeck(.topic(item.topic), generation: renderedGeneration, visit: renderedVisit)
@@ -519,7 +546,8 @@ struct StudyView: View {
             visible = true
             if !capturedInitialOwner {
                 capturedInitialOwner = true
-                originalOwner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: mountedOrigin)
+                originalOwner = StudyClassicMountAdmission.capture(settings: settings, context: modelContext,
+                                                                   origin: mountedOrigin)?.owner
             }
             visit = UUID()
             beginReload()
@@ -599,7 +627,7 @@ struct StudyView: View {
     private func acceptingCurrentMount() -> WordGameLaunchOrigin? {
         guard visible, visit != nil, scenePhase == .active, UIApplication.shared.applicationState == .active,
               !writeUnconfirmed, !modelContext.hasChanges, let originalOwner,
-              let observed = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
+              let observed = StudyClassicMountAdmission.capture(settings: settings, context: modelContext, origin: mountedOrigin),
               observed.owner == originalOwner else { return nil }
         return observed
     }
@@ -617,7 +645,7 @@ struct StudyView: View {
 
     private func selectDeck(_ deck: StudyDeck, generation expected: UUID, visit expectedVisit: UUID?) {
         guard expected == generation, expectedVisit == visit,
-              deck != selectedDeck, acceptingCurrentMount() != nil else { return }
+              deck != .saved, deck != selectedDeck, acceptingCurrentMount() != nil else { return }
         selectedDeck = deck
         beginReload()
     }
