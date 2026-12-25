@@ -31,6 +31,7 @@ enum DocumentTextExtractor {
     private static let maxEpubFileBytes = 2 * 1024 * 1024
     private static let maxExpandedArchiveBytes = 128 * 1024 * 1024
     private static let maxEntries = 4096
+    private static let maxPDFPages = 4096
     private static let maxNameBytes = 4096
     // Match Android's String length domain without returning a split surrogate.
     private static let maxExtractedChars = 500_000
@@ -41,9 +42,11 @@ enum DocumentTextExtractor {
             let data = try readBounded(from: url, maxBytes: maxArchiveSourceBytes)
             guard let pdf = PDFDocument(data: data) else { throw ReaderDocumentError.cannotReadFile }
             if pdf.isEncrypted && pdf.isLocked { throw ReaderDocumentError.drmProtected }
+            let pageCount = pdf.pageCount
+            try validatePDFPageCount(pageCount)
             var parts: [String] = []
             var units = 0
-            for i in 0..<pdf.pageCount {
+            for i in 0..<pageCount {
                 guard let page = pdf.page(at: i), let text = page.string else {
                     throw ReaderDocumentError.cannotReadFile
                 }
@@ -63,6 +66,13 @@ enum DocumentTextExtractor {
             guard string.utf16.count <= maxExtractedChars else { throw ReaderDocumentError.tooLarge }
             return string
         }
+    }
+
+    /// Text length alone doesn't bound native extraction of blank PDF pages.
+    /// Refuse an oversized page count before asking PDFKit for any page text.
+    static func validatePDFPageCount(_ count: Int) throws {
+        guard count > 0 else { throw ReaderDocumentError.cannotReadFile }
+        guard count <= maxPDFPages else { throw ReaderDocumentError.tooLarge }
     }
 
     /// Read only a local regular file through the same descriptor. A pre-read size
@@ -513,7 +523,7 @@ enum DocumentTextExtractor {
 
     // MARK: - Bounded linear HTML text extraction (no web view or entity resolver)
 
-    private static func stripHtml(_ html: String) throws -> String {
+    static func stripHtml(_ html: String) throws -> String {
         let input = Array(html.utf8)
         var plain: [UInt8] = []
         plain.reserveCapacity(input.count)
@@ -546,12 +556,67 @@ enum DocumentTextExtractor {
             }
             throw ReaderDocumentError.invalidFormat
         }
+        // Match the Android supported names, with exactly one decoding pass.
+        // CDATA is appended literally below; neither decoded output nor text
+        // from a different markup segment is scanned as a second reference.
+        let namedReferences: [String: String] = [
+            "nbsp": " ", "amp": "&", "lt": "<", "gt": ">", "quot": "\"",
+            "apos": "'", "mdash": "—", "ndash": "–", "hellip": "...", "laquo": "«", "raquo": "»"
+        ]
+        func digit(_ byte: UInt8, radix: UInt32) -> UInt32? {
+            let value: UInt32
+            if (48...57).contains(byte) { value = UInt32(byte - 48) }
+            else if (97...102).contains(lower(byte)) { value = UInt32(lower(byte) - 97) + 10 }
+            else { return nil }
+            return value < radix ? value : nil
+        }
+        func reference(at start: Int) throws -> (end: Int, replacement: String)? {
+            let first = start + 1
+            guard first < input.count else { return nil }
+            if input[first] == 35 { // #
+                var cursor = first + 1
+                var radix: UInt32 = 10
+                if cursor < input.count && lower(input[cursor]) == 120 { // x or X
+                    radix = 16
+                    cursor += 1
+                }
+                let digitsStart = cursor
+                var value: UInt32 = 0
+                var overflow = false
+                while cursor < input.count, let next = digit(input[cursor], radix: radix) {
+                    // Continue recognizing the syntax after overflow; only a
+                    // complete numeric reference is an invalid scalar.
+                    if value > (0x10ffff - next) / radix { overflow = true }
+                    else if !overflow { value = value * radix + next }
+                    cursor += 1
+                }
+                guard cursor > digitsStart, cursor < input.count, input[cursor] == 59 else { return nil }
+                guard !overflow, value != 0, let scalar = UnicodeScalar(value) else {
+                    throw ReaderDocumentError.invalidFormat
+                }
+                return (cursor + 1, String(scalar))
+            }
+
+            // Long/unknown names remain literal. No temporary allocation is
+            // needed beyond the longest supported name ("hellip").
+            var end = first
+            while end < input.count, end - first < 6, letter(input[end]) { end += 1 }
+            guard end > first, end < input.count, input[end] == 59,
+                  let replacement = namedReferences[String(decoding: input[first..<end], as: UTF8.self)] else { return nil }
+            return (end + 1, replacement)
+        }
+
         let blockEnds: Set<String> = ["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr"]
         let comment = Array("<!--".utf8)
         let commentEnd = Array("-->".utf8)
         let cdata = Array("<![CDATA[".utf8)
         let cdataEnd = Array("]]>".utf8)
         while i < input.count {
+            if input[i] == 38, let decoded = try reference(at: i) { // &
+                plain.append(contentsOf: decoded.replacement.utf8)
+                i = decoded.end
+                continue
+            }
             guard input[i] == 60, i + 1 < input.count else {
                 plain.append(input[i]); i += 1; continue
             }
@@ -614,15 +679,9 @@ enum DocumentTextExtractor {
             i = end + 1
         }
 
-        guard var text = String(bytes: plain, encoding: .utf8) else { throw ReaderDocumentError.invalidFormat }
-        text = text
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&apos;", with: "'")
+        guard !plain.contains(0), var text = String(bytes: plain, encoding: .utf8) else {
+            throw ReaderDocumentError.invalidFormat
+        }
         text = text.replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
