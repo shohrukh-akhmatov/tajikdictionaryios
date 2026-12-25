@@ -89,6 +89,27 @@ enum LearnOptionsVisitFence {
     }
 }
 
+/// A topic selection can survive its own placement prompt or Classic push,
+/// but never a replacement learner, dictionary repository or study mode.
+struct LearnTopicSelection: Equatable {
+    let request: StudyClassicTopicRequest
+    let topic: String
+
+    func matches(source: GameDeckSource, origin observed: WordGameLaunchOrigin?,
+                 repositoryID observedRepository: ObjectIdentifier?) -> Bool {
+        guard case .topic(let name) = source, let observed, observed == request.origin else { return false }
+        return name.utf8.elementsEqual(topic.utf8) &&
+            observed.owner.profileID.utf8.elementsEqual(request.origin.owner.profileID.utf8) &&
+            observedRepository == request.repositoryID
+    }
+
+    func admitsFresh(source: GameDeckSource, result: StudyClassicTopicResult?,
+                     origin: WordGameLaunchOrigin?, repositoryID: ObjectIdentifier?) -> Bool {
+        matches(source: source, origin: origin, repositoryID: repositoryID) &&
+            result?.request == request && result?.offers(topic) == true
+    }
+}
+
 private struct LearnContent: View {
     var onOpenYou: () -> Void
     let origin: SavedWordProfileOrigin?
@@ -102,7 +123,9 @@ private struct LearnContent: View {
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
     @Query private var grammarProgress: [GrammarTopicProgressRecord]
 
-    @State private var topics: [TopicCount] = []
+    @State private var learnTopicRevision = UUID()
+    @State private var learnTopicResult: StudyClassicTopicResult?
+    @State private var selectedTopicProof: LearnTopicSelection?
     @State private var lexiconStats: LexiconStats = .fallback
     @State private var selectedSource: GameDeckSource = .smartMix
     @State private var activeGame: WordGameLaunchReceipt?
@@ -156,6 +179,7 @@ private struct LearnContent: View {
 
     private func runGuarded(_ action: @escaping () -> Void) {
         guard let renderedOwner = currentLaunchOrigin else { return }
+        retireLearnTopicSelection()
         if settings.activeProfile.isChild {
             guard pendingAdultAction == nil else { return }
             pendingAdultAction = PendingAdultAction {
@@ -197,14 +221,14 @@ private struct LearnContent: View {
 
     private var renderedClassicStudyReceipt: StudyClassicLaunchReceipt? {
         guard showLearningOptions, classicForeground, classicStudyLaunch == nil, !classicOtherPresentation,
-              let parentVisit = gradedReaderParentVisit, let current = classicCurrentOrigin,
+              selectedTopicSourceCurrent, let parentVisit = gradedReaderParentVisit, let current = classicCurrentOrigin,
               let repository else { return nil }
         return .init(origin: current, repositoryID: ObjectIdentifier(repository), parentVisit: parentVisit,
                      sourceRevision: classicSourceRevision, source: selectedSource)
     }
 
     private func openClassicStudy(_ receipt: StudyClassicLaunchReceipt?) {
-        guard classicStudyLaunch == nil, let receipt,
+        guard classicStudyLaunch == nil, selectedTopicSourceCurrent, let receipt,
               receipt.admitsTap(parentVisit: gradedReaderParentVisit, sourceRevision: classicSourceRevision,
                                 source: selectedSource, origin: classicCurrentOrigin,
                                 repositoryID: repository.map { ObjectIdentifier($0) }, foreground: classicForeground,
@@ -216,7 +240,8 @@ private struct LearnContent: View {
     private func admitClassicStudyMount(_ receipt: StudyClassicLaunchReceipt) -> Bool {
         // A NavigationStack push normally makes the parent disappear. Check
         // the pending one-time receipt and current authority, not parent visibility.
-        guard receipt.admitsInitialMount(pending: classicStudyLaunch, mountedID: classicStudyMountedID,
+        guard frozenTopicSourceCurrent,
+              receipt.admitsInitialMount(pending: classicStudyLaunch, mountedID: classicStudyMountedID,
                                         sourceRevision: classicSourceRevision, source: selectedSource,
                                         origin: classicCurrentOrigin,
                                         repositoryID: repository.map { ObjectIdentifier($0) },
@@ -228,6 +253,8 @@ private struct LearnContent: View {
 
     private func setLearningOptionsVisible(_ visible: Bool) {
         guard showLearningOptions != visible else { return }
+        // Leaving or reopening Advanced never revives its former topic choice.
+        retireLearnTopicSelection()
         gradedReaderParentVisit = LearnOptionsVisitFence.afterToggle(current: showLearningOptions,
             requested: visible, visit: gradedReaderParentVisit)
         showLearningOptions = visible
@@ -239,12 +266,107 @@ private struct LearnContent: View {
     }
 
     private func selectTrainingSource(_ source: GameDeckSource) {
+        switch source {
+        case .topic: break // Topic caller already captured the exact offered row.
+        default: selectedTopicProof = nil
+        }
         if !StudyClassicLaunchReceipt.sameSource(selectedSource, source) {
             // Retire even an away-and-back selection before another render.
             classicSourceRevision = UUID()
             retireUnmountedClassicStudy()
         }
         selectedSource = source
+    }
+
+    // A fresh action must use the exact topic list published for this
+    // foreground options visit. Only an already admitted, specific child
+    // presentation may use the frozen selection after its parent disappears.
+    private var selectedTopicSourceCurrent: Bool {
+        guard case .topic = selectedSource else { return true }
+        guard frozenTopicSourceCurrent, let proof = selectedTopicProof else { return false }
+        return proof.admitsFresh(source: selectedSource, result: currentLearnTopicResult,
+                                 origin: classicCurrentOrigin, repositoryID: repository.map { ObjectIdentifier($0) })
+    }
+
+    private var frozenTopicSourceCurrent: Bool {
+        guard case .topic = selectedSource else { return true }
+        guard showLearningOptions, classicForeground else { return false }
+        return selectedTopicProof?.matches(source: selectedSource, origin: classicCurrentOrigin,
+                                           repositoryID: repository.map { ObjectIdentifier($0) }) == true
+    }
+
+    private var foreignTopicPresentation: Bool {
+        showProfileSwitcher || showAddProfileSheet || showParentGate || activeGame != nil ||
+            placementLaunch != nil || showListening || showReader || showSentenceCheck ||
+            showWritingStudio || showPronunciationLab || showFluencySprint ||
+            gradedPresentationID != nil || showGradedReader
+    }
+
+    private var ownsAdmittedTopicPresentation: Bool {
+        guard case .topic = selectedSource, frozenTopicSourceCurrent, !foreignTopicPresentation else { return false }
+        if let classic = classicStudyLaunch {
+            return !classicOtherPresentation && classic.sourceRevision == classicSourceRevision &&
+                StudyClassicLaunchReceipt.sameSource(classic.source, selectedSource) &&
+                classic.matchesMount(origin: classicCurrentOrigin, repositoryID: repository.map { ObjectIdentifier($0) })
+        }
+        if let prompt = pendingTrainingLaunch, let proof = prompt.topicProof {
+            return proof == selectedTopicProof &&
+                proof.matches(source: prompt.training.source, origin: classicCurrentOrigin,
+                              repositoryID: repository.map { ObjectIdentifier($0) })
+        }
+        return false
+    }
+
+    private func retireLearnTopicSelection() {
+        learnTopicRevision = UUID()
+        learnTopicResult = nil
+        if let prompt = pendingTrainingLaunch, case .topic = prompt.training.source {
+            pendingTrainingLaunch = nil
+            showTrainingPlacementPrompt = false
+        }
+        if case .topic = selectedSource {
+            selectTrainingSource(.smartMix)
+        } else {
+            selectedTopicProof = nil
+        }
+    }
+
+    private var currentLearnTopicRequest: StudyClassicTopicRequest? {
+        guard showLearningOptions, classicForeground, !gradedCompetingPresentation,
+              let visit = gradedReaderParentVisit, let current = classicCurrentOrigin, let repository else { return nil }
+        return .init(revision: learnTopicRevision, visit: visit, origin: current,
+                     repositoryID: ObjectIdentifier(repository))
+    }
+
+    private func admitsLearnTopicRequest(_ request: StudyClassicTopicRequest) -> Bool {
+        guard let current = currentLearnTopicRequest else { return false }
+        return request.matches(revision: current.revision, visit: current.visit, origin: current.origin,
+                               repositoryID: current.repositoryID)
+    }
+
+    private var currentLearnTopicResult: StudyClassicTopicResult? {
+        guard let learnTopicResult, admitsLearnTopicRequest(learnTopicResult.request) else { return nil }
+        return learnTopicResult
+    }
+
+    private func retryLearnTopics(_ request: StudyClassicTopicRequest) {
+        guard case .failed(let current)? = currentLearnTopicResult, current == request else { return }
+        learnTopicRevision = UUID()
+        learnTopicResult = nil
+    }
+
+    private func reloadLearnTopics(_ request: StudyClassicTopicRequest?) async {
+        guard !Task.isCancelled, let request, admitsLearnTopicRequest(request), let repository else { return }
+        do {
+            let rows = try await repository.topics(mode: request.origin.mode)
+            guard !Task.isCancelled, admitsLearnTopicRequest(request) else { return }
+            learnTopicResult = StudyClassicTopicResult.validated(request, rows: rows)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, admitsLearnTopicRequest(request) else { return }
+            learnTopicResult = .failed(request)
+        }
     }
 
     private var gradedCompetingPresentation: Bool {
@@ -278,6 +400,7 @@ private struct LearnContent: View {
     private func openGradedReader(_ rendered: GradedReaderParentScope?) {
         let current = gradedParentScope
         guard let rendered, rendered == current, gradedPresentationID == nil else { return }
+        retireLearnTopicSelection()
         let id = UUID()
         gradedLaunchReceipt = rendered.receipt(current: current, id: id)
         gradedPublicReceipt = rendered.publicReceipt(current: current, id: id)
@@ -291,6 +414,7 @@ private struct LearnContent: View {
         let elapsed = Date().timeIntervalSince1970 - settings.lastProfileSwitchEpoch
         if settings.studyPlan == .pro && settings.askWhoIsLearning &&
             elapsed > LearnerProfile.whoIsLearningCooldownSeconds {
+            retireLearnTopicSelection()
             showProfileSwitcher = true
             return true
         }
@@ -300,6 +424,7 @@ private struct LearnContent: View {
     private struct TrainingPlacementPrompt: Equatable {
         let training: WordGameLaunchReceipt
         let placement: SettingsStore.PracticeCheckLaunchReceipt
+        let topicProof: LearnTopicSelection?
     }
 
     private var renderedPlacementReceipt: SettingsStore.PracticeCheckLaunchReceipt? {
@@ -307,13 +432,18 @@ private struct LearnContent: View {
     }
 
     private var renderedTrainingReceipt: WordGameLaunchReceipt? {
-        currentLaunchOrigin?.receipt(source: selectedSource, roundSize: activeRoundSize, isStarterRound: completedRounds == 0)
+        guard selectedTopicSourceCurrent else { return nil }
+        return currentLaunchOrigin?.receipt(source: selectedSource, roundSize: activeRoundSize, isStarterRound: completedRounds == 0)
+    }
+
+    private func trainingReceiptMatchesCurrentSource(_ receipt: WordGameLaunchReceipt) -> Bool {
+        StudyClassicLaunchReceipt.sameSource(receipt.source, selectedSource) && receipt.roundSize == activeRoundSize
+            && receipt.isStarterRound == (completedRounds == 0)
+            && receipt.isCurrent(settings: settings, context: modelContext, mountedOrigin: origin)
     }
 
     private func currentTrainingReceipt(_ receipt: WordGameLaunchReceipt) -> Bool {
-        receipt.source == selectedSource && receipt.roundSize == activeRoundSize
-            && receipt.isStarterRound == (completedRounds == 0)
-            && receipt.isCurrent(settings: settings, context: modelContext, mountedOrigin: origin)
+        selectedTopicSourceCurrent && trainingReceiptMatchesCurrentSource(receipt)
     }
 
     private func shouldOfferPlacement(_ receipt: WordGameLaunchReceipt) -> Bool {
@@ -331,18 +461,27 @@ private struct LearnContent: View {
             guard let placementReceipt,
                   settings.isCurrentPracticeCheckLaunch(placementReceipt, owningContext: modelContext,
                                                         mountedOrigin: origin) else { return }
-            pendingTrainingLaunch = TrainingPlacementPrompt(training: receipt, placement: placementReceipt)
+            pendingTrainingLaunch = TrainingPlacementPrompt(training: receipt, placement: placementReceipt,
+                                                            topicProof: selectedTopicProof)
             showTrainingPlacementPrompt = true
         } else {
+            // The exact WordGame receipt is already admitted; the parent
+            // must not retain its old topic selection for a later launch.
+            retireLearnTopicSelection()
             activeGame = receipt
         }
     }
 
     private func currentTrainingPrompt(_ prompt: TrainingPlacementPrompt) -> Bool {
-        activeGame == nil && placementLaunch == nil && pendingTrainingLaunch == prompt
-            && currentTrainingReceipt(prompt.training) && prompt.training.origin.mode.supportsEnglishPractice
-            && settings.isCurrentPracticeCheckLaunch(prompt.placement, owningContext: modelContext, mountedOrigin: origin)
-            && settings.placementLevel == nil && !showProfileSwitcher
+        guard activeGame == nil, placementLaunch == nil, pendingTrainingLaunch == prompt,
+              trainingReceiptMatchesCurrentSource(prompt.training), prompt.training.origin.mode.supportsEnglishPractice,
+              settings.isCurrentPracticeCheckLaunch(prompt.placement, owningContext: modelContext, mountedOrigin: origin),
+              settings.placementLevel == nil, !showProfileSwitcher else { return false }
+        guard case .topic = prompt.training.source else { return true }
+        guard frozenTopicSourceCurrent, !foreignTopicPresentation, let proof = prompt.topicProof,
+              proof == selectedTopicProof else { return false }
+        return proof.matches(source: prompt.training.source, origin: classicCurrentOrigin,
+                             repositoryID: repository.map { ObjectIdentifier($0) })
     }
 
     private var weakWordsCount: Int {
@@ -381,6 +520,7 @@ private struct LearnContent: View {
                     AppCard {
                         VStack(spacing: 0) {
                             Button {
+                                retireLearnTopicSelection()
                                 showListening = true
                             } label: {
                                 HStack(spacing: 12) {
@@ -420,6 +560,7 @@ private struct LearnContent: View {
                             Divider().padding(.horizontal, 14)
 
                             Button {
+                                retireLearnTopicSelection()
                                 showSentenceCheck = true
                             } label: {
                                 labRow(icon: "text.badge.checkmark", color: .teal,
@@ -430,6 +571,7 @@ private struct LearnContent: View {
                             Divider().padding(.horizontal, 14)
 
                             Button {
+                                retireLearnTopicSelection()
                                 showWritingStudio = true
                             } label: {
                                 labRow(
@@ -445,6 +587,7 @@ private struct LearnContent: View {
                             Divider().padding(.horizontal, 14)
 
                             Button {
+                                retireLearnTopicSelection()
                                 showPronunciationLab = true
                             } label: {
                                 labRow(
@@ -459,6 +602,7 @@ private struct LearnContent: View {
                             Divider().padding(.horizontal, 14)
 
                             Button {
+                                retireLearnTopicSelection()
                                 showFluencySprint = true
                             } label: {
                                 labRow(
@@ -473,6 +617,7 @@ private struct LearnContent: View {
                             Divider().padding(.horizontal, 14)
 
                             Button {
+                                retireLearnTopicSelection()
                                 showReader = true
                             } label: {
                                 HStack(spacing: 12) {
@@ -513,6 +658,7 @@ private struct LearnContent: View {
                                 guard addProfileLaunch == nil, pendingAdultAction == nil,
                                       let request = renderedSwitches[targetId], settings.isCurrentProfileSwitch(request)
                                 else { return }
+                                retireLearnTopicSelection()
                                 if request.needsParent {
                                     guard pendingAdultAction == nil else { return }
                                     pendingAdultAction = PendingAdultAction {
@@ -528,6 +674,7 @@ private struct LearnContent: View {
                             onAddProfile: {
                                 guard addProfileLaunch == nil, pendingAdultAction == nil,
                                       let original = renderedAdd, settings.isCurrentProfileEditor(original) else { return }
+                                retireLearnTopicSelection()
                                 addProfileLaunch = ProfileEditorLaunch(receipt: original)
                                 showAddProfileSheet = true
                             }
@@ -545,7 +692,8 @@ private struct LearnContent: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let renderedLearnTopicRequest = currentLearnTopicRequest
+        return NavigationStack {
             ScrollView {
                 if originIsCurrent {
                     VStack(alignment: .leading, spacing: 16) {
@@ -596,11 +744,20 @@ private struct LearnContent: View {
                     ) {
                         runGuarded { showProfileSwitcher = true }
                     }
-                    HeaderProfileActions(onOpenYou: onOpenYou)
+                    HeaderProfileActions(onOpenYou: {
+                        retireLearnTopicSelection()
+                        onOpenYou()
+                    })
                 }
             }
-            .onAppear { if gradedReaderParentVisit == nil { gradedReaderParentVisit = UUID() } }
+            .onAppear {
+                if !ownsAdmittedTopicPresentation { retireLearnTopicSelection() }
+                if gradedReaderParentVisit == nil { gradedReaderParentVisit = UUID() }
+            }
             .onDisappear {
+                // A normal Classic push can make its parent disappear before
+                // the admitted child mounts; keep only that pending receipt.
+                if !ownsAdmittedTopicPresentation { retireLearnTopicSelection() }
                 retireUnmountedPublicGraded()
                 gradedReaderParentVisit = nil
             }
@@ -610,7 +767,9 @@ private struct LearnContent: View {
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
             .onChange(of: gradedOtherPresentation) { _, _ in
-                // Our own cover is the authorized presentation, not a competitor.
+                // Preserve only an already admitted placement prompt/Classic
+                // route. A foreign presentation retires topic selection.
+                if !ownsAdmittedTopicPresentation { retireLearnTopicSelection() }
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
@@ -618,21 +777,27 @@ private struct LearnContent: View {
                 if otherPresented { retireUnmountedClassicStudy() }
             }
             .onChange(of: currentLaunchOrigin) { _, _ in
+                retireLearnTopicSelection()
                 retireUnmountedClassicStudy()
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
             .onChange(of: repository.map { ObjectIdentifier($0) }) { _, _ in
+                retireLearnTopicSelection()
                 retireUnmountedClassicStudy()
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
             .onChange(of: gradedScenePhase) { _, phase in
-                if phase != .active { retireUnmountedClassicStudy() }
+                if phase != .active {
+                    retireLearnTopicSelection()
+                    retireUnmountedClassicStudy()
+                }
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retireLearnTopicSelection()
                 retireUnmountedClassicStudy()
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
@@ -640,14 +805,13 @@ private struct LearnContent: View {
             .task(id: settings.practiceSessionID) {
                 _ = showWhoIsLearningIfNeeded()
                 guard let captured = currentLaunchOrigin else { return }
-                topics = []
-                let loadedTopics = (try? await repository?.topics(mode: captured.mode)) ?? []
-                guard !Task.isCancelled, captured.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
                 let loadedStats = (try? await repository?.lexiconStats()) ?? .fallback
                 guard !Task.isCancelled, captured.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
-                topics = loadedTopics
                 lexiconStats = loadedStats
                 syncActiveProfileStats()
+            }
+            .task(id: renderedLearnTopicRequest) {
+                await reloadLearnTopics(renderedLearnTopicRequest)
             }
             .onChange(of: settings.practiceSessionID) { _, _ in
                 if let receipt = pendingTrainingLaunch, !currentTrainingPrompt(receipt) {
@@ -735,17 +899,20 @@ private struct LearnContent: View {
                 Button(AppLanguage.localized("Check my level")) {
                     guard currentTrainingPrompt(prompt) else { return }
                     pendingTrainingLaunch = nil
+                    retireLearnTopicSelection()
                     placementLaunch = prompt.placement
                 }
                 Button(AppLanguage.localized("Start from the beginning")) {
                     guard currentTrainingPrompt(prompt) else { return }
                     pendingTrainingLaunch = nil
+                    retireLearnTopicSelection()
                     skippedPlacementSessionID = prompt.training.origin.practiceSessionID
                     activeGame = prompt.training
                 }
                 Button(AppLanguage.localized("Cancel"), role: .cancel) {
                     if pendingTrainingLaunch == prompt {
                         pendingTrainingLaunch = nil
+                        retireLearnTopicSelection()
                     }
                 }
             } message: { _ in
@@ -759,7 +926,10 @@ private struct LearnContent: View {
                     .id(receipt.id)
             }
             .onChange(of: classicStudyLaunch?.id) { _, newID in
-                if newID == nil { classicStudyMountedID = nil }
+                if newID == nil {
+                    classicStudyMountedID = nil
+                    retireLearnTopicSelection()
+                }
             }
         }
     }
@@ -1054,8 +1224,24 @@ private struct LearnContent: View {
                             if !favorites.isEmpty {
                                 deckChip(title: AppLanguage.localized( "Saved"), source: .saved)
                             }
-                            ForEach(topics) { item in
-                                deckChip(title: TopicLocalization.displayName(for: item.topic), source: .topic(item.topic))
+                            if let result = currentLearnTopicResult {
+                                switch result {
+                                case .loaded(let request, let topics):
+                                    ForEach(topics) { item in
+                                        deckChip(title: TopicLocalization.displayName(for: item.topic),
+                                                 source: .topic(item.topic), topicRequest: request)
+                                    }
+                                case .failed(let request):
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(AppLanguage.localized("Could not load practice topics."))
+                                            .font(.caption)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                        Button(AppLanguage.localized("Retry")) { retryLearnTopics(request) }
+                                            .buttonStyle(.adaptiveBordered)
+                                    }
+                                }
+                            } else if currentLearnTopicRequest != nil {
+                                ProgressView().accessibilityLabel(AppLanguage.localized("Topics"))
                             }
                         }
                     }
@@ -1135,6 +1321,7 @@ private struct LearnContent: View {
                   currentTrainingReceipt(receipt), receipt.origin.mode.supportsEnglishPractice,
                   settings.isCurrentPracticeCheckLaunch(placementReceipt, owningContext: modelContext, mountedOrigin: origin),
                   !settings.hasCompletedPlacement, !showProfileSwitcher else { return }
+            retireLearnTopicSelection()
             placementLaunch = placementReceipt
         } label: {
             HStack(spacing: 12) {
@@ -1351,6 +1538,7 @@ private struct LearnContent: View {
                                       admitsExamPresentation(origin: renderedOrigin, visit: renderedVisit,
                                                              accessActivation: renderedAccess),
                                       renderedSize == activeRoundSize, renderedStarter == (completedRounds == 0) else { return }
+                                retireLearnTopicSelection()
                                 activeGame = renderedOrigin.receipt(source: .examPack(tag: pack.exam.rawValue, label: label),
                                                                     roundSize: renderedSize, isStarterRound: renderedStarter)
                             } label: {
@@ -1418,12 +1606,18 @@ private struct LearnContent: View {
         }
     }
 
-    private func deckChip(title: String, source: GameDeckSource) -> some View {
-        let active = selectedSource == source
+    private func deckChip(title: String, source: GameDeckSource,
+                          topicRequest: StudyClassicTopicRequest? = nil) -> some View {
+        let active = StudyClassicLaunchReceipt.sameSource(selectedSource, source)
         let renderedOrigin = currentLaunchOrigin
         return Button {
             guard let renderedOrigin,
                   renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
+            if case .topic(let topic) = source {
+                guard let topicRequest, let result = currentLearnTopicResult,
+                      result.request == topicRequest, result.offers(topic) else { return }
+                selectedTopicProof = .init(request: topicRequest, topic: topic)
+            }
             pendingTrainingLaunch = nil
             showTrainingPlacementPrompt = false
             selectTrainingSource(source)

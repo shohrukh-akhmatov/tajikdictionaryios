@@ -129,4 +129,54 @@ final class StudyClassicLaunchReceiptTests: XCTestCase {
                                                                           .init(topic: "café", count: 2)]), failure)
     }
 
+
+    func testLearnTopicSelectionSurvivesItsOwnPresentationButNotOwnerOrRepositoryChange() {
+        let request = StudyClassicTopicRequest(revision: revision, visit: visit, origin: origin(mode: .uzEn),
+            repositoryID: ObjectIdentifier(objects[3]))
+        let proof = LearnTopicSelection(request: request, topic: "cafe\u{301}")
+        func matches(_ source: GameDeckSource, observed: WordGameLaunchOrigin? = nil,
+                     repository: Int = 3) -> Bool {
+            proof.matches(source: source, origin: observed ?? origin(mode: .uzEn),
+                          repositoryID: ObjectIdentifier(objects[repository]))
+        }
+        XCTAssertTrue(matches(.topic("cafe\u{301}")))
+        XCTAssertFalse(matches(.topic("café")))
+        XCTAssertFalse(matches(.topic("other")))
+        XCTAssertFalse(matches(.smartMix))
+        XCTAssertFalse(matches(.topic("cafe\u{301}"), observed: origin(mode: .tjEn)))
+        XCTAssertFalse(matches(.topic("cafe\u{301}"), observed: origin(profile: "other", mode: .uzEn)))
+        XCTAssertFalse(matches(.topic("cafe\u{301}"), observed: origin(epoch: UUID(), mode: .uzEn)))
+        XCTAssertFalse(matches(.topic("cafe\u{301}"), observed: origin(sessionOverride: UUID(), mode: .uzEn)))
+        XCTAssertFalse(matches(.topic("cafe\u{301}"), repository: 4))
+        XCTAssertFalse(proof.matches(source: .topic("cafe\u{301}"), origin: nil,
+                                     repositoryID: ObjectIdentifier(objects[3])))
+    }
+
+
+    func testFreshLearnTopicCannotAdoptAReplacementOptionsVisitOrRetry() {
+        let selectedOrigin = origin(mode: .uzEn)
+        let repository = ObjectIdentifier(objects[3])
+        let request = StudyClassicTopicRequest(revision: revision, visit: visit, origin: selectedOrigin,
+                                               repositoryID: repository)
+        let selection = LearnTopicSelection(request: request, topic: "topic")
+        let row = TopicCount(topic: "topic", count: 2)
+        func admits(_ result: StudyClassicTopicResult?) -> Bool {
+            selection.admitsFresh(source: .topic("topic"), result: result,
+                                  origin: selectedOrigin, repositoryID: repository)
+        }
+        XCTAssertTrue(admits(.loaded(request, [row])))
+        XCTAssertFalse(admits(nil))
+        XCTAssertFalse(admits(.failed(request)))
+        XCTAssertFalse(admits(.loaded(request, [])))
+        let reopened = StudyClassicTopicRequest(revision: revision, visit: UUID(), origin: selectedOrigin,
+                                                repositoryID: repository)
+        let retried = StudyClassicTopicRequest(revision: UUID(), visit: visit, origin: selectedOrigin,
+                                               repositoryID: repository)
+        XCTAssertFalse(admits(.loaded(reopened, [row])))
+        XCTAssertFalse(admits(.loaded(retried, [row])))
+        // Only a previously admitted child/prompt uses the narrower frozen
+        // proof, which does not mint a fresh parent visit.
+        XCTAssertTrue(selection.matches(source: .topic("topic"), origin: selectedOrigin, repositoryID: repository))
+    }
+
 }
