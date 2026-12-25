@@ -383,4 +383,62 @@ final class FirebaseAuthAdmissionTests: XCTestCase {
         let after = await client.privateTransportStateCountForTesting()
         XCTAssertEqual(after, before)
     }
+
+    func testApprovedRTDBOriginPinsEuropeWest1AndNarrowChildPaths() {
+        let good = "https://zabonomuz-default-rtdb.europe-west1.firebasedatabase.app"
+        XCTAssertEqual(FirebaseProjectConfig.approvedRTDBOrigin(good)?.absoluteString, good)
+        XCTAssertEqual(FirebaseProjectConfig.approvedRTDBOrigin(good + "/")?.absoluteString, good)
+        for bad in [
+            "",
+            "http://zabonomuz-default-rtdb.europe-west1.firebasedatabase.app",
+            "https://zabonomuz-default-rtdb.firebaseio.com",
+            "https://zabonomuz-default-rtdb.asia-southeast1.firebasedatabase.app",
+            good + ":443",
+            good + "/live",
+            good + "?x=1",
+            good + "#x",
+        ] {
+            XCTAssertNil(FirebaseProjectConfig.approvedRTDBOrigin(bad), bad)
+        }
+        XCTAssertNotNil(FirebaseProjectConfig.approvedRTDBLiveChildURL(base: good, matchId: "match-1", child: "h", idToken: "tok"))
+        XCTAssertNotNil(FirebaseProjectConfig.approvedRTDBLiveChildURL(base: good, matchId: "match-1", child: "last", idToken: "tok"))
+        XCTAssertNil(FirebaseProjectConfig.approvedRTDBLiveChildURL(base: good, matchId: "match-1", child: "used", idToken: "tok"))
+        XCTAssertNil(FirebaseProjectConfig.approvedRTDBLiveChildURL(base: "https://zabonomuz-default-rtdb.firebaseio.com", matchId: "match-1", child: "h", idToken: "tok"))
+    }
+
+    func testClientSyncBudgetEnforces900KbCapAnd5MinCooldown() {
+        let now: TimeInterval = 1_000_000
+        XCTAssertNil(SupabaseSyncClient.validateClientSyncPushBudget(payloadBytes: 120, lastPushAt: nil, now: now))
+        XCTAssertNil(SupabaseSyncClient.validateClientSyncPushBudget(payloadBytes: 900_000, lastPushAt: now - 300, now: now))
+        XCTAssertEqual(SupabaseSyncClient.validateClientSyncPushBudget(payloadBytes: 0, lastPushAt: nil, now: now), "PAYLOAD_TOO_LARGE")
+        XCTAssertEqual(SupabaseSyncClient.validateClientSyncPushBudget(payloadBytes: 900_001, lastPushAt: nil, now: now), "PAYLOAD_TOO_LARGE")
+        XCTAssertEqual(SupabaseSyncClient.validateClientSyncPushBudget(payloadBytes: 120, lastPushAt: now - 299, now: now), "SYNC_COOLDOWN_ACTIVE")
+    }
+
+    func testParseMatchDictCapturesV1GenerationRevisionLexiconAndChampWeek() {
+        let dict: [String: Any] = [
+            "g": "gen-ios-1",
+            "r": 12,
+            "lv": "lex-v2",
+            "champWeek": "2026-W52",
+            "l": "en",
+            "f": "classic",
+            "tp": "per_turn_45s",
+            "p1": "u1",
+            "p2": "u2",
+            "st": "active",
+            "turn": "u2",
+            "seq": 3,
+            "req": "t",
+            "minL": 2,
+            "dl": 1_766_172_050_000,
+            "l1": 3,
+            "l2": 3,
+        ]
+        let match = SupabaseSyncClient.parseMatchDict(dict, fallbackId: "match-ios-1")
+        XCTAssertEqual(match?.generation, "gen-ios-1")
+        XCTAssertEqual(match?.revision, 12)
+        XCTAssertEqual(match?.lexiconVersion, "lex-v2")
+        XCTAssertEqual(match?.champWeek, "2026-W52")
+    }
 }

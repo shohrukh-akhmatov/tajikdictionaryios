@@ -6,6 +6,40 @@ struct FirebaseProjectConfig: Sendable, Equatable {
     static let approvedBundleID = "tj.tajikdictionary"
     static let approvedRegion = "europe-west1"
     static let approvedCallableOrigin = "https://\(approvedRegion)-\(approvedProjectID).cloudfunctions.net"
+    static let approvedRTDBSuffix = ".europe-west1.firebasedatabase.app"
+
+    static func approvedRTDBOrigin(_ raw: String) -> URL? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        guard !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
+              components.scheme?.lowercased() == "https",
+              components.user == nil,
+              components.password == nil,
+              components.port == nil,
+              components.query == nil,
+              components.fragment == nil,
+              components.path.isEmpty || components.path == "/",
+              let host = components.host?.lowercased(),
+              host.hasSuffix(approvedRTDBSuffix),
+              host.count > approvedRTDBSuffix.count else {
+            return nil
+        }
+        return URL(string: "https://\(host)")
+    }
+
+    static func approvedRTDBLiveChildURL(base: String, matchId: String, child: String, idToken: String) -> URL? {
+        guard let origin = approvedRTDBOrigin(base),
+              ["h", "last", "rematch"].contains(child),
+              !matchId.isEmpty, matchId.utf8.count <= 128,
+              matchId.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95 || $0 == 58 || $0 == 45 }),
+              !idToken.isEmpty else {
+            return nil
+        }
+        var parts = URLComponents(url: origin.appendingPathComponent("live/\(matchId)/\(child).json"), resolvingAgainstBaseURL: false)
+        parts?.queryItems = [URLQueryItem(name: "auth", value: idToken)]
+        return parts?.url
+    }
 
     var matchesApprovedProject: Bool {
         projectId == Self.approvedProjectID && bundleId == Self.approvedBundleID
@@ -119,6 +153,8 @@ struct FirebaseCallableAdmission: Sendable {
     // Must atomically compare the current generation and save the secure
     // credential. False means no confirmed write, never authorization to sign up.
     let persistRefreshToken: @Sendable (String) -> Bool
+    var ownerEpoch: String? = nil
+    var appCheckToken: (@Sendable () -> String?)? = nil
 
     var isAdmitted: Bool {
         binding.projectID == FirebaseProjectConfig.approvedProjectID
@@ -170,14 +206,18 @@ enum FirebaseHTTPTransport {
     private static let session = URLSession(configuration: .ephemeral,
                                             delegate: FirebaseNoRedirectDelegate(), delegateQueue: nil)
 
-    static func data(for request: URLRequest,
-                     admit: @Sendable () -> Bool = { true }) async -> Data? {
-        guard !Task.isCancelled, admit(), let target = request.url else { return nil }
+    static func dataWithStatus(for request: URLRequest,
+                               admit: @Sendable () -> Bool = { true }) async -> (data: Data?, statusCode: Int) {
+        guard !Task.isCancelled, admit(), let target = request.url else { return (nil, 0) }
         guard let (data, response) = try? await session.data(for: request),
               !Task.isCancelled, admit(),
-              let http = response as? HTTPURLResponse, http.url == target,
-              (200...299).contains(http.statusCode) else { return nil }
-        return data
+              let http = response as? HTTPURLResponse, http.url == target else { return (nil, 0) }
+        return (200...299).contains(http.statusCode) ? (data, http.statusCode) : (nil, http.statusCode)
+    }
+
+    static func data(for request: URLRequest,
+                     admit: @Sendable () -> Bool = { true }) async -> Data? {
+        await dataWithStatus(for: request, admit: admit).data
     }
 }
 
@@ -303,5 +343,27 @@ actor FirebaseAuthSession {
               let seconds = response["expires_in"] as? String,
               let expiresIn = Double(seconds) else { return nil }
         return FirebaseRefreshResponse(uid: uid, idToken: token, refreshToken: nextRefresh, expiresIn: expiresIn)
+    }
+
+    static func signUpAnonymousExplicit(config: FirebaseProjectConfig? = .bundled) async -> FirebaseRefreshResponse? {
+        guard let config, config.matchesApprovedProject,
+              var parts = URLComponents(string: "https://identitytoolkit.googleapis.com/v1/accounts:signUp") else {
+            return nil
+        }
+        parts.queryItems = [URLQueryItem(name: "key", value: config.apiKey)]
+        guard let url = parts.url else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.httpBody = Data(#"{"returnSecureToken":true}"#.utf8)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(config.bundleId, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+        guard let data = await FirebaseHTTPTransport.data(for: request),
+              let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let uid = response["localId"] as? String,
+              let token = response["idToken"] as? String,
+              let refresh = response["refreshToken"] as? String,
+              let seconds = response["expiresIn"] as? String,
+              let expiresIn = Double(seconds) else { return nil }
+        return FirebaseRefreshResponse(uid: uid, idToken: token, refreshToken: refresh, expiresIn: expiresIn)
     }
 }
