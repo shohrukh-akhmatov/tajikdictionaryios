@@ -279,6 +279,9 @@ struct SearchView: View {
             .navigationDestination(for: Int64.self) { entryId in
                 EntryDetailView(entryId: entryId)
             }
+            .navigationDestination(for: HistoryVerifiedDestination.self) {
+                HistoryVerifiedEntryView(destination: $0)
+            }
         }
         .task {
             if viewModel == nil, let repository {
@@ -416,7 +419,14 @@ struct SearchView: View {
                     SavedWordsPane(embeddedInSearch: true)
                         .id(savedWordOrigin)
                 case .history:
-                    HistoryPane()
+                    HistoryPane(onOpenVerifiedEntry: { destination in
+                        guard activeSegment == .history, navigationPath.isEmpty, scenePhase == .active,
+                              query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                              supportPayload == nil, photoOCRReceipt == nil, deepLinkEntryId == nil,
+                              requestedSegment == nil else { return false }
+                        navigationPath.append(destination)
+                        return true
+                    })
                 }
             }
         } else if let frame, let suggested = frame.outcome.suggestedMode {
