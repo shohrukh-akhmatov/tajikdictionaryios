@@ -22,6 +22,24 @@ struct LocalDuelTurnReceipt: Equatable {
     let deadline: TimeInterval
 }
 
+/// Reuse the assessment raw-input budget before any trimming or dictionary
+/// normalization, keeping the original text editable and the live clock unchanged.
+enum LocalDuelInputAdmission {
+    static func fits(_ raw: String) -> Bool { WordGameTypingAdmission.fits(raw) }
+
+    static func canSubmit(_ raw: String) -> Bool {
+        fits(raw) && !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func submittedWord(_ raw: String, language: String) -> String? {
+        guard fits(raw) else { return nil }
+        let input = language == "en"
+            ? DuelWordEngine.stripSingleTrailingAsciiSpace(raw)
+            : raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return input.isEmpty ? nil : input
+    }
+}
+
 /// A local timer runs only for an admitted timed player turn. A three-lives
 /// expiry may advance the deadline within the same turn; keep that timer key
 /// stable so rollover is not dependent on a SwiftUI body refresh.
@@ -559,6 +577,19 @@ struct DuelMatchView: View {
                 if !config.isOnline {
                 let renderedTurn = localTurnReceipt
                 VStack(spacing: 8) {
+                    if !LocalDuelInputAdmission.fits(typedWord) {
+                        HStack {
+                            Text(AppLanguage.localized("Please enter a shorter answer."))
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Spacer()
+                            Button(AppLanguage.localized("Clear")) {
+                                guard renderedTurn == localTurnReceipt else { return }
+                                typedWord = ""
+                            }
+                            .buttonStyle(.adaptiveBordered)
+                        }
+                    }
                     SpecialCharKeyboardBar(targetLanguage: targetLanguageObj) { tok in
                         typedWord += tok
                     }
@@ -579,7 +610,7 @@ struct DuelMatchView: View {
                                 .foregroundStyle(AppTheme.accent)
                         }
                         .accessibilityLabel(AppLanguage.localized("Submit"))
-                        .disabled(!isMyTurn || typedWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isBotThinking || isSubmitting || matchEndedReason != nil)
+                        .disabled(!isMyTurn || !LocalDuelInputAdmission.canSubmit(typedWord) || isBotThinking || isSubmitting || matchEndedReason != nil)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -918,10 +949,9 @@ struct DuelMatchView: View {
         guard !config.isOnline, isMyTurn, !isBotThinking, !isSubmitting,
               matchEndedReason == nil, renderedTurn == localTurnReceipt else { return }
         guard !adjudicateLocalDeadline(now: Date().timeIntervalSince1970) else { return }
-        let raw = duelLanguage == "en"
-            ? DuelWordEngine.stripSingleTrailingAsciiSpace(typedWord)
-            : typedWord.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return }
+        // A stale Return/send callback cannot normalize or look up a huge paste.
+        // Deadline adjudication above remains the ordinary timer policy.
+        guard let raw = LocalDuelInputAdmission.submittedWord(typedWord, language: duelLanguage) else { return }
 
         let newSeq = turnSeq + 1
         let nextMinimum = DuelWordEngine.minimumWordLengthAfterAcceptedEvents(

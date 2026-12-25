@@ -468,4 +468,23 @@ extension DuelWordEngineTests {
             return XCTFail("Event 25 requires five letters")
         }
     }
+
+    func testLocalDuelInputAdmissionBoundsRawPasteBeforeTrimming() throws {
+        let edge = String(repeating: "a", count: 4_000)
+        XCTAssertTrue(LocalDuelInputAdmission.canSubmit(edge))
+        XCTAssertEqual(LocalDuelInputAdmission.submittedWord(edge, language: "en"), edge)
+        XCTAssertFalse(LocalDuelInputAdmission.canSubmit(edge + " "))
+        XCTAssertNil(LocalDuelInputAdmission.submittedWord(edge + " ", language: "en"))
+        let multibyte = String(repeating: "ӯ", count: 2_000)
+        XCTAssertTrue(LocalDuelInputAdmission.canSubmit(multibyte))
+        XCTAssertNil(LocalDuelInputAdmission.submittedWord(multibyte + " ", language: "tg"))
+        XCTAssertFalse(LocalDuelInputAdmission.canSubmit(String(repeating: " ", count: 4_001)))
+        XCTAssertNil(LocalDuelInputAdmission.submittedWord(String(repeating: " ", count: 4_001), language: "en"))
+        // The ordinary English trailing-space and other-language trim rules remain unchanged.
+        XCTAssertEqual(LocalDuelInputAdmission.submittedWord("word ", language: "en"), "word")
+        XCTAssertEqual(LocalDuelInputAdmission.submittedWord("word  ", language: "en"), "word  ")
+        XCTAssertEqual(LocalDuelInputAdmission.submittedWord("  калима  ", language: "tg"), "калима")
+        XCTAssertTrue(LocalDuelInputAdmission.canSubmit("word"))
+    }
+
 }
