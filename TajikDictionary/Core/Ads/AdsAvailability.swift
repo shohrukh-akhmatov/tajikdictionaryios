@@ -1,10 +1,12 @@
 import Foundation
 import Network
+import Observation
 
 /// Process-wide symmetric, monotonic provider breakers. Latest actual fill wins
 /// preference, but only a healthy provider may be selected. No persistence,
 /// periodic retries or wall-clock dependence.
 @MainActor
+@Observable
 final class AdsAvailability {
     static let shared = AdsAvailability()
 
@@ -18,16 +20,16 @@ final class AdsAvailability {
         var failures = 0
         var until: TimeInterval = 0
     }
-    private var yandex = Breaker()
-    private var google = Breaker()
+    @ObservationIgnored private var yandex = Breaker()
+    @ObservationIgnored private var google = Breaker()
     private(set) var preferredProvider: BannerProvider = .yandex
-    private var adsFailures = 0
-    private var adsCooldownUntil: TimeInterval = 0
+    @ObservationIgnored private var adsFailures = 0
+    @ObservationIgnored private var adsCooldownUntil: TimeInterval = 0
     private(set) var isOnline = true
-    private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
 
     /// Monotonic seconds that keep counting while the device sleeps. Injectable for tests.
-    private let now: () -> TimeInterval
+    @ObservationIgnored private let now: () -> TimeInterval
 
     init(now: @escaping () -> TimeInterval = AdsAvailability.monotonicNow, monitorNetwork: Bool = true) {
         self.now = now

@@ -8,14 +8,25 @@ import UIKit
 /// modal always denies. A leaf page adds its own exact live admission.
 struct InlineAdScope {
     let placements: Set<BannerPlacement>
+    let readySnapshot: Bool
     let current: @MainActor () -> Bool
+
+    init(
+        placements: Set<BannerPlacement>,
+        readySnapshot: Bool = true,
+        current: @escaping @MainActor () -> Bool
+    ) {
+        self.placements = placements
+        self.readySnapshot = readySnapshot
+        self.current = current
+    }
 
     @MainActor func allows(_ placement: BannerPlacement) -> Bool {
         placements.contains(placement) && current()
     }
 
     @MainActor func restricting(_ local: @escaping @MainActor () -> Bool) -> InlineAdScope {
-        InlineAdScope(placements: placements, current: { current() && local() })
+        InlineAdScope(placements: placements, readySnapshot: readySnapshot, current: { current() && local() })
     }
 }
 
@@ -74,6 +85,14 @@ struct InlineBannerAd: View {
     }
 
     var body: some View {
+        // Read observable ad/network/scope signals unconditionally before any
+        // short-circuiting boolean so SwiftUI never drops its subscription.
+        let _ = ads.canShowAds
+        let _ = ads.isAdsSuppressed
+        let _ = ads.authorityGeneration
+        let _ = ads.consentDrainGeneration
+        let _ = AdsAvailability.shared.isOnline
+        let _ = scope?.readySnapshot
         ZStack(alignment: .top) {
             // Keep a zero-height lifecycle anchor while the slot is ineligible;
             // no native ad view exists until the live allowlist grants it.
@@ -194,6 +213,12 @@ private struct WaterfallBannerSlot: View {
                     )
                     // A fresh native instance for every exact generation.
                     .id(renderedLeg)
+                    .frame(
+                        width: CGFloat(width),
+                        height: waterfall.loaded ? loadedHeight : 250,
+                        alignment: .top
+                    )
+                    .opacity(waterfall.loaded ? 1 : 0)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -208,6 +233,9 @@ private struct WaterfallBannerSlot: View {
         .onGeometryChange(for: Int.self) { proxy in
             Int(proxy.size.width.rounded(.down))
         } action: { newWidth in
+            // A narrower/zero-width container also retires the old native leg.
+            // Otherwise its in-flight callback could mount a full-width banner
+            // in a now-ineligible window.
             guard newWidth != width else { return }
             resetGeneration = UUID()
             dispatchReceipt.clear()
@@ -264,8 +292,12 @@ private struct WaterfallBannerSlot: View {
         switch event {
         case .yandexLoaded where renderedLeg.provider == .yandex,
              .googleLoaded where renderedLeg.provider == .google:
-            guard next.loaded, let height, height.isFinite, height > 0, height <= 250 else { return }
+            guard next.loaded, let height, BannerMeasuredHeight.isValid(height) else {
+                AdsManager.log("Banner loaded with invalid height")
+                return
+            }
             loadedHeight = height
+            AdsManager.log(renderedLeg.provider == .yandex ? "Yandex banner loaded" : "AdMob banner loaded")
         default:
             break
         }
@@ -280,6 +312,18 @@ private struct WaterfallBannerSlot: View {
             availability.recordAdsFailure(isOnline: isOnline)
         }
         waterfall = next
+    }
+}
+
+// Never mistake the provisional UIKit layout height for a loaded ad
+// or silently crop an oversize creative to the configured maximum.
+enum BannerMeasuredHeight {
+    static func isValid(_ height: CGFloat) -> Bool {
+        height.isFinite && height > 0 && height <= 250
+    }
+
+    static func firstValid(_ heights: [CGFloat]) -> CGFloat? {
+        heights.first(where: isValid)
     }
 }
 
@@ -353,6 +397,7 @@ private struct BannerHost: UIViewRepresentable {
             view.delegate = coordinator
             install(view, in: container)
             didDispatch()
+            AdsManager.log("Requesting Yandex banner")
             view.loadAd(with: AdRequest(adUnitID: slot.yandex))
         case .google:
             let view = BannerView(adSize: inlineAdaptiveBanner(width: width, maxHeight: 250))
@@ -360,8 +405,10 @@ private struct BannerHost: UIViewRepresentable {
             view.adUnitID = slot.admob
             view.rootViewController = UIApplication.topViewController()
             view.delegate = coordinator
+            view.adSizeDelegate = coordinator
             install(view, in: container)
             didDispatch()
+            AdsManager.log("Requesting AdMob banner")
             view.load(Request())
         case .exhausted:
             break
@@ -390,21 +437,27 @@ private struct BannerHost: UIViewRepresentable {
         NSLayoutConstraint.activate([
             view.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             view.topAnchor.constraint(equalTo: container.topAnchor),
+            view.widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor),
         ])
     }
 
     @MainActor
-    final class Coordinator: NSObject, BannerAdViewDelegate, BannerViewDelegate {
+    final class Coordinator: NSObject, BannerAdViewDelegate, BannerViewDelegate, AdSizeDelegate {
         var admitted: @MainActor () -> Bool
         var onEvent: @MainActor (BannerWaterfallEvent, CGFloat?) -> Void
         weak var yandexView: BannerAdView?
         weak var googleView: BannerView?
         var isActive = true
+        private var lastGoogleAdSizeHeight: CGFloat?
+        private var receivedGoogleAd = false
 
         func retire() {
             isActive = false
+            receivedGoogleAd = false
+            lastGoogleAdSizeHeight = nil
             yandexView?.delegate = nil
             googleView?.delegate = nil
+            googleView?.adSizeDelegate = nil
         }
         private let attemptId: Int
         private let authority: AdsManager.AdultAuthority
@@ -441,9 +494,14 @@ private struct BannerHost: UIViewRepresentable {
         // Yandex
         nonisolated func bannerAdViewDidLoad(_ adView: BannerAdView) {
             runOnMain { [weak self] in
-                guard let self, self.isActive, let view = self.yandexView else { return }
-                let contentHeight = view.adContentSize().height
-                let measured = (contentHeight.isFinite && contentHeight > 0) ? contentHeight : view.intrinsicContentSize.height
+                guard let self, self.isActive, let view = self.yandexView,
+                      view === adView else { return }
+                view.invalidateIntrinsicContentSize()
+                view.superview?.setNeedsLayout()
+                let measured = BannerMeasuredHeight.firstValid([
+                    view.adContentSize().height,
+                    view.intrinsicContentSize.height,
+                ])
                 self.send(.yandexLoaded(attemptId: self.attemptId), height: measured)
             }
         }
@@ -453,7 +511,8 @@ private struct BannerHost: UIViewRepresentable {
             let domain = nsError.domain
             let code = nsError.code
             runOnMain { [weak self] in
-                guard let self else { return }
+                guard let self, self.isActive, self.yandexView === adView,
+                      self.admitted(), AdsManager.shared.mayDispatchAdLoad(self.authority) else { return }
                 AdsManager.logBannerFailure(.yandex, domain: domain, code: code)
                 self.send(.yandexFailed(attemptId: self.attemptId))
             }
@@ -467,11 +526,30 @@ private struct BannerHost: UIViewRepresentable {
         ) {}
 
         // AdMob
+        func adView(_ bannerView: BannerView, willChangeAdSizeTo size: AdSize) {
+            guard isActive, googleView === bannerView,
+                  admitted(), AdsManager.shared.mayDispatchAdLoad(authority) else { return }
+            let height = cgSize(for: size).height
+            lastGoogleAdSizeHeight = BannerMeasuredHeight.isValid(height) ? height : nil
+            // Size can arrive after didReceiveAd. The size event alone is
+            // never treated as a successful fill.
+            if receivedGoogleAd, let height = lastGoogleAdSizeHeight {
+                send(.googleLoaded(attemptId: attemptId), height: height)
+            }
+        }
+
         nonisolated func bannerViewDidReceiveAd(_ bannerView: BannerView) {
             runOnMain { [weak self] in
-                guard let self else { return }
-                let intrinsic = bannerView.intrinsicContentSize.height
-                let measured = (intrinsic.isFinite && intrinsic > 0) ? intrinsic : bannerView.adSize.size.height
+                guard let self, self.isActive, self.googleView === bannerView,
+                      self.admitted(), AdsManager.shared.mayDispatchAdLoad(self.authority) else { return }
+                self.receivedGoogleAd = true
+                bannerView.invalidateIntrinsicContentSize()
+                bannerView.superview?.setNeedsLayout()
+                let measured = BannerMeasuredHeight.firstValid([
+                    self.lastGoogleAdSizeHeight ?? 0,
+                    bannerView.intrinsicContentSize.height,
+                    cgSize(for: bannerView.adSize).height,
+                ])
                 self.send(.googleLoaded(attemptId: self.attemptId), height: measured)
             }
         }
@@ -481,7 +559,10 @@ private struct BannerHost: UIViewRepresentable {
             let domain = nsError.domain
             let code = nsError.code
             runOnMain { [weak self] in
-                guard let self else { return }
+                guard let self, self.isActive, self.googleView === bannerView,
+                      self.admitted(), AdsManager.shared.mayDispatchAdLoad(self.authority) else { return }
+                self.receivedGoogleAd = false
+                self.lastGoogleAdSizeHeight = nil
                 AdsManager.logBannerFailure(.google, domain: domain, code: code)
                 self.send(.googleFailed(attemptId: self.attemptId))
             }

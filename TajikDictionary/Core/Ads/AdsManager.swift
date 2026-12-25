@@ -146,6 +146,7 @@ final class AdsManager {
         privacyFormShowing = false
         // A physically outstanding UMP operation keeps its own identity until it returns.
         canShowAds = false
+        yandexConsent.revoke { YandexAds.setUserConsent($0) }
         isPrivacyOptionsRequired = false
     }
     /// True when the active learner profile is a child profile (no banners, no interstitials, no preloads).
@@ -158,6 +159,8 @@ final class AdsManager {
     var isAdsSuppressed = false
 
     private static let sdkInitTimeout: Duration = .seconds(15)
+    // Google documents a 30-second initialization callback timeout.
+    private static let googleInitTimeout: Duration = .seconds(35)
     /// Only hit if the privacy form's callback is genuinely lost (the user may be reading it).
     private static let privacyFormTimeout: Duration = .seconds(5 * 60)
 
@@ -174,6 +177,7 @@ final class AdsManager {
     @ObservationIgnored private let yandexInit = SdkInitLeg()
     @ObservationIgnored private let googleInit = SdkInitLeg()
     @ObservationIgnored private var privacyFormShowing = false
+    @ObservationIgnored private var yandexConsent = YandexConsentLatch()
 
     private init() {}
 
@@ -194,7 +198,7 @@ final class AdsManager {
         Self.log("Starting ad consent check")
         // Conservative defaults before either SDK can start.
         YandexAds.setLocationTracking(false)
-        YandexAds.setUserConsent(false)
+        yandexConsent.apply(false) { YandexAds.setUserConsent($0) }
 
         let confirmed = await ConsentManager.gatherConsent(
             stillCurrent: { [weak self] in
@@ -225,6 +229,7 @@ final class AdsManager {
         confirmedConsent = nil
         privacyFormShowing = true
         canShowAds = false
+        yandexConsent.revoke { YandexAds.setUserConsent($0) }
         let watchdog = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: Self.privacyFormTimeout) } catch { return }
             guard let self, self.consentAttempt === attempt else { return }
@@ -324,13 +329,13 @@ final class AdsManager {
         let signals = TcfConsentSignals.from()
         let allowsPersonalization = signals.allowsPersonalization(consentNotRequired: ConsentManager.isConsentNotRequired)
         let allowsYandex = signals.allowsYandex(consentNotRequired: ConsentManager.isConsentNotRequired)
-        YandexAds.setUserConsent(allowsYandex && allowsPersonalization)
+        yandexConsent.apply(allowsYandex && allowsPersonalization) { YandexAds.setUserConsent($0) }
     }
 
     private func initializeSDKsIfNeeded(_ proof: ConsentAttempt, leaf: (@MainActor () -> Bool)?) async {
         // A failed or denied Yandex initialization must not prevent Google
         // from becoming eligible under the same verified consent proof.
-        _ = await awaitSdkLeg(yandexInit, proof: proof, leaf: leaf, providerAllowed: {
+        _ = await awaitSdkLeg(yandexInit, proof: proof, leaf: leaf, timeout: Self.sdkInitTimeout, providerAllowed: {
             TcfConsentSignals.from().allowsYandex(consentNotRequired: ConsentManager.isConsentNotRequired)
         }, operation: {
             let callback = ResumeOnce()
@@ -342,18 +347,19 @@ final class AdsManager {
                 }
             }
         })
-        _ = await awaitSdkLeg(googleInit, proof: proof, leaf: leaf, operation: {
+        _ = await awaitSdkLeg(googleInit, proof: proof, leaf: leaf, timeout: Self.googleInitTimeout, operation: {
             _ = await MobileAds.shared.start()
         })
     }
 
     private func awaitSdkLeg(_ leg: SdkInitLeg, proof: ConsentAttempt,
                              leaf: (@MainActor () -> Bool)?,
+                             timeout: Duration,
                              providerAllowed: @escaping @MainActor @Sendable () -> Bool = { true },
                              operation: @escaping @MainActor @Sendable () async -> Void) async -> Bool {
         guard consentAllowsInitialization(proof, leaf: leaf), providerAllowed() else { return false }
         let window = SdkDispatchWindow()
-        let completed = await awaitWithTimeout(Self.sdkInitTimeout, onTimeout: {
+        let completed = await awaitWithTimeout(timeout, onTimeout: {
             window.open = false
             leg.finish(false)
         }) { [weak self] in
@@ -481,5 +487,20 @@ private final class ResumeOnce: @unchecked Sendable {
         guard !claimed else { return false }
         claimed = true
         return true
+    }
+}
+
+/// Tracks the last consent value passed to the provider in this process.
+struct YandexConsentLatch {
+    private(set) var granted = false
+
+    mutating func apply(_ value: Bool, publish: (Bool) -> Void) {
+        granted = value
+        publish(value)
+    }
+
+    mutating func revoke(publish: (Bool) -> Void) {
+        guard granted else { return }
+        apply(false, publish: publish)
     }
 }

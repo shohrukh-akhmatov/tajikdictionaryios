@@ -476,8 +476,10 @@ final class BannerPlacementPolicyTests: XCTestCase {
     func testInlineScopeRequiresExplicitPlacementAndLiveParentAndChildAdmission() {
         var parent = true
         var child = true
-        let root = InlineAdScope(placements: [.duelsLobby], current: { parent })
+        let root = InlineAdScope(placements: [.duelsLobby], readySnapshot: false, current: { parent })
         let leaf = root.restricting { child }
+        XCTAssertFalse(root.readySnapshot)
+        XCTAssertFalse(leaf.readySnapshot)
         XCTAssertTrue(leaf.allows(.duelsLobby))
         XCTAssertFalse(leaf.allows(.wordDetailCard))
         child = false
@@ -485,6 +487,16 @@ final class BannerPlacementPolicyTests: XCTestCase {
         child = true
         parent = false
         XCTAssertFalse(leaf.allows(.duelsLobby))
+
+        let defaultScope = InlineAdScope(placements: [.searchResults], current: { true })
+        XCTAssertTrue(defaultScope.readySnapshot)
+    }
+
+    func testMeasuredBannerHeightRejectsInvalidAndOversizeCandidates() {
+        XCTAssertNil(BannerMeasuredHeight.firstValid([0, -.infinity, .nan, 251, 260]))
+        XCTAssertEqual(BannerMeasuredHeight.firstValid([251, 0, 90, 120]), 90)
+        XCTAssertEqual(BannerMeasuredHeight.firstValid([250]), 250)
+        XCTAssertFalse(BannerMeasuredHeight.isValid(.infinity))
     }
 
     func testInlineNativeLegRejectsOldWidthResetAndProviderCallbacks() {
@@ -507,5 +519,23 @@ final class BannerPlacementPolicyTests: XCTestCase {
         AdsManager.shared.recordFinishedRound()
         AdsManager.shared.showInterstitialIfDue { finished += 1 }
         XCTAssertEqual(finished, 1)
+    }
+}
+
+final class YandexConsentLatchTests: XCTestCase {
+    func testRevocationDoesNotTouchSDKWithoutGrantAndIsIdempotent() {
+        var latch = YandexConsentLatch()
+        var writes: [Bool] = []
+        latch.revoke { writes.append($0) }
+        XCTAssertEqual(writes, [])
+        latch.apply(false) { writes.append($0) }
+        latch.revoke { writes.append($0) }
+        XCTAssertEqual(writes, [false])
+        latch.apply(true) { writes.append($0) }
+        XCTAssertTrue(latch.granted)
+        latch.revoke { writes.append($0) }
+        latch.revoke { writes.append($0) }
+        XCTAssertFalse(latch.granted)
+        XCTAssertEqual(writes, [false, true, false])
     }
 }

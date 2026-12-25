@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftData
 import XCTest
 @testable import TajikDictionary
@@ -129,5 +130,27 @@ final class RootAdsMountTests: XCTestCase {
         XCTAssertFalse(settings.admitsMountedProfileAuthority(admitted, adultOnly: true))
         XCTAssertNil(RootView.captureRootAdsOwner(settings: settings, context: unregisteredContext, origin: unregisteredOrigin))
         XCTAssertNil(settings.backupRegistryRowsIfAdmitted(admitted))
+    }
+
+    func testRootAdsMountVisibilityChangesAreObservable() {
+        let gate = RootAdsMount()
+        let visibleChanged = expectation(description: "visible changed")
+        withObservationTracking {
+            _ = gate.visible
+        } onChange: {
+            visibleChanged.fulfill()
+        }
+        gate.visible = true
+        wait(for: [visibleChanged], timeout: 1.0)
+        XCTAssertFalse(gate.presentationReady)
+
+        let readyChanged = expectation(description: "presentationReady changed")
+        withObservationTracking {
+            _ = gate.presentationReady
+        } onChange: {
+            readyChanged.fulfill()
+        }
+        gate.presentationReady = true
+        wait(for: [readyChanged], timeout: 1.0)
     }
 }

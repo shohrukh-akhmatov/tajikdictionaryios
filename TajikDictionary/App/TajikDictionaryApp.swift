@@ -1,4 +1,5 @@
 import CoreSpotlight
+import Observation
 import SwiftData
 import SwiftUI
 import UIKit
@@ -40,12 +41,16 @@ enum RootAdsBrowseEvent {
 /// Root-owned stable mount identity is distinct from eligibility to dispatch
 /// a new SDK call. A native consent/interstitial modal may temporarily remove focus.
 @MainActor
+@Observable
 final class RootAdsMount {
     var visible = false
     var presentationReady = false
-    var owner: WordGameMountedOwner?
-    var authority: AdsManager.AdultAuthority?
-    private var dictionaryBrowse: RootAdsBrowseReceipt?
+    var defaultTabApplied = false
+    var showOnboarding = false
+    var hasPlacementLaunch = false
+    @ObservationIgnored var owner: WordGameMountedOwner?
+    @ObservationIgnored var authority: AdsManager.AdultAuthority?
+    @ObservationIgnored private var dictionaryBrowse: RootAdsBrowseReceipt?
 
     /// Only the exact mounted visit can relinquish or refresh this route proof.
     @discardableResult
@@ -216,6 +221,7 @@ struct RootView: View {
                                                                                 mountedOrigin: savedWordOrigin) else { return false }
                                     revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
                                     placementLaunch = receipt
+                                    rootAdsMount.hasPlacementLaunch = true
                                     return true
                                 }
                             },
@@ -259,6 +265,7 @@ struct RootView: View {
                                                                     mountedOrigin: savedWordOrigin) else { return }
                         revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
                         placementLaunch = renderedPlacement
+                        rootAdsMount.hasPlacementLaunch = true
                     })
                         .navigationTitle(AppLanguage.localized("Grammar"))
                         .navigationBarTitleDisplayMode(.inline)
@@ -504,6 +511,7 @@ struct RootView: View {
                     else { return false }
                     onboardingLaunch = nil
                     showOnboarding = false
+                    rootAdsMount.showOnboarding = false
                     return true
                 }, onRetry: {
                     guard showOnboarding, onboardingLaunch == receipt, onboardingOwnerCurrent(receipt),
@@ -586,7 +594,8 @@ struct RootView: View {
         case .read: placements = [.readLibrary]
         case .duels: placements = [.duelsLobby]
         }
-        return InlineAdScope(placements: placements, current: {
+        let ready = inlineBaseReady && selectedTab == tab && !privateCompetingModal
+        return InlineAdScope(placements: placements, readySnapshot: ready, current: {
             inlineBaseReady && selectedTab == tab && !privateCompetingModal
         })
     }
@@ -630,6 +639,9 @@ struct RootView: View {
     private func reconcileRootAds() {
         let mount = rootAdsMount
         let manager = AdsManager.shared
+        mount.defaultTabApplied = defaultTabApplied
+        mount.showOnboarding = showOnboarding
+        mount.hasPlacementLaunch = placementLaunch != nil
         guard mount.visible else { mount.release(); return }
         guard let expected = rootAdsOwner else {
             mount.release()
@@ -659,11 +671,13 @@ struct RootView: View {
                                                         origin: capturedOrigin)
                 return mount.owns(expected, observed: current)
             }
-            // Re-read the mounted SwiftUI State cells synchronously at every
-            // dispatch, not just the cached value assigned by onChange.
-            let livePresentationReady: @MainActor () -> Bool = {
-                defaultTabApplied && capturedSettings.onboardingReleaseReady &&
-                !showOnboarding && placementLaunch == nil
+            // Re-read live reference-type mount flags synchronously at every
+            // dispatch (avoiding stale value-copied @State reads in closures
+            // called from child view bodies).
+            let livePresentationReady: @MainActor () -> Bool = { [weak mount] in
+                guard let mount else { return false }
+                return mount.defaultTabApplied && capturedSettings.onboardingReleaseReady &&
+                    !mount.showOnboarding && !mount.hasPlacementLaunch
             }
             let authority = AdsManager.AdultAuthority(stillCurrent: stable, mayDispatch: { [weak mount] in
                 guard let mount, stable() else { return false }
@@ -782,6 +796,7 @@ struct RootView: View {
                                                         mountedOrigin: savedWordOrigin) else { return }
             privateCallIngress.revokeRoute()
             placementLaunch = receipt
+            rootAdsMount.hasPlacementLaunch = true
         }) { unitTarget in
             NavigationStack {
                 GrammarRoadmapView(initialUnitId: unitTarget.id) {
@@ -794,10 +809,15 @@ struct RootView: View {
                 }
             }
             .environment(settings)
-            .environment(\.inlineAdScope, InlineAdScope(placements: [.grammarLibrary, .grammarLessonEnd], current: {
-                inlineGrammarCoverReady && requestedGrammarUnit?.generation == unitTarget.generation &&
-                    requestedGrammarTopic == nil
-            }))
+            .environment(\.inlineAdScope, InlineAdScope(
+                placements: [.grammarLibrary, .grammarLessonEnd],
+                readySnapshot: inlineGrammarCoverReady && requestedGrammarUnit?.generation == unitTarget.generation &&
+                    requestedGrammarTopic == nil,
+                current: {
+                    inlineGrammarCoverReady && requestedGrammarUnit?.generation == unitTarget.generation &&
+                        requestedGrammarTopic == nil
+                }
+            ))
         }
         .fullScreenCover(item: $requestedGrammarTopic) { topicTarget in
             NavigationStack {
@@ -811,10 +831,15 @@ struct RootView: View {
                     }
             }
             .environment(settings)
-            .environment(\.inlineAdScope, InlineAdScope(placements: [.grammarLessonEnd], current: {
-                inlineGrammarCoverReady && requestedGrammarTopic?.generation == topicTarget.generation &&
-                    requestedGrammarUnit == nil
-            }))
+            .environment(\.inlineAdScope, InlineAdScope(
+                placements: [.grammarLessonEnd],
+                readySnapshot: inlineGrammarCoverReady && requestedGrammarTopic?.generation == topicTarget.generation &&
+                    requestedGrammarUnit == nil,
+                current: {
+                    inlineGrammarCoverReady && requestedGrammarTopic?.generation == topicTarget.generation &&
+                        requestedGrammarUnit == nil
+                }
+            ))
         }
         .fullScreenCover(item: $requestedMediaId) { mediaTarget in
             NavigationStack {
@@ -1104,6 +1129,7 @@ struct RootView: View {
     private func applyAdaptiveDefaultTab() {
         guard !defaultTabApplied else { return }
         defaultTabApplied = true
+        rootAdsMount.defaultTabApplied = true
         if settings.activeProfile.isChild {
             selectedTab = .learn
         } else {
@@ -1147,6 +1173,7 @@ struct RootView: View {
                 settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
         onboardingLaunch = launch
         showOnboarding = true
+        rootAdsMount.showOnboarding = true
     }
 
     /// Re-links saved Favorites, History, and Flashcards by `(lang, headword)` whenever `dictionary.sqlite`
