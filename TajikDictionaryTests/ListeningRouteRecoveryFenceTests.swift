@@ -95,4 +95,24 @@ final class ListeningRouteRecoveryFenceTests: XCTestCase {
         dismissed.markUnavailable(owner)
         XCTAssertNil(dismissed.ticket)
     }
+
+    @MainActor
+    func testEntitlementChangeDuringDeckLoadRetainsExactLoadStep() throws {
+        let objects = (0..<4).map { _ in NSObject() }
+        let owner = identity(activation: UUID(), session: UUID(), objects: objects)
+        let route = ListeningRouteRecoveryFence(), visit = ListeningVisitFence()
+        XCTAssertTrue(route.mount(owner))
+        let capturedLoad = try XCTUnwrap(visit.begin(observed: owner, foreground: true))
+        XCTAssertFalse(visit.advanceForEntitlementChange(isLoading: true))
+        XCTAssertFalse(visit.advanceForEntitlementChange(isLoading: true))
+        XCTAssertTrue(visit.allows(capturedLoad, observed: owner, foreground: true))
+        // The exact completed deck load still performs its normal rotation.
+        visit.advance()
+        let renderedQuiz = try XCTUnwrap(visit.step)
+        XCTAssertFalse(visit.allows(capturedLoad, observed: owner, foreground: true))
+        XCTAssertTrue(visit.advanceForEntitlementChange(isLoading: false))
+        XCTAssertFalse(visit.allows(renderedQuiz, observed: owner, foreground: true))
+        XCTAssertTrue(visit.retire())
+        XCTAssertFalse(visit.advanceForEntitlementChange(isLoading: false))
+    }
 }

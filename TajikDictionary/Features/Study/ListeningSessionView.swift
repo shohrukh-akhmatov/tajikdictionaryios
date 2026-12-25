@@ -185,9 +185,9 @@ struct ListeningSessionView: View {
             audioStatus = .unavailable
         }
         .onChange(of: settings.plusActive) { _, _ in
-            guard selectedTab == .fillInBlank, allows(currentStep) else { return }
+            guard selectedTab == .fillInBlank, allows(currentStep),
+                  visit.advanceForEntitlementChange(isLoading: isLoading) else { return }
             stopCurrentAudio()
-            visit.advance()
             resetQuiz()
         }
         .onDisappear { retireVisit() }
@@ -784,6 +784,16 @@ final class ListeningVisitFence {
     func advance() {
         guard !closed, let step else { return }
         self.step = Step(visitID: step.visitID, generation: UUID(), identity: step.identity)
+    }
+
+    /// While loading, no quiz is mounted. Keep the outstanding deck read's
+    /// exact step valid; its eventual view uses the current entitlement.
+    /// Once loaded, retire the previous quiz input/playback step immediately.
+    @discardableResult
+    func advanceForEntitlementChange(isLoading: Bool) -> Bool {
+        guard !closed, step != nil, !isLoading else { return false }
+        advance()
+        return true
     }
 
     @discardableResult
