@@ -33,6 +33,209 @@
         }
       }
     },
+    "IELTS Academic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IELTS Academic"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IELTS Academic"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IELTS Academic"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IELTS Academic"
+          }
+        }
+      }
+    },
+    "TOEFL Core" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOEFL Core"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOEFL Core"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOEFL Core"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TOEFL Core"
+          }
+        }
+      }
+    },
+    "TORFL / work permit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TORFL / work permit"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ТРКИ / разрешение на работу"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ТРКИ / иҷозатномаи кор"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TRKI / ishlash ruxsatnomasi"
+          }
+        }
+      }
+    },
+    "Intensive practice (%@): deadline passed (0 days left)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensive practice (%@): deadline passed (0 days left)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Интенсивная практика (%@): срок истёк (0 дней)."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Машқи пуршиддат (%@): муҳлат гузашт (0 рӯз монд)."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensiv mashq (%@): muddat o‘tdi (0 kun qoldi)."
+          }
+        }
+      }
+    },
+    "Intensive practice (%@): deadline passed (0 days left). Clear to set a new plan." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensive practice (%@): deadline passed (0 days left). Clear to set a new plan."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Интенсивная практика (%@): срок истёк (0 дней). Очистите план, чтобы создать новый."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Машқи пуршиддат (%@): муҳлат гузашт (0 рӯз монд). Нақшаро тоза кунед, то навашро созед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensiv mashq (%@): muddat o‘tdi (0 kun qoldi). Yangi reja tuzish uchun uni tozalang."
+          }
+        }
+      }
+    },
+    "Intensive practice plan unavailable. Reopen Learn to try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensive practice plan unavailable. Reopen Learn to try again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "План интенсивной практики недоступен. Откройте раздел «Учёба» заново."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нақшаи машқи пуршиддат дастрас нест. Бахши «Омӯзиш»-ро дубора кушоед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intensiv mashq rejasi mavjud emas. O‘rganish bo‘limini qayta oching."
+          }
+        }
+      }
+    },
+    "Could not confirm the plan. Check it before retrying." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not confirm the plan. Check it before retrying."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось подтвердить план. Проверьте его перед повторной попыткой."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тасдиқи нақша муяссар нашуд. Пеш аз кӯшиши дубора онро санҷед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rejani tasdiqlab bo‘lmadi. Qayta urinishdan oldin uni tekshiring."
+          }
+        }
+      }
+    },
     "____" : {
       "extractionState" : "stale",
       "localizations" : {

@@ -80,6 +80,15 @@ struct LearnView: View {
     }
 }
 
+/// Effective options transitions retire the prior rendered visit immediately,
+/// not only when SwiftUI later delivers its onChange callback.
+enum LearnOptionsVisitFence {
+    static func afterToggle(current: Bool, requested: Bool, visit: UUID?) -> UUID? {
+        guard current != requested, visit != nil else { return visit }
+        return UUID()
+    }
+}
+
 private struct LearnContent: View {
     var onOpenYou: () -> Void
     let origin: SavedWordProfileOrigin?
@@ -122,8 +131,21 @@ private struct LearnContent: View {
     @State private var showWritingStudio = false
     @State private var showPronunciationLab = false
     @State private var showFluencySprint = false
-    @State private var sprinterTag: String = ""
-    @State private var sprinterDay: Int = 0
+    @State private var sprinterPresentationRevision = UUID()
+    @State private var sprinterFeedback: SprinterActionFeedback?
+
+    private struct SprinterPresentation: Equatable {
+        let frame: SettingsStore.SprinterPlanFrame
+        let visit: UUID
+        let revision: UUID
+    }
+
+    private struct SprinterActionFeedback {
+        let origin: WordGameLaunchOrigin
+        let accessActivation: UUID
+        let visit: UUID
+        let outcome: SettingsStore.SprinterPlanWriteOutcome
+    }
     private struct PendingAdultAction: Identifiable {
         let id = UUID()
         let action: () -> Void
@@ -202,6 +224,13 @@ private struct LearnContent: View {
                                         otherPresentation: classicOtherPresentation) else { return false }
         classicStudyMountedID = receipt.id
         return true
+    }
+
+    private func setLearningOptionsVisible(_ visible: Bool) {
+        guard showLearningOptions != visible else { return }
+        gradedReaderParentVisit = LearnOptionsVisitFence.afterToggle(current: showLearningOptions,
+            requested: visible, visit: gradedReaderParentVisit)
+        showLearningOptions = visible
     }
 
     private func retireUnmountedClassicStudy() {
@@ -544,7 +573,7 @@ private struct LearnContent: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
                             selectTrainingSource(.smartMix)
-                            showLearningOptions = false
+                            setLearningOptionsVisible(false)
                         } label: {
                             Label(AppLanguage.localized("Back"), systemImage: "chevron.left")
                                 .frame(minWidth: 44, minHeight: 44)
@@ -554,7 +583,7 @@ private struct LearnContent: View {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if !showLearningOptions {
                         Button {
-                            showLearningOptions = true
+                            setLearningOptionsVisible(true)
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                                 .frame(minWidth: 44, minHeight: 44)
@@ -612,8 +641,6 @@ private struct LearnContent: View {
                 _ = showWhoIsLearningIfNeeded()
                 guard let captured = currentLaunchOrigin else { return }
                 topics = []
-                sprinterTag = settings.sprinterExamTag
-                sprinterDay = settings.sprinterTargetEpochDay
                 let loadedTopics = (try? await repository?.topics(mode: captured.mode)) ?? []
                 guard !Task.isCancelled, captured.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
                 let loadedStats = (try? await repository?.lexiconStats()) ?? .fallback
@@ -1251,16 +1278,50 @@ private struct LearnContent: View {
         }
     }
 
-    private static let examPacks: [(tag: String, label: String, sprint: String)] = [
-        ("ielts", "IELTS Academic", "14d Sprint"),
-        ("toefl", "TOEFL Core", "21d Sprint"),
-        ("torfl_patent", "TORFL / Work RU", "14d Sprint"),
+    private static let examPacks: [(exam: SettingsStore.SprinterExam, days: Int)] = [
+        (.ielts, 14),
+        (.toefl, 21),
+        (.torflPatent, 14),
     ]
+
+    private func admitsExamPresentation(origin rendered: WordGameLaunchOrigin?,
+                                         visit renderedVisit: UUID?, accessActivation: UUID) -> Bool {
+        guard showLearningOptions, classicForeground, !gradedCompetingPresentation,
+              let rendered, let renderedVisit,
+              gradedReaderParentVisit == renderedVisit,
+              settings.plusActive, settings.writingAccessActivation == accessActivation,
+              settings.admitsMountedProfileAuthority(rendered.owner),
+              rendered.isCurrent(settings: settings, context: modelContext, origin: origin)
+        else { return false }
+        return true
+    }
+
+    private var currentSprinterPresentation: SprinterPresentation? {
+        guard let rendered = currentLaunchOrigin, let visit = gradedReaderParentVisit,
+              admitsExamPresentation(origin: rendered, visit: visit,
+                                     accessActivation: settings.writingAccessActivation),
+              let frame = settings.captureSprinterPlan(origin: rendered, context: modelContext, mountedOrigin: origin)
+        else { return nil }
+        return .init(frame: frame, visit: visit, revision: sprinterPresentationRevision)
+    }
+
+    private func commitSprinterPlan(_ duration: Int?, rendered: SprinterPresentation?) {
+        guard let rendered, currentSprinterPresentation == rendered else { return }
+        let outcome = settings.writeSprinterPlan(expected: rendered.frame, context: modelContext,
+                                                 mountedOrigin: origin, duration: duration)
+        sprinterPresentationRevision = UUID()
+        sprinterFeedback = .init(origin: rendered.frame.origin, accessActivation: rendered.frame.accessActivation,
+                                 visit: rendered.visit, outcome: outcome)
+    }
 
     private var examPacksCard: some View {
         let renderedOrigin = currentLaunchOrigin
+        let renderedVisit = gradedReaderParentVisit
+        let renderedAccess = settings.writingAccessActivation
         let renderedSize = activeRoundSize
         let renderedStarter = completedRounds == 0
+        let renderedSprinter = currentSprinterPresentation
+        let plan = renderedSprinter?.frame.preimage.plan
         return AppCard {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1269,11 +1330,9 @@ private struct LearnContent: View {
                             .font(.headline)
                             .foregroundStyle(AppTheme.textPrimary)
                         Spacer()
-                        if !sprinterTag.isEmpty && sprinterDay > 0 {
+                        if plan != nil {
                             Button(AppLanguage.localized("Clear")) {
-                                settings.clearSprinterPlan()
-                                sprinterTag = ""
-                                sprinterDay = 0
+                                commitSprinterPlan(nil, rendered: renderedSprinter)
                             }
                             .font(.caption.weight(.semibold))
                         }
@@ -1284,15 +1343,18 @@ private struct LearnContent: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(Self.examPacks, id: \.tag) { pack in
+                        ForEach(Self.examPacks, id: \.exam) { pack in
+                            let label = pack.exam.label
+                            let duration = AppLanguage.localized("\(pack.days)-day Sprint")
                             Button {
-                                guard activeGame == nil, let renderedOrigin, settings.plusActive,
-                                      renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: origin),
+                                guard activeGame == nil, let renderedOrigin,
+                                      admitsExamPresentation(origin: renderedOrigin, visit: renderedVisit,
+                                                             accessActivation: renderedAccess),
                                       renderedSize == activeRoundSize, renderedStarter == (completedRounds == 0) else { return }
-                                activeGame = renderedOrigin.receipt(source: .examPack(tag: pack.tag, label: pack.label),
+                                activeGame = renderedOrigin.receipt(source: .examPack(tag: pack.exam.rawValue, label: label),
                                                                     roundSize: renderedSize, isStarterRound: renderedStarter)
                             } label: {
-                                Text(verbatim: "\(pack.label) · \(pack.sprint)")
+                                Text(verbatim: "\(label) · \(duration)")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(AppTheme.textPrimary)
                                     .padding(.horizontal, 12)
@@ -1303,25 +1365,23 @@ private struct LearnContent: View {
                         }
                     }
                 }
-                if !sprinterTag.isEmpty && sprinterDay > 0 {
-                    let daysLeft = max(1, sprinterDay - SettingsStore.todayEpochDay())
-                    let pace = SettingsStore.sprinterDailyPace(daysLeft: daysLeft)
-                    Text(verbatim: AppLanguage.localized("Sprinter active (\(sprinterTag.uppercased())): ~\(pace) cards/day · \(daysLeft) days to exam"))
+                if let plan, let daysLeft = plan.daysLeft(today: SettingsStore.todayEpochDay()) {
+                    let exam = plan.exam.label
+                    let detail = daysLeft == 0
+                        ? AppLanguage.localized("Intensive practice (\(exam)): deadline passed (0 days left). Clear to set a new plan.")
+                        : AppLanguage.localized("Sprinter active (\(exam)): ~\(SettingsStore.sprinterDailyPace(daysLeft: daysLeft)) cards/day · \(daysLeft) days to exam")
+                    Text(verbatim: detail)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppTheme.onAccentSoft)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                } else {
+                } else if renderedSprinter != nil, plan == nil {
                     HStack(spacing: 8) {
                         ForEach([14, 30], id: \.self) { days in
                             Button {
-                                let tag = settings.studyMode.partner == .russian ? "torfl_patent" : "ielts"
-                                let target = SettingsStore.todayEpochDay() + days
-                                settings.setSprinterPlan(examTag: tag, targetEpochDay: target)
-                                sprinterTag = tag
-                                sprinterDay = target
+                                commitSprinterPlan(days, rendered: renderedSprinter)
                             } label: {
                                 Text(verbatim: AppLanguage.localized("\(days)-day Sprint"))
                                     .font(.caption.weight(.semibold))
@@ -1332,6 +1392,25 @@ private struct LearnContent: View {
                             }
                             .buttonStyle(.adaptivePlain)
                         }
+                    }
+                } else {
+                    Text(AppLanguage.localized("Intensive practice plan unavailable. Reopen Learn to try again."))
+                        .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                }
+                if let feedback = sprinterFeedback,
+                   feedback.origin == renderedOrigin,
+                   feedback.visit == renderedVisit,
+                   feedback.accessActivation == renderedAccess {
+                    switch feedback.outcome {
+                    case .confirmed: EmptyView()
+                    case .unavailable:
+                        if renderedSprinter != nil {
+                            Text(AppLanguage.localized("Intensive practice plan unavailable. Reopen Learn to try again."))
+                                .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                        }
+                    case .unconfirmed:
+                        Text(AppLanguage.localized("Could not confirm the plan. Check it before retrying."))
+                            .font(.caption).foregroundStyle(AppTheme.textSecondary)
                     }
                 }
             }

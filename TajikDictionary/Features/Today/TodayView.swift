@@ -756,11 +756,15 @@ struct TodayView: View {
                         }
                     }
 
-                    if !settings.sprinterExamTag.isEmpty && settings.sprinterTargetEpochDay > 0 {
-                        let daysLeft = max(1, settings.sprinterTargetEpochDay - SettingsStore.todayEpochDay())
-                        let pace = SettingsStore.sprinterDailyPace(daysLeft: daysLeft)
+                    if let plan = settings.captureSprinterPlan(origin: rendered.origin, context: modelContext,
+                                                               mountedOrigin: mountedOrigin)?.preimage.plan,
+                       let daysLeft = plan.daysLeft(today: SettingsStore.todayEpochDay(now: now)) {
+                        let exam = plan.exam.label
+                        let detail = daysLeft == 0
+                            ? AppLanguage.localized("Intensive practice (\(exam)): deadline passed (0 days left).")
+                            : AppLanguage.localized("Sprinter (\(exam)): ~\(SettingsStore.sprinterDailyPace(daysLeft: daysLeft)) cards/day · \(daysLeft) days left")
                         AppCard(backgroundColor: AppTheme.accentSoft, borderColor: AppTheme.accent.opacity(0.3)) {
-                            Text(verbatim: AppLanguage.localized("Sprinter (\(settings.sprinterExamTag.uppercased())): ~\(pace) cards/day · \(daysLeft) days left"))
+                            Text(verbatim: detail)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.onAccentSoft)
                                 .padding(14)

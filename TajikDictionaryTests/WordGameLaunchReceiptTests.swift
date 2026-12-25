@@ -73,6 +73,90 @@ final class WordGameLaunchReceiptTests: XCTestCase {
         XCTAssertNil(settings.registeredModelContainerID(for: profileID))
     }
 
+    func testSprinterPlanRecordRequiresExactProfileIncarnationAndRetainsClearGeneration() throws {
+        typealias Plan = SettingsStore.SprinterPlan
+        typealias Record = SettingsStore.SprinterPlanRecord
+        typealias Preimage = SettingsStore.SprinterPlanPreimage
+        let owner = "fixture"
+        let created: Int64 = 42
+        let plan = try XCTUnwrap(Plan.make(mode: .tjEn, duration: 14, today: 20_000))
+        let raw = try JSONEncoder().encode(Record(profileID: owner, createdAtMs: created, revision: UUID(), plan: plan))
+        let admitted = try XCTUnwrap(Preimage.capture(rawObject: raw, profileID: owner, createdAtMs: created))
+        XCTAssertEqual(admitted.plan, plan)
+        XCTAssertNil(Preimage.capture(rawObject: raw, profileID: "other", createdAtMs: created))
+        XCTAssertNil(Preimage.capture(rawObject: raw, profileID: owner, createdAtMs: created + 1))
+        XCTAssertNil(Preimage.capture(rawObject: "unresolved", profileID: owner, createdAtMs: created))
+        XCTAssertNil(Preimage.capture(rawObject: Data(repeating: 0, count: 4097), profileID: owner, createdAtMs: created))
+        let absent = try XCTUnwrap(Preimage.capture(rawObject: nil, profileID: owner, createdAtMs: created))
+        let clearedRaw = try JSONEncoder().encode(Record(profileID: owner, createdAtMs: created, revision: UUID(), plan: nil))
+        let cleared = try XCTUnwrap(Preimage.capture(rawObject: clearedRaw, profileID: owner, createdAtMs: created))
+        XCTAssertNil(cleared.plan)
+        XCTAssertNotEqual(absent, cleared)
+        let replacement = try JSONEncoder().encode(Record(profileID: owner, createdAtMs: created, revision: UUID(), plan: plan))
+        XCTAssertNotEqual(admitted, Preimage.capture(rawObject: replacement, profileID: owner, createdAtMs: created))
+        XCTAssertNotEqual(SettingsStore.sprinterStorageKey(profileID: owner, createdAtMs: created),
+                          SettingsStore.sprinterStorageKey(profileID: owner, createdAtMs: created + 1))
+    }
+
+    func testLearnOptionsVisitRetiresSynchronouslyAcrossEffectiveAwayAndBack() throws {
+        let original = UUID()
+        XCTAssertEqual(LearnOptionsVisitFence.afterToggle(current: true, requested: true, visit: original), original)
+        let away = try XCTUnwrap(LearnOptionsVisitFence.afterToggle(current: true, requested: false, visit: original))
+        let back = try XCTUnwrap(LearnOptionsVisitFence.afterToggle(current: false, requested: true, visit: away))
+        XCTAssertNotEqual(original, away)
+        XCTAssertNotEqual(original, back)
+        XCTAssertNotEqual(away, back)
+        XCTAssertNil(LearnOptionsVisitFence.afterToggle(current: false, requested: true, visit: nil))
+    }
+
+    func testSprinterDateAdmissionUsesLanguageAndNeverReportsExpiredAsFuture() throws {
+        typealias Plan = SettingsStore.SprinterPlan
+        let english = try XCTUnwrap(Plan.make(mode: .uzEn, duration: 14, today: 20_000))
+        let russian = try XCTUnwrap(Plan.make(mode: .tjRu, duration: 30, today: 20_000))
+        XCTAssertEqual(english.exam, .ielts)
+        XCTAssertEqual(russian.exam, .torflPatent)
+        XCTAssertEqual(english.daysLeft(today: 20_000), 14)
+        XCTAssertEqual(english.daysLeft(today: 20_014), 0)
+        XCTAssertEqual(english.daysLeft(today: 20_030), 0)
+        XCTAssertNil(english.daysLeft(today: Int.min))
+        XCTAssertNil(Plan.make(mode: .tjEn, duration: 1, today: 20_000))
+        XCTAssertNil(Plan.make(mode: .tjEn, duration: 14, today: Int.max))
+        XCTAssertNil(Plan.make(mode: .tjEn, duration: 14, today: -1))
+    }
+
+    func testSprinterUnregisteredOwnerCannotAdoptOrRewriteLegacyGlobalPlan() throws {
+        let suite = "SprinterFixture-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previousLanguage = AppLanguage.current
+        defer { AppLanguage.current = previousLanguage }
+        defaults.set("ielts", forKey: "sprinter_exam_tag_v2")
+        defaults.set(20_000, forKey: "sprinter_target_epoch_day_v2")
+        let settings = SettingsStore(defaults: defaults)
+        settings.studyPlan = .plus
+        let schema = Schema([FavoriteItem.self])
+        let container = try ModelContainer(for: schema, configurations: [
+            ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        ])
+        let context = ModelContext(container)
+        let profile = settings.activeProfile
+        let origin = SavedWordProfileOrigin(profileID: profile.id, activation: settings.savedWordActivation,
+                                            containerID: ObjectIdentifier(container))
+        let owner = WordGameMountedOwner(settingsID: ObjectIdentifier(settings), profileID: profile.id,
+            createdAtMs: profile.createdAtMs, kind: profile.kind, activation: settings.savedWordActivation,
+            contextID: ObjectIdentifier(context), containerID: ObjectIdentifier(container))
+        let launch = WordGameLaunchOrigin(owner: owner, practiceSessionID: settings.practiceSessionID, mode: settings.studyMode)
+        let frame = SettingsStore.SprinterPlanFrame(origin: launch, accessActivation: settings.writingAccessActivation,
+                                                     planRevision: settings.sprinterPlanRevision,
+                                                     preimage: .init(raw: nil, plan: nil))
+        XCTAssertNil(settings.captureSprinterPlan(origin: launch, context: context, mountedOrigin: origin))
+        XCTAssertEqual(settings.writeSprinterPlan(expected: frame, context: context, mountedOrigin: origin, duration: 14), .unavailable)
+        XCTAssertEqual(defaults.string(forKey: "sprinter_exam_tag_v2"), "ielts")
+        XCTAssertEqual(defaults.integer(forKey: "sprinter_target_epoch_day_v2"), 20_000)
+        XCTAssertNil(defaults.object(forKey: SettingsStore.sprinterStorageKey(profileID: profile.id, createdAtMs: profile.createdAtMs)))
+        XCTAssertNil(settings.registeredModelContainerID(for: profile.id))
+    }
+
     private func sampleCard(_ id: Int64, preview: String = "meaning", lang: Language = .tajik) -> WordCardCandidate {
         .init(entryId: id, language: lang, headword: "word\(id)", preview: preview, pos: nil,
               frequency: 90, topic: nil, exampleTg: nil, examplePartner: nil,
