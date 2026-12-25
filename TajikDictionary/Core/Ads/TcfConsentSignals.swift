@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 /// The IAB TCF values UMP stores in UserDefaults, translated into each network's switch.
 /// Same rules as the Android app. Google's classic iOS SDK reads TCF itself; Yandex only takes
@@ -12,11 +13,23 @@ struct TcfConsentSignals: Sendable, Equatable {
     static let yandexAdditionalConsentId = 1033
 
     static func from(_ defaults: UserDefaults = .standard) -> TcfConsentSignals {
-        // UMP writes gdprApplies as an integer; read it as NSNumber so a missing key stays nil.
-        TcfConsentSignals(
-            gdprApplies: (defaults.object(forKey: "IABTCF_gdprApplies") as? NSNumber)?.intValue,
-            purposeConsents: defaults.string(forKey: "IABTCF_PurposeConsents"),
-            additionalConsent: defaults.string(forKey: "IABTCF_AddtlConsent")
+        // An actually absent key is distinct from malformed stored consent.
+        let raw = defaults.object(forKey: "IABTCF_gdprApplies")
+        let gdpr: Int?
+        if raw == nil {
+            gdpr = nil
+        } else if let number = raw as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  !["f", "d"].contains(String(cString: number.objCType)),
+                  number.doubleValue == 0 || number.doubleValue == 1 {
+            gdpr = number.intValue
+        } else {
+            gdpr = -1
+        }
+        return TcfConsentSignals(
+            gdprApplies: gdpr,
+            purposeConsents: defaults.object(forKey: "IABTCF_PurposeConsents") as? String,
+            additionalConsent: defaults.object(forKey: "IABTCF_AddtlConsent") as? String
         )
     }
 
@@ -24,36 +37,58 @@ struct TcfConsentSignals: Sendable, Equatable {
     func allowsStorage(consentNotRequired: Bool) -> Bool {
         switch gdprApplies {
         case 0: return true
-        case 1: return hasConsent(for: 1)
-        default: return consentNotRequired
+        case 1: return !consentNotRequired && hasConsent(for: 1)
+        case nil: return consentNotRequired
+        default: return false
         }
     }
 
     /// Yandex may use personal data: storage, plus Yandex in Google's Additional Consent list when GDPR applies.
     func allowsYandex(consentNotRequired: Bool) -> Bool {
         guard allowsStorage(consentNotRequired: consentNotRequired) else { return false }
-        guard gdprApplies == 1 else { return true }
+        guard gdprApplies == 1 else { return consentNotRequired }
         return hasAdditionalConsent(for: Self.yandexAdditionalConsentId)
     }
 
-    /// Personalized ads need purposes 3 and 4 on top of purpose 1. Anything less still serves
-    /// ads, just non-personalized ones.
+    /// TCF purposes 3 and 4 require storage as well; otherwise keep personalization off.
     func allowsPersonalization(consentNotRequired: Bool) -> Bool {
-        guard gdprApplies == 1 else { return consentNotRequired || gdprApplies == 0 }
-        return allowsStorage(consentNotRequired: consentNotRequired)
-            && hasConsent(for: 3)
-            && hasConsent(for: 4)
+        guard allowsStorage(consentNotRequired: consentNotRequired) else { return false }
+        guard gdprApplies == 1 else { return consentNotRequired }
+        return hasConsent(for: 3) && hasConsent(for: 4)
     }
 
     private func hasConsent(for oneBasedId: Int) -> Bool {
-        guard let purposeConsents, purposeConsents.count >= oneBasedId else { return false }
+        guard let purposeConsents, purposeConsents.count >= oneBasedId,
+              purposeConsents.allSatisfy({ $0 == "0" || $0 == "1" }) else { return false }
         return Array(purposeConsents)[oneBasedId - 1] == "1"
     }
 
     /// AC strings look like `2~1033.89~dv.…`; the second `~` field lists the consented vendors.
     private func hasAdditionalConsent(for vendorId: Int) -> Bool {
         let fields = (additionalConsent ?? "").split(separator: "~", omittingEmptySubsequences: false)
-        guard fields.count >= 2 else { return false }
-        return fields[1].split(separator: ".").contains { Int($0) == vendorId }
+        guard fields.count >= 2, let consented = Self.parseProviderIds(fields[1]) else { return false }
+        switch fields[0] {
+        case "1":
+            guard fields.count == 2 else { return false }
+        case "2":
+            guard fields.count == 3 else { return false }
+            let disclosed = fields[2]
+            if disclosed != "dv" {
+                guard disclosed.hasPrefix("dv."), Self.parseProviderIds(disclosed.dropFirst(3)) != nil else { return false }
+            }
+        default: return false
+        }
+        return consented.contains(vendorId)
+    }
+
+    private static func parseProviderIds(_ list: Substring) -> [Int]? {
+        guard !list.isEmpty else { return [] }
+        var ids: [Int] = []
+        for token in list.split(separator: ".", omittingEmptySubsequences: false) {
+            guard !token.isEmpty, token.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }),
+                  let id = Int(token), id > 0, id <= Int(Int32.max) else { return nil }
+            ids.append(id)
+        }
+        return ids
     }
 }

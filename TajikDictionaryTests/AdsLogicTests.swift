@@ -192,9 +192,12 @@ final class TcfConsentSignalsTests: XCTestCase {
 
     func testOutsideGdprAllowsEverything() {
         let signals = TcfConsentSignals(gdprApplies: 0, purposeConsents: nil, additionalConsent: nil)
+        XCTAssertTrue(signals.allowsStorage(consentNotRequired: true))
+        XCTAssertTrue(signals.allowsYandex(consentNotRequired: true))
+        XCTAssertTrue(signals.allowsPersonalization(consentNotRequired: true))
         XCTAssertTrue(signals.allowsStorage(consentNotRequired: false))
-        XCTAssertTrue(signals.allowsYandex(consentNotRequired: false))
-        XCTAssertTrue(signals.allowsPersonalization(consentNotRequired: false))
+        XCTAssertFalse(signals.allowsYandex(consentNotRequired: false))
+        XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: false))
     }
 
     func testUnknownGdprFollowsUmpStatus() {
@@ -228,6 +231,66 @@ final class TcfConsentSignalsTests: XCTestCase {
         let signals = TcfConsentSignals(gdprApplies: 1, purposeConsents: "1100000000", additionalConsent: "2~1033~dv.")
         XCTAssertTrue(signals.allowsYandex(consentNotRequired: false))
         XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: false))
+    }
+
+    func testMalformedAndContradictoryGdprNeverGrant() {
+        for value in [-1, 2, Int.max] {
+            let s = TcfConsentSignals(gdprApplies: value, purposeConsents: allPurposes, additionalConsent: "2~1033~dv.")
+            XCTAssertFalse(s.allowsStorage(consentNotRequired: true))
+            XCTAssertFalse(s.allowsPersonalization(consentNotRequired: true))
+            XCTAssertFalse(s.allowsYandex(consentNotRequired: true))
+        }
+        let conflict = TcfConsentSignals(gdprApplies: 1, purposeConsents: allPurposes, additionalConsent: "1~1033")
+        XCTAssertFalse(conflict.allowsStorage(consentNotRequired: true))
+        XCTAssertFalse(conflict.allowsPersonalization(consentNotRequired: true))
+        XCTAssertFalse(conflict.allowsYandex(consentNotRequired: true))
+    }
+
+    func testMalformedStoredGdprDoesNotBecomeAbsent() throws {
+        let suite = "TcfMalformedGdprTest"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertNil(TcfConsentSignals.from(defaults).gdprApplies)
+        for value in ["0", true, 0.5, 2] as [Any] {
+            defaults.set(value, forKey: "IABTCF_gdprApplies")
+            XCTAssertEqual(TcfConsentSignals.from(defaults).gdprApplies, -1)
+            XCTAssertFalse(TcfConsentSignals.from(defaults).allowsStorage(consentNotRequired: true))
+        }
+    }
+
+    func testStoredConsentStringsDoNotCoerceNumbers() throws {
+        let suite = "TcfMalformedConsentStringsTest"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(1, forKey: "IABTCF_gdprApplies")
+        defaults.set(1011, forKey: "IABTCF_PurposeConsents")
+        defaults.set("1~1033", forKey: "IABTCF_AddtlConsent")
+        let signals = TcfConsentSignals.from(defaults)
+        XCTAssertNil(signals.purposeConsents)
+        XCTAssertFalse(signals.allowsStorage(consentNotRequired: false))
+        XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: false))
+        XCTAssertFalse(signals.allowsYandex(consentNotRequired: false))
+        defaults.set("1011", forKey: "IABTCF_PurposeConsents")
+        defaults.set(1033, forKey: "IABTCF_AddtlConsent")
+        XCTAssertNil(TcfConsentSignals.from(defaults).additionalConsent)
+        XCTAssertFalse(TcfConsentSignals.from(defaults).allowsYandex(consentNotRequired: false))
+    }
+
+    func testMalformedPurposeBitsAndAdditionalConsentFailClosed() {
+        for bits in ["1x11", "1 11", "1011x", "１011"] {
+            let s = TcfConsentSignals(gdprApplies: 1, purposeConsents: bits, additionalConsent: "1~1033")
+            XCTAssertFalse(s.allowsStorage(consentNotRequired: false))
+            XCTAssertFalse(s.allowsPersonalization(consentNotRequired: false))
+            XCTAssertFalse(s.allowsYandex(consentNotRequired: false))
+        }
+        for ac in ["1~1033", "2~1033~dv", "2~1033~dv.", "2~7.1033~dv.9"] {
+            XCTAssertTrue(TcfConsentSignals(gdprApplies: 1, purposeConsents: allPurposes, additionalConsent: ac).allowsYandex(consentNotRequired: false))
+        }
+        for ac in ["3~1033", "2~1033", "2~.1033~dv.", "1~1033.0", "1~+1033", "2~1033~dv.9.", "2~1033~dv.~extra", "1~1033.2147483648", "2~~dv.1033"] {
+            XCTAssertFalse(TcfConsentSignals(gdprApplies: 1, purposeConsents: allPurposes, additionalConsent: ac).allowsYandex(consentNotRequired: false))
+        }
     }
 
     func testReadsUmpValuesFromUserDefaults() throws {
