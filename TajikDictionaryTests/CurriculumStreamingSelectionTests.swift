@@ -45,7 +45,7 @@ final class CurriculumStreamingSelectionTests: XCTestCase {
                 }
             default: break
             }
-            let excluded = Set((1...60).filter { _ in next(4) == 0 }.map(Int64.init))
+            let excluded = Set((1...60).filter { _ in next(4) == 0 }.map { Int64($0) })
             let offsets = [Int.min, -1, 0, 1, 25, 49, Int.max, next(55)]
             let limits = [-1, 0, 1, 3, 10, 50, 200, Int.max]
             let offset = offsets[next(offsets.count)]
@@ -84,7 +84,7 @@ final class CurriculumStreamingSelectionTests: XCTestCase {
         XCTAssertThrowsError(try db.visitRows("SELECT 1 UNION ALL SELECT abs(-9223372036854775808)") {
             observed.append($0.int64(0))
         }) { error in
-            guard case SQLiteError.stepFailed = error else {
+            guard let sqliteError = error as? SQLiteError, case .stepFailed = sqliteError else {
                 XCTFail("Expected step failure")
                 return
             }
