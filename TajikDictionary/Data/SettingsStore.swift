@@ -464,9 +464,14 @@ final class SettingsStore {
     }
 
     // Access comes from verified StoreKit entitlements, never from a profile backup.
+    // A plan change (including an away-and-back transition) retires old writing visits.
+    private(set) var writingAccessActivation = UUID()
     var studyPlan: StudyPlan = .free {
         didSet {
-            if oldValue != studyPlan { profileEditorRevision = UUID() }
+            if oldValue != studyPlan {
+                profileEditorRevision = UUID()
+                writingAccessActivation = UUID()
+            }
         }
     }
     var plusActive: Bool { studyPlan >= .plus }
