@@ -170,6 +170,101 @@ enum TodayAutoCaptureProjection {
     }
 }
 
+/// Optional suggested practice never bypasses the existing-card admission.
+enum TodayPriorityProjection {
+    struct Row: Equatable {
+        let progress: WordProgressSnapshot
+        let lang: String
+        let headword: String
+        let preview: String
+        let suspended: Bool
+        let markedKnown: Bool
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.progress == rhs.progress &&
+                lhs.lang.utf8.elementsEqual(rhs.lang.utf8) &&
+                lhs.headword.utf8.elementsEqual(rhs.headword.utf8) &&
+                lhs.preview.utf8.elementsEqual(rhs.preview.utf8) &&
+                lhs.suspended == rhs.suspended && lhs.markedKnown == rhs.markedKnown
+        }
+
+        func matches(_ candidate: WordCardCandidate) -> Bool {
+            progress.entryId == candidate.entryId &&
+                lang.utf8.elementsEqual(candidate.language.rawValue.utf8) &&
+                headword.utf8.elementsEqual(candidate.headword.utf8) &&
+                preview.utf8.elementsEqual(candidate.preview.utf8)
+        }
+    }
+
+    enum Kind: Equatable { case comeback, due }
+
+    struct Offers {
+        let comeback: [Row]?
+        let due: [Row]
+
+        func rows(for kind: Kind) -> [Row]? {
+            switch kind {
+            case .comeback: comeback
+            case .due: due
+            }
+        }
+    }
+
+    static func eligible(_ rows: [Row], base: Language, now: Date) -> [Row] {
+        // The actual Word Trainer rejects duplicate progress anywhere in the
+        // mounted store. Do not narrow first and accidentally hide ambiguity.
+        guard Set(rows.map { $0.progress.entryId }).count == rows.count else { return [] }
+        return rows.filter { row in
+            let card = row.progress
+            guard card.entryId > 0, row.lang.utf8.elementsEqual(base.rawValue.utf8),
+                  !row.suspended, !row.markedKnown, !card.isKnownSkipped,
+                  !row.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !row.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let reviewed = card.lastReviewedAt,
+                  reviewed.timeIntervalSince1970.isFinite, reviewed.timeIntervalSince1970 > 0,
+                  reviewed <= now, card.nextReviewAt.timeIntervalSince1970.isFinite,
+                  card.stabilityDays.isFinite, card.stabilityDays >= 0,
+                  (0..<Int.max).contains(card.repetitions), (0..<Int.max).contains(card.lapses),
+                  (0...4).contains(card.masteryStage) else { return false }
+            return true
+        }.sorted { $0.progress.entryId < $1.progress.entryId }
+    }
+
+    static func offers(rows: [Row], logs: [DailyStudySnapshot], base: Language,
+                       dailyGoal: Int, dueLimit: Int, now: Date) -> Offers {
+        let selected = eligible(rows, base: base, now: now)
+        let cards = selected.map(\.progress)
+        let byID = Dictionary(uniqueKeysWithValues: selected.map { ($0.progress.entryId, $0) })
+        let comeback = ZeroWillpowerEngine.buildComebackPlan(cards: cards, logs: logs, now: now)
+        let dueCap = ZeroWillpowerEngine.effectiveDueCap(dailyGoal: dailyGoal, isComebackMode: comeback != nil)
+        let due = ZeroWillpowerEngine.capVisibleDueQueue(cards: cards, now: now, cap: dueCap)
+        return .init(comeback: comeback.map { $0.cardIds.compactMap { byID[$0] } },
+            due: due.prefix(max(0, min(dueCap, dueLimit))).compactMap { byID[$0.entryId] })
+    }
+
+    static func lookupSuggestions(history: [(entryId: Int64, lang: String, lookupCount: Int)],
+                                  base: Language, existingFlashcardIDs: Set<Int64>,
+                                  autoLearnAll: Bool) -> [Int64] {
+        guard history.allSatisfy({ $0.entryId > 0 }),
+              Set(history.map { $0.entryId }).count == history.count else { return [] }
+        return TodayAutoCaptureProjection.candidateIds(
+            history: history.filter { $0.lang.utf8.elementsEqual(base.rawValue.utf8) }
+                .map { (entryId: $0.entryId, lookupCount: $0.lookupCount) },
+            existingFlashcardIds: existingFlashcardIDs, autoLearnAll: autoLearnAll)
+    }
+
+    static func qualifies(requested: [Row], current: [Row], candidates: [WordCardCandidate]) -> Bool {
+        guard !requested.isEmpty, requested == current, candidates.count == requested.count,
+              Set(requested.map { $0.progress.entryId }).count == requested.count else { return false }
+        let byID = Dictionary(grouping: candidates, by: \.entryId)
+        return requested.allSatisfy { row in
+            guard let matches = byID[row.progress.entryId], matches.count == 1,
+                  let candidate = matches.first else { return false }
+            return row.matches(candidate)
+        }
+    }
+}
+
 @MainActor
 struct TodayView: View {
     private struct TodayWordOfTheDay {
@@ -220,21 +315,25 @@ struct TodayView: View {
     @State private var dashboardVisit: UUID?
     @State private var dashboardVisible = false
     @State private var showFluencyOptions = false
+    @State private var suggestionRequest: UUID?
+    @State private var suggestionTask: Task<Void, Never>?
+    @State private var suggestionRefresh = UUID()
 
     private var habit: WeeklyHabitProgress {
         ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
     }
 
-    private var comebackPlan: ComebackPlan? {
-        ZeroWillpowerEngine.buildComebackPlan(cards: flashcards.map(\.snapshot), logs: dailyLogs.map(\.snapshot))
+    private func priorityRow(_ card: FlashcardProgress) -> TodayPriorityProjection.Row {
+        .init(progress: card.snapshot, lang: card.lang, headword: card.headword, preview: card.preview,
+            suspended: card.isSuspended || card.vocabState.utf8.elementsEqual(VocabState.suspended.rawValue.utf8),
+            // A scheduled FSRS KNOWN state may still need review; only the
+            // learner's explicit skip flag excludes it from active practice.
+            markedKnown: card.isKnownSkipped)
     }
 
-    private var cappedDue: [WordProgressSnapshot] {
-        ZeroWillpowerEngine.capVisibleDueQueue(
-            cards: flashcards.map(\.snapshot),
-            logs: dailyLogs.map(\.snapshot),
-            dailyGoal: settings.dailyGoal
-        )
+    private func priorityOffers(for mode: DictionaryMode, now: Date = .now) -> TodayPriorityProjection.Offers {
+        TodayPriorityProjection.offers(rows: flashcards.map(priorityRow), logs: dailyLogs.map(\.snapshot),
+            base: mode.base, dailyGoal: settings.dailyGoal, dueLimit: selectedCards, now: now)
     }
 
     private var dueGrammarTopics: [GrammarTopicProgressRecord] {
@@ -248,10 +347,10 @@ struct TodayView: View {
         Array(Set(settings.diagnosticWeakGrammarUnitIds)).sorted()
     }
 
-    private var autoCaptureIds: [Int64] {
-        TodayAutoCaptureProjection.candidateIds(
-            history: history.map { (entryId: $0.entryId, lookupCount: $0.lookupCount) },
-            existingFlashcardIds: Set(flashcards.map(\.entryId)),
+    private func autoCaptureIds(for mode: DictionaryMode) -> [Int64] {
+        TodayPriorityProjection.lookupSuggestions(
+            history: history.map { (entryId: $0.entryId, lang: $0.lang, lookupCount: $0.lookupCount) },
+            base: mode.base, existingFlashcardIds: Set(flashcards.map(\.entryId)),
             autoLearnAll: settings.autoLearnAllLookups
         )
     }
@@ -336,6 +435,71 @@ struct TodayView: View {
         action()
     }
 
+    private func cancelSuggestion() {
+        suggestionRequest = nil
+        suggestionTask?.cancel()
+        suggestionTask = nil
+    }
+
+    private func confirmedPriorityRows(_ requested: [TodayPriorityProjection.Row],
+                                       mode: DictionaryMode) -> [TodayPriorityProjection.Row]? {
+        let reader = ModelContext(modelContext.container)
+        reader.autosaveEnabled = false
+        var rows: [TodayPriorityProjection.Row] = []
+        for row in requested {
+            let id = row.progress.entryId
+            var descriptor = FetchDescriptor<FlashcardProgress>(predicate: #Predicate { $0.entryId == id })
+            descriptor.fetchLimit = 2
+            guard let found = try? reader.fetch(descriptor), found.count == 1,
+                  let card = found.first else { return nil }
+            rows.append(priorityRow(card))
+        }
+        // Keep the original requested order. Eligibility may not depend on
+        // a stale UI row that changed while the dictionary read was suspended.
+        let qualified = TodayPriorityProjection.eligible(rows, base: mode.base, now: .now)
+        guard qualified.count == rows.count else { return nil }
+        return rows
+    }
+
+    private func startSuggestedPractice(_ rendered: TodayDashboardReceipt,
+                                        kind: TodayPriorityProjection.Kind,
+                                        rows: [TodayPriorityProjection.Row], size: Int) {
+        guard rendered.matches(currentDashboardReceipt), suggestionRequest == nil else { return }
+        guard size == (kind == .comeback ? 5 : selectedCards),
+              priorityOffers(for: rendered.origin.mode).rows(for: kind) == rows,
+              kind != .due || !rows.isEmpty || !autoCaptureIds(for: rendered.origin.mode).isEmpty else {
+            suggestionRefresh = UUID()
+            return
+        }
+        // This button promises only practice. Without a verified existing
+        // review set, the ordinary trainer remains available and never gets
+        // an absent history-only ID disguised as an existing card.
+        guard !rows.isEmpty, let repository else {
+            _ = onContinuePractice(size, false)
+            return
+        }
+        let token = UUID()
+        suggestionRequest = token
+        let ids = rows.map { $0.progress.entryId }
+        suggestionTask = Task { @MainActor in
+            let candidates = try? await repository.storedPracticeCandidates(forEntryIds: ids, mode: rendered.origin.mode)
+            guard suggestionRequest == token else { return }
+            suggestionRequest = nil
+            suggestionTask = nil
+            guard !Task.isCancelled, rendered.matches(currentDashboardReceipt),
+                  self.repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(repository),
+                  size == (kind == .comeback ? 5 : selectedCards),
+                  priorityOffers(for: rendered.origin.mode).rows(for: kind) == rows else { return }
+            guard let current = confirmedPriorityRows(rows, mode: rendered.origin.mode),
+                  current == rows, rendered.matches(currentDashboardReceipt) else { return }
+            if let candidates, TodayPriorityProjection.qualifies(requested: rows, current: current, candidates: candidates) {
+                onStartComeback(ids)
+            } else {
+                _ = onContinuePractice(size, false)
+            }
+        }
+    }
+
     var body: some View {
         @Bindable var settings = settings
         Group {
@@ -377,16 +541,18 @@ struct TodayView: View {
             reconcileMount()
         }
         .onChange(of: initialMountWitness) { _, _ in reconcileMount() }
-        .onChange(of: currentOrigin) { _, _ in reconcileMount() }
+        .onChange(of: currentOrigin) { _, _ in cancelSuggestion(); reconcileMount() }
         .alert(AppLanguage.localized("Could not load this practice round"), isPresented: $homeStartRejected) {
             Button(AppLanguage.localized("OK"), role: .cancel) {}
         }
         .onDisappear {
+            cancelSuggestion()
             dashboardVisible = false
             dashboardVisit = nil
             showFluencyOptions = false
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            cancelSuggestion()
             dashboardVisit = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -396,6 +562,7 @@ struct TodayView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { cancelSuggestion() }
             dashboardVisit = dashboardVisible && phase == .active && UIApplication.shared.applicationState == .active ? UUID() : nil
             if dashboardVisit != nil { reconcileMount() }
         }
@@ -427,7 +594,12 @@ struct TodayView: View {
     }
 
     private func dashboardContent(_ rendered: TodayDashboardReceipt) -> some View {
-        let recurringPatterns = TodayRecentErrorProjection.patterns(errorEvents, now: .now)
+        _ = suggestionRefresh
+        let now = Date.now
+        let recurringPatterns = TodayRecentErrorProjection.patterns(errorEvents, now: now)
+        let priority = priorityOffers(for: rendered.origin.mode, now: now)
+        let hasNewLookups = !autoCaptureIds(for: rendered.origin.mode).isEmpty
+        let renderedSize = selectedCards
         return VStack(alignment: .leading, spacing: 14) {
             if !embeddedInDictionary {
                 Button { perform(rendered, onOpenSearch) } label: {
@@ -568,24 +740,17 @@ struct TodayView: View {
                         .buttonStyle(.plain)
                     }
 
-                    if let comeback = comebackPlan {
+                    if let comeback = priority.comeback {
                         AppCard(backgroundColor: AppTheme.success.opacity(0.12), borderColor: AppTheme.success.opacity(0.3)) {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(AppLanguage.localized("Welcome back! Nothing was lost."))
                                     .font(.headline)
                                     .foregroundStyle(AppTheme.textPrimary)
-                                Text(AppLanguage.localized("Start with 5 easy reviews to pick up where you left off."))
-                                    .font(.subheadline)
-                                    .foregroundStyle(AppTheme.textSecondary)
-                                Button(AppLanguage.localized("Review")) {
-                                    guard rendered.matches(currentDashboardReceipt) else { return }
-                                    if !comeback.cardIds.isEmpty {
-                                        onStartComeback(comeback.cardIds)
-                                    } else {
-                                        _ = onContinuePractice(5, false)
-                                    }
+                                Button(AppLanguage.localized("Practice")) {
+                                    startSuggestedPractice(rendered, kind: .comeback, rows: comeback, size: 5)
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
+                                .disabled(suggestionRequest != nil)
                             }
                             .padding(16)
                         }
@@ -711,21 +876,15 @@ struct TodayView: View {
                         }
                     }
 
-                    if !autoCaptureIds.isEmpty || !cappedDue.isEmpty {
+                    if hasNewLookups || !priority.due.isEmpty {
                         Button {
-                            guard rendered.matches(currentDashboardReceipt) else { return }
-                            let ids = autoCaptureIds.isEmpty ? cappedDue.map(\.entryId) : autoCaptureIds
-                            onStartComeback(Array(ids.prefix(selectedCards)))
+                            startSuggestedPractice(rendered, kind: .due, rows: priority.due, size: renderedSize)
                         } label: {
                             AppCard(backgroundColor: AppTheme.cardSubtle) {
                                 HStack(spacing: 12) {
                                     Image(systemName: "sparkles")
                                         .foregroundStyle(AppTheme.secondary)
-                                    Text(
-                                        !autoCaptureIds.isEmpty
-                                            ? "Suggested because you looked up \(autoCaptureIds.count) words recently"
-                                            : "Suggested because \(cappedDue.count) words are ready for a quick refresh"
-                                    )
+                                    Text(AppLanguage.localized("Practice"))
                                     .font(.subheadline)
                                     .foregroundStyle(AppTheme.textPrimary)
                                     Spacer()
@@ -734,6 +893,7 @@ struct TodayView: View {
                             }
                         }
                         .buttonStyle(.adaptivePlain)
+                        .disabled(suggestionRequest != nil)
                     }
 
                     recordedCountsCard

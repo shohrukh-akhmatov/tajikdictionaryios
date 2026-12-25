@@ -180,7 +180,8 @@ struct RootView: View {
                                 return true
                             },
                             onStartComeback: { ids in
-                                guard quickPractice == nil, let renderedPractice, !ids.isEmpty,
+                                guard quickPractice == nil, !privateCompetingModal, selectedTab == .dictionary,
+                                      let renderedPractice, !ids.isEmpty,
                                       renderedPractice.isCurrent(settings: settings, context: modelContext, origin: savedWordOrigin) else { return }
                                 revokeQuickLookupRoute(); privateCallIngress.revokeRoute()
                                 quickPractice = renderedPractice.receipt(source: .smartMix, roundSize: ids.count, priorityCardIds: ids)
