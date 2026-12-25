@@ -115,6 +115,36 @@ struct GrammarLessonVisitFence<Owner: Equatable> {
     func allows(_ expected: Owner?, observed: Owner?, foreground: Bool) -> Bool {
         hasStarted && !revoked && foreground && owner != nil && expected == owner && observed == owner
     }
+
+    // A retired visit itself can never become current. Only a direct user
+    // action may ask the parent to replace it with an independently mounted
+    // route, while the original exact owner and clean local state still exist.
+    func permitsFreshRoute(observed: Owner?, foreground: Bool, visible: Bool,
+                           cleanStorage: Bool, modalIdle: Bool) -> Bool {
+        hasStarted && revoked && foreground && visible && cleanStorage && modalIdle &&
+            owner != nil && observed == owner
+    }
+}
+
+struct GrammarLessonStepAction: Equatable {
+    let navigation: UUID
+    let step: Int
+
+    func matches(navigation currentNavigation: UUID, step currentStep: Int) -> Bool {
+        navigation == currentNavigation && step == currentStep
+    }
+}
+
+struct GrammarLessonRouteReplacement {
+    private(set) var generation = UUID()
+    private(set) var initialStep: Int? = nil
+
+    mutating func reopen(expected: UUID, step: Int) -> Bool {
+        guard expected == generation, (0..<4).contains(step) else { return false }
+        generation = UUID()
+        initialStep = step
+        return true
+    }
 }
 
 /// One grammar-stage exposure transaction on the already mounted context.
@@ -171,6 +201,26 @@ struct GrammarTopicLessonView: View {
     let topicId: String
     let repository: GrammarRepository
     var initialStep: Int = 0
+    @State private var replacement = GrammarLessonRouteReplacement()
+
+    var body: some View {
+        let generation = replacement.generation
+        GrammarTopicLessonRoute(
+            topicId: topicId, repository: repository,
+            initialStep: replacement.initialStep ?? initialStep
+        ) { step in
+            // A late callback from a replaced child cannot replace its successor.
+            _ = replacement.reopen(expected: generation, step: step)
+        }
+        .id(generation)
+    }
+}
+
+private struct GrammarTopicLessonRoute: View {
+    let topicId: String
+    let repository: GrammarRepository
+    let initialStep: Int
+    let onReopen: (Int) -> Void
 
     @Environment(SettingsStore.self) private var settings
     @Environment(\.modelContext) private var modelContext
@@ -183,6 +233,7 @@ struct GrammarTopicLessonView: View {
     @State private var lessonLoad = LessonLoad()
     @State private var retryGeneration = UUID()
     @State private var stepIndex = 0
+    @State private var stepNavigation = UUID()
     @State private var visit = GrammarLessonVisitFence<GrammarLessonVisitOrigin>()
     @State private var stageWriteUnconfirmed = false
     @State private var activeLookup: LookupToken?
@@ -269,14 +320,17 @@ struct GrammarTopicLessonView: View {
 
     private var englishLesson: some View {
         let scope = LoadScope(topicID: topicId, retryGeneration: retryGeneration, mount: lessonLoad.mount, owner: visit.owner)
+        let renderedStep = GrammarLessonStepAction(navigation: stepNavigation, step: stepIndex)
         return ScrollView {
-            if let detail {
+            if visit.revoked {
+                retiredVisitPanel
+            } else if let detail {
                 VStack(alignment: .leading, spacing: 14) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(Array(steps.enumerated()), id: \.offset) { idx, title in
                                 Button {
-                                    selectStep(idx, scope: scope)
+                                    selectStep(idx, rendered: renderedStep, scope: scope)
                                 } label: {
                                     Text(title)
                                         .font(.caption.weight(.semibold))
@@ -470,12 +524,12 @@ struct GrammarTopicLessonView: View {
 
                     HStack {
                         if stepIndex > 0 {
-                            Button(AppLanguage.localized("Previous")) { selectStep(stepIndex - 1, scope: scope) }
+                            Button(AppLanguage.localized("Previous")) { selectStep(renderedStep.step - 1, rendered: renderedStep, scope: scope) }
                                 .buttonStyle(.adaptiveBordered)
                         }
                         Spacer()
                         if stepIndex < steps.count - 1 {
-                            Button(AppLanguage.localized("Next Step")) { selectStep(stepIndex + 1, scope: scope) }
+                            Button(AppLanguage.localized("Next Step")) { selectStep(renderedStep.step + 1, rendered: renderedStep, scope: scope) }
                                 .buttonStyle(.adaptiveBorderedProminent)
                         } else if canPresentProgress {
                             switch GrammarLessonPrimaryAction.choose(
@@ -533,7 +587,7 @@ struct GrammarTopicLessonView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // A topic test is free and independent of optional practice. Keep its
             // action visible throughout the final notes, not buried in lesson rows.
-            if stepIndex == steps.count - 1, let detail,
+            if !visit.revoked, stepIndex == steps.count - 1, let detail,
                GrammarMasteryTestIdentity.capture(detail) != nil {
                 VStack(spacing: 6) {
                     Button {
@@ -768,6 +822,57 @@ struct GrammarTopicLessonView: View {
         }
     }
 
+    private var mayReopenRetiredVisit: Bool {
+        visit.permitsFreshRoute(
+            observed: observedOwner, foreground: foreground, visible: lessonVisible,
+            cleanStorage: !stageWriteUnconfirmed && !modelContext.hasChanges,
+            modalIdle: activeLookup == nil && activeSession == nil && presentedSessionID == nil &&
+                masterySuccessor.pending == nil
+        )
+    }
+
+    private var retiredVisitPanel: some View {
+        let expectedParent = parentVisit
+        let expectedOwner = visit.owner
+        let expectedStep = GrammarLessonStepAction(navigation: stepNavigation, step: stepIndex)
+        return VStack(spacing: 12) {
+            Label(AppLanguage.localized("Lesson unavailable"), systemImage: "text.book.closed")
+                .font(.headline)
+            if stageWriteUnconfirmed {
+                Text(AppLanguage.localized("Could not save this practice"))
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            if mayReopenRetiredVisit {
+                Button(AppLanguage.localized("Retry lesson")) {
+                    // Recheck against the currently mounted child, not the
+                    // earlier render. No stale save, mastery or modal is replayed.
+                    guard parentVisit == expectedParent, visit.owner == expectedOwner,
+                          expectedStep.matches(navigation: stepNavigation, step: stepIndex),
+                          mayReopenRetiredVisit else { return }
+                    let step = expectedStep.step
+                    lessonVisible = false
+                    let oldMount = lessonLoad.mount
+                    lessonLoad.revoke(oldMount)
+                    retireActions()
+                    onReopen(step)
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
+            } else {
+                Text(AppLanguage.localized("Close this screen and try again."))
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            Button(AppLanguage.localized("Back")) {
+                guard lessonVisible, parentVisit == expectedParent else { return }
+                dismiss()
+            }
+            .buttonStyle(.adaptiveBordered)
+        }
+        .frame(maxWidth: .infinity, minHeight: 200)
+        .padding(16)
+    }
+
     private func isCurrentLessonScope(_ scope: LoadScope) -> Bool {
         scope.topicID.utf8.elementsEqual(topicId.utf8) &&
             scope.retryGeneration == retryGeneration &&
@@ -775,11 +880,15 @@ struct GrammarTopicLessonView: View {
             settings.studyMode.supportsEnglishPractice
     }
 
-    private func canAct(_ scope: LoadScope) -> Bool {
-        isCurrentLessonScope(scope) && !stageWriteUnconfirmed &&
+    private func canNavigate(_ scope: LoadScope) -> Bool {
+        lessonVisible && isCurrentLessonScope(scope) &&
             visit.allows(scope.owner, observed: observedOwner, foreground: foreground) &&
             activeLookup == nil && activeSession == nil && presentedSessionID == nil &&
             masterySuccessor.pending == nil
+    }
+
+    private func canAct(_ scope: LoadScope) -> Bool {
+        canNavigate(scope) && !stageWriteUnconfirmed
     }
 
     private func allowsPresentation(_ owner: GrammarLessonVisitOrigin) -> Bool {
@@ -789,6 +898,7 @@ struct GrammarTopicLessonView: View {
     private func retireActions() {
         visit.revoke()
         parentVisit = UUID()
+        stepNavigation = UUID()
         masterySuccessor.cancel()
         activeLookup = nil
         activeSession = nil
@@ -799,6 +909,7 @@ struct GrammarTopicLessonView: View {
         return { word in
             guard canAct(scope), let owner = scope.owner,
                   !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            stepNavigation = UUID()
             activeLookup = LookupToken(word: word, owner: owner)
         }
     }
@@ -814,6 +925,7 @@ struct GrammarTopicLessonView: View {
             parentVisit: parentVisit, retryGeneration: retryGeneration,
             practiceStageIndex: scopeType == "practice" ? index : nil,
             masteryTest: scopeType == "practice" ? GrammarMasteryTestIdentity.capture(detail) : nil)
+        stepNavigation = UUID()
         presentedSessionID = presentation.id
         activeSession = presentation
     }
@@ -872,26 +984,32 @@ struct GrammarTopicLessonView: View {
         let next = LessonSessionPresentation(owner: admitted.owner,
             launch: GrammarSessionLaunch(scopeType: "topic_test", targetId: fresh.index.id),
             parentVisit: parentVisit, retryGeneration: retryGeneration)
+        stepNavigation = UUID()
         presentedSessionID = next.id
         activeSession = next
     }
 
     private func retryLesson(_ failedRequest: LessonLoad.Request, scope: LoadScope) {
-        guard isCurrentLessonScope(scope),
+        guard canNavigate(scope),
               lessonLoad.prepareRetry(for: failedRequest, topicID: scope.topicID, mount: scope.mount) else { return }
         retryGeneration = UUID()
+        stepNavigation = UUID()
     }
 
     private func backFromUnavailable(_ failedRequest: LessonLoad.Request, scope: LoadScope) {
-        guard isCurrentLessonScope(scope),
+        guard canNavigate(scope),
               lessonLoad.failedRequest(for: scope.topicID, mount: scope.mount) == failedRequest,
               lessonLoad.revoke(scope.mount) else { return }
         dismiss()
     }
 
-    private func selectStep(_ step: Int, scope: LoadScope) {
-        guard isCurrentLessonScope(scope), detail != nil,
+    private func selectStep(_ step: Int, rendered: GrammarLessonStepAction, scope: LoadScope) {
+        // A clean current read-only visit may move between notes even if a
+        // previous write was unconfirmed. Only recordStage may count exposure.
+        guard canNavigate(scope), detail != nil,
+              rendered.matches(navigation: stepNavigation, step: stepIndex),
               steps.indices.contains(step), step != stepIndex else { return }
+        stepNavigation = UUID()
         stepIndex = step
         recordStage(step: step, scope: scope)
     }
