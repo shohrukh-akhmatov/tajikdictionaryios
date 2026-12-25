@@ -60,6 +60,71 @@ enum PaywallRestoreStatus {
     }
 }
 
+/// Entitlements belong to the installation's App Store account, not to one
+/// learner or transient paywall. Only the most recent requested enumeration
+/// may update them. Leaving a view cannot cancel account-wide confirmation
+/// after an accepted StoreKit transaction.
+@MainActor
+final class StoreKitEntitlementRefresh {
+    typealias Products = Set<PlusProductId>
+    typealias Load = @MainActor () async -> Products?
+    typealias Apply = @MainActor (Products) -> Bool
+
+    private struct Pending {
+        let id = UUID()
+        let owner: ObjectIdentifier
+        let load: Load
+        let apply: Apply
+    }
+
+    private var newest: Pending?
+    private var worker: Task<Void, Never>?
+    private var confirmedOwner: ObjectIdentifier?
+
+    /// Registers the newest request synchronously, before the caller can
+    /// suspend. The returned waiter cannot cancel the shared worker.
+    func submit(owner: ObjectIdentifier, load: @escaping Load,
+                apply: @escaping Apply) -> @MainActor () async -> Bool {
+        newest = Pending(owner: owner, load: load, apply: apply)
+        if worker == nil {
+            worker = Task { @MainActor in
+                await self.drain()
+            }
+        }
+        return { await self.waitForLatest(owner: owner) }
+    }
+
+    func isCurrent(owner: ObjectIdentifier) -> Bool {
+        worker == nil && newest == nil && confirmedOwner == owner
+    }
+
+    private func waitForLatest(owner: ObjectIdentifier) async -> Bool {
+        // A later request can register before a prior waiter resumes. Wait
+        // for that worker too; never report a stale or other-store snapshot.
+        while let work = worker {
+            await work.value
+        }
+        return isCurrent(owner: owner)
+    }
+
+    private func drain() async {
+        while let pending = newest {
+            let active = await pending.load()
+            // The async snapshot may have been superseded while suspended.
+            guard newest?.id == pending.id else { continue }
+            newest = nil
+            // A failed/canceled loader does not manufacture an empty active
+            // set, retry forever, or confirm a previous snapshot as new.
+            if let active, !Task.isCancelled, pending.apply(active) {
+                confirmedOwner = pending.owner
+            } else {
+                confirmedOwner = nil
+            }
+        }
+        worker = nil
+    }
+}
+
 @MainActor
 @Observable
 final class StoreKitManager {
@@ -88,6 +153,7 @@ final class StoreKitManager {
     private var catalogRequestID = UUID()
     private var isLoadingCatalog = false
     private var updatesTask: Task<Void, Never>?
+    private let entitlementRefresh = StoreKitEntitlementRefresh()
 
     private init() {}
 
@@ -197,7 +263,7 @@ final class StoreKitManager {
                     // The accepted OS transaction must finish and account entitlements must
                     // be recomputed even if its original adult view has since gone away.
                     await tx.finish()
-                    await recomputeEntitlements(settings: settings)
+                    let refreshConfirmed = await recomputeEntitlements(settings: settings)
                     if tx.offerType == .introductory,
                        product.subscription?.introductoryOffer?.paymentMode == .freeTrial,
                        let expiry = tx.expirationDate {
@@ -208,7 +274,8 @@ final class StoreKitManager {
                             productId: productId, settings: settings, trialEnd: expiry, scheduleNotification: false
                         )
                     }
-                    report(productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved)
+                    report(refreshConfirmed && entitlementRefresh.isCurrent(owner: ObjectIdentifier(settings))
+                           && productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved)
                            ? AppLanguage.localized("Thank you! Unlocked.") : AppLanguage.localized("Purchase verified. Entitlement is not available yet."))
                 case .unverified(let tx, _):
                     await tx.finish()
@@ -242,10 +309,12 @@ final class StoreKitManager {
             try await AppStore.sync()
             // Account-wide recomputation follows a successful authorized sync even if the
             // view has left; stale success UI is never transferred to another learner.
-            await recomputeEntitlements(settings: settings)
+            let refreshConfirmed = await recomputeEntitlements(settings: settings)
             if ownsUI() {
                 statusReceipt = receipt
-                statusMessage = PaywallRestoreStatus.message(syncSucceeded: true, plan: settings.studyPlan, adsRemoved: settings.adsRemoved)
+                statusMessage = PaywallRestoreStatus.message(
+                    syncSucceeded: refreshConfirmed && entitlementRefresh.isCurrent(owner: ObjectIdentifier(settings)),
+                    plan: settings.studyPlan, adsRemoved: settings.adsRemoved)
             }
         } catch {
             if ownsUI() {
@@ -255,14 +324,23 @@ final class StoreKitManager {
         }
     }
 
-    func recomputeEntitlements(settings: SettingsStore) async {
-        var active: Set<PlusProductId> = []
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let tx) = result, tx.revocationDate == nil, !tx.isUpgraded,
-                  let product = PlusProductId(rawValue: tx.productID) else { continue }
-            active.insert(product)
-        }
-        apply(active, settings: settings)
+    @discardableResult
+    func recomputeEntitlements(settings: SettingsStore) async -> Bool {
+        let wait = entitlementRefresh.submit(owner: ObjectIdentifier(settings), load: {
+            var active: Set<PlusProductId> = []
+            for await result in Transaction.currentEntitlements {
+                guard !Task.isCancelled else { return nil }
+                guard case .verified(let tx) = result, tx.revocationDate == nil, !tx.isUpgraded,
+                      let product = PlusProductId(rawValue: tx.productID) else { continue }
+                active.insert(product)
+            }
+            return Task.isCancelled ? nil : active
+        }, apply: { [weak self] active in
+            guard let self else { return false }
+            self.apply(active, settings: settings)
+            return true
+        })
+        return await wait()
     }
 
     func apply(_ active: Set<PlusProductId>, settings: SettingsStore) {
