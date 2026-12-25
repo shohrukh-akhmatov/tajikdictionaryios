@@ -462,16 +462,83 @@ final class SettingsStore {
         set { defaults.set(newValue, forKey: Keys.trialStartEpoch) }
     }
 
-    var ifThenPlan: String {
-        get { defaults.string(forKey: Keys.ifThenPlan) ?? "" }
-        set {
-            let clean = String(newValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
-            if clean.isEmpty {
-                defaults.removeObject(forKey: Keys.ifThenPlan)
-            } else {
-                defaults.set(clean, forKey: Keys.ifThenPlan)
-            }
+    struct IfThenPlanRecord: Codable {
+        let profileID: String
+        let createdAtMs: Int64
+        let revision: UUID
+        let text: String
+    }
+
+    struct IfThenPlanPreimage: Equatable {
+        let raw: Data?
+        let text: String
+
+        var displayText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        static func admits(_ text: String) -> Bool {
+            // Keep the prior 120-character policy; the byte guard also bounds
+            // pathological single graphemes before counting user-visible characters.
+            text.utf8.prefix(4097).count <= 4096 && text.count <= 120
         }
+
+        static func capture(rawObject: Any?, profileID: String, createdAtMs: Int64) -> Self? {
+            guard let rawObject else { return .init(raw: nil, text: "") }
+            guard let raw = rawObject as? Data, raw.count <= 32_768,
+                  let record = try? JSONDecoder().decode(IfThenPlanRecord.self, from: raw),
+                  record.profileID.utf8.elementsEqual(profileID.utf8), record.createdAtMs == createdAtMs,
+                  admits(record.text) else { return nil }
+            return .init(raw: raw, text: record.text)
+        }
+    }
+
+    private(set) var ifThenPlanRevision = UUID()
+
+    struct IfThenPlanFrame: Equatable {
+        let origin: WordGameLaunchOrigin
+        let revision: UUID
+        let preimage: IfThenPlanPreimage
+    }
+
+    enum IfThenPlanWriteOutcome: Equatable { case confirmed, unavailable, unconfirmed }
+
+    // The old device-global v2 text lacks learner identity. Preserve it untouched;
+    // it must never be adopted, displayed or overwritten on a new learner's behalf.
+    static func ifThenStorageKey(profileID: String, createdAtMs: Int64) -> String {
+        "if_then_plan_v3_\(profileID.utf8.count)_\(profileID)_\(createdAtMs)"
+    }
+
+    func captureIfThenPlan(origin: WordGameLaunchOrigin, context: ModelContext,
+                           mountedOrigin: SavedWordProfileOrigin?) -> IfThenPlanFrame? {
+        guard origin.isCurrent(settings: self, context: context, origin: mountedOrigin),
+              admitsMountedProfileAuthority(origin.owner) else { return nil }
+        let owner = origin.owner
+        let key = Self.ifThenStorageKey(profileID: owner.profileID, createdAtMs: owner.createdAtMs)
+        guard let preimage = IfThenPlanPreimage.capture(rawObject: defaults.object(forKey: key),
+                profileID: owner.profileID, createdAtMs: owner.createdAtMs) else { return nil }
+        return .init(origin: origin, revision: ifThenPlanRevision, preimage: preimage)
+    }
+
+    func writeIfThenPlan(_ text: String, expected: IfThenPlanFrame, context: ModelContext,
+                         mountedOrigin: SavedWordProfileOrigin?) -> IfThenPlanWriteOutcome {
+        guard IfThenPlanPreimage.admits(text),
+              captureIfThenPlan(origin: expected.origin, context: context, mountedOrigin: mountedOrigin) == expected
+        else { return .unavailable }
+        if text.utf8.elementsEqual(expected.preimage.text.utf8) { return .confirmed }
+        let owner = expected.origin.owner
+        let key = Self.ifThenStorageKey(profileID: owner.profileID, createdAtMs: owner.createdAtMs)
+        // Empty text is a new scoped cleared generation, never removal of
+        // ambiguous legacy text or restoration of a previously absent preimage.
+        let record = IfThenPlanRecord(profileID: owner.profileID, createdAtMs: owner.createdAtMs,
+                                      revision: UUID(), text: text)
+        guard let encoded = try? JSONEncoder().encode(record), encoded.count <= 32_768,
+              captureIfThenPlan(origin: expected.origin, context: context, mountedOrigin: mountedOrigin) == expected
+        else { return .unavailable }
+        defaults.set(encoded, forKey: key)
+        ifThenPlanRevision = UUID()
+        guard let observed = captureIfThenPlan(origin: expected.origin, context: context, mountedOrigin: mountedOrigin),
+              observed.preimage.raw == encoded,
+              observed.preimage.text.utf8.elementsEqual(text.utf8) else { return .unconfirmed }
+        return .confirmed
     }
 
     var recurringMistakes: [String: Int] {
@@ -2090,6 +2157,7 @@ final class SettingsStore {
         profiles.removeAll { $0.id == id }
         clearScopedKeys(for: id)
         defaults.removeObject(forKey: Self.sprinterStorageKey(profileID: deleted.id, createdAtMs: deleted.createdAtMs))
+        defaults.removeObject(forKey: Self.ifThenStorageKey(profileID: deleted.id, createdAtMs: deleted.createdAtMs))
         profileStats.removeValue(forKey: id)
         containersByProfile.removeValue(forKey: id)
         Self.deleteStoreFiles(for: id)

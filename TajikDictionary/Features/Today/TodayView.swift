@@ -778,8 +778,10 @@ struct TodayView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(AppTheme.accent)
 
-                            if !settings.ifThenPlan.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Text(verbatim: AppLanguage.localized("Plan: \(settings.ifThenPlan)"))
+                            if let plan = settings.captureIfThenPlan(origin: rendered.origin, context: modelContext,
+                                                                     mountedOrigin: mountedOrigin)?.preimage.displayText,
+                               !plan.isEmpty {
+                                Text(verbatim: AppLanguage.localized("Plan: \(plan)"))
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(AppTheme.onAccentSoft)
                                     .padding(.horizontal, 10)

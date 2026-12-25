@@ -1,4 +1,5 @@
 import AVFoundation
+import SwiftData
 import XCTest
 @testable import TajikDictionary
 
@@ -382,14 +383,92 @@ final class ZabonomuzV2ParityTests: XCTestCase {
     }
 
     @MainActor
+    func testIfThenScopedPreimageAndEditorGenerationPreserveExactTextAndRejectStaleClear() throws {
+        typealias Preimage = SettingsStore.IfThenPlanPreimage
+        typealias Record = SettingsStore.IfThenPlanRecord
+        let profile = "fixture"
+        let created: Int64 = 7
+        let absent = try XCTUnwrap(Preimage.capture(rawObject: nil, profileID: profile, createdAtMs: created))
+        let raw = "  After dinner "
+        let data = try JSONEncoder().encode(Record(profileID: profile, createdAtMs: created, revision: UUID(), text: raw))
+        let admitted = try XCTUnwrap(Preimage.capture(rawObject: data, profileID: profile, createdAtMs: created))
+        XCTAssertEqual(admitted.text, raw)
+        XCTAssertEqual(admitted.displayText, "After dinner")
+        XCTAssertNil(Preimage.capture(rawObject: data, profileID: "other", createdAtMs: created))
+        XCTAssertNil(Preimage.capture(rawObject: data, profileID: profile, createdAtMs: created + 1))
+        XCTAssertNil(Preimage.capture(rawObject: "legacy malformed", profileID: profile, createdAtMs: created))
+        XCTAssertFalse(Preimage.admits(String(repeating: "a", count: 121)))
+        XCTAssertFalse(Preimage.admits("a" + String(repeating: "\u{0301}", count: 2049)))
+        let clearedBytes = try JSONEncoder().encode(Record(profileID: profile, createdAtMs: created, revision: UUID(), text: ""))
+        let cleared = try XCTUnwrap(Preimage.capture(rawObject: clearedBytes, profileID: profile, createdAtMs: created))
+        XCTAssertNotEqual(absent, cleared)
+
+        let settingsIdentity = NSObject(), contextIdentity = NSObject(), containerIdentity = NSObject()
+        let owner = WordGameMountedOwner(settingsID: ObjectIdentifier(settingsIdentity), profileID: profile,
+            createdAtMs: created, kind: .adult, activation: UUID(), contextID: ObjectIdentifier(contextIdentity),
+            containerID: ObjectIdentifier(containerIdentity))
+        let origin = WordGameLaunchOrigin(owner: owner, practiceSessionID: UUID(), mode: .tjEn)
+        let first = SettingsStore.IfThenPlanFrame(origin: origin, revision: UUID(), preimage: absent)
+        let latest = SettingsStore.IfThenPlanFrame(origin: origin, revision: UUID(), preimage: admitted)
+        let editor = UUID(), successor = UUID()
+        XCTAssertTrue(IfThenEditorAdmission.permits(renderedID: editor, currentID: editor, clearing: false,
+            renderedFrame: first, currentFrame: latest))
+        XCTAssertFalse(IfThenEditorAdmission.permits(renderedID: editor, currentID: editor, clearing: true,
+            renderedFrame: first, currentFrame: latest))
+        XCTAssertTrue(IfThenEditorAdmission.permits(renderedID: editor, currentID: editor, clearing: true,
+            renderedFrame: latest, currentFrame: latest))
+        XCTAssertFalse(IfThenEditorAdmission.permits(renderedID: editor, currentID: successor, clearing: false,
+            renderedFrame: latest, currentFrame: latest))
+    }
+
+    @MainActor
+    func testIfThenUnregisteredOwnerCannotAdoptOrOverwriteLegacyGlobalPlan() throws {
+        let suite = "if-then-fixture-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let previousLanguage = AppLanguage.current
+        defer { AppLanguage.current = previousLanguage }
+        defaults.set("unresolved original learner note", forKey: "if_then_plan_v2")
+        let settings = SettingsStore(defaults: defaults)
+        let schema = Schema([FavoriteItem.self])
+        let container = try ModelContainer(for: schema, configurations: [
+            ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        ])
+        let context = ModelContext(container)
+        let profile = settings.activeProfile
+        let mounted = SavedWordProfileOrigin(profileID: profile.id, activation: settings.savedWordActivation,
+                                              containerID: ObjectIdentifier(container))
+        let owner = WordGameMountedOwner(settingsID: ObjectIdentifier(settings), profileID: profile.id,
+            createdAtMs: profile.createdAtMs, kind: profile.kind, activation: settings.savedWordActivation,
+            contextID: ObjectIdentifier(context), containerID: ObjectIdentifier(container))
+        let origin = WordGameLaunchOrigin(owner: owner, practiceSessionID: settings.practiceSessionID, mode: settings.studyMode)
+        let frame = SettingsStore.IfThenPlanFrame(origin: origin, revision: settings.ifThenPlanRevision,
+                                                  preimage: .init(raw: nil, text: ""))
+        XCTAssertNil(settings.captureIfThenPlan(origin: origin, context: context, mountedOrigin: mounted))
+        XCTAssertEqual(settings.writeIfThenPlan("new note", expected: frame, context: context, mountedOrigin: mounted), .unavailable)
+        XCTAssertEqual(defaults.string(forKey: "if_then_plan_v2"), "unresolved original learner note")
+        XCTAssertNil(defaults.object(forKey: SettingsStore.ifThenStorageKey(profileID: profile.id, createdAtMs: profile.createdAtMs)))
+        XCTAssertNil(settings.registeredModelContainerID(for: profile.id))
+    }
+
+    @MainActor
     func testDeletionTombstonesAndIfThenAndFocusWords() async throws {
         let suiteName = "tj.tajikdictionary.tests.tombstone.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let store = SettingsStore(defaults: defaults)
-        store.ifThenPlan = "  After dinner, I will review 5 words  "
-        XCTAssertEqual(store.ifThenPlan, "After dinner, I will review 5 words")
+        let rawPlan = "  After dinner, I will review 5 words  "
+        defaults.set(rawPlan, forKey: "if_then_plan_v2")
+        let profile = store.activeProfile
+        let scopedPlan = SettingsStore.IfThenPlanRecord(profileID: profile.id, createdAtMs: profile.createdAtMs,
+                                                         revision: UUID(), text: rawPlan)
+        let planData = try JSONEncoder().encode(scopedPlan)
+        let plan = try XCTUnwrap(SettingsStore.IfThenPlanPreimage.capture(rawObject: planData,
+            profileID: profile.id, createdAtMs: profile.createdAtMs))
+        XCTAssertEqual(plan.text, rawPlan)
+        XCTAssertEqual(plan.displayText, "After dinner, I will review 5 words")
+        XCTAssertEqual(defaults.string(forKey: "if_then_plan_v2"), rawPlan)
 
         store.recordMistakeWord("китоб")
         store.recordMistakeWord("об")

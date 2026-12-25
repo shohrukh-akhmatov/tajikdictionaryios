@@ -12555,6 +12555,64 @@
         }
       }
     },
+    "Your learning plan is unavailable. Reopen You to try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your learning plan is unavailable. Reopen You to try again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваш план обучения недоступен. Откройте раздел «Вы» заново."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нақшаи омӯзишии шумо дастрас нест. Бахши «Шумо»-ро дубора кушоед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O‘quv rejangiz mavjud emas. «Siz» bo‘limini qayta oching."
+          }
+        }
+      }
+    },
+    "Enter a shorter learning plan (up to 120 characters)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a shorter learning plan (up to 120 characters)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите более короткий план обучения (до 120 символов)."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нақшаи кӯтоҳтари омӯзишро ворид кунед (то 120 аломат)."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qisqaroq o‘quv rejasini kiriting (120 belgigacha)."
+          }
+        }
+      }
+    },
     "Exam Packs & Sprinter" : {
       "extractionState" : "manual",
       "localizations" : {

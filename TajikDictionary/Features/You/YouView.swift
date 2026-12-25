@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// Only an exact, mounted registered adult can display or copy the backup credential.
 struct YouBackupAdultReceipt: Equatable {
@@ -197,6 +198,17 @@ private struct YouBackupCopiedCode {
     let code: String
 }
 
+/// Continuous typing may use the editor's latest admitted preimage. An explicit
+/// clear is tied to its rendered value, and a retired editor cannot write again.
+@MainActor
+enum IfThenEditorAdmission {
+    static func permits(renderedID: UUID, currentID: UUID, clearing: Bool,
+                        renderedFrame: SettingsStore.IfThenPlanFrame,
+                        currentFrame: SettingsStore.IfThenPlanFrame) -> Bool {
+        renderedID == currentID && (!clearing || renderedFrame == currentFrame)
+    }
+}
+
 struct YouView: View {
     var onClose: (() -> Void)? = nil
     @Environment(\.dictionaryRepository) private var repository
@@ -204,6 +216,7 @@ struct YouView: View {
     @Environment(\.savedWordProfileOrigin) private var backupMountedOrigin
     @Environment(SettingsStore.self) private var settings
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var ifThenScenePhase
     @Query private var flashcards: [FlashcardProgress]
     @Query private var dailyLogs: [DailyStudyLog]
 
@@ -221,6 +234,26 @@ struct YouView: View {
     // profile or same-ID store replacement. Do not remint on navigation return.
     @State private var didCaptureProgressOwner = false
     @State private var progressMountedOwner: WordGameMountedOwner?
+    @State private var ifThenEditor: IfThenEditor?
+    @State private var ifThenNotice: IfThenNotice?
+
+    private struct IfThenEditor {
+        let id: UUID
+        let receipt: YouMountedActionReceipt
+        let frame: SettingsStore.IfThenPlanFrame
+    }
+
+    private enum IfThenIssue { case tooLong, unavailable, unconfirmed }
+
+    private struct IfThenNotice {
+        let receipt: YouMountedActionReceipt
+        let issue: IfThenIssue
+    }
+
+    private var ifThenCompetingPresentation: Bool {
+        showProfileSwitcher || showPlus || showHistory || showSettings || showParentGate ||
+            gatedAction != nil || approvedParentAction != nil
+    }
 
     private var habit: WeeklyHabitProgress {
         ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
@@ -246,6 +279,81 @@ struct YouView: View {
 
     private func owns(_ receipt: YouMountedActionReceipt) -> Bool {
         mountedReceipt == receipt
+    }
+
+    private func ifThenFrame(for receipt: YouMountedActionReceipt) -> SettingsStore.IfThenPlanFrame? {
+        guard owns(receipt), ifThenScenePhase == .active, UIApplication.shared.applicationState == .active,
+              !ifThenCompetingPresentation else { return nil }
+        return settings.captureIfThenPlan(origin: receipt.origin, context: modelContext, mountedOrigin: backupMountedOrigin)
+    }
+
+    private func retireIfThenEditor() {
+        ifThenEditor = nil
+        ifThenNotice = nil
+    }
+
+    private func reconcileIfThenEditor() {
+        guard let receipt = mountedReceipt, let frame = ifThenFrame(for: receipt) else {
+            retireIfThenEditor()
+            return
+        }
+        if let old = ifThenEditor, old.receipt == receipt {
+            if old.frame != frame {
+                ifThenEditor = nil
+                ifThenNotice = .init(receipt: receipt, issue: .unavailable)
+            }
+            return
+        }
+        ifThenEditor = .init(id: UUID(), receipt: receipt, frame: frame)
+        ifThenNotice = nil
+    }
+
+    private func activeIfThenEditor(for receipt: YouMountedActionReceipt) -> IfThenEditor? {
+        guard let editor = ifThenEditor, editor.receipt == receipt,
+              ifThenFrame(for: receipt) == editor.frame else { return nil }
+        return editor
+    }
+
+    private func ifThenText(rendered: IfThenEditor) -> String {
+        guard let editor = activeIfThenEditor(for: rendered.receipt), editor.id == rendered.id else { return "" }
+        return editor.frame.preimage.text
+    }
+
+    private func writeIfThenText(_ text: String, rendered: IfThenEditor, clearing: Bool = false) {
+        // Consecutive keystrokes in the same live TextField can arrive before
+        // SwiftUI re-renders; use the editor's exact latest confirmed preimage.
+        // Clear remains an explicit action against its immutable rendered value.
+        guard let editor = activeIfThenEditor(for: rendered.receipt),
+              IfThenEditorAdmission.permits(renderedID: rendered.id, currentID: editor.id, clearing: clearing,
+                  renderedFrame: rendered.frame, currentFrame: editor.frame) else { return }
+        guard SettingsStore.IfThenPlanPreimage.admits(text) else {
+            ifThenNotice = .init(receipt: editor.receipt, issue: .tooLong)
+            return
+        }
+        if text.utf8.elementsEqual(editor.frame.preimage.text.utf8) { return }
+        let outcome = settings.writeIfThenPlan(text, expected: editor.frame,
+                                               context: modelContext, mountedOrigin: backupMountedOrigin)
+        guard owns(editor.receipt), ifThenEditor?.id == editor.id, !ifThenCompetingPresentation,
+              ifThenScenePhase == .active, UIApplication.shared.applicationState == .active else {
+            retireIfThenEditor()
+            return
+        }
+        switch outcome {
+        case .confirmed:
+            guard let fresh = ifThenFrame(for: editor.receipt), fresh.preimage.text.utf8.elementsEqual(text.utf8) else {
+                ifThenEditor = nil
+                ifThenNotice = .init(receipt: editor.receipt, issue: .unconfirmed)
+                return
+            }
+            ifThenEditor = .init(id: clearing ? UUID() : editor.id, receipt: editor.receipt, frame: fresh)
+            ifThenNotice = nil
+        case .unavailable:
+            if activeIfThenEditor(for: editor.receipt) == nil { ifThenEditor = nil }
+            ifThenNotice = .init(receipt: editor.receipt, issue: .unavailable)
+        case .unconfirmed:
+            ifThenEditor = nil
+            ifThenNotice = .init(receipt: editor.receipt, issue: .unconfirmed)
+        }
     }
 
     var body: some View {
@@ -458,17 +566,32 @@ struct YouView: View {
                     Text(AppLanguage.localized("Optional implementation intention (e.g. \"After dinner, I will review 5 words\")."))
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
-                    TextField(AppLanguage.localized("After dinner, I will review 5 words"), text: Binding(
-                        get: { owns(currentMount) ? settings.ifThenPlan : "" },
-                        set: { value in
-                            guard owns(currentMount) else { return }
-                            settings.ifThenPlan = value
+                    if let editor = activeIfThenEditor(for: currentMount) {
+                        TextField(AppLanguage.localized("After dinner, I will review 5 words"), text: Binding(
+                            get: { ifThenText(rendered: editor) },
+                            set: { writeIfThenText($0, rendered: editor) }
+                        ))
+                        .id(editor.id)
+                        if !editor.frame.preimage.text.isEmpty {
+                            Button(AppLanguage.localized("Clear"), role: .destructive) {
+                                writeIfThenText("", rendered: editor, clearing: true)
+                            }
                         }
-                    ))
-                    if !settings.ifThenPlan.isEmpty {
-                        Button(AppLanguage.localized("Clear"), role: .destructive) {
-                            guard owns(currentMount) else { return }
-                            settings.ifThenPlan = ""
+                    } else if ifThenNotice?.receipt != currentMount {
+                        Text(AppLanguage.localized("Your learning plan is unavailable. Reopen You to try again."))
+                            .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                    }
+                    if let notice = ifThenNotice, notice.receipt == currentMount {
+                        switch notice.issue {
+                        case .tooLong:
+                            Text(AppLanguage.localized("Enter a shorter learning plan (up to 120 characters)."))
+                                .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                        case .unavailable:
+                            Text(AppLanguage.localized("Your learning plan is unavailable. Reopen You to try again."))
+                                .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                        case .unconfirmed:
+                            Text(AppLanguage.localized("Could not confirm the plan. Check it before retrying."))
+                                .font(.caption).foregroundStyle(AppTheme.textSecondary)
                         }
                     }
                 }
@@ -511,6 +634,7 @@ struct YouView: View {
                     }
                     Button {
                         guard owns(currentMount) else { return }
+                        retireIfThenEditor()
                         showHistory = true
                     } label: {
                         Label(AppLanguage.localized("History"), systemImage: "clock")
@@ -534,7 +658,10 @@ struct YouView: View {
             .toolbar {
                 if let onClose {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(AppLanguage.localized("Close")) { onClose() }
+                        Button(AppLanguage.localized("Close")) {
+                            retireIfThenEditor()
+                            onClose()
+                        }
                     }
                 }
             }
@@ -554,14 +681,25 @@ struct YouView: View {
                         settings: settings, context: modelContext, mountedOrigin: backupMountedOrigin
                     )?.owner
                 }
+                reconcileIfThenEditor()
             }
             .onDisappear {
+                retireIfThenEditor()
                 backupMount = nil
                 copiedBackupCode = nil
                 gatedAction = nil
                 approvedParentAction = nil
             }
+            .onChange(of: ifThenScenePhase) { _, _ in reconcileIfThenEditor() }
+            .onChange(of: ifThenCompetingPresentation) { _, _ in reconcileIfThenEditor() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retireIfThenEditor()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                reconcileIfThenEditor()
+            }
             .onChange(of: renderedMount) { _, observed in
+                reconcileIfThenEditor()
                 if let pending = gatedAction, pending.receipt != observed {
                     gatedAction = nil
                     showParentGate = false
@@ -617,6 +755,7 @@ struct YouView: View {
     private func runGuarded(_ action: YouLocalAction, rendered: YouMountedActionReceipt) {
         guard owns(rendered), !showParentGate, gatedAction == nil, approvedParentAction == nil else { return }
         if rendered.origin.owner.kind == .child {
+            retireIfThenEditor()
             approvedParentAction = nil
             gatedAction = .init(receipt: rendered, action: action)
             showParentGate = true
@@ -627,6 +766,7 @@ struct YouView: View {
 
     private func perform(_ action: YouLocalAction, rendered: YouMountedActionReceipt) {
         guard owns(rendered) else { return }
+        retireIfThenEditor()
         switch action {
         case .profiles: showProfileSwitcher = true
         case .plans: showPlus = true
