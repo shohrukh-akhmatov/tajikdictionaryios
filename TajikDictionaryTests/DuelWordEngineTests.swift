@@ -264,3 +264,49 @@ extension DuelWordEngineTests {
         }
     }
 }
+
+final class LocalDuelDeadlineTests: XCTestCase {
+    private func adjudicate(now: TimeInterval, deadline: TimeInterval = 100,
+                            local: Bool = true, myTurn: Bool = true, botThinking: Bool = false,
+                            ongoing: Bool = true, threeLives: Bool = false,
+                            lives: Int = 3, duration: TimeInterval = 15) -> LocalDuelDeadline.Outcome {
+        LocalDuelDeadline.adjudicate(now: now, deadline: deadline, local: local,
+            myTurn: myTurn, botThinking: botThinking, ongoing: ongoing,
+            threeLives: threeLives, lives: lives, duration: duration)
+    }
+
+    func testStrictGraceBoundaryAndExpiredSubmit() {
+        let lastAllowed = 100 + LocalDuelDeadline.grace
+        XCTAssertEqual(adjudicate(now: 99), .unchanged)
+        XCTAssertEqual(adjudicate(now: 100), .unchanged)
+        XCTAssertEqual(adjudicate(now: lastAllowed), .unchanged)
+        XCTAssertEqual(adjudicate(now: lastAllowed.nextUp), .timeout(remaining: 3))
+    }
+
+    func testThreeLivesSingleLossNewDeadlineAndTerminal() {
+        let now: TimeInterval = 101
+        XCTAssertEqual(adjudicate(now: now, threeLives: true), .lifeLost(remaining: 2, nextDeadline: 116))
+        XCTAssertEqual(adjudicate(now: now, deadline: 116, threeLives: true, lives: 2), .unchanged)
+        XCTAssertEqual(adjudicate(now: 117, deadline: 116, threeLives: true, lives: 2),
+                       .lifeLost(remaining: 1, nextDeadline: 132))
+        XCTAssertEqual(adjudicate(now: 133, deadline: 132, threeLives: true, lives: 1),
+                       .timeout(remaining: 0))
+        XCTAssertEqual(adjudicate(now: 133, deadline: 0, ongoing: false, threeLives: true, lives: 0), .unchanged)
+    }
+
+    func testNoExpiryOutsideActiveLocalTimedPlayerTurn() {
+        XCTAssertEqual(adjudicate(now: 200, deadline: 0), .unchanged)
+        XCTAssertEqual(adjudicate(now: 200, local: false), .unchanged)
+        XCTAssertEqual(adjudicate(now: 200, myTurn: false), .unchanged)
+        XCTAssertEqual(adjudicate(now: 200, botThinking: true), .unchanged)
+        XCTAssertEqual(adjudicate(now: 200, ongoing: false), .unchanged)
+    }
+
+    func testRenderedReceiptCannotTransferAcrossTurnLifeOrRestart() {
+        let old = LocalDuelTurnReceipt(round: 1, turnSeq: 3, lives: 3, deadline: 100)
+        XCTAssertEqual(old, LocalDuelTurnReceipt(round: 1, turnSeq: 3, lives: 3, deadline: 100))
+        XCTAssertNotEqual(old, LocalDuelTurnReceipt(round: 1, turnSeq: 3, lives: 2, deadline: 116))
+        XCTAssertNotEqual(old, LocalDuelTurnReceipt(round: 1, turnSeq: 5, lives: 3, deadline: 100))
+        XCTAssertNotEqual(old, LocalDuelTurnReceipt(round: 2, turnSeq: 3, lives: 3, deadline: 100))
+    }
+}

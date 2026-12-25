@@ -13,6 +13,36 @@ enum LocalBotNoReplyReason: String {
     }
 }
 
+/// Exact rendered local turn identity. A retired life or restart cannot authorize
+/// an old keyboard/send callback, even if the next turn accepts the same letter.
+struct LocalDuelTurnReceipt: Equatable {
+    let round: Int
+    let turnSeq: Int
+    let lives: Int
+    let deadline: TimeInterval
+}
+
+enum LocalDuelDeadline {
+    static let grace: TimeInterval = 0.85
+
+    enum Outcome: Equatable {
+        case unchanged
+        case lifeLost(remaining: Int, nextDeadline: TimeInterval)
+        case timeout(remaining: Int)
+    }
+
+    static func adjudicate(now: TimeInterval, deadline: TimeInterval,
+                           local: Bool, myTurn: Bool, botThinking: Bool, ongoing: Bool,
+                           threeLives: Bool, lives: Int, duration: TimeInterval) -> Outcome {
+        guard local, myTurn, !botThinking, ongoing, deadline > 0,
+              now > deadline + grace else { return .unchanged }
+        guard threeLives else { return .timeout(remaining: lives) }
+        let remaining = lives > 0 ? lives - 1 : 0
+        guard remaining > 0 else { return .timeout(remaining: 0) }
+        return .lifeLost(remaining: remaining, nextDeadline: duration > 0 ? now + duration : 0)
+    }
+}
+
 struct BoardChainMove: Identifiable {
     var id: String { "\(turnSeq)_\(normWord)" }
     let turnSeq: Int
@@ -509,6 +539,7 @@ struct DuelMatchView: View {
                 }
 
                 if !config.isOnline {
+                let renderedTurn = localTurnReceipt
                 VStack(spacing: 8) {
                     SpecialCharKeyboardBar(targetLanguage: targetLanguageObj) { tok in
                         typedWord += tok
@@ -519,12 +550,12 @@ struct DuelMatchView: View {
                             text: $typedWord,
                             asciiOnly: duelLanguage == "en",
                             isEnabled: isMyTurn && !isBotThinking && !isSubmitting && matchEndedReason == nil,
-                            onSubmit: submitMove
+                            onSubmit: { submitMove(renderedTurn: renderedTurn) }
                         )
                         .frame(minHeight: 36)
                         .onChange(of: typedWord) { _, _ in localError = nil }
 
-                        Button { submitMove() } label: {
+                        Button { submitMove(renderedTurn: renderedTurn) } label: {
                             Image(systemName: "paperplane.fill")
                                 .font(.headline)
                                 .foregroundStyle(AppTheme.accent)
@@ -818,8 +849,43 @@ struct DuelMatchView: View {
         }
     }
 
-    private func submitMove() {
-        guard !config.isOnline, isMyTurn, !isBotThinking, !isSubmitting, matchEndedReason == nil else { return }
+    private var localTurnReceipt: LocalDuelTurnReceipt {
+        LocalDuelTurnReceipt(round: botRestartNonce, turnSeq: turnSeq,
+                             lives: myLives, deadline: botTurnDeadlineEpoch)
+    }
+
+    /// Both the timer and submission call this against the same live MainActor
+    /// state. Return true whenever this turn just expired; the original submit
+    /// must stop even if a remaining life has already opened a new deadline.
+    @discardableResult
+    private func adjudicateLocalDeadline(now: TimeInterval) -> Bool {
+        let duration = DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy,
+                                                           matchFormat: matchFormat, turnSeq: turnSeq)
+        switch LocalDuelDeadline.adjudicate(now: now, deadline: botTurnDeadlineEpoch,
+            local: !config.isOnline, myTurn: isMyTurn, botThinking: isBotThinking,
+            ongoing: matchEndedReason == nil, threeLives: matchFormat == "three_lives",
+            lives: myLives, duration: duration) {
+        case .unchanged:
+            return false
+        case .lifeLost(let remaining, let nextDeadline):
+            myLives = remaining
+            botTurnDeadlineEpoch = nextDeadline
+            localError = AppLanguage.localized("Time's up! Lost 1 life (\(myLives) left).")
+            return true
+        case .timeout(let remaining):
+            myLives = remaining
+            botTurnDeadlineEpoch = 0
+            matchEndedReason = "timeout"
+            matchWon = false
+            showPostMatchSheet = true
+            return true
+        }
+    }
+
+    private func submitMove(renderedTurn: LocalDuelTurnReceipt) {
+        guard !config.isOnline, isMyTurn, !isBotThinking, !isSubmitting,
+              matchEndedReason == nil, renderedTurn == localTurnReceipt else { return }
+        guard !adjudicateLocalDeadline(now: Date().timeIntervalSince1970) else { return }
         let raw = duelLanguage == "en"
             ? DuelWordEngine.stripSingleTrailingAsciiSpace(typedWord)
             : typedWord.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1048,32 +1114,8 @@ struct DuelMatchView: View {
     private func runTimerLoop() async {
         guard !config.isOnline else { return }
         while !Task.isCancelled && matchEndedReason == nil {
-            let now = Date().timeIntervalSince1970
-            let deadline = botTurnDeadlineEpoch
-            if deadline > 0 && now > deadline + 0.85 {
-                if !config.isOnline {
-                    await MainActor.run {
-                        guard !Task.isCancelled, isMyTurn, !isBotThinking, matchEndedReason == nil else { return }
-                        if matchFormat == "three_lives" {
-                            myLives -= 1
-                            if myLives <= 0 {
-                                matchEndedReason = "timeout"
-                                matchWon = false
-                                showPostMatchSheet = true
-                            } else {
-                                localError = AppLanguage.localized("Time's up! Lost 1 life (\(myLives) left).")
-                                let dur = DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq)
-                                botTurnDeadlineEpoch = dur > 0 ? Date().timeIntervalSince1970 + dur : 0
-                            }
-                        } else {
-                            matchEndedReason = "timeout"
-                            matchWon = false
-                            showPostMatchSheet = true
-                        }
-                    }
-                }
-            }
-            try? await Task.sleep(for: .milliseconds(300))
+            adjudicateLocalDeadline(now: Date().timeIntervalSince1970)
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
         }
     }
 
