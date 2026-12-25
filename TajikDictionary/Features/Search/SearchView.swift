@@ -88,7 +88,7 @@ struct SearchView: View {
         repository != nil && scenePhase == .active && navigationPath.isEmpty &&
             supportPayload == nil && photoOCRReceipt == nil && deepLinkEntryId == nil &&
             requestedSegment == nil && activeSegment == .explore &&
-            query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            SearchFrameReceipt.permitsQuery(query) && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     @MainActor
@@ -141,7 +141,8 @@ struct SearchView: View {
 
     @MainActor
     private func editQuery(_ next: String) {
-        guard !query.utf8.elementsEqual(next.utf8) else { return }
+        if SearchFrameReceipt.permitsQuery(query), SearchFrameReceipt.permitsQuery(next),
+           query.utf8.elementsEqual(next.utf8) { return }
         recentHistoryReceipt = nil
         query = next
         selectedPosFilter = nil
@@ -391,9 +392,13 @@ struct SearchView: View {
 
     @ViewBuilder
     private var contentView: some View {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let frame = viewModel?.currentFrame(query: query, mode: settings.mode, modeActivation: settings.dictionaryModeActivation)
-        if trimmed.isEmpty {
+        let admissible = SearchFrameReceipt.permitsQuery(query)
+        let trimmed = admissible ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let frame = admissible ? viewModel?.currentFrame(query: query, mode: settings.mode, modeActivation: settings.dictionaryModeActivation) : nil
+        if !admissible {
+            ContentUnavailableView(AppLanguage.localized("Please check a shorter passage."),
+                                   systemImage: "magnifyingglass")
+        } else if trimmed.isEmpty {
             VStack(spacing: 0) {
                 Picker("", selection: Binding(get: { activeSegment }, set: { next in
                     if activeSegment != next {
@@ -421,7 +426,7 @@ struct SearchView: View {
                 case .history:
                     HistoryPane(onOpenVerifiedEntry: { destination in
                         guard activeSegment == .history, navigationPath.isEmpty, scenePhase == .active,
-                              query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                              SearchFrameReceipt.permitsQuery(query) && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                               supportPayload == nil, photoOCRReceipt == nil, deepLinkEntryId == nil,
                               requestedSegment == nil else { return false }
                         navigationPath.append(destination)
@@ -664,7 +669,7 @@ struct SearchView: View {
                 if let wotd = picturedWord {
                     wordOfTheDayCard(wotd)
                     InlineBannerAd(placement: .dictionaryHomeWord, admitted: {
-                        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                        SearchFrameReceipt.permitsQuery(query) && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                             activeSegment == .explore && viewModel?.wordOfTheDay?.scope == wotd.scope
                     })
                 }
@@ -673,7 +678,7 @@ struct SearchView: View {
                     todayDashboard(picturedWord != nil)
                         .environment(\.inlineAdScope, inlineAdScope?.restricting {
                             navigationPath.isEmpty && supportPayload == nil && photoOCRReceipt == nil &&
-                                query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                                SearchFrameReceipt.permitsQuery(query) && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
                                 activeSegment == .explore
                         })
                 }
@@ -844,7 +849,8 @@ struct SearchView: View {
         searchTask?.cancel()
         guard let vm = viewModel else { return }
         let receipt = vm.beginSearch(query: text, mode: mode, modeActivation: settings.dictionaryModeActivation)
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard SearchFrameReceipt.permitsQuery(text),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
