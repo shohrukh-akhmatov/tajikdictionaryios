@@ -283,6 +283,47 @@ final class LocalDuelDeadlineTests: XCTestCase {
         XCTAssertEqual(adjudicate(now: lastAllowed.nextUp), .timeout(remaining: 3))
     }
 
+    func testTimerEligibilityOnlyRunsForCurrentTimedPlayerTurn() {
+        let launch = UUID()
+        func key(local: Bool = true, started: Int? = 2, round: Int = 2, turn: Int = 3,
+                 player: Bool = true, thinking: Bool = false, ongoing: Bool = true,
+                 deadline: TimeInterval = 100, launchID: UUID? = nil) -> LocalDuelTimerKey? {
+            LocalDuelTimerKey.eligible(launchID: launchID ?? launch, round: round,
+                startedRound: started, turnSeq: turn, local: local, myTurn: player,
+                botThinking: thinking, ongoing: ongoing, deadline: deadline)
+        }
+        let active = key()
+        XCTAssertNotNil(active)
+        XCTAssertNil(key(local: false))
+        XCTAssertNil(key(started: nil))
+        XCTAssertNil(key(started: 1))
+        XCTAssertNil(key(player: false))
+        XCTAssertNil(key(thinking: true))
+        XCTAssertNil(key(ongoing: false))
+        XCTAssertNil(key(deadline: 0))
+        XCTAssertNil(key(deadline: -1))
+        XCTAssertNotEqual(active, key(turn: 5))
+        XCTAssertNotEqual(active, key(started: 3, round: 3))
+        XCTAssertNotEqual(active, key(launchID: UUID()))
+    }
+
+    func testTimerKeyStaysStableForSameTurnLifeRolloverAndUsesExistingDeadlineAdjudication() {
+        let launch = UUID()
+        func key(_ deadline: TimeInterval, ongoing: Bool = true) -> LocalDuelTimerKey? {
+            LocalDuelTimerKey.eligible(launchID: launch, round: 1, startedRound: 1,
+                turnSeq: 3, local: true, myTurn: true, botThinking: false,
+                ongoing: ongoing, deadline: deadline)
+        }
+        let active = key(100)
+        XCTAssertNotNil(active)
+        let now = 101.0
+        XCTAssertEqual(adjudicate(now: 100 + LocalDuelDeadline.grace, threeLives: true), .unchanged)
+        XCTAssertEqual(adjudicate(now: now, threeLives: true), .lifeLost(remaining: 2, nextDeadline: 116))
+        XCTAssertEqual(active, key(116), "A life rollover continues the same timer task")
+        XCTAssertEqual(adjudicate(now: now, deadline: 116, threeLives: true, lives: 2), .unchanged)
+        XCTAssertNil(key(0, ongoing: false))
+    }
+
     func testThreeLivesSingleLossNewDeadlineAndTerminal() {
         let now: TimeInterval = 101
         XCTAssertEqual(adjudicate(now: now, threeLives: true), .lifeLost(remaining: 2, nextDeadline: 116))
