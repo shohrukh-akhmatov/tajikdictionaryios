@@ -243,6 +243,13 @@ struct ReaderLibraryRowSnapshot {
         updatedAt = row.updatedAt
     }
 
+    func matchesSnapshot(_ other: ReaderLibraryRowSnapshot) -> Bool {
+        persistentID == other.persistentID && id.utf8.elementsEqual(other.id.utf8) &&
+        title.utf8.elementsEqual(other.title.utf8) && format.utf8.elementsEqual(other.format.utf8) &&
+        body.utf8.elementsEqual(other.body.utf8) && scrollOffset == other.scrollOffset &&
+        totalTokens == other.totalTokens && knownTokens == other.knownTokens && updatedAt == other.updatedAt
+    }
+
     @MainActor
     func matches(_ row: ReaderDocumentRecord) -> Bool {
         row.persistentModelID == persistentID && id.utf8.elementsEqual(row.id.utf8) &&
@@ -252,7 +259,81 @@ struct ReaderLibraryRowSnapshot {
     }
 }
 
+/// Scalar count and a bounded deterministic page; failed rows are not deleted
+/// or silently skipped. Count and fetch share a clean context, not a promised
+/// transactional snapshot across independent writers.
+struct ReaderLibraryPagePlan: Equatable {
+    static let size = 12
+    let count: Int
+    let offset: Int
+
+    init?(count: Int, requestedOffset: Int) {
+        guard count >= 0, requestedOffset >= 0 else { return nil }
+        self.count = count
+        let last = count == 0 ? 0 : ((count - 1) / Self.size) * Self.size
+        offset = min((requestedOffset / Self.size) * Self.size, last)
+    }
+
+    var expectedRows: Int { min(Self.size, count - offset) }
+    var previous: Int? { offset > 0 ? offset - Self.size : nil }
+    var next: Int? { count - offset > Self.size ? offset + Self.size : nil }
+}
+
+struct ReaderLibraryPageRead {
+    let plan: ReaderLibraryPagePlan?
+    let rows: [ReaderLibraryRowSnapshot]?
+}
+
+struct ReaderLibraryPageReceipt {
+    let revision: UUID
+    let libraryVisit: UUID
+    let owner: WordGameLaunchOrigin
+    let contextID: ObjectIdentifier
+    let read: ReaderLibraryPageRead
+}
+
 enum ReaderLibraryStorage {
+    @MainActor
+    static func page(in container: ModelContainer, requestedOffset: Int,
+                     current: () -> Bool) -> ReaderLibraryPageRead? {
+        guard current(), requestedOffset >= 0 else { return nil }
+        let reader = ModelContext(container)
+        reader.autosaveEnabled = false
+        let count: Int
+        do {
+            count = try reader.fetchCount(FetchDescriptor<ReaderDocumentRecord>())
+        } catch {
+            return current() ? ReaderLibraryPageRead(plan: nil, rows: nil) : nil
+        }
+        guard current(), let plan = ReaderLibraryPagePlan(count: count, requestedOffset: requestedOffset)
+        else { return nil }
+        if plan.expectedRows == 0 { return ReaderLibraryPageRead(plan: plan, rows: []) }
+        var descriptor = FetchDescriptor<ReaderDocumentRecord>(sortBy: [
+            SortDescriptor(\ReaderDocumentRecord.updatedAt, order: .reverse),
+            SortDescriptor(\ReaderDocumentRecord.id, order: .forward)
+        ])
+        descriptor.fetchLimit = ReaderLibraryPagePlan.size
+        descriptor.fetchOffset = plan.offset
+        do {
+            let rows = try reader.fetch(descriptor)
+            guard current() else { return nil }
+            guard rows.count == plan.expectedRows,
+                  rows.allSatisfy({ $0.modelContext === reader && !$0.isDeleted }),
+                  Set(rows.map(\.persistentModelID)).count == rows.count,
+                  rows.indices.allSatisfy({ index in
+                      !rows[..<index].contains(where: { $0.id.utf8.elementsEqual(rows[index].id.utf8) })
+                  }),
+                  try reader.fetchCount(FetchDescriptor<ReaderDocumentRecord>()) == count else {
+                return ReaderLibraryPageRead(plan: plan, rows: nil)
+            }
+            let snapshots = rows.map { ReaderLibraryRowSnapshot($0) }
+            guard current() else { return nil }
+            return ReaderLibraryPageRead(plan: plan, rows: snapshots)
+        } catch {
+            return current() ? ReaderLibraryPageRead(plan: plan, rows: nil) : nil
+        }
+    }
+
     @MainActor
     static func read(_ expected: ReaderLibraryRowSnapshot, in container: ModelContainer,
                      current: () -> Bool) throws -> String {
@@ -376,8 +457,6 @@ struct ReaderView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
 
-    @Query(sort: \ReaderDocumentRecord.updatedAt, order: .reverse) private var documents: [ReaderDocumentRecord]
-
     @State private var selectedPreset = ReaderSamplePreset.cafe
     @State private var sourceText = "" // exclusively private imported or edited text
     @State private var privateTextOwner: WordGameMountedOwner?
@@ -400,6 +479,10 @@ struct ReaderView: View {
     @State private var lookupNotice: String?
     @State private var importError: String?
     @State private var libraryError: String?
+    @State private var libraryVisit: UUID?
+    @State private var libraryRevision = UUID()
+    @State private var libraryOffset = 0
+    @State private var libraryPage: ReaderLibraryPageReceipt?
     @State private var activeLibraryRowID: PersistentIdentifier?
     @State private var isBuildingDeck = false
     @State private var showFileImporter = false
@@ -413,10 +496,6 @@ struct ReaderView: View {
     }
     private var activeSample: ReaderSamplePreset { ReaderSamplePreset.resolved(selectedPreset, for: readerMode) }
     private var knownSourceLanguage: Language? { privateTextOwner == nil ? activeSample.language : nil }
-
-    private var libraryRowsCurrent: Bool {
-        TodayQueryRowsAdmission.allCurrent(documents, context: modelContext)
-    }
 
     private func libraryPresentationCurrent(owner: WordGameLaunchOrigin, visit: UUID) -> Bool {
         guard visit == sentenceVisit, owner == sentenceOwner,
@@ -446,6 +525,7 @@ struct ReaderView: View {
         let renderedRepository = repository
         let renderedGeneration = practiceBuildGeneration
         let renderedSentenceVisit = sentenceVisit
+        let renderedLibraryRevision = libraryRevision
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -482,42 +562,69 @@ struct ReaderView: View {
                     }
 
                     if let renderedOrigin, let renderedSentenceVisit,
-                       libraryPresentationCurrent(owner: renderedOrigin, visit: renderedSentenceVisit),
-                       libraryRowsCurrent {
-                        if !documents.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(documents) { doc in
-                                        let row = ReaderLibraryRowSnapshot(doc)
-                                        HStack(spacing: 6) {
-                                            Button {
-                                                libraryAction(row, owner: renderedOrigin, visit: renderedSentenceVisit,
-                                                              deleting: false)
-                                            } label: {
-                                                Label(row.title, systemImage: "doc.text")
-                                                    .font(.caption.weight(.semibold))
-                                                    .lineLimit(1)
-                                                    .minimumScaleFactor(0.65)
+                       libraryPresentationCurrent(owner: renderedOrigin, visit: renderedSentenceVisit) {
+                        if let page = libraryPage, libraryPageCurrent(page, visit: renderedSentenceVisit) {
+                            if let rows = page.read.rows, !rows.isEmpty {
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(rows, id: \.persistentID) { row in
+                                            HStack(spacing: 6) {
+                                                Button {
+                                                    libraryAction(row, page: page, visit: renderedSentenceVisit, deleting: false)
+                                                } label: {
+                                                    Label(row.title, systemImage: "doc.text")
+                                                        .font(.caption.weight(.semibold))
+                                                        .lineLimit(1)
+                                                        .minimumScaleFactor(0.65)
+                                                }
+                                                .buttonStyle(.adaptivePlain)
+
+                                                Button {
+                                                    libraryAction(row, page: page, visit: renderedSentenceVisit, deleting: true)
+                                                } label: {
+                                                    Image(systemName: "xmark.circle.fill")
+                                                        .font(.caption2)
+                                                        .foregroundStyle(AppTheme.textSecondary)
+                                                }
+                                                .buttonStyle(.adaptivePlain)
                                             }
-                                            .buttonStyle(.adaptivePlain)
-    
-                                            Button {
-                                                libraryAction(row, owner: renderedOrigin, visit: renderedSentenceVisit,
-                                                              deleting: true)
-                                            } label: {
-                                                Image(systemName: "xmark.circle.fill")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(AppTheme.textSecondary)
-                                            }
-                                            .buttonStyle(.adaptivePlain)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 6)
+                                            .background(AppTheme.card, in: Capsule())
+                                            .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
                                         }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(AppTheme.card, in: Capsule())
-                                        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
                                     }
                                 }
                             }
+                            if page.read.rows == nil {
+                                Text(AppLanguage.localized("Saved data unavailable"))
+                                    .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                            }
+                            HStack {
+                                if let previous = page.read.plan?.previous {
+                                    Button(AppLanguage.localized("Previous")) {
+                                        moveLibraryPage(page, visit: renderedSentenceVisit, offset: previous)
+                                    }
+                                    .buttonStyle(.adaptiveBordered)
+                                }
+                                if let plan = page.read.plan, plan.count > 0 {
+                                    Text(verbatim: "\(plan.offset / ReaderLibraryPagePlan.size + 1) / \((plan.count - 1) / ReaderLibraryPagePlan.size + 1)")
+                                        .font(.caption)
+                                }
+                                if let next = page.read.plan?.next {
+                                    Button(AppLanguage.localized("Next")) {
+                                        moveLibraryPage(page, visit: renderedSentenceVisit, offset: next)
+                                    }
+                                    .buttonStyle(.adaptiveBordered)
+                                }
+                                Spacer()
+                                Button(AppLanguage.localized(page.read.rows == nil ? "Retry" : "Refresh")) {
+                                    moveLibraryPage(page, visit: renderedSentenceVisit, offset: page.read.plan?.offset ?? libraryOffset)
+                                }
+                                .buttonStyle(.adaptiveBordered)
+                            }
+                        } else {
+                            ProgressView()
                         }
                     } else if sentenceOwnerLatched, sentenceReaderVisible, scenePhase == .active,
                               UIApplication.shared.applicationState == .active {
@@ -744,6 +851,9 @@ struct ReaderView: View {
                     ModeSwitcher(mode: Binding(get: { readerMode }, set: updateSentenceReaderMode))
                 }
             }
+            .task(id: renderedLibraryRevision) {
+                loadLibraryPage(revision: renderedLibraryRevision)
+            }
             .onAppear {
                 sentenceReaderVisible = true
                 if !sentenceOwnerLatched {
@@ -862,9 +972,11 @@ struct ReaderView: View {
                         }
                         guard visit == sentenceVisit, sentenceReaderAuthorityCurrent(),
                               let owner = sentenceOwner?.owner else { return }
+                        invalidateLibraryPage(reset: true)
                         updateSentenceReaderText(content, privateOwner: owner)
                     } catch {
                         if visit == sentenceVisit, sentenceReaderAuthorityCurrent() {
+                            invalidateLibraryPage(reset: true)
                             importError = String(localized: "Could not confirm the import. Check your library.")
                         }
                     }
@@ -873,24 +985,64 @@ struct ReaderView: View {
         }
     }
 
+    private func invalidateLibraryPage(reset: Bool = false) {
+        libraryPage = nil
+        if reset { libraryOffset = 0 }
+        libraryRevision = UUID()
+    }
+
+    private func libraryPageCurrent(_ page: ReaderLibraryPageReceipt, visit: UUID) -> Bool {
+        libraryPresentationCurrent(owner: page.owner, visit: visit) &&
+        libraryVisit == page.libraryVisit && libraryRevision == page.revision &&
+        ObjectIdentifier(modelContext) == page.contextID && libraryPage?.revision == page.revision
+    }
+
+    private func moveLibraryPage(_ page: ReaderLibraryPageReceipt, visit: UUID, offset: Int) {
+        guard libraryPageCurrent(page, visit: visit), offset >= 0 else { return }
+        libraryOffset = offset
+        invalidateLibraryPage()
+    }
+
     @MainActor
-    private func libraryAction(_ row: ReaderLibraryRowSnapshot, owner: WordGameLaunchOrigin,
+    private func loadLibraryPage(revision: UUID) {
+        guard revision == libraryRevision, let libraryVisit, let owner = sentenceOwner,
+              let visit = sentenceVisit, libraryPresentationCurrent(owner: owner, visit: visit) else { return }
+        let context = modelContext
+        func current() -> Bool {
+            !Task.isCancelled && libraryRevision == revision && self.libraryVisit == libraryVisit &&
+            ObjectIdentifier(modelContext) == ObjectIdentifier(context) &&
+            libraryPresentationCurrent(owner: owner, visit: visit)
+        }
+        guard let read = ReaderLibraryStorage.page(in: context.container, requestedOffset: libraryOffset, current: current),
+              current() else { return }
+        if let offset = read.plan?.offset { libraryOffset = offset }
+        libraryPage = ReaderLibraryPageReceipt(revision: revision, libraryVisit: libraryVisit,
+            owner: owner, contextID: ObjectIdentifier(context), read: read)
+    }
+
+    @MainActor
+    private func libraryAction(_ row: ReaderLibraryRowSnapshot, page: ReaderLibraryPageReceipt,
                                visit: UUID, deleting: Bool) {
+        let owner = page.owner
         let capturedContext = modelContext
         func current() -> Bool {
-            visit == sentenceVisit && owner == sentenceOwner && sentenceReaderAuthorityCurrent() &&
+            libraryPageCurrent(page, visit: visit) &&
             ObjectIdentifier(modelContext) == ObjectIdentifier(capturedContext) &&
             owner.isCurrent(settings: settings, context: capturedContext, origin: wordGameOrigin)
         }
-        guard libraryRowsCurrent, libraryPresentationCurrent(owner: owner, visit: visit), current() else { return }
+        guard current(), let rows = libraryPage?.read.rows,
+              rows.contains(where: { $0.matchesSnapshot(row) }) else { return }
         libraryError = nil
         do {
             if deleting {
                 try ReaderLibraryStorage.delete(row, in: capturedContext.container, current: current)
-                // @Query refreshes from persistence; do not publish an optimistic list.
-                if current(), activeLibraryRowID == row.persistentID {
-                    activeLibraryRowID = nil
-                    resetReaderSample(ReaderSamplePreset.resolved(.cafe, for: readerMode))
+                if current() {
+                    // Republish only a fresh bounded read, never an optimistic list.
+                    invalidateLibraryPage()
+                    if activeLibraryRowID == row.persistentID {
+                        activeLibraryRowID = nil
+                        resetReaderSample(ReaderSamplePreset.resolved(.cafe, for: readerMode))
+                    }
                 }
             } else {
                 let body = try ReaderLibraryStorage.read(row, in: capturedContext.container, current: current)
@@ -900,6 +1052,7 @@ struct ReaderView: View {
             }
         } catch {
             if current() {
+                invalidateLibraryPage()
                 libraryError = AppLanguage.localized("Could not confirm the library change. Reopen Reader.")
             }
         }
@@ -1012,10 +1165,14 @@ struct ReaderView: View {
             visible: sentenceReaderVisible,
             foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
             authorityCurrent: sentenceReaderAuthorityCurrent(), routeRetired: sentenceRouteRetired)
+        if sentenceVisit != nil, libraryVisit == nil {
+            libraryVisit = UUID()
+            invalidateLibraryPage()
+        }
     }
 
     private func retireReaderForeground() {
-        guard sentenceVisit != nil || sentenceRequest != nil || lookupTarget != nil else { return }
+        guard sentenceVisit != nil || sentenceRequest != nil || lookupTarget != nil || libraryVisit != nil else { return }
         practiceBuildGeneration = UUID()
         retireSentenceExplanation()
         retireWordLookup()
@@ -1024,6 +1181,8 @@ struct ReaderView: View {
     private func retireSentenceExplanation() {
         sentenceVisit = nil
         sentenceRequest = nil
+        libraryVisit = nil
+        invalidateLibraryPage()
     }
 
     @MainActor
