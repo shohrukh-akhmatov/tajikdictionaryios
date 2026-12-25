@@ -29,6 +29,23 @@ final class StudyUpgradeVisit {
     private var retired = false
     private var activeReceipt: PaywallAdultReceipt?
 
+    enum FallbackMessage: Equatable {
+        case none, askParent, reopen
+    }
+
+    /// A missing or retired owner is not proof the learner is a child.
+    /// This only describes the existing route state and never grants access.
+    func fallbackMessage(observedOwner: WordGameMountedOwner?, visible: Bool,
+                         interactive: Bool) -> FallbackMessage {
+        guard visible, interactive else { return .none }
+        if observedOwner?.kind == .child { return .askParent }
+        guard !retired, let owner, owner.kind == .adult,
+              StudyUpgradeOwnerBytes.matches(owner, observedOwner), token != nil else {
+            return .reopen
+        }
+        return .none
+    }
+
     func begin(_ observed: WordGameMountedOwner?) {
         guard !retired else { return }
         if !started {
@@ -210,10 +227,19 @@ struct StudyUpgrade: View {
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
                 .tint(AppTheme.accent)
-            } else if renderedOwner?.kind != .adult || (visit.owner.map({ !StudyUpgradeOwnerBytes.matches($0, renderedOwner) }) ?? true) {
-                Text(AppLanguage.localized("Ask a parent to manage subscriptions."))
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
+            } else {
+                switch visit.fallbackMessage(observedOwner: renderedOwner, visible: visible, interactive: interactive) {
+                case .none:
+                    EmptyView()
+                case .askParent:
+                    Text(AppLanguage.localized("Ask a parent to manage subscriptions."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                case .reopen:
+                    Text(AppLanguage.localized("Close this screen and try again."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
             }
         }
         .padding(16)

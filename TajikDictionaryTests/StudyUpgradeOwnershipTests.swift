@@ -130,4 +130,39 @@ final class StudyUpgradeOwnershipTests: XCTestCase {
         XCTAssertNil(visit.token)
         XCTAssertNil(visit.open(renderedOwner: adult, renderedToken: nil, observedOwner: adult))
     }
+
+    func testUnavailableAdultRouteUsesReopenNotParentMessageWithoutRegrant() {
+        let adult = owner()
+        for first: WordGameMountedOwner? in [nil, owner(kind: .child)] {
+            let visit = StudyUpgradeVisit()
+            visit.begin(first)
+            if first == nil {
+                XCTAssertEqual(visit.fallbackMessage(observedOwner: nil, visible: true, interactive: true), .reopen)
+            } else {
+                XCTAssertEqual(visit.fallbackMessage(observedOwner: first, visible: true, interactive: true), .askParent)
+            }
+            visit.begin(adult)
+            XCTAssertEqual(visit.fallbackMessage(observedOwner: adult, visible: true, interactive: true), .reopen)
+            XCTAssertNil(visit.open(renderedOwner: adult, renderedToken: nil, observedOwner: adult))
+        }
+        let visit = StudyUpgradeVisit()
+        visit.begin(adult)
+        visit.retire()
+        XCTAssertEqual(visit.fallbackMessage(observedOwner: adult, visible: true, interactive: true), .reopen)
+        XCTAssertNil(visit.token)
+    }
+
+    func testFallbackDoesNotDisruptAnAdmittedAdultOrInactivePresentation() throws {
+        let adult = owner()
+        let visit = StudyUpgradeVisit()
+        visit.begin(adult)
+        let token = try XCTUnwrap(visit.token)
+        XCTAssertEqual(visit.fallbackMessage(observedOwner: adult, visible: true, interactive: true), .none)
+        XCTAssertEqual(visit.fallbackMessage(observedOwner: owner(profile: "other"), visible: true, interactive: true), .reopen)
+        XCTAssertEqual(visit.fallbackMessage(observedOwner: nil, visible: false, interactive: true), .none)
+        XCTAssertEqual(visit.fallbackMessage(observedOwner: nil, visible: true, interactive: false), .none)
+        let receipt = try XCTUnwrap(visit.open(renderedOwner: adult, renderedToken: token, observedOwner: adult))
+        XCTAssertEqual(visit.fallbackMessage(observedOwner: adult, visible: true, interactive: true), .none)
+        XCTAssertTrue(visit.permits(receipt, observedOwner: adult))
+    }
 }
