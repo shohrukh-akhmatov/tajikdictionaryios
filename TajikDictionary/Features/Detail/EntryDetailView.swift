@@ -4,6 +4,7 @@ import SwiftUI
 private struct ExplainSentenceTarget: Identifiable {
     let id = UUID()
     let text: String
+    let language: Language
 }
 
 enum EntryDetailWriteError: Error, Equatable, Sendable {
@@ -632,7 +633,7 @@ struct EntryDetailView: View {
             }
         }
         .sheet(item: $sentenceToExplain) { target in
-            SentenceExplainerSheet(sentenceText: target.text, onClose: {
+            SentenceExplainerSheet(sentenceText: target.text, sourceLanguage: target.language, onClose: {
                 if sentenceToExplain?.id == target.id { sentenceToExplain = nil }
             })
         }
@@ -1138,11 +1139,11 @@ struct EntryDetailView: View {
                                     exampleLine(language: .uzbek, text: uz)
                                 }
 
-                                let explainTarget = (ex.en?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                                    ? (ex.en ?? leadText)
-                                    : leadText
+                                let explainInEnglish = ex.en?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                                let explainTarget = explainInEnglish ? (ex.en ?? leadText) : leadText
+                                let explainLanguage: Language = explainInEnglish ? .english : leadLang
                                 Button {
-                                    sentenceToExplain = ExplainSentenceTarget(text: explainTarget)
+                                    sentenceToExplain = ExplainSentenceTarget(text: explainTarget, language: explainLanguage)
                                 } label: {
                                     Label("Break down sentence", systemImage: "text.magnifyingglass")
                                         .font(.caption.weight(.semibold))

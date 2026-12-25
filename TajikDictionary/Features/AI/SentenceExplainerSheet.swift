@@ -1,5 +1,7 @@
+import AVFoundation
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// Parent-issued authority, not a sentence or learner sampled again in a sheet.
 struct SentenceExplanationRequest: Identifiable {
@@ -100,6 +102,44 @@ private struct SentenceGrammarRoute: Identifiable, Hashable {
     let mount: UUID
 }
 
+/// The Reader can supply documents much larger than a dictionary example.
+/// Reject an oversized breakdown before creating token/grammar UI; the
+/// original document is untouched and no lookup allowance is consumed.
+enum SentenceBreakdownAdmission {
+    enum AudioChoice: Equatable {
+        case bundled(String)
+        case synthesized(String)
+        case unavailable
+    }
+
+    static let maximumUTF8Bytes = 4_000
+
+    static func permitsAnalysis(_ sentence: String) -> Bool {
+        sentence.utf8.count <= maximumUTF8Bytes
+    }
+
+    static func sourceLanguage(readerRoute: Bool, readerSource: Language?,
+                               exampleSource: Language?) -> Language? {
+        readerRoute ? readerSource : exampleSource
+    }
+
+    static func speechLocale(_ language: Language?) -> String? {
+        switch language {
+        case .english: return "en-US"
+        case .russian: return "ru-RU"
+        case .tajik: return "tg-TJ"
+        case .uzbek: return "uz-UZ"
+        case nil: return nil
+        }
+    }
+
+    static func audioChoice(language: Language?, bundledAsset: String?, exactVoiceAvailable: Bool) -> AudioChoice {
+        guard let locale = speechLocale(language) else { return .unavailable }
+        if let bundledAsset, !bundledAsset.isEmpty { return .bundled(bundledAsset) }
+        return exactVoiceAvailable ? .synthesized(locale) : .unavailable
+    }
+}
+
 private struct SentenceExplanationAuthority {
     let owner: WordGameLaunchOrigin
     let mode: DictionaryMode
@@ -107,10 +147,14 @@ private struct SentenceExplanationAuthority {
     let repositoryID: ObjectIdentifier
     let requestID: UUID?
     let dictionaryEpoch: UUID?
+    let sourceLanguage: Language?
 }
 
+@MainActor
 struct SentenceExplainerSheet: View {
     let sentenceText: String
+    // Explicit example metadata only; a Reader route uses its own frozen source.
+    var sourceLanguage: Language? = nil
     var readerMode: DictionaryMode? = nil
     var readerRequest: SentenceExplanationRequest? = nil
     var parentCurrent: @MainActor () -> Bool = { false }
@@ -129,6 +173,11 @@ struct SentenceExplainerSheet: View {
     @State private var tokenGloss: String?
     @State private var tokenIpa: String?
     @State private var isLoading = true
+    @State private var analysisTooLong = false
+    @State private var speechGeneration = UUID()
+    @State private var speechUnavailable = false
+    @State private var usingBundledSpeech = false
+    @State private var breakdownAudio = BundledSentenceAudioPlayer()
     @State private var lookupLoading = false
     @State private var lookupUnavailable = false
     @State private var authority: SentenceExplanationAuthority?
@@ -138,15 +187,18 @@ struct SentenceExplainerSheet: View {
 
     private var current: Bool {
         guard let authority, fence.mount != nil, scenePhase == .active,
+              UIApplication.shared.applicationState == .active,
               authority.owner.isCurrent(settings: settings, context: context, origin: mountedOrigin),
               authority.sentence.utf8.elementsEqual(sentenceText.utf8),
               repository.map({ ObjectIdentifier($0) }) == authority.repositoryID else { return false }
         if let request = readerRequest {
             return authority.requestID == request.id && readerMode == request.mode &&
-                request.sentence.utf8.elementsEqual(authority.sentence.utf8) && parentCurrent()
+                request.sentence.utf8.elementsEqual(authority.sentence.utf8) &&
+                authority.sourceLanguage == request.sourceLanguage && parentCurrent()
         }
         return readerMode == nil && authority.requestID == nil &&
-            authority.mode == settings.mode && authority.dictionaryEpoch == settings.dictionaryModeActivation
+            authority.mode == settings.mode && authority.dictionaryEpoch == settings.dictionaryModeActivation &&
+            authority.sourceLanguage == sourceLanguage
     }
 
     var body: some View {
@@ -160,6 +212,10 @@ struct SentenceExplainerSheet: View {
                     if !current {
                         Text("Sentence breakdown unavailable")
                             .foregroundStyle(AppTheme.textSecondary)
+                    } else if analysisTooLong {
+                        Text(AppLanguage.localized("Please check a shorter passage."))
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .multilineTextAlignment(.center)
                     } else {
                     AppCard(cornerRadius: 16) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -168,25 +224,31 @@ struct SentenceExplainerSheet: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(AppTheme.textSecondary)
                                 Spacer()
-                                Button {
-                                    guard let renderedMount, fence.allowsControl(mount: renderedMount, epoch: renderedControlEpoch),
-                                          current, grammarRoute == nil,
-                                          let authority else { return }
-                                    SpeechSpeaker.shared.speak(
-                                        authority.sentence,
-                                        language: authority.mode.partner,
-                                        rate: settings.avSpeechRate
-                                    )
-                                } label: {
-                                    Label("Listen", systemImage: "speaker.wave.2.fill")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(AppTheme.accent)
+                                let choice = currentAudioChoice
+                                if choice != .unavailable {
+                                    Button {
+                                        guard let renderedMount else { return }
+                                        speak(choice, mount: renderedMount, controlEpoch: renderedControlEpoch)
+                                    } label: {
+                                        Label(AppLanguage.localized("Listen"), systemImage: "speaker.wave.2.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(AppTheme.accent)
+                                    }
+                                    .buttonStyle(.adaptivePlain)
+                                } else {
+                                    Text(AppLanguage.localized("Listening audio unavailable"))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textSecondary)
                                 }
-                                .buttonStyle(.adaptivePlain)
                             }
                             Text("\"\(sentenceText)\"")
                                 .font(.title3.bold())
                                 .foregroundStyle(AppTheme.textPrimary)
+                            if speechUnavailable {
+                                Text(AppLanguage.localized("Listening audio unavailable"))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
                         }
                         .padding(16)
                     }
@@ -354,6 +416,80 @@ struct SentenceExplainerSheet: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { retire() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            retire()
+        }
+        .onChange(of: breakdownAudio.loadError) { _, error in
+            // Failure after a truly submitted bundled play is not a reason to
+            // automatically replay a partly heard sentence in another voice.
+            if error != nil && usingBundledSpeech && current && grammarRoute == nil {
+                speechUnavailable = true
+            }
+        }
+    }
+
+    private var currentAudioChoice: SentenceBreakdownAdmission.AudioChoice {
+        guard current, !analysisTooLong, let authority, let source = authority.sourceLanguage,
+              let locale = SentenceBreakdownAdmission.speechLocale(source) else { return .unavailable }
+        let asset = PrebundledAudioCatalog.shared.audioAsset(for: source,
+            text: authority.sentence.trimmingCharacters(in: .whitespacesAndNewlines))
+        return SentenceBreakdownAdmission.audioChoice(language: source, bundledAsset: asset,
+            exactVoiceAvailable: AVSpeechSynthesisVoice(language: locale) != nil)
+    }
+
+    @MainActor
+    private func retireOwnSpeech() {
+        speechGeneration = UUID()
+        speechUnavailable = false
+        usingBundledSpeech = false
+        // This instance belongs only to the current breakdown sheet.
+        breakdownAudio.stop()
+    }
+
+    @MainActor
+    private func speak(_ choice: SentenceBreakdownAdmission.AudioChoice, mount: UUID, controlEpoch: UUID) {
+        guard choice != .unavailable, choice == currentAudioChoice,
+              fence.allowsControl(mount: mount, epoch: controlEpoch), grammarRoute == nil,
+              let authority, let source = authority.sourceLanguage,
+              let locale = SentenceBreakdownAdmission.speechLocale(source) else { return }
+        retireOwnSpeech()
+        let generation = speechGeneration
+        func admitted() -> Bool {
+            current && !analysisTooLong && grammarRoute == nil && speechGeneration == generation &&
+                fence.allowsControl(mount: mount, epoch: controlEpoch) &&
+                self.authority?.sourceLanguage == source &&
+                self.authority?.sentence.utf8.elementsEqual(authority.sentence.utf8) == true
+        }
+        func synthesize() {
+            guard admitted() else { return }
+            usingBundledSpeech = false
+            guard AVSpeechSynthesisVoice(language: locale) != nil else {
+                speechUnavailable = true
+                return
+            }
+            SpeechSpeaker.shared.speak(authority.sentence, localeIdentifier: locale,
+                rate: settings.avSpeechRate, admit: admitted, onSubmission: { outcome in
+                    guard admitted() else { return }
+                    if outcome == .unavailable { speechUnavailable = true }
+                })
+        }
+        switch choice {
+        case .bundled(let asset):
+            guard admitted(),
+                  PrebundledAudioCatalog.shared.audioAsset(for: source,
+                    text: authority.sentence.trimmingCharacters(in: .whitespacesAndNewlines)) == asset else { return }
+            usingBundledSpeech = true
+            // An explicit current user play may replace the existing shared
+            // utterance, as the original speech control did. Retirement stops
+            // only the sheet-owned bundled instance, never another caller.
+            SpeechSpeaker.shared.stop()
+            breakdownAudio.setRate(settings.avSpeechRate < 0.42 ? 0.75 : 1.0)
+            breakdownAudio.play(filename: asset, admit: admitted, onFailure: synthesize)
+        case .synthesized:
+            synthesize()
+        case .unavailable:
+            break
+        }
     }
 
     @MainActor
@@ -368,17 +504,26 @@ struct SentenceExplainerSheet: View {
                   request.sentence.utf8.elementsEqual(sentenceText.utf8), parentCurrent()
             else { retire(); return }
             authority = .init(owner: request.owner, mode: request.mode, sentence: request.sentence,
-                              repositoryID: request.repositoryID, requestID: request.id, dictionaryEpoch: nil)
+                              repositoryID: request.repositoryID, requestID: request.id, dictionaryEpoch: nil,
+                              sourceLanguage: SentenceBreakdownAdmission.sourceLanguage(readerRoute: true,
+                                  readerSource: request.sourceLanguage, exampleSource: sourceLanguage))
         } else {
             // Existing non-reader callers retain their non-metered lookup, but
             // the dictionary direction is frozen at admission, not after await.
             guard readerMode == nil else { retire(); return }
             authority = .init(owner: owner, mode: settings.mode, sentence: sentenceText,
                               repositoryID: repositoryID, requestID: nil,
-                              dictionaryEpoch: settings.dictionaryModeActivation)
+                              dictionaryEpoch: settings.dictionaryModeActivation,
+                              sourceLanguage: SentenceBreakdownAdmission.sourceLanguage(readerRoute: false,
+                                  readerSource: nil, exampleSource: sourceLanguage))
         }
-        guard current else { retire(); return }
-        let analyzed = SentenceExplainerAnalyzer.analyze(sentence: sentenceText)
+        guard current, let authority else { retire(); return }
+        guard SentenceBreakdownAdmission.permitsAnalysis(authority.sentence) else {
+            analysisTooLong = true
+            isLoading = false
+            return
+        }
+        let analyzed = SentenceExplainerAnalyzer.analyze(sentence: authority.sentence)
         tokens = analyzed.tokens
         patterns = analyzed.patterns
         isLoading = false
@@ -395,6 +540,7 @@ struct SentenceExplainerSheet: View {
         guard current, fence.allowsGrammar(mount: mount, attempt: attempt, revision: revision),
               grammarRoute == nil, !topicID.isEmpty else { return }
         fence.departOrReturn()
+        retireOwnSpeech()
         lookupTask?.cancel()
         lookupTask = nil
         selectedToken = nil
@@ -409,6 +555,7 @@ struct SentenceExplainerSheet: View {
     @MainActor
     private func retire() {
         fence.retire()
+        retireOwnSpeech()
         lookupTask?.cancel()
         lookupTask = nil
         authority = nil
@@ -422,6 +569,7 @@ struct SentenceExplainerSheet: View {
         lookupLoading = false
         lookupUnavailable = false
         isLoading = false
+        analysisTooLong = false
     }
 
     @MainActor
