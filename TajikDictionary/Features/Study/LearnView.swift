@@ -102,6 +102,9 @@ private struct LearnContent: View {
     @State private var showTrainingPlacementPrompt = false
     @State private var pendingTrainingLaunch: TrainingPlacementPrompt?
     @State private var showLearningOptions = false
+    @State private var classicStudyLaunch: StudyClassicLaunchReceipt?
+    @State private var classicStudyMountedID: UUID?
+    @State private var classicSourceRevision = UUID()
     @State private var skippedPlacementSessionID: UUID?
     @State private var showProfileSwitcher = false
     @State private var showAddProfileSheet = false
@@ -148,10 +151,71 @@ private struct LearnContent: View {
 
     private var originIsCurrent: Bool { currentLaunchOrigin != nil }
 
-    private var gradedOtherPresentation: Bool {
+    private var competingModalPresentation: Bool {
         showProfileSwitcher || showAddProfileSheet || showParentGate || activeGame != nil ||
             placementLaunch != nil || showTrainingPlacementPrompt || showListening || showReader ||
             showSentenceCheck || showWritingStudio || showPronunciationLab || showFluencySprint
+    }
+
+    private var gradedOtherPresentation: Bool {
+        competingModalPresentation || classicStudyLaunch != nil
+    }
+
+    private var classicOtherPresentation: Bool {
+        competingModalPresentation || gradedPresentationID != nil || showGradedReader
+    }
+
+    private var classicForeground: Bool {
+        gradedScenePhase == .active && UIApplication.shared.applicationState == .active
+    }
+
+    private var classicCurrentOrigin: WordGameLaunchOrigin? {
+        StudyClassicMountAdmission.capture(settings: settings, context: modelContext, origin: origin)
+    }
+
+    private var renderedClassicStudyReceipt: StudyClassicLaunchReceipt? {
+        guard showLearningOptions, classicForeground, classicStudyLaunch == nil, !classicOtherPresentation,
+              let parentVisit = gradedReaderParentVisit, let current = classicCurrentOrigin,
+              let repository else { return nil }
+        return .init(origin: current, repositoryID: ObjectIdentifier(repository), parentVisit: parentVisit,
+                     sourceRevision: classicSourceRevision, source: selectedSource)
+    }
+
+    private func openClassicStudy(_ receipt: StudyClassicLaunchReceipt?) {
+        guard classicStudyLaunch == nil, let receipt,
+              receipt.admitsTap(parentVisit: gradedReaderParentVisit, sourceRevision: classicSourceRevision,
+                                source: selectedSource, origin: classicCurrentOrigin,
+                                repositoryID: repository.map { ObjectIdentifier($0) }, foreground: classicForeground,
+                                optionsVisible: showLearningOptions, otherPresentation: classicOtherPresentation) else { return }
+        classicStudyMountedID = nil
+        classicStudyLaunch = receipt
+    }
+
+    private func admitClassicStudyMount(_ receipt: StudyClassicLaunchReceipt) -> Bool {
+        // A NavigationStack push normally makes the parent disappear. Check
+        // the pending one-time receipt and current authority, not parent visibility.
+        guard receipt.admitsInitialMount(pending: classicStudyLaunch, mountedID: classicStudyMountedID,
+                                        sourceRevision: classicSourceRevision, source: selectedSource,
+                                        origin: classicCurrentOrigin,
+                                        repositoryID: repository.map { ObjectIdentifier($0) },
+                                        foreground: classicForeground, optionsVisible: showLearningOptions,
+                                        otherPresentation: classicOtherPresentation) else { return false }
+        classicStudyMountedID = receipt.id
+        return true
+    }
+
+    private func retireUnmountedClassicStudy() {
+        guard let pending = classicStudyLaunch, classicStudyMountedID != pending.id else { return }
+        classicStudyLaunch = nil
+    }
+
+    private func selectTrainingSource(_ source: GameDeckSource) {
+        if !StudyClassicLaunchReceipt.sameSource(selectedSource, source) {
+            // Retire even an away-and-back selection before another render.
+            classicSourceRevision = UUID()
+            retireUnmountedClassicStudy()
+        }
+        selectedSource = source
     }
 
     private var gradedCompetingPresentation: Bool {
@@ -479,7 +543,7 @@ private struct LearnContent: View {
                 if showLearningOptions {
                     ToolbarItem(placement: .topBarLeading) {
                         Button {
-                            selectedSource = .smartMix
+                            selectTrainingSource(.smartMix)
                             showLearningOptions = false
                         } label: {
                             Label(AppLanguage.localized("Back"), systemImage: "chevron.left")
@@ -512,6 +576,7 @@ private struct LearnContent: View {
                 gradedReaderParentVisit = nil
             }
             .onChange(of: showLearningOptions) { _, _ in
+                retireUnmountedClassicStudy()
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
@@ -520,19 +585,26 @@ private struct LearnContent: View {
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
+            .onChange(of: classicOtherPresentation) { _, otherPresented in
+                if otherPresented { retireUnmountedClassicStudy() }
+            }
             .onChange(of: currentLaunchOrigin) { _, _ in
+                retireUnmountedClassicStudy()
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
             .onChange(of: repository.map { ObjectIdentifier($0) }) { _, _ in
+                retireUnmountedClassicStudy()
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
-            .onChange(of: gradedScenePhase) { _, _ in
+            .onChange(of: gradedScenePhase) { _, phase in
+                if phase != .active { retireUnmountedClassicStudy() }
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retireUnmountedClassicStudy()
                 retireUnmountedPublicGraded()
                 if gradedReaderParentVisit != nil { gradedReaderParentVisit = UUID() }
             }
@@ -558,7 +630,7 @@ private struct LearnContent: View {
                 if skippedPlacementSessionID != settings.practiceSessionID {
                     skippedPlacementSessionID = nil
                 }
-                selectedSource = .smartMix
+                selectTrainingSource(.smartMix)
             }
             .onChange(of: summary?.totalXp) { _, _ in syncActiveProfileStats() }
             .onChange(of: summary?.todayReviewed) { _, _ in syncActiveProfileStats() }
@@ -655,6 +727,13 @@ private struct LearnContent: View {
             .navigationDestination(for: Int64.self) { entryId in
                 EntryDetailView(entryId: entryId)
             }
+            .navigationDestination(item: $classicStudyLaunch) { receipt in
+                StudyView(launchReceipt: receipt, admitInitialMount: { admitClassicStudyMount(receipt) })
+                    .id(receipt.id)
+            }
+            .onChange(of: classicStudyLaunch?.id) { _, newID in
+                if newID == nil { classicStudyMountedID = nil }
+            }
         }
     }
 
@@ -673,7 +752,7 @@ private struct LearnContent: View {
                     showTrainingPlacementPrompt = false
                     pendingTrainingLaunch = nil
                     skippedPlacementSessionID = nil
-                    selectedSource = .smartMix
+                    selectTrainingSource(.smartMix)
                     settings.studyMode = mode
                 })) {
                     ForEach(DictionaryMode.allCases) { mode in
@@ -883,13 +962,9 @@ private struct LearnContent: View {
         return AppLanguage.localized( "Start \(activeRoundSize)-Word Round")
     }
 
-    private var selectedTopicName: String? {
-        if case .topic(let name) = selectedSource { return name }
-        return nil
-    }
-
     private var wordTrainerCard: some View {
         let receipt = renderedTrainingReceipt
+        let classicReceipt = renderedClassicStudyReceipt
         let placementReceipt = renderedPlacementReceipt
         let offerPlacement = receipt.map { shouldOfferPlacement($0) } ?? false
         return AppCard(cornerRadius: 20, borderColor: AppTheme.accent.opacity(0.25)) {
@@ -1000,8 +1075,8 @@ private struct LearnContent: View {
                 }
 
                 if showLearningOptions {
-                    NavigationLink {
-                        StudyView(initialTopic: selectedTopicName)
+                    Button {
+                        openClassicStudy(classicReceipt)
                     } label: {
                         Label(AppLanguage.localized( "Classic Flip Flashcards"), systemImage: "rectangle.stack")
                             .font(.subheadline.weight(.semibold))
@@ -1011,6 +1086,7 @@ private struct LearnContent: View {
                             .foregroundStyle(AppTheme.textPrimary)
                     }
                     .buttonStyle(.plain)
+                    .disabled(classicReceipt == nil)
                 }
             }
             .padding(18)
@@ -1265,7 +1341,7 @@ private struct LearnContent: View {
                   renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: origin) else { return }
             pendingTrainingLaunch = nil
             showTrainingPlacementPrompt = false
-            selectedSource = source
+            selectTrainingSource(source)
         } label: {
             Text(active ? "✓ \(title)" : title)
                 .font(.caption.weight(.semibold))
