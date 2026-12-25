@@ -167,7 +167,9 @@ struct ShareCardContent: Hashable, Sendable {
 }
 
 extension ShareCardContent {
-    static func round(xp: Int, accuracy: Int, newWords: Int, streakDays: Int, cefr: String) -> ShareCardContent {
+    // Keep the legacy input compatible with current round callers, but never
+    // present a vocabulary-derived level as measured language proficiency.
+    static func round(xp: Int, accuracy: Int, newWords: Int, streakDays: Int, cefr _: String) -> ShareCardContent {
         var stats = [
             ShareCardStat(value: "+\(xp)", label: "XP"),
             ShareCardStat(value: "\(accuracy)%", label: AppLanguage.localized("Accuracy")),
@@ -177,7 +179,7 @@ extension ShareCardContent {
         return ShareCardContent(
             symbol: "trophy.fill",
             headline: AppLanguage.localized("Round complete!"),
-            subtitle: AppLanguage.localized("My Tajik level: \(cefr)"),
+            subtitle: nil,
             stats: stats,
             badge: AppLanguage.localized("ROUND")
         )
@@ -200,16 +202,16 @@ extension ShareCardContent {
     static func progress(_ summary: GamificationSummary) -> ShareCardContent {
         let headline = summary.currentStreakDays > 0
             ? AppLanguage.localized("\(summary.currentStreakDays)-day streak!")
-            : AppLanguage.localized("My Tajik progress")
+            : AppLanguage.localized("Progress")
         return ShareCardContent(
             symbol: "flame.fill",
             headline: headline,
-            subtitle: AppLanguage.localized("Level \(summary.level) · \(summary.levelTitle)"),
+            subtitle: nil,
             stats: [
                 ShareCardStat(value: "\(summary.totalXp)", label: "XP"),
                 ShareCardStat(value: "\(summary.masteredCount)", label: AppLanguage.localized("Mastered")),
-                ShareCardStat(value: "~\(summary.estimatedKnownWords)", label: AppLanguage.localized("Known words")),
-                ShareCardStat(value: summary.cefrLevel.rawValue, label: AppLanguage.localized("Level")),
+                ShareCardStat(value: "\(summary.activeDaysCount)", label: AppLanguage.localized("Active days")),
+                ShareCardStat(value: "\(summary.currentStreakDays)", label: AppLanguage.localized("Streak")),
             ],
             badge: AppLanguage.localized("PROGRESS")
         )
