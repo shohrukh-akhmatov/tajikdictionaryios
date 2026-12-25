@@ -56,6 +56,21 @@ enum ReaderMountAdmission {
     }
 }
 
+enum ReaderForegroundVisitAdmission {
+    static func reconcile(_ existing: UUID?, visible: Bool, foreground: Bool,
+                          authorityCurrent: Bool, routeRetired: Bool) -> UUID? {
+        guard visible, foreground, authorityCurrent, !routeRetired else { return nil }
+        return existing ?? UUID()
+    }
+
+    /// A missing observation is uncertain, not a new owner. A positively
+    /// different physical receipt/repository permanently retires this route.
+    static func positivelyReplaced<T: Equatable>(original: T?, observed: T?) -> Bool {
+        guard let original, let observed else { return false }
+        return original != observed
+    }
+}
+
 enum ReaderPrivateText {
     static func visible(_ body: String, owner: WordGameMountedOwner?,
                         currentOwner: WordGameMountedOwner?, fallback: String) -> String {
@@ -284,6 +299,7 @@ struct ReaderView: View {
     @State private var sentenceVisit: UUID?
     @State private var sentenceReaderVisible = false
     @State private var sentenceOwnerLatched = false
+    @State private var sentenceRouteRetired = false
     @State private var sentenceOwner: WordGameLaunchOrigin?
     @State private var sentenceRepositoryID: ObjectIdentifier?
     @State private var deckStatus: String?
@@ -302,6 +318,20 @@ struct ReaderView: View {
     }
     private var activeSample: ReaderSamplePreset { ReaderSamplePreset.resolved(selectedPreset, for: readerMode) }
     private var knownSourceLanguage: Language? { privateTextOwner == nil ? activeSample.language : nil }
+
+    private var libraryRowsCurrent: Bool {
+        TodayQueryRowsAdmission.allCurrent(documents, context: modelContext)
+    }
+
+    private func libraryPresentationCurrent(owner: WordGameLaunchOrigin, visit: UUID) -> Bool {
+        guard visit == sentenceVisit, owner == sentenceOwner,
+              UIApplication.shared.applicationState == .active, sentenceReaderAuthorityCurrent(),
+              let mounted = WordGameLaunchOrigin.capture(settings: settings, context: modelContext,
+                                                          origin: wordGameOrigin),
+              owner.owner.profileID.utf8.elementsEqual(mounted.owner.profileID.utf8),
+              settings.admitsMountedProfileAuthority(owner.owner) else { return false }
+        return true
+    }
 
     // An old private body is hidden synchronously while the mounted owner is
     // unresolved or replaced; the owner observer separately clears stored UI state.
@@ -356,42 +386,49 @@ struct ReaderView: View {
                         }
                     }
 
-                    if let renderedOrigin, renderedOrigin == sentenceOwner,
-                       let renderedSentenceVisit, renderedSentenceVisit == sentenceVisit,
-                       sentenceReaderAuthorityCurrent(), !documents.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(documents) { doc in
-                                    let row = ReaderLibraryRowSnapshot(doc)
-                                    HStack(spacing: 6) {
-                                        Button {
-                                            libraryAction(row, owner: renderedOrigin, visit: renderedSentenceVisit,
-                                                          deleting: false)
-                                        } label: {
-                                            Label(row.title, systemImage: "doc.text")
-                                                .font(.caption.weight(.semibold))
-                                                .lineLimit(1)
-                                                .minimumScaleFactor(0.65)
+                    if let renderedOrigin, let renderedSentenceVisit,
+                       libraryPresentationCurrent(owner: renderedOrigin, visit: renderedSentenceVisit),
+                       libraryRowsCurrent {
+                        if !documents.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(documents) { doc in
+                                        let row = ReaderLibraryRowSnapshot(doc)
+                                        HStack(spacing: 6) {
+                                            Button {
+                                                libraryAction(row, owner: renderedOrigin, visit: renderedSentenceVisit,
+                                                              deleting: false)
+                                            } label: {
+                                                Label(row.title, systemImage: "doc.text")
+                                                    .font(.caption.weight(.semibold))
+                                                    .lineLimit(1)
+                                                    .minimumScaleFactor(0.65)
+                                            }
+                                            .buttonStyle(.adaptivePlain)
+    
+                                            Button {
+                                                libraryAction(row, owner: renderedOrigin, visit: renderedSentenceVisit,
+                                                              deleting: true)
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(AppTheme.textSecondary)
+                                            }
+                                            .buttonStyle(.adaptivePlain)
                                         }
-                                        .buttonStyle(.adaptivePlain)
-
-                                        Button {
-                                            libraryAction(row, owner: renderedOrigin, visit: renderedSentenceVisit,
-                                                          deleting: true)
-                                        } label: {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .font(.caption2)
-                                                .foregroundStyle(AppTheme.textSecondary)
-                                        }
-                                        .buttonStyle(.adaptivePlain)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(AppTheme.card, in: Capsule())
+                                        .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
                                     }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(AppTheme.card, in: Capsule())
-                                    .overlay(Capsule().stroke(AppTheme.border, lineWidth: 1))
                                 }
                             }
                         }
+                    } else if sentenceOwnerLatched, sentenceReaderVisible, scenePhase == .active,
+                              UIApplication.shared.applicationState == .active {
+                        Text(AppLanguage.localized("Saved data unavailable"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
                     }
 
                     if let libraryError {
@@ -604,24 +641,28 @@ struct ReaderView: View {
                     readerModeOverride = readerMode
                     selectedPreset = activeSample
                 }
-                if sentenceVisit == nil, sentenceReaderAuthorityCurrent() { sentenceVisit = UUID() }
+                resumeSentenceVisit()
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-                practiceBuildGeneration = UUID()
-                retireSentenceExplanation()
-                retireWordLookup()
+                retireReaderForeground()
             }
             .onChange(of: scenePhase) { _, phase in
-                practiceBuildGeneration = UUID()
-                retireSentenceExplanation()
-                retireWordLookup()
-                if phase == .active, sentenceReaderAuthorityCurrent() { sentenceVisit = UUID() }
+                if phase == .active { resumeSentenceVisit() }
+                else { retireReaderForeground() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                resumeSentenceVisit()
             }
             .onChange(of: renderedOrigin) { _, owner in
                 if owner != sentenceOwner {
+                    if ReaderForegroundVisitAdmission.positivelyReplaced(original: sentenceOwner, observed: owner) {
+                        sentenceRouteRetired = true
+                    }
                     practiceBuildGeneration = UUID()
                     retireSentenceExplanation()
                     retireWordLookup()
+                } else {
+                    resumeSentenceVisit()
                 }
             }
             .onChange(of: renderedMountedOwner) { _, owner in
@@ -635,9 +676,14 @@ struct ReaderView: View {
             }
             .onChange(of: renderedRepository.map { ObjectIdentifier($0) }) { _, id in
                 if id != sentenceRepositoryID {
+                    if ReaderForegroundVisitAdmission.positivelyReplaced(original: sentenceRepositoryID, observed: id) {
+                        sentenceRouteRetired = true
+                    }
                     practiceBuildGeneration = UUID()
                     retireSentenceExplanation()
                     retireWordLookup()
+                } else {
+                    resumeSentenceVisit()
                 }
             }
             .sheet(item: $lookupTarget, onDismiss: retireWordLookup) { target in
@@ -719,7 +765,7 @@ struct ReaderView: View {
             ObjectIdentifier(modelContext) == ObjectIdentifier(capturedContext) &&
             owner.isCurrent(settings: settings, context: capturedContext, origin: wordGameOrigin)
         }
-        guard current() else { return }
+        guard libraryRowsCurrent, libraryPresentationCurrent(owner: owner, visit: visit), current() else { return }
         libraryError = nil
         do {
             if deleting {
@@ -830,15 +876,31 @@ struct ReaderView: View {
 
     @MainActor
     private func sentenceReaderAuthorityCurrent() -> Bool {
-        guard sentenceReaderVisible, scenePhase == .active, sentenceRepositoryID != nil,
+        guard !sentenceRouteRetired, sentenceReaderVisible, scenePhase == .active, sentenceRepositoryID != nil,
               repository.map({ ObjectIdentifier($0) }) == sentenceRepositoryID else { return false }
         // The root cover's rendering is not a synchronization boundary.
         // Every asynchronous lookup/import completion and private action must
         // reject even a dictionary-mode A→B→A change before view recomposition.
-        let observed = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
-        return ReaderMountAdmission.stillCurrent(latched: sentenceOwner, expected: initialLaunchOwner,
+        guard let latched = sentenceOwner,
+              let observed = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: wordGameOrigin),
+              latched.owner.profileID.utf8.elementsEqual(observed.owner.profileID.utf8) else { return false }
+        return ReaderMountAdmission.stillCurrent(latched: latched, expected: initialLaunchOwner,
             observed: observed, initialMode: initialMode, expectedDictionaryActivation: initialDictionaryActivation,
             observedDictionaryMode: settings.mode, observedDictionaryActivation: settings.dictionaryModeActivation)
+    }
+
+    private func resumeSentenceVisit() {
+        sentenceVisit = ReaderForegroundVisitAdmission.reconcile(sentenceVisit,
+            visible: sentenceReaderVisible,
+            foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
+            authorityCurrent: sentenceReaderAuthorityCurrent(), routeRetired: sentenceRouteRetired)
+    }
+
+    private func retireReaderForeground() {
+        guard sentenceVisit != nil || sentenceRequest != nil || lookupTarget != nil else { return }
+        practiceBuildGeneration = UUID()
+        retireSentenceExplanation()
+        retireWordLookup()
     }
 
     private func retireSentenceExplanation() {
