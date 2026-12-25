@@ -1,3 +1,5 @@
+import Foundation
+import Combine
 import SwiftData
 import SwiftUI
 import UIKit
@@ -209,6 +211,29 @@ enum MyWordsFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// Build the complete legacy TSV only after explicit export. Every append is
+/// admitted against the remaining UTF-8 budget before allocating output bytes.
+enum MyWordsTSV {
+    static let maximumBytes = 128 * 1024
+
+    static func encode<Rows: Sequence>(_ rows: Rows) -> Data? where Rows.Element == [String] {
+        var output = Data("headword\tmeaning\tlanguage\tstate".utf8)
+        func append(_ field: String) -> Bool {
+            let remaining = maximumBytes - output.count
+            guard field.utf8.prefix(remaining + 1).count <= remaining else { return false }
+            output.append(contentsOf: field.utf8)
+            return true
+        }
+        for fields in rows {
+            guard fields.count == 4, append("\n") else { return nil }
+            for (index, field) in fields.enumerated() {
+                guard (index == 0 || append("\t")), append(field) else { return nil }
+            }
+        }
+        return output
+    }
+}
+
 private struct MyWordDisplayRow: Identifiable {
     let id: Int64
     let language: Language
@@ -220,6 +245,10 @@ private struct MyWordDisplayRow: Identifiable {
     var savedSnapshot: SavedWordSnapshot? = nil
     var persistentID: PersistentIdentifier? = nil
     var vocabState: String? = nil
+
+    var exportFields: [String] {
+        [headword, preview, savedSnapshot?.languageCode ?? language.rawValue, badge ?? ""]
+    }
 
     func mutationTarget(origin: SavedWordProfileOrigin?, contextID: ObjectIdentifier) -> StoredWordMutationTarget? {
         guard let persistentID, let savedSnapshot else { return nil }
@@ -285,6 +314,20 @@ struct SavedWordsPane: View {
     @State private var studyReceipt: WordGameLaunchReceipt?
     @State private var savedPresentation: SavedWordPresentation?
     @State private var savedPaneVisible = false
+    @State private var exportVisit: UUID?
+    @State private var exportRevision = UUID()
+    @State private var exportRequest: ExportRequest?
+    @State private var exportTooLarge = false
+
+    private struct ExportRequest: Identifiable {
+        let id = UUID()
+        let owner: WordGameLaunchOrigin
+        let visit: UUID
+        let revision: UUID
+        let filter: MyWordsFilter
+        let rows: [MyWordDisplayRow]
+        let payload: Data
+    }
 
     private var rows: [MyWordDisplayRow] {
         let base: [MyWordDisplayRow]
@@ -346,12 +389,75 @@ struct SavedWordsPane: View {
         }
     }
 
-    private func exportCsvText(for rows: [MyWordDisplayRow]) -> String {
-        var lines = ["headword\tmeaning\tlanguage\tstate"]
-        for row in rows {
-            lines.append("\(row.headword)\t\(row.preview)\t\(row.language.rawValue)\t\(row.badge ?? "")")
+    private var exportOwner: WordGameLaunchOrigin? {
+        ShareCardOwnerAuthority.capture(settings: settings, context: modelContext, mountedOrigin: origin)
+    }
+
+    private func exportScopeCurrent(_ owner: WordGameLaunchOrigin, visit: UUID, revision: UUID,
+                                    filter expectedFilter: MyWordsFilter) -> Bool {
+        ShareCardOwnerAuthority.allows(expected: owner, observed: exportOwner,
+            visible: savedPaneVisible && scenePhase == .active && UIApplication.shared.applicationState == .active) &&
+            exportVisit == visit && exportRevision == revision && filter == expectedFilter &&
+            studyReceipt == nil && savedPresentation == nil
+    }
+
+    private func currentExportRows() -> [MyWordDisplayRow]? {
+        // No row from a retired/foreign context can be handed to the OS.
+        let local: Bool
+        if filter == .saved {
+            local = favorites.allSatisfy { $0.modelContext === modelContext && !$0.isDeleted }
+        } else {
+            local = flashcards.allSatisfy { $0.modelContext === modelContext && !$0.isDeleted }
         }
-        return lines.joined(separator: "\n")
+        return local ? rows : nil
+    }
+
+    // Both arrays have already passed the full payload budget. Compare fields
+    // individually: embedded tabs/newlines must not hide a changed row boundary.
+    private func sameExportRows(_ lhs: [MyWordDisplayRow], _ rhs: [MyWordDisplayRow]) -> Bool {
+        lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { a, b in
+            a.id == b.id && a.persistentID != nil && a.persistentID == b.persistentID &&
+                zip(a.exportFields, b.exportFields).allSatisfy { $0.0.utf8.elementsEqual($0.1.utf8) }
+        }
+    }
+
+    private func beginExport(owner: WordGameLaunchOrigin?, visit: UUID?, revision: UUID,
+                             filter: MyWordsFilter, renderedRows: [MyWordDisplayRow]) {
+        guard let owner, let visit, exportRequest == nil, !renderedRows.isEmpty,
+              exportScopeCurrent(owner, visit: visit, revision: revision, filter: filter) else { return }
+        exportTooLarge = false
+        guard let payload = MyWordsTSV.encode(renderedRows.lazy.map(\.exportFields)) else {
+            exportTooLarge = true
+            return
+        }
+        guard let current = currentExportRows(),
+              MyWordsTSV.encode(current.lazy.map(\.exportFields)) == payload,
+              sameExportRows(renderedRows, current),
+              exportScopeCurrent(owner, visit: visit, revision: revision, filter: filter) else { return }
+        exportRequest = .init(owner: owner, visit: visit, revision: revision, filter: filter,
+                              rows: renderedRows, payload: payload)
+    }
+
+    private func exportCurrent(_ request: ExportRequest) -> Bool {
+        guard exportRequest?.id == request.id,
+              exportScopeCurrent(request.owner, visit: request.visit,
+                                 revision: request.revision, filter: request.filter),
+              let current = currentExportRows(),
+              MyWordsTSV.encode(current.lazy.map(\.exportFields)) == request.payload else { return false }
+        return sameExportRows(request.rows, current)
+    }
+
+    private func revokeExportVisit() {
+        exportVisit = nil
+        exportRevision = UUID()
+        exportRequest = nil
+        exportTooLarge = false
+    }
+
+    private func reviseExportFilter() {
+        exportRevision = UUID()
+        exportRequest = nil
+        exportTooLarge = false
     }
 
     var body: some View {
@@ -360,6 +466,9 @@ struct SavedWordsPane: View {
         let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: capturedOrigin)
         let renderedFilter = filter
         let renderedMode = settings.mode
+        let renderedExportOwner = exportOwner
+        let renderedExportVisit = exportVisit
+        let renderedExportRevision = exportRevision
         // Project the current list once per render. Live action/admission checks
         // below intentionally re-read rows rather than trusting this snapshot.
         let renderedRows = renderedOrigin != nil && savedPaneVisible ? rows : []
@@ -370,7 +479,7 @@ struct SavedWordsPane: View {
             HStack(spacing: 8) {
                 if savedStudyEligible, let renderedOrigin {
                     Button {
-                        guard studyReceipt == nil, savedPresentation == nil, savedPaneVisible,
+                        guard studyReceipt == nil, savedPresentation == nil, exportRequest == nil, savedPaneVisible,
                               scenePhase == .active, UIApplication.shared.applicationState == .active,
                               filter == renderedFilter,
                               filter.permitsWholeSavedPractice(searchText: searchText,
@@ -386,21 +495,30 @@ struct SavedWordsPane: View {
                     .buttonStyle(.adaptiveBorderedProminent)
                 }
                 Spacer()
-                if !renderedRows.isEmpty {
-                    ShareLink(item: exportCsvText(for: renderedRows)) {
+                if !renderedRows.isEmpty, renderedExportOwner?.owner.kind == .adult {
+                    Button {
+                        beginExport(owner: renderedExportOwner, visit: renderedExportVisit,
+                                    revision: renderedExportRevision, filter: renderedFilter, renderedRows: renderedRows)
+                    } label: {
                         Label(AppLanguage.localized("Export"), systemImage: "square.and.arrow.up")
                             .font(.caption.weight(.semibold))
                     }
+                    .disabled(exportRequest != nil || renderedExportVisit == nil)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
+            if exportTooLarge {
+                Text(AppLanguage.localized("Export is too large. Narrow the list or use the local backup in Settings."))
+                    .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                    .padding(.horizontal, 16)
+            }
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(MyWordsFilter.allCases) { item in
                         Button {
-                            filter = item
+                            if filter != item { reviseExportFilter(); filter = item }
                         } label: {
                             Text(item == .saved ? "\(item.title) (\(favorites.count))" : item.title)
                                 .font(.subheadline.weight(filter == item ? .bold : .medium))
@@ -421,7 +539,9 @@ struct SavedWordsPane: View {
                     Image(systemName: "magnifyingglass")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
-                    TextField(AppLanguage.localized("Search any word…"), text: $searchText)
+                    TextField(AppLanguage.localized("Search any word…"), text: Binding(
+                        get: { searchText }, set: { value in reviseExportFilter(); searchText = value }
+                    ))
                         .font(.subheadline)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -447,6 +567,7 @@ struct SavedWordsPane: View {
                         Group {
                             if let snapshot = row.savedSnapshot {
                                 Button {
+                                    guard exportRequest == nil else { return }
                                     if let presentation = SavedWordPresentation.admit(
                                         snapshot, from: capturedOrigin, settings: settings, context: modelContext
                                     ) {
@@ -478,9 +599,9 @@ struct SavedWordsPane: View {
                         }
                     }
                     if AdConfig.canLoadBanners, renderedOrigin != nil, studyReceipt == nil,
-                       savedPresentation == nil {
+                       savedPresentation == nil, exportRequest == nil {
                         InlineBannerAd(placement: .savedList, admitted: {
-                            savedPaneVisible && studyReceipt == nil && savedPresentation == nil &&
+                            savedPaneVisible && studyReceipt == nil && savedPresentation == nil && exportRequest == nil &&
                                 !rows.isEmpty && renderedOrigin?.isCurrent(settings: settings,
                                     context: modelContext, origin: capturedOrigin) == true
                         })
@@ -495,8 +616,26 @@ struct SavedWordsPane: View {
                 .background(AppTheme.background)
             }
         }
-        .onAppear { savedPaneVisible = true }
-        .onDisappear { savedPaneVisible = false }
+        .onAppear {
+            savedPaneVisible = true
+            if exportVisit == nil { exportVisit = UUID() }
+        }
+        .onDisappear { savedPaneVisible = false; revokeExportVisit() }
+        .onChange(of: exportOwner) { _, _ in
+            revokeExportVisit()
+            if savedPaneVisible && scenePhase == .active { exportVisit = UUID() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            revokeExportVisit()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if savedPaneVisible && exportVisit == nil { exportVisit = UUID() }
+        }
+        .sheet(item: $exportRequest) { request in
+            ShareCardActivitySheet(items: [String(decoding: request.payload, as: UTF8.self)],
+                                   current: { exportCurrent(request) })
+                .id(request.id)
+        }
         .sheet(item: $savedPresentation) { presentation in
             SavedWordSnapshotSheet(presentation: presentation)
         }

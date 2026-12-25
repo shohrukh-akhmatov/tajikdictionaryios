@@ -1,6 +1,35 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Export is too large. Narrow the list or use the local backup in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export is too large. Narrow the list or use the local backup in Settings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспорт слишком велик. Сузьте список или используйте локальную копию в настройках."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ҳаҷми содирот хеле калон аст. Рӯйхатро маҳдуд кунед ё нусхаи маҳаллиро дар танзимот истифода баред."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eksport hajmi juda katta. Ro‘yxatni qisqartiring yoki sozlamalardagi mahalliy zaxira nusxasidan foydalaning."
+          }
+        }
+      }
+    },
     "" : {
 
     },

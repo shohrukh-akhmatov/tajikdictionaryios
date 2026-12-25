@@ -652,7 +652,7 @@ enum ShareCardOwnerAuthority {
 /// Replace static ShareLink payloads with a last-moment owner check at native
 /// controller creation. Once an adult explicitly hands the payload to the OS,
 /// downstream system-share behavior is outside app control.
-private struct ShareCardActivitySheet: UIViewControllerRepresentable {
+struct ShareCardActivitySheet: UIViewControllerRepresentable {
     let items: [Any]
     let current: @MainActor () -> Bool
 
