@@ -18,6 +18,8 @@ struct WritingStudioOwner: Equatable {
     let activation: UUID
     let session: UUID
     let mode: DictionaryMode
+    let studyPlan: StudyPlan
+    let writingAccessActivation: UUID
     let contextID: ObjectIdentifier
     let containerID: ObjectIdentifier
 
@@ -33,8 +35,56 @@ struct WritingStudioOwner: Equatable {
         return Self(settingsID: ObjectIdentifier(settings), profileID: Array(profile.id.utf8),
                     profileCreatedAtMs: profile.createdAtMs, role: profile.kind.rawValue,
                     activation: origin.activation, session: settings.practiceSessionID,
-                    mode: settings.studyMode, contextID: ObjectIdentifier(context),
+                    mode: settings.studyMode, studyPlan: settings.studyPlan,
+                    writingAccessActivation: settings.writingAccessActivation,
+                    contextID: ObjectIdentifier(context),
                     containerID: origin.containerID)
+    }
+}
+
+/// A suspended visit does not expose its draft or admit a stale callback.
+struct WritingStudioVisitLifecycle: Equatable {
+    private(set) var didAttemptVisit = false
+    private(set) var visit: UUID?
+    private(set) var resumeTicket: UUID?
+
+    mutating func begin(owner: WritingStudioOwner?, current: WritingStudioOwner?,
+                        foreground: Bool) -> UUID? {
+        guard !didAttemptVisit, foreground, let owner, owner == current else { return nil }
+        didAttemptVisit = true
+        let fresh = UUID()
+        visit = fresh
+        return fresh
+    }
+
+    /// Repeated background notifications preserve a single explicit resume ticket.
+    mutating func suspend(owner: WritingStudioOwner?, current: WritingStudioOwner?) -> Bool {
+        guard !didAttemptVisit || (owner != nil && owner == current) else {
+            retire()
+            return false
+        }
+        if visit != nil {
+            visit = nil
+            resumeTicket = UUID()
+        }
+        return !didAttemptVisit || resumeTicket != nil
+    }
+
+    mutating func resume(_ expected: UUID, owner: WritingStudioOwner?,
+                         current: WritingStudioOwner?, foreground: Bool) -> UUID? {
+        guard resumeTicket == expected, visit == nil else { return nil }
+        guard let owner, owner == current else { retire(); return nil }
+        guard foreground else { return nil }
+        resumeTicket = nil
+        let fresh = UUID()
+        visit = fresh
+        return fresh
+    }
+
+    mutating func retire() {
+        didAttemptVisit = true
+        visit = nil
+        resumeTicket = nil
     }
 }
 
@@ -246,11 +296,11 @@ struct WritingStudioView: View {
     @State private var timerTask: Task<Void, Never>?
     @State private var owner: WritingStudioOwner?
     @State private var didCaptureOwner = false
-    @State private var didAttemptVisit = false
+    @State private var visitLifecycle = WritingStudioVisitLifecycle()
     @State private var frozenDue: [WritingDueCandidate] = []
     @State private var useDueWords = false
     @State private var topic = WritingDueTopic.dailyLife
-    @State private var visit: UUID?
+    private var visit: UUID? { visitLifecycle.visit }
     @State private var revision = UUID()
     @State private var allowanceDate = Date.now
 
@@ -328,8 +378,7 @@ struct WritingStudioView: View {
     }
 
     private func revokeVisit() {
-        didAttemptVisit = true
-        visit = nil
+        visitLifecycle.retire()
         resetTimer()
         invalidateAnalysis()
         frozenDue = []
@@ -337,20 +386,52 @@ struct WritingStudioView: View {
         userText = ""
     }
 
+    private func suspendVisit() {
+        // Only a proven exact owner/entitlement can retain an in-memory draft.
+        // Even then no private content, timer, callback or result is active.
+        guard visitLifecycle.suspend(owner: owner, current: currentOwner) else {
+            revokeVisit()
+            return
+        }
+        resetTimer()
+        invalidateAnalysis()
+    }
+
+    private func resumeVisit(_ ticket: UUID) {
+        let previousDue = frozenDue
+        let previousTrack = useDueWords
+        guard let id = visitLifecycle.resume(ticket, owner: owner, current: currentOwner,
+            foreground: scenePhase == .active && UIApplication.shared.applicationState == .active)
+        else {
+            if visitLifecycle.didAttemptVisit && visitLifecycle.resumeTicket == nil && visit == nil {
+                revokeVisit()
+            }
+            return
+        }
+        allowanceDate = .now
+        // A fresh visit requalifies the due rows. The old draft is retained;
+        // a changed due set never silently becomes its new timed task.
+        loadDueWords(for: id, previousTrack: previousTrack, previousDue: previousDue)
+    }
+
     private var dueWords: [String] {
         ownsMountedStore && useDueWords ? frozenDue.map(\.headword) : []
     }
 
     private func beginVisitIfEligible() {
-        guard !didAttemptVisit, scenePhase == .active,
-              UIApplication.shared.applicationState == .active,
-              let owner, owner == currentOwner, owner.mode.languages.contains(.english) else { return }
-        didAttemptVisit = true
+        guard let owner, owner.mode.languages.contains(.english),
+              let id = visitLifecycle.begin(owner: owner, current: currentOwner,
+                  foreground: scenePhase == .active && UIApplication.shared.applicationState == .active) else { return }
+        loadDueWords(for: id)
+    }
+
+    private func loadDueWords(for id: UUID, previousTrack: Bool? = nil,
+                              previousDue: [WritingDueCandidate]? = nil) {
         // Capture exact mounted owner's stored rows. Pending context or failed
         // fetch does not qualify due words; ordinary generic advice remains.
-        let id = UUID()
-        visit = id
-        guard !modelContext.hasChanges else { return }
+        frozenDue = []
+        useDueWords = false
+        guard let owner, ownsVisit(id), !modelContext.hasChanges else { return }
         do {
             let rows = try modelContext.fetch(FetchDescriptor<FlashcardProgress>()).map {
                 WritingDueCandidate(entryID: $0.entryId, lang: $0.lang, headword: $0.headword,
@@ -360,7 +441,11 @@ struct WritingStudioView: View {
             }
             guard ownsVisit(id), !modelContext.hasChanges else { revokeVisit(); return }
             frozenDue = WritingDuePolicy.select(rows, mode: owner.mode, now: .now)
-            useDueWords = frozenDue.count >= 2
+            if let previousTrack {
+                useDueWords = previousTrack && previousDue.map { $0 == frozenDue } == true && frozenDue.count >= 2
+            } else {
+                useDueWords = frozenDue.count >= 2
+            }
         } catch {
             guard ownsVisit(id) else { revokeVisit(); return }
             frozenDue = []
@@ -397,7 +482,9 @@ struct WritingStudioView: View {
     }
 
     var body: some View {
-        Group {
+        // Keep lifecycle observers on a stable outer view. Switching between
+        // studio and the suspended card must not count as leaving the screen.
+        ZStack {
             if didCaptureOwner, let owner, owner == currentOwner, !owner.mode.languages.contains(.english) {
                 NavigationStack {
                     VStack(spacing: 12) {
@@ -410,10 +497,26 @@ struct WritingStudioView: View {
                 }
             } else if ownsMountedStore {
                 studio
+            } else if let ticket = visitLifecycle.resumeTicket, let owner, owner == currentOwner {
+                NavigationStack {
+                    VStack(spacing: 12) {
+                        Text(AppLanguage.localized("Writing Studio")).font(.headline)
+                        Button(AppLanguage.localized("Resume")) { resumeVisit(ticket) }
+                            .buttonStyle(.adaptiveBorderedProminent)
+                            .disabled(scenePhase != .active || UIApplication.shared.applicationState != .active)
+                        Button(AppLanguage.localized("Close")) { revokeVisit(); dismiss() }
+                    }
+                    .padding()
+                }
             } else {
                 NavigationStack {
                     if didCaptureOwner {
-                        Button(AppLanguage.localized("Close")) { dismiss() }
+                        VStack(spacing: 12) {
+                            Text(AppLanguage.localized("Close this screen and try again."))
+                                .multilineTextAlignment(.center)
+                            Button(AppLanguage.localized("Close")) { revokeVisit(); dismiss() }
+                        }
+                        .padding()
                     } else {
                         ProgressView()
                     }
@@ -434,10 +537,15 @@ struct WritingStudioView: View {
             allowanceDate = .now
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { revokeVisit() }
+            if phase != .active { suspendVisit() }
+            else { beginVisitIfEligible() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            revokeVisit()
+            suspendVisit()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            allowanceDate = .now
+            beginVisitIfEligible()
         }
         .onDisappear { revokeVisit() }
     }

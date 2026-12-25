@@ -312,7 +312,7 @@ struct SavedWordsPane: View {
         return base.filter { $0.headword.lowercased().contains(q) || $0.preview.lowercased().contains(q) }
     }
 
-    private var exportCsvText: String {
+    private func exportCsvText(for rows: [MyWordDisplayRow]) -> String {
         var lines = ["headword\tmeaning\tlanguage\tstate"]
         for row in rows {
             lines.append("\(row.headword)\t\(row.preview)\t\(row.language.rawValue)\t\(row.badge ?? "")")
@@ -325,10 +325,13 @@ struct SavedWordsPane: View {
         let capturedContextID = ObjectIdentifier(modelContext)
         let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: capturedOrigin)
         let renderedFilter = filter
-        let renderedStudyIDs = rows.filter { !$0.isSuspended }.map(\.id)
+        // Project the current list once per render. Live action/admission checks
+        // below intentionally re-read rows rather than trusting this snapshot.
+        let renderedRows = rows
+        let renderedStudyIDs = renderedRows.filter { !$0.isSuspended }.map(\.id)
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if rows.contains(where: { !$0.isSuspended }) {
+                if !renderedStudyIDs.isEmpty {
                     Button {
                         guard studyReceipt == nil, let renderedOrigin, !renderedStudyIDs.isEmpty,
                               renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: capturedOrigin),
@@ -343,8 +346,8 @@ struct SavedWordsPane: View {
                     .buttonStyle(.adaptiveBorderedProminent)
                 }
                 Spacer()
-                if !rows.isEmpty {
-                    ShareLink(item: exportCsvText) {
+                if !renderedRows.isEmpty {
+                    ShareLink(item: exportCsvText(for: renderedRows)) {
                         Label(AppLanguage.localized("Export"), systemImage: "square.and.arrow.up")
                             .font(.caption.weight(.semibold))
                     }
@@ -390,7 +393,7 @@ struct SavedWordsPane: View {
                 .padding(.bottom, 8)
             }
 
-            if rows.isEmpty {
+            if renderedRows.isEmpty {
                 ContentUnavailableView(
                     AppLanguage.localized("My Words"),
                     systemImage: "bookmark",
@@ -400,7 +403,7 @@ struct SavedWordsPane: View {
                 .background(AppTheme.background)
             } else {
                 List {
-                    ForEach(rows) { row in
+                    ForEach(renderedRows) { row in
                         Group {
                             if let snapshot = row.savedSnapshot {
                                 Button {

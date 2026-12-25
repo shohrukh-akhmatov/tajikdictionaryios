@@ -8,15 +8,18 @@ final class WritingStudioCheckTests: XCTestCase {
     private let otherIdentity = NSObject()
     private let activation = UUID()
     private let session = UUID()
+    private let access = UUID()
     private let visit = UUID()
     private let revision = UUID()
 
     private func owner(profile: String = "learner-a", role: String = "adult",
                        created: Int64 = 1, activation: UUID? = nil, session: UUID? = nil,
-                       mode: DictionaryMode = .tjEn, differentContext: Bool = false) -> WritingStudioOwner {
+                       mode: DictionaryMode = .tjEn, differentContext: Bool = false,
+                       plan: StudyPlan = .free, access: UUID? = nil) -> WritingStudioOwner {
         WritingStudioOwner(settingsID: ObjectIdentifier(identity), profileID: Array(profile.utf8),
                            profileCreatedAtMs: created, role: role, activation: activation ?? self.activation,
                            session: session ?? self.session, mode: mode,
+                           studyPlan: plan, writingAccessActivation: access ?? self.access,
                            contextID: ObjectIdentifier(differentContext ? otherIdentity : identity),
                            containerID: ObjectIdentifier(identity))
     }
@@ -55,9 +58,72 @@ final class WritingStudioCheckTests: XCTestCase {
             check(owner: owner(session: UUID())),
             check(owner: owner(mode: .tjRu)),
             check(owner: owner(differentContext: true)),
+            check(owner: owner(plan: .plus)),
+            check(owner: owner(access: UUID())),
         ] {
             XCTAssertFalse(current.admits(candidate, isCancelled: false))
         }
+    }
+
+    func testSameOwnerSuspensionRequiresExplicitFreshVisitAndRejectsOldAdvisory() throws {
+        let current = owner()
+        var lifecycle = WritingStudioVisitLifecycle()
+        let first = try XCTUnwrap(lifecycle.begin(owner: current, current: current, foreground: true))
+        let old = check(owner: current, visit: first)
+        XCTAssertTrue(lifecycle.suspend(owner: current, current: current))
+        let ticket = try XCTUnwrap(lifecycle.resumeTicket)
+        XCTAssertNil(lifecycle.visit)
+        XCTAssertTrue(lifecycle.suspend(owner: current, current: current))
+        XCTAssertEqual(lifecycle.resumeTicket, ticket)
+        XCTAssertNil(lifecycle.begin(owner: current, current: current, foreground: true))
+        XCTAssertNil(lifecycle.resume(ticket, owner: current, current: current, foreground: false))
+        XCTAssertNil(lifecycle.resume(UUID(), owner: current, current: current, foreground: true))
+        XCTAssertEqual(lifecycle.resumeTicket, ticket)
+        let resumed = try XCTUnwrap(lifecycle.resume(ticket, owner: current, current: current, foreground: true))
+        XCTAssertNotEqual(first, resumed)
+        XCTAssertNil(lifecycle.resumeTicket)
+        XCTAssertFalse(old.admits(check(owner: current, visit: resumed), isCancelled: false))
+        XCTAssertNil(lifecycle.resume(ticket, owner: current, current: current, foreground: true))
+        var charges = 0
+        XCTAssertFalse(WritingStudioFeedbackAdmission.acceptResult(request: old,
+            current: check(owner: current, visit: resumed), completed: nil, isCancelled: false,
+            wordCount: 3, remaining: 10) { charges += 1; return true })
+        XCTAssertEqual(charges, 0)
+    }
+
+    func testSuspendedUncertainOrReplacedAuthorityIsPermanentlyRetired() throws {
+        let original = owner()
+        let candidates: [WritingStudioOwner?] = [nil, owner(profile: "other"), owner(created: 2),
+            owner(activation: UUID()), owner(session: UUID()), owner(differentContext: true),
+            owner(plan: .plus), owner(access: UUID())]
+        for changed in candidates {
+            var lifecycle = WritingStudioVisitLifecycle()
+            XCTAssertNotNil(lifecycle.begin(owner: original, current: original, foreground: true))
+            XCTAssertTrue(lifecycle.suspend(owner: original, current: original))
+            let ticket = try XCTUnwrap(lifecycle.resumeTicket)
+            XCTAssertNil(lifecycle.resume(ticket, owner: original, current: changed, foreground: true))
+            XCTAssertNil(lifecycle.resumeTicket)
+            XCTAssertNil(lifecycle.visit)
+            XCTAssertNil(lifecycle.begin(owner: original, current: original, foreground: true))
+            XCTAssertNil(lifecycle.resume(ticket, owner: original, current: original, foreground: true))
+        }
+    }
+
+    @MainActor
+    func testWritingAccessActivationTracksActualPlanChangesIncludingABA() throws {
+        let name = "writing-access-fixture-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = SettingsStore(defaults: defaults)
+        let first = settings.writingAccessActivation
+        settings.studyPlan = .free
+        XCTAssertEqual(settings.writingAccessActivation, first)
+        settings.studyPlan = .plus
+        let second = settings.writingAccessActivation
+        XCTAssertNotEqual(second, first)
+        settings.studyPlan = .free
+        XCTAssertNotEqual(settings.writingAccessActivation, first)
+        XCTAssertNotEqual(settings.writingAccessActivation, second)
     }
 
     @MainActor

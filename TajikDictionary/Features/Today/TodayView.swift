@@ -124,6 +124,29 @@ enum TodayQueryRowsAdmission {
     }
 }
 
+/// Keep the complete mounted-query admission check. Only materialize error
+/// snapshots that the existing rolling-window algorithm can actually use.
+/// The same caller-supplied instant is used for projection and aggregation.
+@MainActor
+enum TodayRecentErrorProjection {
+    private static let windowDays = 14
+
+    static func snapshots(_ events: [ErrorEventRecord], now: Date) -> [ZeroWillpowerEngine.ErrorEventSnapshot] {
+        let cutoff = now.addingTimeInterval(-Double(windowDays) * FsrsScheduler.daySeconds)
+        return events.compactMap { event in
+            guard event.createdAt >= cutoff else { return nil }
+            return ZeroWillpowerEngine.ErrorEventSnapshot(
+                category: event.category, source: event.source, itemId: event.itemId, createdAt: event.createdAt
+            )
+        }
+    }
+
+    static func patterns(_ events: [ErrorEventRecord], now: Date) -> [ZeroWillpowerEngine.RecurringErrorRemediation] {
+        ZeroWillpowerEngine.detectRecurringErrorPatterns(events: snapshots(events, now: now),
+                                                       windowDays: windowDays, now: now)
+    }
+}
+
 @MainActor
 struct TodayView: View {
     private struct TodayWordOfTheDay {
@@ -174,19 +197,6 @@ struct TodayView: View {
     @State private var dashboardVisit: UUID?
     @State private var dashboardVisible = false
     @State private var showFluencyOptions = false
-
-    private var recurringPatterns: [ZeroWillpowerEngine.RecurringErrorRemediation] {
-        let snapshots = errorEvents.map {
-            ZeroWillpowerEngine.ErrorEventSnapshot(
-                category: $0.category,
-                source: $0.source,
-                itemId: $0.itemId,
-                createdAt: $0.createdAt
-            )
-        }
-        return ZeroWillpowerEngine.detectRecurringErrorPatterns(events: snapshots)
-    }
-
 
     private var habit: WeeklyHabitProgress {
         ZeroWillpowerEngine.computeWeeklyHabit(logs: dailyLogs.map(\.snapshot), goalDays: settings.weeklyGoalDays)
@@ -396,7 +406,8 @@ struct TodayView: View {
     }
 
     private func dashboardContent(_ rendered: TodayDashboardReceipt) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let recurringPatterns = TodayRecentErrorProjection.patterns(errorEvents, now: .now)
+        return VStack(alignment: .leading, spacing: 14) {
             if !embeddedInDictionary {
                 Button { perform(rendered, onOpenSearch) } label: {
                     HStack(spacing: 10) {
