@@ -57,14 +57,50 @@ enum GrammarRoadmapActionPolicy {
         }
     }
 
-    /// A delayed Review tap must not index a changed or now empty due list.
-    /// Interleaving is safe only when all rendered due rows identify distinct
-    /// current topics; otherwise review one known due topic explicitly.
-    static func reviewTarget(rendered: [String], current: [String], available: [String]) -> String? {
-        guard rendered.map({ Array($0.utf8) }) == current.map({ Array($0.utf8) }) else { return nil }
-        let eligible = actionableIDs(current, available: available)
-        guard let first = eligible.first else { return nil }
-        return eligible.count > 1 && eligible.count == current.count ? "interleaved" : first
+    struct TopicIdentity: Equatable {
+        let topicID: String
+        let unitID: String
+        let levelID: String
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.topicID.utf8.elementsEqual(rhs.topicID.utf8) &&
+                lhs.unitID.utf8.elementsEqual(rhs.unitID.utf8) &&
+                lhs.levelID.utf8.elementsEqual(rhs.levelID.utf8)
+        }
+    }
+
+    struct ReviewSnapshot: Equatable {
+        let due: [TopicIdentity]
+        let actionable: [String]
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.due == rhs.due &&
+                lhs.actionable.map { Array($0.utf8) } == rhs.actionable.map { Array($0.utf8) }
+        }
+    }
+
+    /// The downstream writer requires exactly one stored row for the topic.
+    /// Count every row (not only due rows), and require exact course identity.
+    /// Canonically equivalent duplicate IDs are also treated as ambiguous.
+    static func reviewSnapshot(due: [TopicIdentity], allRows: [TopicIdentity],
+                               available: [TopicIdentity]) -> ReviewSnapshot {
+        let stored = Dictionary(grouping: allRows, by: \.topicID)
+        let course = Dictionary(grouping: available, by: \.topicID)
+        let dueGroups = Dictionary(grouping: due, by: \.topicID)
+        let actionable = due.compactMap { row -> String? in
+            guard dueGroups[row.topicID]?.count == 1,
+                  let matches = stored[row.topicID], matches.count == 1, matches.first == row,
+                  let candidates = course[row.topicID], candidates.count == 1, candidates.first == row else { return nil }
+            return row.topicID
+        }
+        return .init(due: due, actionable: actionable)
+    }
+
+    /// A delayed Review tap must not use a changed or now empty due snapshot.
+    /// Interleave only a clean set; otherwise choose one exact unambiguous topic.
+    static func reviewTarget(rendered: ReviewSnapshot, current: ReviewSnapshot) -> String? {
+        guard rendered == current, let first = current.actionable.first else { return nil }
+        return current.actionable.count > 1 && current.actionable.count == current.due.count ? "interleaved" : first
     }
 }
 
@@ -74,6 +110,8 @@ struct GrammarRoadmapView: View {
     var onOpenPlacement: () -> Void = {}
 
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var mountedOrigin
     @Query private var progressRecords: [GrammarTopicProgressRecord]
     @Query(sort: \GrammarTestAttemptRecord.createdAt, order: .reverse) private var testAttempts: [GrammarTestAttemptRecord]
 
@@ -125,14 +163,60 @@ struct GrammarRoadmapView: View {
         Dictionary(progressRecords.map { ($0.topicId, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
-    private var dueRecords: [GrammarTopicProgressRecord] {
-        // A time-only due boundary need not change @Query. Refresh a denied
-        // stale tap so the next rendered count and action agree.
-        _ = dueActionRefresh
-        let now = Date.now
-        return progressRecords
+    private func dueRecords(in rows: [GrammarTopicProgressRecord], now: Date) -> [GrammarTopicProgressRecord] {
+        rows
             .filter { ($0.passed || $0.nextReviewAt != nil) && ($0.nextReviewAt ?? .distantFuture) <= now }
-            .sorted { ($0.nextReviewAt ?? .distantPast) < ($1.nextReviewAt ?? .distantPast) }
+            .sorted { lhs, rhs in
+                let a = lhs.nextReviewAt ?? .distantPast, b = rhs.nextReviewAt ?? .distantPast
+                if a != b { return a < b }
+                if !lhs.topicId.utf8.elementsEqual(rhs.topicId.utf8) {
+                    return lhs.topicId.utf8.lexicographicallyPrecedes(rhs.topicId.utf8)
+                }
+                if !lhs.unitId.utf8.elementsEqual(rhs.unitId.utf8) {
+                    return lhs.unitId.utf8.lexicographicallyPrecedes(rhs.unitId.utf8)
+                }
+                return lhs.levelId.utf8.lexicographicallyPrecedes(rhs.levelId.utf8)
+            }
+    }
+
+    private var observedReviewOwner: WordGameLaunchOrigin? {
+        guard let mountedOrigin,
+              let observed = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
+              mountedOrigin.profileID.utf8.elementsEqual(observed.owner.profileID.utf8),
+              settings.admitsMountedProfileAuthority(observed.owner) else { return nil }
+        return observed
+    }
+
+    private func reviewOwnerMatches(_ expected: WordGameLaunchOrigin) -> Bool {
+        guard let current = observedReviewOwner else { return false }
+        return expected == current && expected.owner.profileID.utf8.elementsEqual(current.owner.profileID.utf8)
+    }
+
+    private func reviewSnapshot(for course: GrammarCourseIndex, rows: [GrammarTopicProgressRecord],
+                                now: Date = .now) -> GrammarRoadmapActionPolicy.ReviewSnapshot {
+        typealias Identity = GrammarRoadmapActionPolicy.TopicIdentity
+        func identity(_ row: GrammarTopicProgressRecord) -> Identity {
+            .init(topicID: row.topicId, unitID: row.unitId, levelID: row.levelId)
+        }
+        let available = course.units.flatMap { unit in
+            unit.topics.compactMap { topic -> Identity? in
+                guard topic.unitId.utf8.elementsEqual(unit.id.utf8),
+                      topic.level.utf8.elementsEqual(unit.level.utf8) else { return nil }
+                return .init(topicID: topic.id, unitID: unit.id, levelID: unit.level)
+            }
+        }
+        return GrammarRoadmapActionPolicy.reviewSnapshot(due: dueRecords(in: rows, now: now).map(identity),
+            allRows: rows.map(identity), available: available)
+    }
+
+    private func confirmedReviewSnapshot(for course: GrammarCourseIndex, owner: WordGameLaunchOrigin)
+        -> GrammarRoadmapActionPolicy.ReviewSnapshot? {
+        guard reviewOwnerMatches(owner) else { return nil }
+        let reader = ModelContext(modelContext.container)
+        reader.autosaveEnabled = false
+        guard let rows = try? reader.fetch(FetchDescriptor<GrammarTopicProgressRecord>()),
+              reviewOwnerMatches(owner) else { return nil }
+        return reviewSnapshot(for: course, rows: rows)
     }
 
     private var weakUnitIds: [String] {
@@ -161,12 +245,14 @@ struct GrammarRoadmapView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if case .ready(_, let course) = currentRead {
-                    let knownTopicIDs = course.units.flatMap(\.topics).map(\.id)
-                    let renderedDueIDs = dueRecords.map(\.topicId)
-                    let actionableDueIDs = GrammarRoadmapActionPolicy.actionableIDs(renderedDueIDs, available: knownTopicIDs)
+                    // A time-only due boundary need not change @Query. Recompute
+                    // after a denied stale tap without reloading the curriculum.
+                    let _ = dueActionRefresh
+                    let renderedReview = reviewSnapshot(for: course, rows: progressRecords)
+                    let actionableDueIDs = renderedReview.actionable
                     let actionableWeakUnitIDs = GrammarRoadmapActionPolicy.actionableIDs(weakUnitIds,
                         available: course.units.map(\.id))
-                    if !actionableDueIDs.isEmpty {
+                    if let renderedOwner = observedReviewOwner, !actionableDueIDs.isEmpty {
                         AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.45)) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -182,14 +268,15 @@ struct GrammarRoadmapView: View {
                                 }
                                 Spacer()
                                 Button(AppLanguage.localized("Review")) {
-                                    guard libraryVisible, activeSession == nil, hasCurrentIndex(for: request) else { return }
-                                    guard let target = GrammarRoadmapActionPolicy.reviewTarget(rendered: renderedDueIDs,
-                                        current: dueRecords.map(\.topicId), available: knownTopicIDs) else {
+                                    guard libraryVisible, activeSession == nil, hasCurrentIndex(for: request),
+                                          reviewOwnerMatches(renderedOwner) else { return }
+                                    guard let current = confirmedReviewSnapshot(for: course, owner: renderedOwner),
+                                          let target = GrammarRoadmapActionPolicy.reviewTarget(rendered: renderedReview, current: current) else {
                                         dueActionRefresh = UUID()
                                         return
                                     }
                                     activeSessionRequest = request
-                                    activeSession = GrammarSessionLaunch(scopeType: "fsrs_review", targetId: target)
+                                    activeSession = GrammarSessionLaunch(scopeType: "fsrs_review", targetId: target, reviewOwner: renderedOwner)
                                 }
                                 .buttonStyle(.adaptiveBorderedProminent)
                             }
@@ -355,13 +442,21 @@ struct GrammarRoadmapView: View {
             activeSessionRequest = nil
         }
         .fullScreenCover(item: $activeSession) { launch in
-            if let activeSessionRequest, hasCurrentIndex(for: activeSessionRequest) {
+            if let activeSessionRequest, hasCurrentIndex(for: activeSessionRequest),
+               launch.reviewOwner.map(reviewOwnerMatches) ?? true {
                 GrammarExercisePlayerView(
                     repository: repository,
                     scopeType: launch.scopeType,
                     targetId: launch.targetId
                 )
                 .environment(\.inlineAdScope, nil)
+            } else {
+                VStack(spacing: 12) {
+                    ContentUnavailableView(AppLanguage.localized("Could not load this practice round"),
+                        systemImage: "exclamationmark.triangle")
+                    Button(AppLanguage.localized("Close")) { activeSession = nil }
+                        .buttonStyle(.adaptiveBordered)
+                }
             }
         }
     }
@@ -583,5 +678,6 @@ struct GrammarRoadmapView: View {
 struct GrammarSessionLaunch: Identifiable {
     let scopeType: String
     let targetId: String
+    var reviewOwner: WordGameLaunchOrigin? = nil
     var id: String { "\(scopeType):\(targetId)" }
 }

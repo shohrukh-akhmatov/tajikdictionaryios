@@ -2,25 +2,63 @@ import XCTest
 @testable import TajikDictionary
 
 final class GrammarRoadmapActionPolicyTests: XCTestCase {
-    private let available = ["topic-A", "topic-B", "topic-C"]
+    private typealias Topic = GrammarRoadmapActionPolicy.TopicIdentity
+    private func topic(_ id: String, unit: String = "unit", level: String = "A0") -> Topic {
+        .init(topicID: id, unitID: unit, levelID: level)
+    }
+    private var available: [Topic] { [topic("A"), topic("B"), topic("C")] }
 
-    func testReviewOnlyOpensCurrentRenderedNonemptyDueList() {
-        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: ["topic-A"], current: [], available: available))
-        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: [], current: [], available: available))
-        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: ["topic-A"], current: ["topic-B"], available: available))
-        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: ["topic-A", "topic-B"], current: ["topic-B", "topic-A"], available: available))
-        XCTAssertEqual(GrammarRoadmapActionPolicy.reviewTarget(rendered: ["topic-A"], current: ["topic-A"], available: available), "topic-A")
-        XCTAssertEqual(GrammarRoadmapActionPolicy.reviewTarget(rendered: ["topic-A", "topic-B"], current: ["topic-A", "topic-B"], available: available), "interleaved")
+    private func snapshot(_ due: [Topic], all: [Topic]? = nil) -> GrammarRoadmapActionPolicy.ReviewSnapshot {
+        GrammarRoadmapActionPolicy.reviewSnapshot(due: due, allRows: all ?? due, available: available)
     }
 
-    func testUnknownOrDuplicateStoredRowsNeverCreateAnUnknownReviewTarget() {
-        let absent = ["old-topic"]
-        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: absent, current: absent, available: available))
-        let mixed = ["old-topic", "topic-B", "topic-C"]
-        XCTAssertEqual(GrammarRoadmapActionPolicy.reviewTarget(rendered: mixed, current: mixed, available: available), "topic-B")
-        let duplicate = ["topic-C", "topic-C", "topic-A"]
-        XCTAssertEqual(GrammarRoadmapActionPolicy.reviewTarget(rendered: duplicate, current: duplicate, available: available), "topic-C")
-        XCTAssertEqual(GrammarRoadmapActionPolicy.actionableIDs(duplicate, available: available), ["topic-C", "topic-A"])
+    func testReviewOnlyOpensCurrentRenderedNonemptyDueList() {
+        let a = snapshot([topic("A")]), b = snapshot([topic("B")])
+        let ab = snapshot([topic("A"), topic("B")]), ba = snapshot([topic("B"), topic("A")])
+        let empty = snapshot([])
+        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: a, current: empty))
+        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: empty, current: empty))
+        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: a, current: b))
+        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: ab, current: ba))
+        XCTAssertEqual(GrammarRoadmapActionPolicy.reviewTarget(rendered: a, current: a), "A")
+        XCTAssertEqual(GrammarRoadmapActionPolicy.reviewTarget(rendered: ab, current: ab), "interleaved")
+    }
+
+    func testUnknownOrDuplicateStoredRowsNeverCreateAnUnavailableReviewTarget() {
+        let absent = snapshot([topic("old-topic")])
+        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: absent, current: absent))
+        let mixed = snapshot([topic("old-topic"), topic("B"), topic("C")])
+        XCTAssertEqual(GrammarRoadmapActionPolicy.reviewTarget(rendered: mixed, current: mixed), "B")
+        let duplicate = snapshot([topic("C"), topic("C"), topic("A")])
+        XCTAssertEqual(duplicate.actionable, ["A"])
+        XCTAssertEqual(GrammarRoadmapActionPolicy.reviewTarget(rendered: duplicate, current: duplicate), "A")
+        let ambiguousOnly = snapshot([topic("C"), topic("C")])
+        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: ambiguousOnly, current: ambiguousOnly))
+    }
+
+    func testNonDueDuplicateAndWrongCourseIdentityAreExcluded() {
+        let a = topic("A"), b = topic("B"), c = topic("C")
+        let old = snapshot([a, b], all: [a, b])
+        // A duplicate need not itself be due; a writer still cannot uniquely
+        // identify A by its topic ID in the physical store.
+        let changed = snapshot([a, b], all: [a, a, b])
+        XCTAssertEqual(changed.actionable, ["B"])
+        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: old, current: changed))
+        XCTAssertEqual(GrammarRoadmapActionPolicy.reviewTarget(rendered: changed, current: changed), "B")
+        let wrongUnit = topic("C", unit: "obsolete"), wrongLevel = topic("A", level: "B2")
+        let wrong = snapshot([wrongUnit, wrongLevel, b])
+        XCTAssertEqual(wrong.actionable, ["B"])
+        XCTAssertNil(GrammarRoadmapActionPolicy.reviewTarget(rendered: snapshot([c]), current: snapshot([wrongUnit])))
+    }
+
+    func testCanonicalEquivalentStoredRowsAreAmbiguousNotSubstituted() {
+        let composed = topic("\u{00E9}"), decomposed = topic("e\u{0301}")
+        let proof = GrammarRoadmapActionPolicy.reviewSnapshot(due: [composed],
+            allRows: [composed, decomposed], available: [composed])
+        XCTAssertTrue(proof.actionable.isEmpty)
+        let alias = GrammarRoadmapActionPolicy.reviewSnapshot(due: [decomposed],
+            allRows: [decomposed], available: [composed])
+        XCTAssertTrue(alias.actionable.isEmpty)
     }
 
     func testWeakRecommendationsUseOnlyExactAvailableCurriculumIDsWithoutChangingInput() {
