@@ -24,7 +24,10 @@ struct HistoryRemovalSnapshot: Equatable {
     /// Bound the mounted read while preserving one overflow sentinel. Never
     /// silently display a truncated list as the complete clearable history.
     static func displayFetchDescriptor() -> FetchDescriptor<HistoryItem> {
-        var descriptor = FetchDescriptor<HistoryItem>(sortBy: [SortDescriptor(\.viewedAt, order: .reverse)])
+        var descriptor = FetchDescriptor<HistoryItem>(sortBy: [
+            SortDescriptor(\HistoryItem.viewedAt, order: .reverse),
+            SortDescriptor(\HistoryItem.entryId, order: .forward),
+        ])
         descriptor.fetchLimit = HistoryItem.maxItems + 1
         return descriptor
     }
@@ -178,9 +181,9 @@ struct HistoryPane: View {
                 .background(AppTheme.background)
             } else {
                 ScrollView {
-                    VStack(spacing: 14) {
-                        AppCard {
-                            ForEach(Array(rows.enumerated()), id: \.element.entryId) { idx, item in
+                    LazyVStack(spacing: 12) {
+                        ForEach(rows, id: \.entryId) { item in
+                            AppCard {
                                 let renderedRow = HistoryRemovalSnapshot(item)
                                 let favorite = byID[item.entryId]?.first
                                 let isSaved = favorite?.lang == item.lang && favorite?.headword == item.headword && favorite?.preview == item.preview
@@ -229,10 +232,6 @@ struct HistoryPane: View {
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
-
-                                if idx < rows.count - 1 {
-                                    Divider().padding(.horizontal, 16)
-                                }
                             }
                         }
                         InlineBannerAd(placement: .historyList, admitted: {

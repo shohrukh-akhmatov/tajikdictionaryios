@@ -51,6 +51,25 @@ final class HistoryOwnedRemovalTests: XCTestCase {
         XCTAssertEqual(try after.fetchCount(FetchDescriptor<HistoryItem>()), cap + 2)
     }
 
+    func testDisplayQueryOrderByDateThenEntryIDAtOverflowBoundary() throws {
+        let container = try store(), writer = ModelContext(container)
+        writer.autosaveEnabled = false
+        let cap = HistoryItem.maxItems
+        // Reverse insertion order must not change equal-date presentation or
+        // the 201st overflow witness. One newer row must still sort first.
+        for index in stride(from: cap + 2, through: 1, by: -1) {
+            writer.insert(HistoryItem(entryId: Int64(index), lang: "en", headword: "synthetic",
+                preview: "fixture", viewedAt: Date(timeIntervalSinceReferenceDate: index == cap + 2 ? 200 : 100),
+                lookupCount: 1))
+        }
+        try writer.save()
+        let reader = ModelContext(container)
+        let rows = try reader.fetch(HistoryRemovalSnapshot.displayFetchDescriptor())
+        XCTAssertEqual(rows.map(\.entryId), [Int64(cap + 2)] + (1...cap).map { Int64($0) })
+        XCTAssertNil(HistoryRemovalSnapshot.capture(rows))
+        XCTAssertEqual(try reader.fetchCount(FetchDescriptor<HistoryItem>()), cap + 2)
+    }
+
     func testSingleDeleteConfirmsReadbackWithoutRemovingOtherRow() throws {
         let container = try store(), context = ModelContext(container)
         try insert(1, in: context)
