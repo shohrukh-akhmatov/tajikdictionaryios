@@ -45,6 +45,29 @@ enum GrammarRoadmapIndexPolicy {
     }
 }
 
+enum GrammarRoadmapActionPolicy {
+    /// Keep exact current curriculum identities and first-occurrence order.
+    /// Old recommendations remain in storage but cannot point at an empty page.
+    static func actionableIDs(_ proposed: [String], available: [String]) -> [String] {
+        let availableBytes = Set(available.map { Array($0.utf8) })
+        var seen = Set<[UInt8]>()
+        return proposed.filter { id in
+            let bytes = Array(id.utf8)
+            return availableBytes.contains(bytes) && seen.insert(bytes).inserted
+        }
+    }
+
+    /// A delayed Review tap must not index a changed or now empty due list.
+    /// Interleaving is safe only when all rendered due rows identify distinct
+    /// current topics; otherwise review one known due topic explicitly.
+    static func reviewTarget(rendered: [String], current: [String], available: [String]) -> String? {
+        guard rendered.map({ Array($0.utf8) }) == current.map({ Array($0.utf8) }) else { return nil }
+        let eligible = actionableIDs(current, available: available)
+        guard let first = eligible.first else { return nil }
+        return eligible.count > 1 && eligible.count == current.count ? "interleaved" : first
+    }
+}
+
 @MainActor
 struct GrammarRoadmapView: View {
     var initialUnitId: String? = nil
@@ -64,6 +87,7 @@ struct GrammarRoadmapView: View {
     @State private var activeSession: GrammarSessionLaunch?
     @State private var activeSessionRequest: GrammarRoadmapIndexRequest?
     @State private var libraryVisible = false
+    @State private var dueActionRefresh = UUID()
 
 
     private enum IndexRead {
@@ -102,6 +126,9 @@ struct GrammarRoadmapView: View {
     }
 
     private var dueRecords: [GrammarTopicProgressRecord] {
+        // A time-only due boundary need not change @Query. Refresh a denied
+        // stale tap so the next rendered count and action agree.
+        _ = dueActionRefresh
         let now = Date.now
         return progressRecords
             .filter { ($0.passed || $0.nextReviewAt != nil) && ($0.nextReviewAt ?? .distantFuture) <= now }
@@ -134,14 +161,19 @@ struct GrammarRoadmapView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if case .ready(_, let course) = currentRead {
-                    if !dueRecords.isEmpty {
+                    let knownTopicIDs = course.units.flatMap(\.topics).map(\.id)
+                    let renderedDueIDs = dueRecords.map(\.topicId)
+                    let actionableDueIDs = GrammarRoadmapActionPolicy.actionableIDs(renderedDueIDs, available: knownTopicIDs)
+                    let actionableWeakUnitIDs = GrammarRoadmapActionPolicy.actionableIDs(weakUnitIds,
+                        available: course.units.map(\.id))
+                    if !actionableDueIDs.isEmpty {
                         AppCard(backgroundColor: AppTheme.accentSoft.opacity(0.45)) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(
-                                        dueRecords.count == 1
+                                        actionableDueIDs.count == 1
                                             ? String(format: AppLanguage.localized("%d grammar topic due"), 1)
-                                            : String(format: AppLanguage.localized("%d grammar topics due"), dueRecords.count)
+                                            : String(format: AppLanguage.localized("%d grammar topics due"), actionableDueIDs.count)
                                     )
                                     .font(.subheadline.weight(.bold))
                                     Text(AppLanguage.localized("Spaced FSRS review keeps rules active."))
@@ -150,8 +182,12 @@ struct GrammarRoadmapView: View {
                                 }
                                 Spacer()
                                 Button(AppLanguage.localized("Review")) {
-                                    guard hasCurrentIndex(for: request) else { return }
-                                    let target = dueRecords.count > 1 ? "interleaved" : dueRecords[0].topicId
+                                    guard libraryVisible, activeSession == nil, hasCurrentIndex(for: request) else { return }
+                                    guard let target = GrammarRoadmapActionPolicy.reviewTarget(rendered: renderedDueIDs,
+                                        current: dueRecords.map(\.topicId), available: knownTopicIDs) else {
+                                        dueActionRefresh = UUID()
+                                        return
+                                    }
                                     activeSessionRequest = request
                                     activeSession = GrammarSessionLaunch(scopeType: "fsrs_review", targetId: target)
                                 }
@@ -161,7 +197,7 @@ struct GrammarRoadmapView: View {
                         }
                     }
 
-                    if !weakUnitIds.isEmpty {
+                    if !actionableWeakUnitIDs.isEmpty {
                         AppCard(backgroundColor: AppTheme.secondary.opacity(0.10)) {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(AppLanguage.localized("Diagnostic Focus Units"))
@@ -172,19 +208,20 @@ struct GrammarRoadmapView: View {
                                     .foregroundStyle(AppTheme.textSecondary)
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(spacing: 8) {
-                                        ForEach(weakUnitIds, id: \.self) { uId in
-                                            let unitMeta = course.unit(id: uId)
-                                            Button {
-                                                guard hasCurrentIndex(for: request) else { return }
-                                                if let unitMeta {
+                                        ForEach(actionableWeakUnitIDs, id: \.self) { uId in
+                                            if let unitMeta = course.unit(id: uId) {
+                                                Button {
+                                                    guard libraryVisible, activeSession == nil, hasCurrentIndex(for: request),
+                                                          GrammarRoadmapActionPolicy.actionableIDs(weakUnitIds,
+                                                              available: course.units.map(\.id)).contains(uId) else { return }
                                                     selectedLevel = unitMeta.level
+                                                    expandedUnitId = unitMeta.id
+                                                } label: {
+                                                    Text("\(unitMeta.id) · \(unitMeta.title)")
+                                                        .font(.caption.weight(.semibold))
                                                 }
-                                                expandedUnitId = uId
-                                            } label: {
-                                                Text(unitMeta.map { "\($0.id) · \($0.title)" } ?? uId)
-                                                    .font(.caption.weight(.semibold))
+                                                .buttonStyle(.adaptiveBordered)
                                             }
-                                            .buttonStyle(.adaptiveBordered)
                                         }
                                     }
                                 }
@@ -402,7 +439,8 @@ struct GrammarRoadmapView: View {
 
     @ViewBuilder
     private func unitCard(unit: GrammarUnitIndex, isFirst: Bool, request: GrammarRoadmapIndexRequest) -> some View {
-        let passedCount = unit.topics.filter { progressByTopic[$0.id]?.passed == true }.count
+        let progress = progressByTopic
+        let passedCount = unit.topics.filter { progress[$0.id]?.passed == true }.count
         let ratio = unit.topics.isEmpty ? 0 : Double(passedCount) / Double(unit.topics.count)
         let isExpanded = expandedUnitId == unit.id || (expandedUnitId == nil && isFirst)
 
@@ -446,7 +484,7 @@ struct GrammarRoadmapView: View {
                 if isExpanded {
                     ForEach(unit.topics) { topic in
                         Divider()
-                        let st = progressByTopic[topic.id]
+                        let st = progress[topic.id]
                         NavigationLink {
                             if hasCurrentIndex(for: request), selectedLevel == unit.level {
                                 GrammarTopicLessonView(topicId: topic.id, repository: repository)
