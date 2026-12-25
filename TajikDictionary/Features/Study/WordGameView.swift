@@ -2,6 +2,32 @@ import SwiftData
 import SwiftUI
 import OSLog
 
+/// A word/phrase answer may remain editable at any length, but no oversized
+/// pasted draft enters grading, hint processing or a duplicated text projection.
+struct WordGameTypingAdmission {
+    static let maximumUTF8Bytes = 4_000
+    private static let detailedDiffUTF8Bytes = 256
+
+    static func fits(_ text: String) -> Bool {
+        text.utf8.prefix(maximumUTF8Bytes + 1).count <= maximumUTF8Bytes
+    }
+
+    static func submittedText(_ text: String) -> String? {
+        guard fits(text) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func clozeEcho(_ text: String) -> String {
+        fits(text) && !text.isEmpty ? text : "_____"
+    }
+
+    static func shouldRenderDetailedDiff(_ typed: String, correct: String) -> Bool {
+        typed.utf8.prefix(detailedDiffUTF8Bytes + 1).count <= detailedDiffUTF8Bytes &&
+            correct.utf8.prefix(detailedDiffUTF8Bytes + 1).count <= detailedDiffUTF8Bytes
+    }
+}
+
 enum GameDeckSource: Hashable {
     case smartMix
     case dueReviews
@@ -1248,10 +1274,10 @@ struct WordGameView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.textPrimary)
                         HStack(spacing: 12) {
-                            if item.challengeKind != .multipleChoice && item.hasUsableMultipleChoices {
+                            if item.challengeKind != .multipleChoice && item.hasUsableMultipleChoices && WordGameTypingAdmission.fits(typedAnswer) {
                                 Button(AppLanguage.localized("Multiple choice")) {
                                     guard canUseRenderedRoundAction(renderedAuthority, item: item), !pendingMultipleChoice,
-                                          item.hasUsableMultipleChoices else { return }
+                                          item.hasUsableMultipleChoices, WordGameTypingAdmission.fits(typedAnswer) else { return }
                                     if !queue.isEmpty {
                                         queue[0].challengeKind = .multipleChoice
                                         categoryHintExercise = UUID()
@@ -1414,7 +1440,7 @@ struct WordGameView: View {
         let blankText: Text
         switch cardPhase {
         case .answering:
-            let display = typedAnswer.isEmpty ? "_____" : typedAnswer
+            let display = WordGameTypingAdmission.clozeEcho(typedAnswer)
             blankText = Text(display)
                 .fontWeight(.bold)
                 .foregroundColor(AppTheme.accent)
@@ -1608,7 +1634,7 @@ struct WordGameView: View {
                     Text(
                         wasSpellingPractice
                             ? AppLanguage.localized( "Spelling practiced — we'll ask again soon.")
-                            : (xp > 0 ? "\(AppLanguage.localized( "Correct!")) +\(xp) XP" : AppLanguage.localized( "Correct!"))
+                            : (xp > 0 ? "\(AppLanguage.localized("Correct!")) \(String(format: AppLanguage.localized("+%lld XP"), Int64(xp)))" : AppLanguage.localized("Correct!"))
                     )
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.green)
@@ -1619,7 +1645,8 @@ struct WordGameView: View {
             }
             .buttonStyle(.adaptivePlain)
         } else {
-            let hasInput = !typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let inputFits = WordGameTypingAdmission.fits(typedAnswer)
+            let hasInput = WordGameTypingAdmission.submittedText(typedAnswer) != nil
             VStack(alignment: .leading, spacing: 12) {
                 if cardPhase == .revealed {
                     VStack(alignment: .leading, spacing: 4) {
@@ -1675,7 +1702,7 @@ struct WordGameView: View {
                             }), borderStyle: .none,
                             font: .systemFont(ofSize: textSize24 * settings.fontScale.multiplier, weight: .semibold),
                             accessibilityName: placeholder, onSubmit: {
-                                guard !typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                                guard WordGameTypingAdmission.submittedText(typedAnswer) != nil else { return }
                                 if cardPhase == .revealed {
                                     submitRevealedSpelling(typedAnswer, item: item, renderedAuthority: renderedAuthority)
                                 } else {
@@ -1692,7 +1719,8 @@ struct WordGameView: View {
                         .animation(.easeInOut(duration: 0.15), value: answerFocused)
 
                     SpecialCharKeyboardBar(targetLanguage: settings.studyMode.partner) { tok in
-                        guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                        guard canUseRenderedRoundAction(renderedAuthority, item: item),
+                              WordGameTypingAdmission.fits(typedAnswer) else { return }
                         typedAnswer += tok
                     }
                 }
@@ -1705,6 +1733,22 @@ struct WordGameView: View {
                     try? await Task.sleep(for: .milliseconds(120))
                     guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                     answerFocused = true
+                }
+
+                if !inputFits {
+                    HStack(alignment: .center) {
+                        Text(AppLanguage.localized("Please enter a shorter answer."))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer(minLength: 0)
+                        Button(AppLanguage.localized("Clear")) {
+                            guard canUseRenderedRoundAction(renderedAuthority, item: item),
+                                  !WordGameTypingAdmission.fits(typedAnswer) else { return }
+                            typedAnswer = ""
+                            answerFocused = true
+                        }
+                        .buttonStyle(.adaptiveBordered)
+                    }
                 }
 
                 if let progressiveHintText {
@@ -1724,7 +1768,7 @@ struct WordGameView: View {
                                 guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                                 selectedConfidence = selected ? nil : level
                             } label: {
-                                Text(level.rawValue.capitalized)
+                                Text(confidenceTitle(level))
                                     .font(.caption2.weight(.semibold))
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
@@ -1743,7 +1787,7 @@ struct WordGameView: View {
                     HStack(spacing: 6) {
                         Button(AppLanguage.localized("Free hint (Category)")) {
                             guard canUseRenderedRoundAction(renderedAuthority, item: item), let current = currentItem,
-                                  progressiveHintProgress.canReveal(.category),
+                                  WordGameTypingAdmission.fits(typedAnswer), progressiveHintProgress.canReveal(.category),
                                   renderedHint.canPresent(
                                     current: BasicCategoryHintScope(
                                         exerciseID: categoryHintExercise, entryID: current.id, challenge: current.challengeKind,
@@ -1767,12 +1811,12 @@ struct WordGameView: View {
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
-                        .disabled(!progressiveHintProgress.canReveal(.category) || !categoryHintViewVisible || isLoading
+                        .disabled(!inputFits || !progressiveHintProgress.canReveal(.category) || !categoryHintViewVisible || isLoading
                                   || categoryHintRoundLearner != renderedHint.learner)
 
                         Button(AppLanguage.localized("Context clue")) {
                             guard canUseRenderedRoundAction(renderedAuthority, item: item), cardPhase == .answering,
-                                  progressiveHintProgress.canReveal(.collocation) else { return }
+                                  WordGameTypingAdmission.fits(typedAnswer), progressiveHintProgress.canReveal(.collocation) else { return }
                             let clue = ZeroWillpowerEngine.buildProgressiveHint(
                                 tier: .collocation,
                                 posLabel: item.card.pos?.label,
@@ -1787,11 +1831,11 @@ struct WordGameView: View {
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
-                        .disabled(!progressiveHintProgress.canReveal(.collocation))
+                        .disabled(!inputFits || !progressiveHintProgress.canReveal(.collocation))
 
                         Button(AppLanguage.localized("First letter")) {
                             guard canUseRenderedRoundAction(renderedAuthority, item: item), cardPhase == .answering,
-                                  progressiveHintProgress.canReveal(.form) else { return }
+                                  WordGameTypingAdmission.fits(typedAnswer), progressiveHintProgress.canReveal(.form) else { return }
                             let clue = ZeroWillpowerEngine.buildProgressiveHint(
                                 tier: .form,
                                 posLabel: item.card.pos?.label,
@@ -1806,7 +1850,7 @@ struct WordGameView: View {
                         }
                         .font(.caption2.weight(.semibold))
                         .buttonStyle(.adaptiveBordered)
-                        .disabled(!progressiveHintProgress.canReveal(.form))
+                        .disabled(!inputFits || !progressiveHintProgress.canReveal(.form))
                     }
                 }
 
@@ -1824,14 +1868,15 @@ struct WordGameView: View {
                         .foregroundStyle(AppTheme.textSecondary)
                 }
 
-                let canHint = cardPhase == .answering && WordGameEngine.canUseHint(
+                let canHint = inputFits && cardPhase == .answering && WordGameEngine.canUseHint(
                     currentInput: typedAnswer,
                     target: item.buildTarget,
                     hintsUsed: hintsUsedOnCard
                 )
                 HStack(spacing: 10) {
                     Button {
-                        guard canUseRenderedRoundAction(renderedAuthority, item: item), canHint else { return }
+                        guard canUseRenderedRoundAction(renderedAuthority, item: item), canHint,
+                              WordGameTypingAdmission.fits(typedAnswer) else { return }
                         usedHint = true
                         typedAnswer = WordGameEngine.nextHintText(
                             currentInput: typedAnswer,
@@ -1847,7 +1892,7 @@ struct WordGameView: View {
                     .controlSize(.large)
                     .disabled(!canHint)
 
-                    if cardPhase == .answering && !hasInput {
+                    if inputFits && cardPhase == .answering && !hasInput {
                         Button {
                             guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                             _ = revealAnswer(item: item, renderedAuthority: renderedAuthority)
@@ -1897,7 +1942,7 @@ struct WordGameView: View {
 
                     Spacer()
 
-                    if item.isNewWord && !settings.activeProfile.isChild && cardPhase == .answering && !usedHint && wrongAttemptCountOnCard == 0 {
+                    if inputFits && item.isNewWord && !settings.activeProfile.isChild && cardPhase == .answering && !usedHint && wrongAttemptCountOnCard == 0 {
                         Button {
                             guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                             markAlreadyKnown(item: item, renderedAuthority: renderedAuthority)
@@ -1913,8 +1958,24 @@ struct WordGameView: View {
         }
     }
 
+    private func confidenceTitle(_ level: ConfidenceLevel) -> String {
+        switch level {
+        case .certain: AppLanguage.localized("Certain")
+        case .unsure: AppLanguage.localized("Unsure")
+        case .guessed: AppLanguage.localized("Guessed")
+        }
+    }
+
     /// Character-level diff: green = right letter, red = wrong or extra letter.
     private func answerDiff(_ typed: String, correct: String) -> Text {
+        guard WordGameTypingAdmission.fits(typed), WordGameTypingAdmission.fits(correct) else {
+            return Text(AppLanguage.localized("Please enter a shorter answer."))
+        }
+        // Long but admitted answers retain their full text, without creating
+        // thousands of separately concatenated SwiftUI Text nodes.
+        guard WordGameTypingAdmission.shouldRenderDetailedDiff(typed, correct: correct) else {
+            return Text(verbatim: typed).foregroundColor(.orange)
+        }
         let cells = WordGameEngine.diffCharacters(typed: typed, correct: correct)
         var out = Text("")
         for cell in cells {
@@ -2497,8 +2558,7 @@ struct WordGameView: View {
     private func submitTextAnswer(_ input: String, item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) {
         guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
               cardPhase == .answering else { return }
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard let trimmed = WordGameTypingAdmission.submittedText(input) else { return }
         switch WordGameEngine.checkTypedAnswer(input: trimmed, target: item.buildTarget, acceptedAnswers: item.acceptedAnswers) {
         case .exact:
             guard let ack = persistEvaluation(
@@ -2545,8 +2605,7 @@ struct WordGameView: View {
     private func submitRevealedSpelling(_ input: String, item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) {
         guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
               cardPhase == .revealed, committedEvaluationExercise == authority.exercise else { return }
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard let trimmed = WordGameTypingAdmission.submittedText(input) else { return }
         if WordGameEngine.checkTypedAnswer(input: trimmed, target: item.buildTarget, acceptedAnswers: item.acceptedAnswers) == .exact {
             KeyboardDismisser.dismiss()
             lastAttempt = ""
@@ -2575,7 +2634,7 @@ struct WordGameView: View {
     @discardableResult
     private func revealAnswer(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) -> Bool {
         guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
-              cardPhase == .answering,
+              cardPhase == .answering, WordGameTypingAdmission.fits(typedAnswer),
               persistEvaluation(item: item, authority: authority, isCorrect: false,
                                 usedHintOrNearMiss: false) != nil else { return false }
         totalAttempts += 1
@@ -2683,7 +2742,7 @@ struct WordGameView: View {
     private func markAlreadyKnown(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) {
         guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
               authority.scope.owner.mount.kind == .adult, cardPhase == .answering,
-              item.isNewWord, !usedHint, wrongAttemptCountOnCard == 0,
+              item.isNewWord, !usedHint, wrongAttemptCountOnCard == 0, WordGameTypingAdmission.fits(typedAnswer),
               committedEvaluationExercise != authority.exercise, !queue.isEmpty else { return }
         guard let requirements = storageRequirements(authority: authority, card: item.card) else {
             WordGameWriteDiagnostic.record(.storageRequirementsUnavailable)
@@ -2752,7 +2811,8 @@ struct WordGameView: View {
         ratingOverride: FsrsRating? = nil,
         wasRetriedOverride: Bool? = nil
     ) -> WordGameGradeACK? {
-        guard canUseRenderedRoundAction(authority, item: item), committedEvaluationExercise != authority.exercise else { return nil }
+        guard canUseRenderedRoundAction(authority, item: item), committedEvaluationExercise != authority.exercise,
+              WordGameTypingAdmission.fits(typedAnswer), WordGameTypingAdmission.fits(lastAttempt) else { return nil }
         guard let requirements = storageRequirements(authority: authority, card: item.card) else {
             WordGameWriteDiagnostic.record(.storageRequirementsUnavailable)
             writeFailure = .notAttempted
@@ -2975,12 +3035,28 @@ struct WordGameView: View {
                                 allowEmptyReturn: true)
                                 .id(step)
                                 .frame(minHeight: 44)
+                            if !WordGameTypingAdmission.fits(localPracticeAnswer) {
+                                HStack {
+                                    Text(AppLanguage.localized("Please enter a shorter answer."))
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                    Spacer(minLength: 0)
+                                    Button(AppLanguage.localized("Clear")) {
+                                        guard localPracticeRouteCurrent, localPractice?.step == step,
+                                              localPractice?.feedback == nil,
+                                              !WordGameTypingAdmission.fits(localPracticeAnswer) else { return }
+                                        localPracticeAnswer = ""
+                                    }
+                                    .buttonStyle(.adaptiveBordered)
+                                }
+                            }
                             Button(AppLanguage.localized("Check")) {
+                                guard WordGameTypingAdmission.submittedText(localPracticeAnswer) != nil else { return }
                                 _ = localPractice?.answer(localPracticeAnswer, step: step, authorized: localPracticeRouteCurrent)
                             }
                             .buttonStyle(.adaptiveBorderedProminent)
                             .frame(minHeight: 44)
-                            .disabled(localPracticeAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(WordGameTypingAdmission.submittedText(localPracticeAnswer) == nil)
                         }
                         Button(AppLanguage.localized("Show answer")) {
                             _ = localPractice?.reveal(step: step, authorized: localPracticeRouteCurrent)
@@ -3031,7 +3107,8 @@ struct WordGameView: View {
     private func mistakeDiagnosisSection(item: GameRoundItem, attempt: String, renderedAuthority: WordGameDelayedRoundAuthority?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(AppLanguage.localized("Why was this wrong?")) {
-                guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
+                guard canUseRenderedRoundAction(renderedAuthority, item: item),
+                      WordGameTypingAdmission.fits(attempt) else { return }
                 mistakeExplanation = WordGameEngine.diagnoseMistake(
                     attempt: attempt,
                     target: item.buildTarget,
@@ -3052,7 +3129,8 @@ struct WordGameView: View {
                         .font(.caption)
                         .foregroundStyle(AppTheme.textPrimary)
                     Button(mistakeAiLoading ? "..." : AppLanguage.localized("Compare my answer offline")) {
-                        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item) else { return }
+                        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
+                              WordGameTypingAdmission.fits(attempt) else { return }
                         mistakeAiLoading = true
                         let example = item.clozePrompt?.fullSentence ?? item.card.examplePartner
                         let targetLang = settings.studyMode.partner.rawValue
@@ -3116,8 +3194,8 @@ struct WordGameLocalPracticeState {
 
     mutating func answer(_ input: String, step expected: UUID, authorized: Bool) -> Bool {
         guard authorized, step == expected, feedback == nil, let item = current,
-              !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        feedback = WordGameEngine.checkTypedAnswer(input: input, target: item.buildTarget,
+              let submitted = WordGameTypingAdmission.submittedText(input) else { return false }
+        feedback = WordGameEngine.checkTypedAnswer(input: submitted, target: item.buildTarget,
             acceptedAnswers: item.acceptedAnswers) == .exact ? .correct : .incorrect
         return true
     }
