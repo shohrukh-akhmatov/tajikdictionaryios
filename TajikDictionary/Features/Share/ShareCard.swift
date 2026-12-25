@@ -169,11 +169,11 @@ struct ShareCardContent: Hashable, Sendable {
 extension ShareCardContent {
     // Keep the legacy input compatible with current round callers, but never
     // present a vocabulary-derived level as measured language proficiency.
-    static func round(xp: Int, accuracy: Int, newWords: Int, streakDays: Int, cefr _: String) -> ShareCardContent {
-        var stats = [
-            ShareCardStat(value: "+\(xp)", label: "XP"),
-            ShareCardStat(value: "\(accuracy)%", label: AppLanguage.localized("Accuracy")),
-        ]
+    static func round(xp: Int, accuracy: Int?, newWords: Int, streakDays: Int, cefr _: String) -> ShareCardContent {
+        var stats = [ShareCardStat(value: "+\(xp)", label: "XP")]
+        if let accuracy {
+            stats.append(ShareCardStat(value: "\(accuracy)%", label: AppLanguage.localized("Accuracy")))
+        }
         if newWords > 0 { stats.append(ShareCardStat(value: "\(newWords)", label: AppLanguage.localized("New words"))) }
         if streakDays > 0 { stats.append(ShareCardStat(value: "\(streakDays)", label: AppLanguage.localized("Streak"))) }
         return ShareCardContent(

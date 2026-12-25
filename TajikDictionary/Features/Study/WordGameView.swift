@@ -29,6 +29,14 @@ struct WordGameTypingAdmission {
     }
 }
 
+/// A round with no attempted answers has no measured accuracy.
+enum WordGameRoundAccuracy {
+    static func percent(firstTryCorrectCount: Int, totalAttempts: Int) -> Int? {
+        guard totalAttempts > 0 else { return nil }
+        return Int((Double(firstTryCorrectCount) / Double(totalAttempts) * 100).rounded())
+    }
+}
+
 enum GameDeckSource: Hashable {
     case smartMix
     case dueReviews
@@ -2081,7 +2089,9 @@ struct WordGameView: View {
     private func roundSummaryView(snapshot: WordGameCommittedRoundSnapshot, scope: WordGameRoundLoadScope) -> some View {
         let shownReceipt = readyRoundActionReceipt
         let shownScope = resolvedRoundLoadScope
-        let accuracy = totalAttempts > 0 ? Int((Double(firstTryCorrectCount) / Double(totalAttempts) * 100).rounded()) : 0
+        let accuracy = WordGameRoundAccuracy.percent(
+            firstTryCorrectCount: firstTryCorrectCount, totalAttempts: totalAttempts
+        )
         let summary = WordGameEngine.computeSummary(
             progress: snapshot.progress,
             logs: snapshot.logs,
@@ -2139,7 +2149,7 @@ struct WordGameView: View {
 
                 HStack(spacing: 12) {
                     statPill(value: "+\(sessionXp)", label: "XP", color: .blue)
-                    statPill(value: totalAttempts == 0 ? "—" : "\(accuracy)%", label: AppLanguage.localized( "Accuracy"), color: .green)
+                    statPill(value: accuracy.map { "\($0)%" } ?? "—", label: AppLanguage.localized( "Accuracy"), color: .green)
                     if let summary {
                         statPill(value: "\(summary.currentStreakDays)d", label: AppLanguage.localized( "Streak"), color: .orange)
                     }
