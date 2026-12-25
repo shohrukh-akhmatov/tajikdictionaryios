@@ -24,6 +24,63 @@ private struct LoadedGrammarSession {
 
 /// Error correction is an editable full-sentence task, never a choice list.
 enum GrammarExerciseAnswerInput {
+    // Same UTF-8 analysis admission as Sentence Check. This does not mutate,
+    // truncate or reject an edit/marked IME string; the learner can shorten it.
+    static let maxAnalysisBytes = 4000
+    static let maxDiagnosticBytes = maxAnalysisBytes + 10 // " [certain]" / " [guessed]"
+
+    private static func consume(_ text: String, remaining: inout Int) -> Bool {
+        guard remaining >= 0 else { return false }
+        // Do not materialize or walk an arbitrarily large pasted value.
+        let count = text.utf8.prefix(remaining + 1).count
+        guard count <= remaining else { return false }
+        remaining -= count
+        return true
+    }
+
+    static func fitsSubmitted(_ text: String) -> Bool {
+        var remaining = maxAnalysisBytes
+        return consume(text, remaining: &remaining)
+    }
+
+    static func fitsDiagnostic(_ text: String) -> Bool {
+        var remaining = maxDiagnosticBytes
+        return consume(text, remaining: &remaining)
+    }
+
+    static func fitsAnalysis(type: GrammarItemType, text: String, blanks: [String],
+                             matches: [String: String]) -> Bool {
+        var remaining = maxAnalysisBytes
+        switch type {
+        case .gapFill:
+            // Includes exactly the separator used by buildSubmittedAnswer.
+            for (index, blank) in blanks.enumerated() {
+                if index > 0, !consume(" | ", remaining: &remaining) { return false }
+                guard consume(blank, remaining: &remaining) else { return false }
+            }
+            return true
+        case .match:
+            // Order does not affect byte size. Avoid building the joined answer.
+            for (index, pair) in matches.enumerated() {
+                if index > 0, !consume("; ", remaining: &remaining) { return false }
+                guard consume(pair.key, remaining: &remaining),
+                      consume(" -> ", remaining: &remaining),
+                      consume(pair.value, remaining: &remaining) else { return false }
+            }
+            return true
+        default:
+            return consume(text, remaining: &remaining)
+        }
+    }
+
+    static func diagnosticActualText(submitted: String, confidence: String?) -> String? {
+        guard fitsSubmitted(submitted) else { return nil }
+        guard let confidence, !confidence.isEmpty else { return submitted }
+        guard ["certain", "unsure", "guessed"].contains(confidence) else { return nil }
+        let value = "\(submitted) [\(confidence)]"
+        return fitsDiagnostic(value) ? value : nil
+    }
+
     static func initialText(for item: GrammarItem) -> String {
         item.type == .errorCorrection ? item.prompt : ""
     }
@@ -340,7 +397,13 @@ struct GrammarExercisePlayerView: View {
         }
     }
 
+    private func analysisFits(_ item: GrammarItem) -> Bool {
+        GrammarExerciseAnswerInput.fitsAnalysis(type: item.type, text: textAnswer,
+            blanks: blankAnswers, matches: matchedPairs)
+    }
+
     private func canCheckAnswer(_ item: GrammarItem) -> Bool {
+        guard analysisFits(item) else { return false }
         switch item.type {
         case .freeWrite:
             return textAnswer.split(whereSeparator: { $0.isWhitespace }).count >= max(1, item.minWords)
@@ -383,7 +446,9 @@ struct GrammarExercisePlayerView: View {
     }
 
     private func coachCurrent(_ request: GrammarCoachRequest, session: LoadedGrammarSession) -> Bool {
-        request.matches(activeID: coachAttempt?.id, round: self.session?.round,
+        guard GrammarExerciseAnswerInput.fitsSubmitted(request.text),
+              GrammarExerciseAnswerInput.fitsSubmitted(textAnswer) else { return false }
+        return request.matches(activeID: coachAttempt?.id, round: self.session?.round,
             visit: visitID, index: currentIndex, inputRevision: coachInputRevision,
             text: textAnswer, language: settings.appLanguage.rawValue,
             entitled: questionCurrent(session, visit: request.visit, index: request.index) && coachEntitled)
@@ -608,6 +673,12 @@ struct GrammarExercisePlayerView: View {
                             renderedIndex: renderedIndex, activeTopicId: activeTopicId, activeKeyPointsMd: activeKeyPointsMd)
                             .id(renderedVisit.uuidString + ":" + String(renderedIndex))
 
+                        if lastGrade == nil && !analysisFits(item) {
+                            Text(AppLanguage.localized("Please check a shorter passage."))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.error)
+                        }
+
                         if lastGrade == nil && item.type.isAutoGraded {
                             let selectedConf = confidenceByIndex[currentIndex]
                             HStack(spacing: 6) {
@@ -694,8 +765,9 @@ struct GrammarExercisePlayerView: View {
                                 Button(item.type == .freeWrite ? AppLanguage.localized("Self-Check") : AppLanguage.localized("Check")) {
                                     guard questionCurrent(session, visit: renderedVisit, index: renderedIndex),
                                           lastGrade == nil, canCheckAnswer(item) else { return }
-                                    if coachLoading { retireCoach() }
                                     let submitted = buildSubmittedAnswer(for: item)
+                                    guard GrammarExerciseAnswerInput.fitsSubmitted(submitted) else { return }
+                                    if coachLoading { retireCoach() }
                                     submittedByIndex[currentIndex] = submitted
                                     let res = GrammarGrader.grade(
                                         item: item,
@@ -725,7 +797,8 @@ struct GrammarExercisePlayerView: View {
                                     if finalWrong {
                                         let conf = confidenceByIndex[currentIndex]
                                         let submitted = submittedByIndex[currentIndex] ?? ""
-                                        let actualText = (conf?.isEmpty == false) ? "\(submitted) [\(conf!)]" : submitted
+                                        guard let actualText = GrammarExerciseAnswerInput.diagnosticActualText(
+                                            submitted: submitted, confidence: conf) else { return }
                                         pendingMistakes.append(GrammarMistakeDraft(
                                             id: "\(sessionId):\(currentIndex)",
                                             category: "grammar:\(session.testScope):\(item.targets ?? activeTopicId)",
@@ -975,11 +1048,13 @@ struct GrammarExercisePlayerView: View {
                     isEnabled: canEdit(), accessibilityName: item.prompt)
                     .frame(minHeight: 110)
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppTheme.border).allowsHitTesting(false))
-                let wordCount = textAnswer.split(whereSeparator: { $0.isWhitespace }).count
+                let wordCount: Int? = analysisFits(item) ? textAnswer.split(whereSeparator: { $0.isWhitespace }).count : nil
                 let currentCoachLoading = coachLoading && coachAttempt.map { coachCurrent($0, session: session) } == true
-                Text(String(format: AppLanguage.localized("%d / %d words · Self-check practice (never awards permanent mastery alone)"), wordCount, item.minWords))
-                    .font(.caption2)
-                    .foregroundStyle(AppTheme.textSecondary)
+                if let wordCount {
+                    Text(String(format: AppLanguage.localized("%d / %d words · Self-check practice (never awards permanent mastery alone)"), wordCount, item.minWords))
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
 
                 ForEach(Array(item.rubric.enumerated()), id: \.offset) { idx, criterion in
                     Toggle(criterion, isOn: Binding(
@@ -997,7 +1072,7 @@ struct GrammarExercisePlayerView: View {
                     .buttonStyle(.adaptiveBordered)
 
                     Button {
-                        guard canEdit(), let round = session.round,
+                        guard canEdit(), let round = session.round, analysisFits(item),
                               textAnswer.split(whereSeparator: { $0.isWhitespace }).count >= 3 else { return }
                         if coachLoading, let active = coachAttempt, coachCurrent(active, session: session) { return }
                         retireCoach()
@@ -1048,7 +1123,7 @@ struct GrammarExercisePlayerView: View {
                         }
                     }
                     .buttonStyle(.adaptiveBordered)
-                    .disabled(wordCount < 3 || currentCoachLoading || !canEdit())
+                    .disabled((wordCount.map { $0 < 3 } ?? true) || currentCoachLoading || !canEdit())
                 }
 
                 if showModelAnswer, let model = item.modelAnswers.first {
@@ -1435,7 +1510,9 @@ struct GrammarExercisePlayerView: View {
               let token = session.round, !session.items.isEmpty,
               index == session.items.count - 1 else { return false }
         let sessionId = token.id.uuidString
-        guard pendingMistakes.allSatisfy({ $0.sessionId == sessionId }) else { return false }
+        guard submittedByIndex.values.allSatisfy(GrammarExerciseAnswerInput.fitsSubmitted),
+              pendingMistakes.allSatisfy({ $0.sessionId == sessionId &&
+                GrammarExerciseAnswerInput.fitsDiagnostic($0.actualText) }) else { return false }
         let autoIndices = session.items.indices.filter { session.items[$0].type.isAutoGraded }
         guard autoIndices.allSatisfy({ gradedItems[$0] != nil }),
               session.items.indices.filter({ !session.items[$0].type.isAutoGraded }).allSatisfy({
