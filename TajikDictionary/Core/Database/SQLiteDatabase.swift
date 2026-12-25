@@ -45,7 +45,15 @@ final class SQLiteDatabase: @unchecked Sendable {
     }
 
     func query<T>(_ sql: String, bindings: [SQLiteValue] = [], map: (SQLiteRow) -> T) throws -> [T] {
-        guard let handle else { return [] }
+        var rows: [T] = []
+        try visitRows(sql, bindings: bindings) { rows.append(map($0)) }
+        return rows
+    }
+
+    /// Visit statement-backed rows only during the callback. Step every row so
+    /// late SQLite errors propagate just as they do for a materialized query.
+    func visitRows(_ sql: String, bindings: [SQLiteValue] = [], visit: (SQLiteRow) -> Void) throws {
+        guard let handle else { return }
         var stmt: OpaquePointer?
         if sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) != SQLITE_OK {
             throw SQLiteError.prepareFailed(String(cString: sqlite3_errmsg(handle)))
@@ -62,19 +70,17 @@ final class SQLiteDatabase: @unchecked Sendable {
             }
         }
 
-        var rows: [T] = []
         let row = SQLiteRow(stmt: stmt)
         while true {
             let rc = sqlite3_step(stmt)
             if rc == SQLITE_ROW {
-                rows.append(map(row))
+                visit(row)
             } else if rc == SQLITE_DONE {
                 break
             } else {
                 throw SQLiteError.stepFailed(String(cString: sqlite3_errmsg(handle)))
             }
         }
-        return rows
     }
 }
 

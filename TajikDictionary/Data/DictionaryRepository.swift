@@ -1266,10 +1266,56 @@ actor DictionaryRepository {
         return w
     }
 
-    private struct CurriculumMeta {
+    struct CurriculumMeta: Equatable {
         let id: Int64
         let learnRank: Int
         let hasCloze: Bool
+    }
+
+    /// Stable bounded prefix of the old list selector. Every bucket can contribute
+    /// at most limit rows, so at most four limit-sized prefixes are retained.
+    struct CurriculumStreamSelector {
+        private let excludingIDs: Set<Int64>
+        private let offset: Int
+        private let limit: Int
+        private let preferCloze: Bool
+        private var buckets: [[CurriculumMeta]]
+
+        init(excludingIDs: Set<Int64>, offset: Int, limit: Int, preferCloze: Bool) {
+            self.excludingIDs = excludingIDs
+            self.offset = offset
+            self.limit = limit
+            self.preferCloze = preferCloze
+            self.buckets = Array(repeating: [], count: offset <= 0 ? 1 : (preferCloze ? 4 : 2))
+        }
+
+        var isFull: Bool { limit <= 0 || buckets[0].count >= limit }
+
+        mutating func consume(_ row: CurriculumMeta) {
+            guard !isFull, !excludingIDs.contains(row.id) else { return }
+            let index: Int
+            if offset <= 0 {
+                index = 0
+            } else {
+                let clozeBucket = preferCloze && !row.hasCloze ? 2 : 0
+                index = clozeBucket + (row.learnRank > offset ? 0 : 1)
+            }
+            if buckets[index].count < limit {
+                buckets[index].append(row)
+            }
+        }
+
+        func selected() -> [CurriculumMeta] {
+            guard limit > 0 else { return [] }
+            var result: [CurriculumMeta] = []
+            for bucket in buckets {
+                for row in bucket {
+                    result.append(row)
+                    if result.count == limit { return result }
+                }
+            }
+            return result
+        }
     }
 
     private static func learnRankColumn(for mode: DictionaryMode) -> String {
@@ -1325,34 +1371,18 @@ actor DictionaryRepository {
             curriculumBindings.append(.int64(Int64(maxFrequency)))
         }
 
-        let ordered = try db.query(curriculumSQL, bindings: curriculumBindings) { row in
-            CurriculumMeta(
-                id: row.int64(0),
-                learnRank: row.int(1),
-                hasCloze: row.int(2) != 0
-            )
-        }
-
-        let unexcluded = excludingIds.isEmpty
-            ? ordered
-            : ordered.filter { !excludingIds.contains($0.id) }
-        let selectedMeta: [CurriculumMeta]
-        if startOffset > 0 {
-            func rotateByOffset(_ rows: [CurriculumMeta]) -> [CurriculumMeta] {
-                let fromOffset = rows.filter { $0.learnRank > startOffset }
-                let beforeOffset = rows.filter { $0.learnRank <= startOffset }
-                return fromOffset + beforeOffset
+        var selection = CurriculumStreamSelector(excludingIDs: excludingIds, offset: startOffset,
+                                                   limit: limit, preferCloze: preferCloze)
+        // Step the same ordered statement to completion even after the winning
+        // prefix is full. A later SQLite error must still fail the original read.
+        // Only selected metadata survives each callback, not the full curriculum.
+        try db.visitRows(curriculumSQL, bindings: curriculumBindings) { row in
+            if !selection.isFull {
+                selection.consume(CurriculumMeta(id: row.int64(0), learnRank: row.int(1),
+                                                 hasCloze: row.int(2) != 0))
             }
-            if preferCloze {
-                let clozeRows = unexcluded.filter(\.hasCloze)
-                let nonClozeRows = unexcluded.filter { !$0.hasCloze }
-                selectedMeta = Array((rotateByOffset(clozeRows) + rotateByOffset(nonClozeRows)).prefix(limit))
-            } else {
-                selectedMeta = Array(rotateByOffset(unexcluded).prefix(limit))
-            }
-        } else {
-            selectedMeta = Array(unexcluded.prefix(limit))
         }
+        let selectedMeta = selection.selected()
         guard !selectedMeta.isEmpty else { return [] }
 
         let partnerCol = Self.exampleColumn(for: mode.partner)
