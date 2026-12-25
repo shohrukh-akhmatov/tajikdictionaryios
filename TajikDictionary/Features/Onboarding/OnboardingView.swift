@@ -43,51 +43,44 @@ struct OnboardingLaunchReceipt: Equatable {
     }
 }
 
-/// Each explicit choice is independent and local until Get Started or Skip.
-/// Unselected settings remain unchanged, including the interface language.
+/// The only intro choice is optional routine timing. Interface and dictionary
+/// language are resolved by SettingsStore, and never rewritten by onboarding.
 struct OnboardingSetupDraft: Equatable {
-    var mode: DictionaryMode? = nil
     var anchor: RoutineAnchor? = nil
-    var language: AppLanguage? = nil
+}
+
+enum OnboardingSwipe {
+    static func finishesLastSlide(horizontal: CGFloat, vertical: CGFloat) -> Bool {
+        horizontal < -80 && abs(horizontal) > abs(vertical) * 1.5
+    }
 }
 
 @MainActor
 enum OnboardingFinish {
-    /// Existing synchronous setters only, exact original owner between each,
+    /// Existing synchronous setter only, exact original owner between each,
     /// explicit completion marker last, and readback from the same defaults.
-    /// This is not an atomic crash-durable multi-key transaction.
     static func apply(_ draft: OnboardingSetupDraft, skip _: Bool,
                       receipt: OnboardingLaunchReceipt, settings: SettingsStore,
                       authorize: () -> Bool) -> Bool {
         guard authorize(), receipt.matchesInitialSettings(settings) else { return false }
-        // Skip ends the questionnaire with the choices the learner
-        // actually selected, never fills unselected preferences.
-        let selected = draft
-        if let mode = selected.mode {
-            settings.mode = mode
-            guard authorize(), settings.mode == mode else { return false }
-            settings.studyMode = mode
-            guard authorize(), settings.studyMode == mode else { return false }
-        }
-        if let anchor = selected.anchor {
+        if let anchor = draft.anchor {
             settings.routineAnchor = anchor
             guard authorize(), settings.routineAnchor == anchor else { return false }
         }
-        // Interface locale is its own explicit choice. Learning direction
-        // does not select it, and a missing choice preserves the current one.
-        if let language = selected.language {
-            settings.appLanguage = language
-            guard authorize(), settings.appLanguage == language else { return false }
+        func preferencesUnchanged() -> Bool {
+            settings.mode == receipt.mode && settings.studyMode == receipt.studyMode &&
+                settings.appLanguage == receipt.appLanguage &&
+                settings.dictionaryModeActivation == receipt.modeActivation &&
+                settings.practiceSessionID == receipt.studySession
         }
-        guard authorize(), settings.onboardingSetupPersisted(profileID: receipt.owner.profileID,
-                mode: selected.mode, studyMode: selected.mode, language: selected.language, anchor: selected.anchor),
+        guard authorize(), preferencesUnchanged(),
+              settings.onboardingSetupPersisted(profileID: receipt.owner.profileID, anchor: draft.anchor),
               !settings.hasCompletedOnboarding, settings.onboardingPersistenceMarker == .pending
         else { return false }
         settings.hasCompletedOnboarding = true
-        return authorize() && settings.hasCompletedOnboarding &&
+        return authorize() && preferencesUnchanged() && settings.hasCompletedOnboarding &&
             settings.onboardingPersistenceMarker == .completed &&
-            settings.onboardingSetupPersisted(profileID: receipt.owner.profileID,
-                mode: selected.mode, studyMode: selected.mode, language: selected.language, anchor: selected.anchor)
+            settings.onboardingSetupPersisted(profileID: receipt.owner.profileID, anchor: draft.anchor)
     }
 }
 
@@ -196,6 +189,12 @@ struct OnboardingView: View {
                 )
                 .frame(maxWidth: 520, maxHeight: .infinity)
                 .padding(.horizontal, 24)
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
+                    guard OnboardingSwipe.finishesLastSlide(horizontal: value.translation.width,
+                                                             vertical: value.translation.height) else { return }
+                    finish(skip: false, visit: renderedVisit, step: renderedStep)
+                })
                 .tag(3)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -230,34 +229,6 @@ struct OnboardingView: View {
                     Image(systemName: "clock.badge.checkmark.fill")
                         .font(.system(size: 44))
                         .foregroundStyle(AppTheme.accent)
-                    Text(AppLanguage.localized("App language"))
-                        .font(.headline)
-                    FlowLayout(spacing: 8) {
-                        ForEach(AppLanguage.allCases) { option in
-                            let isSelected = (draft.language ?? launch.appLanguage) == option
-                            Button(option.displayName) {
-                                guard setupCurrent(renderedVisit), step == 1, !finishing else { return }
-                                draft.language = option
-                            }
-                            .buttonStyle(.adaptiveBordered)
-                            .tint(isSelected ? AppTheme.accent : AppTheme.textSecondary)
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        }
-                    }
-                    Text(AppLanguage.localized("Choose your language pair"))
-                        .font(.headline)
-                    FlowLayout(spacing: 8) {
-                        ForEach(DictionaryMode.allCases) { option in
-                            let isSelected = (draft.mode ?? launch.mode) == option
-                            Button(option.title) {
-                                guard setupCurrent(renderedVisit), step == 1, !finishing else { return }
-                                draft.mode = option
-                            }
-                            .buttonStyle(.adaptiveBordered)
-                            .tint(isSelected ? AppTheme.accent : AppTheme.textSecondary)
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        }
-                    }
                     Text(AppLanguage.localized("When could you spare 1 minute?"))
                         .font(.headline)
                         .multilineTextAlignment(.center)

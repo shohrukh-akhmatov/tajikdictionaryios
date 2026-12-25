@@ -163,6 +163,80 @@ struct AmbientReminderPermissionGate<Scope: Equatable> {
     }
 }
 
+/// Process-local one-shot witness, armed only by confirmed intro completion.
+struct IntroReminderPermissionGate {
+    enum Phase: Equatable { case awaitingDismissal, awaitingMount, waiting, checking, prompting, granted }
+    struct Completion: Equatable {
+        let id: UUID
+        let owner: WordGameMountedOwner
+        let preferenceRevision: UUID
+        let language: AppLanguage
+    }
+    struct Receipt: Equatable {
+        let completion: Completion
+        let visit: UUID
+        var scope: AmbientReminderPermissionScope {
+            .init(owner: completion.owner, visit: visit, localeRevision: completion.id,
+                  preferenceRevision: completion.preferenceRevision)
+        }
+    }
+
+    private(set) var completion: Completion?
+    private(set) var receipt: Receipt?
+    private(set) var phase: Phase?
+    private var didArm = false
+
+    mutating func arm(_ completion: Completion) {
+        guard !didArm, self.completion == nil else { return }
+        didArm = true
+        self.completion = completion
+        phase = .awaitingDismissal
+    }
+
+    mutating func dismiss(_ completion: Completion) -> Bool {
+        guard self.completion == completion, phase == .awaitingDismissal else { return false }
+        phase = .awaitingMount
+        return true
+    }
+
+    // Only the explicit cover's real dismissal AND a mounted foreground root
+    // can produce a visit receipt. No pre-dismissal visit can be inherited.
+    mutating func bind(_ completion: Completion, visit: UUID?, foreground: Bool) -> Receipt? {
+        guard self.completion == completion, phase == .awaitingMount, foreground, let visit else { return nil }
+        let next = Receipt(completion: completion, visit: visit)
+        receipt = next
+        phase = .waiting
+        return next
+    }
+
+    var awaitingOwnCoverReturn: Bool { phase == .awaitingDismissal || phase == .awaitingMount }
+
+    func matches(_ receipt: Receipt, phase: Phase) -> Bool {
+        self.receipt == receipt && self.phase == phase
+    }
+
+    mutating func transition(_ receipt: Receipt, from: Phase, to: Phase) -> Bool {
+        guard matches(receipt, phase: from) else { return false }
+        switch (from, to) {
+        case (.waiting, .checking), (.checking, .prompting), (.prompting, .granted):
+            break
+        default: return false
+        }
+        self.phase = to
+        return true
+    }
+
+    /// A system prompt may briefly deactivate the application. Waiting and
+    /// pre-prompt checks do not inherit that exception.
+    var survivesTransientInactive: Bool { phase == .prompting || phase == .granted }
+
+    mutating func retire() {
+        completion = nil
+        receipt = nil
+        phase = nil
+    }
+}
+
 struct AmbientReminderScheduleAuthority: Equatable {
     let preferences: AmbientReminderPreferences
     let owner: WordGameMountedOwner?
@@ -266,6 +340,29 @@ final class AmbientNotificationManager: NSObject, UNUserNotificationCenterDelega
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         guard !Task.isCancelled, stillCurrent() else { return false }
         return granted
+    }
+
+    /// Only a freshly completed intro may call this one-shot path. Share the
+    /// explicit-action OS request latch; existing grants/denials are not consent
+    /// to enable the local preference and must not trigger another prompt.
+    func requestLessonAuthorizationAfterIntro(stillCurrent: @MainActor () -> Bool,
+                                              willPrompt: @MainActor () -> Bool,
+                                              didReturnPrompt: @MainActor () -> Bool) async -> Bool {
+        guard explicitPermissionID == nil, !Task.isCancelled, stillCurrent() else { return false }
+        let permissionID = UUID()
+        explicitPermissionID = permissionID
+        defer { if explicitPermissionID == permissionID { explicitPermissionID = nil } }
+        let center = UNUserNotificationCenter.current()
+        let status = await center.notificationSettings()
+        guard status.authorizationStatus == .notDetermined, !Task.isCancelled,
+              stillCurrent(), willPrompt() else { return false }
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        guard granted, !Task.isCancelled, didReturnPrompt() else { return false }
+        let confirmed = await center.notificationSettings()
+        // A successful OS result can arrive while its own sheet is leaving.
+        // The caller must independently confirm current foreground and owner
+        // before writing the local preference.
+        return !Task.isCancelled && AmbientLessonSchedulePlan.authorizationAllowsSchedule(confirmed.authorizationStatus)
     }
 
     private func cancelLessonRequests(_ center: UNUserNotificationCenter, ids: [String]) {

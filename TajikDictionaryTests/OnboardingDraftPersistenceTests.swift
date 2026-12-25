@@ -129,22 +129,22 @@ final class OnboardingDraftPersistenceTests: XCTestCase {
         }
     }
 
-    func testSkipAppliesOnlyExplicitChoicesAndPreservesInterfaceLanguage() throws {
+    func testSkipAppliesOnlyRoutineAndPreservesLanguagePreferences() throws {
         try withSettings { settings, _ in
             settings.hasCompletedOnboarding = false
+            settings.mode = .uzEn
+            settings.studyMode = .ruEn
+            settings.appLanguage = .uzbek
             let original = receipt(settings)
-            let draft = OnboardingSetupDraft(mode: .uzEn, anchor: .morningTea)
-            XCTAssertEqual(settings.mode, original.mode)
-            XCTAssertEqual(settings.routineAnchor, original.anchor)
-            XCTAssertEqual(settings.onboardingPersistenceMarker, .pending)
+            let draft = OnboardingSetupDraft(anchor: .morningTea)
             XCTAssertTrue(OnboardingFinish.apply(draft, skip: true, receipt: original, settings: settings,
                                                  authorize: { true }))
             XCTAssertEqual(settings.mode, .uzEn)
-            XCTAssertEqual(settings.studyMode, .uzEn)
-            XCTAssertEqual(settings.appLanguage, original.appLanguage)
+            XCTAssertEqual(settings.studyMode, .ruEn)
+            XCTAssertEqual(settings.appLanguage, .uzbek)
             XCTAssertEqual(settings.routineAnchor, .morningTea)
             XCTAssertTrue(settings.onboardingSetupPersisted(profileID: original.owner.profileID,
-                mode: .uzEn, studyMode: .uzEn, anchor: .morningTea))
+                mode: .uzEn, studyMode: .ruEn, language: .uzbek, anchor: .morningTea))
             XCTAssertEqual(settings.onboardingPersistenceMarker, .completed)
         }
     }
@@ -163,11 +163,14 @@ final class OnboardingDraftPersistenceTests: XCTestCase {
         }
     }
 
-    func testExplicitFinishReadsBackScopedSetupBeforeCompletionAndRejectsReplay() throws {
+    func testExplicitFinishReadsBackRoutineBeforeCompletionAndRejectsReplay() throws {
         try withSettings { settings, _ in
             settings.hasCompletedOnboarding = false
+            settings.mode = .uzEn
+            settings.studyMode = .ruEn
+            settings.appLanguage = .english
             let original = receipt(settings)
-            let draft = OnboardingSetupDraft(mode: .uzEn, anchor: .morningTea, language: .english)
+            let draft = OnboardingSetupDraft(anchor: .morningTea)
             var markers: [SettingsStore.OnboardingPersistenceMarker] = []
             XCTAssertTrue(OnboardingFinish.apply(draft, skip: false, receipt: original, settings: settings,
                 authorize: {
@@ -177,7 +180,7 @@ final class OnboardingDraftPersistenceTests: XCTestCase {
             XCTAssertEqual(markers.last, .completed)
             XCTAssertTrue(markers.dropLast().allSatisfy { $0 == .pending })
             XCTAssertTrue(settings.onboardingSetupPersisted(profileID: original.owner.profileID,
-                mode: .uzEn, studyMode: .uzEn, language: .english, anchor: .morningTea))
+                mode: .uzEn, studyMode: .ruEn, language: .english, anchor: .morningTea))
             XCTAssertEqual(settings.appLanguage, .english)
             XCTAssertFalse(settings.onboardingSetupPersisted(profileID: "wrong-profile", mode: .uzEn))
             XCTAssertFalse(OnboardingFinish.apply(draft, skip: false, receipt: original, settings: settings,
@@ -185,18 +188,31 @@ final class OnboardingDraftPersistenceTests: XCTestCase {
         }
     }
 
+    func testFreshDictionaryDefaultsToEnglishTajikAndFinalSwipeIsDeliberate() throws {
+        try withSettings { settings, defaults in
+            XCTAssertNil(defaults.object(forKey: "dictionary_mode"))
+            XCTAssertEqual(settings.mode, .tjEn)
+            XCTAssertEqual(settings.studyMode, .tjEn)
+            XCTAssertTrue(OnboardingSwipe.finishesLastSlide(horizontal: -100, vertical: 8))
+            for (x, y) in [(70.0, 0.0), (-30.0, 0.0), (-100.0, 90.0), (100.0, 0.0)] {
+                XCTAssertFalse(OnboardingSwipe.finishesLastSlide(horizontal: x, vertical: y))
+            }
+        }
+    }
+
     func testRevokedMidSetupDoesNotPersistCompletionOrLaterChoices() throws {
         try withSettings { settings, _ in
             settings.hasCompletedOnboarding = false
             let original = receipt(settings)
-            let draft = OnboardingSetupDraft(mode: .uzEn, anchor: .morningTea)
+            let draft = OnboardingSetupDraft(anchor: .morningTea)
             XCTAssertFalse(OnboardingFinish.apply(draft, skip: false, receipt: original, settings: settings,
-                authorize: { settings.mode == original.mode }))
+                authorize: { settings.routineAnchor == original.anchor }))
             XCTAssertEqual(settings.onboardingPersistenceMarker, .pending)
             XCTAssertFalse(settings.hasCompletedOnboarding)
             XCTAssertEqual(settings.studyMode, original.studyMode)
             XCTAssertEqual(settings.appLanguage, original.appLanguage)
-            XCTAssertEqual(settings.routineAnchor, original.anchor)
+            XCTAssertEqual(settings.routineAnchor, .morningTea)
+            XCTAssertEqual(settings.mode, original.mode)
             XCTAssertFalse(OnboardingFinish.apply(draft, skip: false, receipt: original, settings: settings,
                                                   authorize: { true }))
         }

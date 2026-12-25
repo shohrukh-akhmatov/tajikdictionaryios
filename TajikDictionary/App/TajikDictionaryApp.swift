@@ -100,6 +100,13 @@ final class RootAdsMount {
         return receipt.isCurrent()
     }
 
+    // Identity is separate from scene-dependent browse readiness. A permission
+    // sheet can temporarily make the same mounted child report not-ready.
+    func browseVisit(expected: WordGameMountedOwner) -> UUID? {
+        guard let receipt = dictionaryBrowse, owns(expected, observed: receipt.owner) else { return nil }
+        return receipt.visit
+    }
+
     func owns(_ expected: WordGameMountedOwner, observed: WordGameMountedOwner?) -> Bool {
         visible && expected.kind == .adult && owner == expected && observed == expected
     }
@@ -169,6 +176,11 @@ struct RootView: View {
     @State private var inlineKeyboardVisible = false
     @State private var reminderRootVisit: UUID?
     @State private var reminderForegroundRevision = UUID()
+    @State private var introReminder = IntroReminderPermissionGate()
+    @State private var introReminderTask: Task<Void, Never>?
+    @State private var introReminderSettleTask: Task<Void, Never>?
+    @State private var introReminderBrowseVisit: UUID?
+    @State private var introReminderOSRequest: SettingsStore.ReminderPermissionRequest?
     @Environment(\.privateCallService) private var privateService
 
     private var tabs: some View {
@@ -190,7 +202,12 @@ struct RootView: View {
                 requestedSegment: $requestedSearchSegment,
                 onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true },
                 onAdsBrowseEvent: { event in
-                    if rootAdsMount.applyBrowseEvent(event) { reconcileRootAds() }
+                    if rootAdsMount.applyBrowseEvent(event) {
+                        bindIntroReminderAfterDismissal()
+                        observeIntroReminderBrowse()
+                        finishGrantedIntroReminderIfCurrent()
+                        reconcileRootAds()
+                    }
                 },
                 todayDashboard: settings.activeProfile.isChild ? nil : { placedWordBanner in
                     AnyView(
@@ -447,9 +464,14 @@ struct RootView: View {
             if reminderRootVisit == nil { reminderRootVisit = UUID() }
             checkOnboarding()
             reconcileRootAds()
+            bindIntroReminderAfterDismissal()
         }
         .onDisappear {
             rootAdsMount.visible = false
+            // The presenting browse can disappear under its own intro cover.
+            // Preserve only the unbound completion witness until dismissal/
+            // remount, never a previously admitted root visit.
+            if !introReminder.awaitingOwnCoverReturn { retireIntroReminder() }
             rootAdsMount.release()
             if let visit = reminderRootVisit {
                 reminderRootVisit = nil
@@ -458,16 +480,50 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             inlineKeyboardVisible = true
+            retireIntroReminder()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
             inlineKeyboardVisible = false
         }
-        .onChange(of: rootAdsOwner) { _, _ in reconcileRootAds() }
+        .onChange(of: rootAdsOwner) { _, _ in
+            retireIntroReminderIfOwnerChanged()
+            reconcileRootAds()
+        }
+        .onChange(of: settings.reminderPreferenceRevision) { _, _ in retireIntroReminderIfOwnerChanged() }
+        .onChange(of: settings.appLanguage) { _, _ in retireIntroReminderIfOwnerChanged() }
+        .onChange(of: selectedTab) { _, _ in retireIntroReminder() }
+        .onChange(of: privateCompetingModal) { _, shown in
+            if shown && privateCompetingModal &&
+                !(showOnboarding && introReminder.phase == .awaitingDismissal) { retireIntroReminder() }
+        }
+        .onChange(of: pendingDuelInviteCode) { _, code in
+            if !code.isEmpty { retireIntroReminder() }
+        }
+        .onChange(of: privateCallIngress.pending) { _, offer in
+            if offer != nil { retireIntroReminder() }
+        }
+        .onChange(of: privateCallIngress.handoff) { _, offer in
+            if offer != nil { retireIntroReminder() }
+        }
+        .onChange(of: deepLinkEntryId) { _, entry in
+            if entry != nil { retireIntroReminder() }
+        }
+        .onChange(of: requestedSearchSegment) { _, segment in
+            if segment != nil { retireIntroReminder() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            if !introReminder.survivesTransientInactive { retireIntroReminder() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            retireIntroReminder()
+        }
         .onChange(of: rootAdsPresentationReady) { _, _ in reconcileRootAds() }
         .onChange(of: rootAdsStartupReady) { _, _ in reconcileRootAds() }
         .onChange(of: AdsManager.shared.consentDrainGeneration) { _, _ in reconcileRootAds() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             reminderForegroundRevision = UUID()
+            bindIntroReminderAfterDismissal()
+            finishGrantedIntroReminderIfCurrent()
             checkOnboarding()
             reconcileRootAds()
         }
@@ -484,6 +540,7 @@ struct RootView: View {
             checkOnboarding()
             applyAdaptiveDefaultTab()
             reconcileRootAds()
+            bindIntroReminderAfterDismissal()
         }
         .task(id: reminderTaskKey) { [key = reminderTaskKey] in
             // No guard on repository: OFF, unknown owner or missing data
@@ -508,7 +565,12 @@ struct RootView: View {
         .onChange(of: settings.plusActive) { _, _ in reconcileRootAds() }
         .onChange(of: scenePhase) { oldPhase, phase in
             if oldPhase == .active && phase != .active { privateCallIngress.revokeRoute() }
+            if phase == .background || (phase != .active && !introReminder.survivesTransientInactive) {
+                retireIntroReminder()
+            }
             if phase == .active {
+                bindIntroReminderAfterDismissal()
+                finishGrantedIntroReminderIfCurrent()
                 checkOnboarding()
                 attemptBindColdOffer()
                 replayAdultPractice()
@@ -523,6 +585,7 @@ struct RootView: View {
             }
         }
         .fullScreenCover(isPresented: $showOnboarding, onDismiss: {
+            dismissIntroReminderCover()
             reconcileRootAds()
         }) {
             // Completion is acknowledged by the original mounted setup
@@ -533,6 +596,7 @@ struct RootView: View {
                     guard showOnboarding, onboardingLaunch == receipt, onboardingOwnerCurrent(receipt),
                           settings.hasCompletedOnboarding, settings.onboardingPersistenceMarker == .completed
                     else { return false }
+                    armIntroReminder(after: receipt)
                     onboardingLaunch = nil
                     showOnboarding = false
                     rootAdsMount.showOnboarding = false
@@ -576,6 +640,221 @@ struct RootView: View {
     }
 
     @MainActor
+    private var introReminderForeground: Bool {
+        AmbientReminderForeground.isCurrent(sceneActive: scenePhase == .active)
+    }
+
+    @MainActor
+    private var introReminderBaseRouteCurrent: Bool {
+        rootAdsMount.visible && defaultTabApplied && settings.onboardingReleaseReady &&
+            selectedTab == .dictionary && !privateCompetingModal && !inlineKeyboardVisible &&
+            privateCallIngress.pending == nil && privateCallIngress.handoff == nil &&
+            pendingDuelInviteCode.isEmpty && deepLinkEntryId == nil && requestedSearchSegment == nil
+    }
+
+    @MainActor
+    private var introReminderRouteCurrent: Bool {
+        guard introReminderBaseRouteCurrent, let owner = rootAdsOwner,
+              let expected = introReminderBrowseVisit,
+              rootAdsMount.browseVisit(expected: owner) == expected else { return false }
+        return rootAdsMount.permitsBrowseStartup(expected: owner, rootBrowseReady: true)
+    }
+
+    @MainActor
+    private func armIntroReminder(after intro: OnboardingLaunchReceipt) {
+        guard settings.mayOfferIntroReminderPermission,
+              settings.reminderPermissionGate.outstanding == nil,
+              scenePhase == .active, UIApplication.shared.applicationState == .active,
+              let owner = rootAdsOwner, owner == intro.owner,
+              owner.profileID.utf8.elementsEqual(intro.owner.profileID.utf8) else { return }
+        let completion = IntroReminderPermissionGate.Completion(id: intro.id, owner: owner,
+            preferenceRevision: settings.reminderPreferenceRevision, language: settings.appLanguage)
+        introReminder.arm(completion)
+        guard introReminder.completion == completion else { return }
+        // Bound the own-cover/dismissal/remount settle period. No prompt is
+        // reissued if SwiftUI never returns a usable foreground root.
+        introReminderSettleTask = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            if introReminder.completion == completion, introReminder.awaitingOwnCoverReturn {
+                retireIntroReminder()
+            }
+        }
+    }
+
+    @MainActor
+    private func introReminderCompletionCurrent(_ completion: IntroReminderPermissionGate.Completion) -> Bool {
+        guard introReminder.completion == completion, settings.appLanguage == completion.language,
+              settings.reminderPreferenceRevision == completion.preferenceRevision,
+              settings.mayOfferIntroReminderPermission,
+              settings.onboardingPersistenceMarker == .completed,
+              let owner = rootAdsOwner, owner == completion.owner,
+              owner.profileID.utf8.elementsEqual(completion.owner.profileID.utf8) else { return false }
+        return true
+    }
+
+    @MainActor
+    private func introReminderOwnerCurrent(_ receipt: IntroReminderPermissionGate.Receipt) -> Bool {
+        introReminder.receipt == receipt && introReminderCompletionCurrent(receipt.completion) &&
+            rootAdsMount.visible && reminderRootVisit == receipt.visit
+    }
+
+    @MainActor
+    private func retireIntroReminderIfOwnerChanged() {
+        guard let completion = introReminder.completion else { return }
+        if !introReminderCompletionCurrent(completion) { retireIntroReminder(); return }
+        if let receipt = introReminder.receipt, !introReminderOwnerCurrent(receipt) { retireIntroReminder() }
+    }
+
+    @MainActor
+    private func retireIntroReminder() {
+        guard introReminder.completion != nil else { return }
+        let phase = introReminder.phase
+        let request = introReminderOSRequest
+        introReminder.retire()
+        introReminderTask?.cancel()
+        introReminderTask = nil
+        introReminderSettleTask?.cancel()
+        introReminderSettleTask = nil
+        introReminderBrowseVisit = nil
+        introReminderOSRequest = nil
+        if let request {
+            if settings.reminderPermissionGate.authorizedRequest == request { settings.retireReminderPermission() }
+            // A completed grant may be waiting for the system sheet to leave.
+            // In-flight requests drain their own ID in the asynchronous task.
+            if phase == .granted {
+                settings.finishReminderPermission(request, current: nil, foreground: false, granted: false)
+            }
+        }
+        reconcileRootAds()
+    }
+
+    @MainActor
+    private func dismissIntroReminderCover() {
+        guard let completion = introReminder.completion, !showOnboarding,
+              introReminder.dismiss(completion) else { return }
+        bindIntroReminderAfterDismissal()
+    }
+
+    @MainActor
+    private func bindIntroReminderAfterDismissal() {
+        guard let completion = introReminder.completion, introReminder.phase == .awaitingMount else { return }
+        guard introReminderCompletionCurrent(completion) else { retireIntroReminder(); return }
+        guard introReminderBaseRouteCurrent, introReminderForeground,
+              let receipt = introReminder.bind(completion, visit: reminderRootVisit, foreground: true) else { return }
+        introReminderSettleTask?.cancel()
+        introReminderSettleTask = nil
+        observeIntroReminderBrowse()
+        beginIntroReminderDelay(receipt)
+    }
+
+    @MainActor
+    private func observeIntroReminderBrowse() {
+        guard let receipt = introReminder.receipt, introReminderOwnerCurrent(receipt),
+              let owner = rootAdsOwner else { return }
+        let visit = rootAdsMount.browseVisit(expected: owner)
+        if let expected = introReminderBrowseVisit, visit != expected {
+            // Actual replacement/retirement of the child route is not the
+            // permission sheet's transient scene-inactive readiness.
+            retireIntroReminder()
+            return
+        }
+        if introReminder.phase == .waiting, introReminderBrowseVisit == nil,
+           let visit, rootAdsMount.permitsBrowseStartup(expected: owner, rootBrowseReady: introReminderBaseRouteCurrent) {
+            introReminderBrowseVisit = visit
+        }
+        if (introReminder.phase == .waiting || introReminder.phase == .checking),
+           introReminderBrowseVisit != nil, !introReminderRouteCurrent {
+            retireIntroReminder()
+        }
+    }
+
+    @MainActor
+    private func beginIntroReminderDelay(_ receipt: IntroReminderPermissionGate.Receipt) {
+        guard introReminder.matches(receipt, phase: .waiting) else { return }
+        introReminderTask = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard !Task.isCancelled, introReminder.matches(receipt, phase: .waiting) else { return }
+            observeIntroReminderBrowse()
+            guard introReminderOwnerCurrent(receipt), introReminderForeground, introReminderRouteCurrent,
+                  introReminder.transition(receipt, from: .waiting, to: .checking),
+                  let request = settings.beginReminderPermission(rendered: receipt.scope,
+                      current: receipt.scope, foreground: true) else {
+                retireIntroReminder()
+                return
+            }
+            introReminderOSRequest = request
+            // A stuck OS status read may not withhold competing SDKs forever.
+            introReminderSettleTask = Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                if introReminder.matches(receipt, phase: .checking) { retireIntroReminder() }
+            }
+            let granted = await AmbientNotificationManager.shared.requestLessonAuthorizationAfterIntro(
+                stillCurrent: {
+                    !Task.isCancelled && introReminder.matches(receipt, phase: .checking) &&
+                        introReminderOwnerCurrent(receipt) && introReminderRouteCurrent && introReminderForeground &&
+                        settings.permitsReminderPermission(request, current: receipt.scope, foreground: true)
+                }, willPrompt: {
+                    guard introReminder.transition(receipt, from: .checking, to: .prompting) else { return false }
+                    introReminderSettleTask?.cancel()
+                    introReminderSettleTask = nil
+                    return true
+                }, didReturnPrompt: {
+                    guard introReminder.matches(receipt, phase: .prompting),
+                          introReminderOwnerCurrent(receipt) else { return false }
+                    // The user may take as long as needed to answer the OS
+                    // prompt. Only the post-dialog status read has a deadline.
+                    introReminderSettleTask = Task { @MainActor in
+                        do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                        if introReminder.matches(receipt, phase: .prompting) { retireIntroReminder() }
+                    }
+                    return true
+                })
+            guard !Task.isCancelled, introReminderOwnerCurrent(receipt),
+                  granted, introReminder.transition(receipt, from: .prompting, to: .granted) else {
+                // Prior authorization, cancellation, denial or failure cannot
+                // become an opt-in; the exact latch must still drain.
+                if settings.reminderPermissionGate.authorizedRequest == request { settings.retireReminderPermission() }
+                settings.finishReminderPermission(request, current: nil, foreground: false, granted: false)
+                if introReminder.receipt == receipt { retireIntroReminder() }
+                return
+            }
+            introReminderTask = nil
+            introReminderSettleTask?.cancel()
+            introReminderSettleTask = nil
+            // A successful OS grant and Root foreground notification can
+            // precede the child's scene-phase update; allow only this same
+            // exact root/browse visit to settle, once, for a short interval.
+            introReminderSettleTask = Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                if introReminder.matches(receipt, phase: .granted) { retireIntroReminder() }
+            }
+            finishGrantedIntroReminderIfCurrent()
+        }
+    }
+
+    @MainActor
+    private func finishGrantedIntroReminderIfCurrent() {
+        guard let receipt = introReminder.receipt, introReminder.matches(receipt, phase: .granted),
+              let request = introReminderOSRequest else { return }
+        guard introReminderOwnerCurrent(receipt), introReminderBaseRouteCurrent,
+              let expected = introReminderBrowseVisit, let owner = rootAdsOwner,
+              rootAdsMount.browseVisit(expected: owner) == expected else { retireIntroReminder(); return }
+        // A child browse callback can lag the active foreground notification.
+        // Retain the exact grant only until that same browse visit becomes
+        // ready; a competing route or background event retires it instead.
+        guard introReminderForeground, introReminderRouteCurrent else { return }
+        guard settings.permitsReminderPermission(request, current: receipt.scope, foreground: true)
+        else { retireIntroReminder(); return }
+        introReminder.retire()
+        introReminderSettleTask?.cancel()
+        introReminderSettleTask = nil
+        introReminderBrowseVisit = nil
+        introReminderOSRequest = nil
+        settings.finishReminderPermission(request, current: receipt.scope, foreground: true, granted: true)
+        reconcileRootAds()
+    }
+
+    @MainActor
     private var reminderTaskKey: AmbientReminderTaskKey {
         let owner: WordGameMountedOwner? = {
             guard let origin = savedWordOrigin,
@@ -601,7 +880,7 @@ struct RootView: View {
     // consent authority. Active tab is checked live (not a captured Boolean).
     @MainActor
     private var inlineBaseReady: Bool {
-        rootAdsMount.visible && defaultTabApplied && settings.onboardingReleaseReady &&
+        rootAdsMount.visible && defaultTabApplied && settings.onboardingReleaseReady && introReminder.completion == nil &&
             !inlineKeyboardVisible && scenePhase == .active && UIApplication.shared.applicationState == .active &&
             privateCallIngress.pending == nil && privateCallIngress.handoff == nil &&
             pendingDuelInviteCode.isEmpty
@@ -633,8 +912,8 @@ struct RootView: View {
     }
 
     private var rootAdsPresentationReady: Bool {
-        defaultTabApplied && settings.onboardingReleaseReady && !showOnboarding && !showPlacementTest &&
-        scenePhase == .active
+        defaultTabApplied && settings.onboardingReleaseReady && introReminder.completion == nil &&
+        !showOnboarding && !showPlacementTest && scenePhase == .active
     }
 
     @MainActor

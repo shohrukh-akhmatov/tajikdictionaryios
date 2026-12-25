@@ -208,6 +208,13 @@ final class SettingsStore {
         !reminderLocalOptOut && (defaults.object(forKey: Keys.notificationsEnabled) as? Bool == true)
     }
 
+    /// Intro prompting does not replace an explicit (including malformed)
+    /// persisted local choice, or a locally blocked opt-out.
+    var mayOfferIntroReminderPermission: Bool {
+        defaults.object(forKey: Keys.notificationsEnabled) == nil &&
+            !reminderLocalOptOut && !notificationsEnabled && !reminderPermissionUnconfirmed
+    }
+
     private func persistReminderPreference(_ enabled: Bool) -> Bool {
         // OFF remains locally blocked even if persistence cannot be read back.
         if !enabled { reminderLocalOptOut = true }
@@ -1624,7 +1631,7 @@ final class SettingsStore {
         self.askWhoIsLearning = defaults.object(forKey: Keys.askWhoIsLearning) as? Bool ?? true
         self.lastProfileSwitchEpoch = defaults.double(forKey: Keys.lastProfileSwitchEpoch)
 
-        let savedMode = defaults.string(forKey: Keys.mode).flatMap(DictionaryMode.init(rawValue:)) ?? .tjRu
+        let savedMode = defaults.string(forKey: Keys.mode).flatMap(DictionaryMode.init(rawValue:)) ?? .tjEn
         let savedAppLanguage = defaults.string(forKey: Keys.appLanguage).flatMap(AppLanguage.init(rawValue:))
             ?? AppLanguage.defaultLanguage()
         let savedTheme = defaults.string(forKey: Keys.theme).flatMap(ThemeSetting.init(rawValue:)) ?? .system
