@@ -88,14 +88,15 @@ struct ListeningSessionView: View {
                     get: { selectedTab },
                     set: { next in
                         guard !isLoading, !loadFailed, !cards.isEmpty,
-                              allows(renderedStep), next != selectedTab else { return }
+                              allows(renderedStep), next != selectedTab,
+                              next == .manual || settings.plusActive || StudyPlanOfferPolicy.offersEnabled else { return }
                         stopCurrentAudio()
                         visit.advance()
                         selectedTab = next
                         resetQuiz()
                     }
                 )) {
-                    ForEach(ListeningModeTab.allCases) { mode in
+                    ForEach(ListeningModeTab.allCases.filter { $0 == .manual || $0 == selectedTab || settings.plusActive || StudyPlanOfferPolicy.offersEnabled }) { mode in
                         Text(mode.title).tag(mode)
                     }
                 }

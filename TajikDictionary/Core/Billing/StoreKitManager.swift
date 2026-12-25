@@ -35,6 +35,18 @@ enum PlusProductId: String, CaseIterable, Identifiable {
     }
 }
 
+/// Release visibility is not entitlement state. Existing purchases and
+/// restoration still recognize every historical product identifier.
+enum StudyPlanOfferPolicy {
+    static let offersEnabled = false
+    static func offeredProducts(enabled: Bool = offersEnabled) -> [PlusProductId] {
+        enabled ? [.monthly, .yearly] : []
+    }
+    static func permitsNewPurchase(_ product: PlusProductId, enabled: Bool = offersEnabled) -> Bool {
+        offeredProducts(enabled: enabled).contains(product)
+    }
+}
+
 /// Immutable authority for one mounted adult paywall, using the actual registered profile/context.
 struct PaywallAdultReceipt: Equatable {
     let id: UUID
@@ -149,6 +161,7 @@ final class StoreKitManager {
     private(set) var statusMessage: String?
 
     func canPurchase(_ productId: PlusProductId, in plan: StudyPlan, adsRemoved: Bool) -> Bool {
+        guard StudyPlanOfferPolicy.permitsNewPurchase(productId) else { return false }
         if !productId.isUnlocked(in: plan, adsRemoved: adsRemoved) { return true }
         switch productId {
         case .adFreeYearly:
@@ -186,7 +199,9 @@ final class StoreKitManager {
     }
 
     func visibleProducts(for receipt: PaywallAdultReceipt) -> [Product] {
-        catalogReceipt == receipt ? products : []
+        catalogReceipt == receipt ? products.filter { product in
+            PlusProductId(rawValue: product.id).map { StudyPlanOfferPolicy.permitsNewPurchase($0) } ?? false
+        } : []
     }
 
     var catalogRequestInFlight: Bool { isLoadingCatalog }
@@ -220,7 +235,9 @@ final class StoreKitManager {
                       mountedOrigin: SavedWordProfileOrigin?,
                       currentReceipt: @MainActor () -> PaywallAdultReceipt?,
                       operationCurrent: @MainActor () -> Bool) async {
-        guard admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt),
+        let offerIDs = StudyPlanOfferPolicy.offeredProducts().map(\.rawValue)
+        guard !offerIDs.isEmpty,
+              admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt),
               operationCurrent(), !Task.isCancelled, !isPurchasing, !catalogIsLoading(for: receipt) else { return }
         let request = UUID()
         catalogRequestID = request
@@ -236,10 +253,10 @@ final class StoreKitManager {
             guard operationCurrent(), !Task.isCancelled,
                   admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin,
                            currentReceipt: currentReceipt) else { return }
-            let loaded = try await Product.products(for: PlusProductId.allCases.map(\.rawValue))
+            let loaded = try await Product.products(for: offerIDs)
             guard catalogRequestID == request, catalogReceipt == receipt, !Task.isCancelled,
                   admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt) else { return }
-            products = loaded
+            products = loaded.filter { offerIDs.contains($0.id) }
         } catch {
             guard catalogRequestID == request, catalogReceipt == receipt, !Task.isCancelled,
                   admitted(receipt, settings: settings, context: context, mountedOrigin: mountedOrigin, currentReceipt: currentReceipt) else { return }
@@ -261,7 +278,8 @@ final class StoreKitManager {
             statusReceipt = receipt
             statusMessage = message
         }
-        guard ownsUI(), operationCurrent(), !Task.isCancelled, productId.isSubscription, productId != .family,
+        guard StudyPlanOfferPolicy.permitsNewPurchase(productId),
+              ownsUI(), operationCurrent(), !Task.isCancelled, productId.isSubscription, productId != .family,
               productId.plan != .adFree || AdConfig.isEnabled,
               !isPurchasing, !isLoadingCatalog, canPurchase(productId, in: settings.studyPlan, adsRemoved: settings.adsRemoved) else { return }
         guard let product = visibleProducts(for: receipt).first(where: { $0.id == productId.rawValue }) else {
@@ -272,7 +290,7 @@ final class StoreKitManager {
         isPurchasing = true
         defer { isPurchasing = false }
         do {
-            guard ownsUI(), operationCurrent(), !Task.isCancelled else { return }
+            guard StudyPlanOfferPolicy.permitsNewPurchase(productId), ownsUI(), operationCurrent(), !Task.isCancelled else { return }
             let result = try await product.purchase()
             switch result {
             case .success(let verification):

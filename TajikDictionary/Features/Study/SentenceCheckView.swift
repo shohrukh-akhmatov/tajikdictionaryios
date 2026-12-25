@@ -180,7 +180,7 @@ struct SentenceCheckView: View {
                             Text(AppLanguage.localized("\(left) of 3 free sentences left today")).font(.caption)
                         }
                         if left == 0 {
-                            StudyUpgrade("Check more sentences with Plus, or come back tomorrow.")
+                            StudyUpgrade("Check more sentences with Plus, or come back tomorrow.", hiddenMessage: AppLanguage.localized("Daily sentence check limit reached. Try again tomorrow."))
                         } else {
                             Button { check(rendered) } label: {
                                 HStack(spacing: 8) {

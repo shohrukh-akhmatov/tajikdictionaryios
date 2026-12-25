@@ -750,7 +750,7 @@ struct WritingStudioView: View {
                         remaining: remainingFeedback))
 
                     if remainingFeedback == 0, !allowanceUnavailable {
-                        StudyUpgrade("Your daily writing feedback is used up. Keep drafting and reviewing, or unlock unlimited feedback.")
+                        StudyUpgrade("Your daily writing feedback is used up. Keep drafting and reviewing, or unlock unlimited feedback.", hiddenMessage: AppLanguage.localized("Daily writing feedback limit reached. Keep drafting and try again tomorrow."))
                     }
 
                     if let issues = suggestions, let resultCheck,

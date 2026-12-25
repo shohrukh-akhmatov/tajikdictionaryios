@@ -474,34 +474,7 @@ struct YouView: View {
                     }
                 }
 
-                Section("Subscriptions") {
-                    if let record = settings.practiceMilestones, record.until > .distantPast {
-                        TimelineView(.explicit([Date.now, record.until])) { timeline in
-                            if record.isGrantActive(nowEpochMs: Int64(timeline.date.timeIntervalSince1970 * 1000)) {
-                                Label {
-                                    VStack(alignment: .leading) {
-                                        Text(AppLanguage.localized("Practice reward · Ad-free until"))
-                                        Text(record.until, format: .dateTime.month().day().hour().minute())
-                                    }
-                                } icon: { Image(systemName: "checkmark.seal") }
-                                .accessibilityElement(children: .combine)
-                            }
-                        }
-                    }
-                    Button {
-                        runGuarded(.plans, rendered: currentMount)
-                    } label: {
-                        HStack {
-                            Label(settings.studyPlan == .free ? AppLanguage.localized("Jahon plans") : settings.studyPlan.title, systemImage: "crown.fill")
-                            Spacer()
-                            if settings.studyPlan != .free {
-                                Text("Active")
-                                    .font(.caption.bold())
-                                    .foregroundStyle(AppTheme.success)
-                            }
-                        }
-                    }
-                }
+                purchaseAndRewardSection(currentMount)
 
                 if let renderedBackupReceipt {
                     Section(AppLanguage.localized("Backup & Transfer")) {
@@ -752,6 +725,34 @@ struct YouView: View {
         }
     }
 
+    @ViewBuilder
+    private func purchaseAndRewardSection(_ currentMount: YouMountedActionReceipt) -> some View {
+        if StudyPlanOfferPolicy.offersEnabled || settings.practiceMilestones != nil {
+            Section {
+                if let record = settings.practiceMilestones, record.until > .distantPast {
+                    TimelineView(.explicit([Date.now, record.until])) { timeline in
+                        if record.isGrantActive(nowEpochMs: Int64(timeline.date.timeIntervalSince1970 * 1000)) {
+                            Label {
+                                VStack(alignment: .leading) {
+                                    Text(AppLanguage.localized("Practice reward · Ad-free until"))
+                                    Text(record.until, format: .dateTime.month().day().hour().minute())
+                                }
+                            } icon: { Image(systemName: "checkmark.seal") }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+                if StudyPlanOfferPolicy.offersEnabled {
+                    Button {
+                        runGuarded(.plans, rendered: currentMount)
+                    } label: {
+                        Label(AppLanguage.localized("Jahon plans"), systemImage: "sparkles")
+                    }
+                }
+            }
+        }
+    }
+
     private func runGuarded(_ action: YouLocalAction, rendered: YouMountedActionReceipt) {
         guard owns(rendered), !showParentGate, gatedAction == nil, approvedParentAction == nil else { return }
         if rendered.origin.owner.kind == .child {
@@ -769,7 +770,7 @@ struct YouView: View {
         retireIfThenEditor()
         switch action {
         case .profiles: showProfileSwitcher = true
-        case .plans: showPlus = true
+        case .plans: if StudyPlanOfferPolicy.offersEnabled { showPlus = true }
         case .settings: showSettings = true
         }
     }

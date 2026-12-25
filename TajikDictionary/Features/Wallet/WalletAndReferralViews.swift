@@ -81,59 +81,40 @@ struct PlusPaywallSheetView: View {
             if let receipt {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        paywallHero
-                        catalogControl(receipt: receipt)
+                        if StudyPlanOfferPolicy.offersEnabled {
+                            paywallHero
+                            catalogControl(receipt: receipt)
 
-                        planCard(
-                            title: AppLanguage.localized("Jahon Plus"),
-                            subtitle: AppLanguage.localized("For a learner who wants more room to practice."),
-                            icon: "sparkles",
-                            emphasized: true
-                        ) {
-                            benefit("text.book.closed", AppLanguage.localized("Unlimited English sentence checks and reader translations."))
-                            benefit("square.and.pencil", AppLanguage.localized("Unlimited offline Writing Studio checks."))
-                            benefit("waveform.bubble", AppLanguage.localized("Written role-play and dictation practice."))
-                            if AdConfig.isEnabled {
-                                benefit("checkmark.shield", AppLanguage.localized("Study without ads."))
-                            }
-                            purchaseRows([.monthly, .yearly], receipt: receipt)
-                        }
-
-                        planCard(
-                            title: AppLanguage.localized("Jahon Pro"),
-                            subtitle: AppLanguage.localized("Everything in Plus, with separate space for each learner."),
-                            icon: "person.2.fill"
-                        ) {
-                            benefit("person.2", AppLanguage.localized("Up to 3 learner profiles on this phone, each with separate progress."))
-                            benefit("arrow.left.arrow.right", AppLanguage.localized("Switch between your local learner profiles."))
-                            purchaseRows([.proMonthly, .proYearly], receipt: receipt)
-                        }
-
-                        planCard(
-                            title: AppLanguage.localized("Free access"),
-                            subtitle: AppLanguage.localized("Core learning stays free."),
-                            icon: "book.closed"
-                        ) {
-                            benefit("books.vertical", AppLanguage.localized("Offline dictionary, basic lessons and vocabulary practice."))
-                            benefit("graduationcap", AppLanguage.localized("Grammar topic, unit and level tests are free."))
-                            benefit("text.bubble", AppLanguage.localized("3 English sentence checks and 20 reader translations each day."))
-                            benefit("pencil.line", AppLanguage.localized("10 offline Writing Studio checks each day and unlimited local drafts."))
-                        }
-
-                        // Demo ads must not create a paid ad-removal offer.
-                        if AdConfig.isEnabled {
                             planCard(
-                                title: AppLanguage.localized("Remove Ads"),
-                                subtitle: AppLanguage.localized("Ad-free study on one profile."),
-                                icon: "checkmark.shield"
+                                title: AppLanguage.localized("Jahon Plus"),
+                                subtitle: AppLanguage.localized("For a learner who wants more room to practice."),
+                                icon: "sparkles",
+                                emphasized: true
                             ) {
-                                purchaseRows([.adFreeMonthly, .adFreeYearly], receipt: receipt)
+                                benefit("text.book.closed", AppLanguage.localized("Unlimited English sentence checks and reader translations."))
+                                benefit("square.and.pencil", AppLanguage.localized("Unlimited offline Writing Studio checks."))
+                                benefit("waveform.bubble", AppLanguage.localized("Written role-play and dictation practice."))
+                                if AdConfig.isEnabled {
+                                    benefit("checkmark.shield", AppLanguage.localized("Study without ads."))
+                                }
+                                purchaseRows([.monthly, .yearly], receipt: receipt)
+                            }
+
+                            planCard(
+                                title: AppLanguage.localized("Free access"),
+                                subtitle: AppLanguage.localized("Core learning stays free."),
+                                icon: "book.closed"
+                            ) {
+                                benefit("books.vertical", AppLanguage.localized("Offline dictionary, basic lessons and vocabulary practice."))
+                                benefit("graduationcap", AppLanguage.localized("Grammar topic, unit and level tests are free."))
+                                benefit("text.bubble", AppLanguage.localized("3 English sentence checks and 20 reader translations each day."))
+                                benefit("pencil.line", AppLanguage.localized("10 offline Writing Studio checks each day and unlimited local drafts."))
                             }
                         }
 
                         AppCard {
                             VStack(alignment: .leading, spacing: 12) {
-                                Text(AppLanguage.localized("Already subscribed?"))
+                                Text(AppLanguage.localized(StudyPlanOfferPolicy.offersEnabled ? "Already subscribed?" : "Restore purchases"))
                                     .font(.headline)
                                     .foregroundStyle(AppTheme.textPrimary)
                                 Button {
@@ -149,6 +130,9 @@ struct PlusPaywallSheetView: View {
                                 }
                                 .buttonStyle(.adaptiveBordered)
                                 .disabled(store.isPurchasing || store.catalogRequestInFlight || !operationCurrent(receipt, epoch: renderedOperationEpoch))
+                                if !StudyPlanOfferPolicy.offersEnabled, let msg = store.visibleStatus(for: receipt) {
+                                    Text(msg).font(.caption).foregroundStyle(AppTheme.accent)
+                                }
                             }
                             .padding(16)
                         }
@@ -183,7 +167,7 @@ struct PlusPaywallSheetView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .background(AppTheme.background)
-                .navigationTitle(AppLanguage.localized("Jahon plans"))
+                .navigationTitle(AppLanguage.localized(StudyPlanOfferPolicy.offersEnabled ? "Jahon plans" : "Restore purchases"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -209,7 +193,7 @@ struct PlusPaywallSheetView: View {
                     .buttonStyle(.adaptiveBordered)
                 }
                 .padding()
-                .navigationTitle(AppLanguage.localized("Jahon plans"))
+                .navigationTitle(AppLanguage.localized(StudyPlanOfferPolicy.offersEnabled ? "Jahon plans" : "Restore purchases"))
                 .navigationBarTitleDisplayMode(.inline)
             }
         }
@@ -380,15 +364,15 @@ struct PlusPaywallSheetView: View {
     /// The storefront, not a hardcoded SKU assumption, provides the actual
     /// billing amount and period. A malformed non-subscription row is hidden.
     private func subscriptionProduct(_ item: PlusProductId, receipt: PaywallAdultReceipt) -> Product? {
-        guard let product = store.visibleProducts(for: receipt).first(where: { $0.id == item.rawValue }),
+        guard StudyPlanOfferPolicy.permitsNewPurchase(item),
+              let product = store.visibleProducts(for: receipt).first(where: { $0.id == item.rawValue }),
               product.type == .autoRenewable, let period = product.subscription?.subscriptionPeriod,
               period.value > 0 else { return nil }
         return product
     }
 
     private func hasVisiblePlans(_ receipt: PaywallAdultReceipt) -> Bool {
-        let plans: [PlusProductId] = [.monthly, .yearly, .proMonthly, .proYearly] +
-            (AdConfig.isEnabled ? [.adFreeMonthly, .adFreeYearly] : [])
+        let plans = StudyPlanOfferPolicy.offeredProducts()
         return plans.contains { subscriptionProduct($0, receipt: receipt) != nil }
     }
 

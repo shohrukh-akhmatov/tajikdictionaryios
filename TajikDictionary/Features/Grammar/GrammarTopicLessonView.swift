@@ -1007,6 +1007,8 @@ private struct GrammarTopicLessonRoute: View {
                         let done = (mask & (1 << (4 + idx))) != 0
                         let locked = !settings.plusActive && ex.items.contains(where: { $0.type == .freeWrite })
                         Button {
+                            guard settings.plusActive || StudyPlanOfferPolicy.offersEnabled ||
+                                !ex.items.contains(where: { $0.type == .freeWrite }) else { return }
                             launchSession(scopeType: "practice", targetId: ex.id, scope: scope)
                         } label: {
                             HStack(spacing: 12) {
@@ -1063,7 +1065,7 @@ private struct GrammarTopicLessonRoute: View {
                             .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .buttonStyle(.adaptivePlain)
-                        .disabled(!canAct(scope))
+                        .disabled(!canAct(scope) || (locked && !StudyPlanOfferPolicy.offersEnabled))
                     }
                 }
 

@@ -459,25 +459,28 @@ struct WatchHubView: View {
                                 .padding(18)
                             }
 
-                            AppCard {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Label(settings.plusActive ? AppLanguage.localized("Sentence Dictation Drill") : AppLanguage.localized("Sentence Dictation Drill · Plus"), systemImage: "ear.and.waveform")
-                                        .font(.headline)
-                                    // Use the existing real, owner-fenced Listening flow. The
-                                    // legacy standalone drill synthesized a missing transcript/asset.
-                                    Text(AppLanguage.localized("Fill in Blank"))
-                                        .font(.subheadline)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                    Button(AppLanguage.localized("Study")) {
-                                        guard let renderedRoute, renderedRoute.segment == .listen,
-                                              beginCompanion(renderedRoute) else { return }
-                                        showSentenceDictation = true
+                            if settings.plusActive || StudyPlanOfferPolicy.offersEnabled {
+                                AppCard {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Label(AppLanguage.localized("Sentence Dictation Drill"), systemImage: "ear.and.waveform")
+                                            .font(.headline)
+                                        // Use the existing real, owner-fenced Listening flow. The
+                                        // legacy standalone drill synthesized a missing transcript/asset.
+                                        Text(AppLanguage.localized("Fill in Blank"))
+                                            .font(.subheadline)
+                                            .foregroundStyle(AppTheme.textSecondary)
+                                        Button(AppLanguage.localized("Study")) {
+                                            guard settings.plusActive || StudyPlanOfferPolicy.offersEnabled,
+                                                  let renderedRoute, renderedRoute.segment == .listen,
+                                                  beginCompanion(renderedRoute) else { return }
+                                            showSentenceDictation = true
+                                        }
+                                        .buttonStyle(.adaptiveBorderedProminent)
+                                        .disabled(renderedRoute == nil)
                                     }
-                                    .buttonStyle(.adaptiveBorderedProminent)
-                                    .disabled(renderedRoute == nil)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(18)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(18)
                             }
                         case .read:
                             AppCard {

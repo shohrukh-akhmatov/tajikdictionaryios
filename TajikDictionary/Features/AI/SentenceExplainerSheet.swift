@@ -298,7 +298,7 @@ struct SentenceExplainerSheet: View {
                             Text(AppLanguage.localized("Today's translation allowance is unavailable."))
                                 .font(.caption).foregroundStyle(AppTheme.textSecondary)
                         } else if blocked {
-                            StudyUpgrade("Unlock unlimited reader translations or try again tomorrow.")
+                            StudyUpgrade("Unlock unlimited reader translations or try again tomorrow.", hiddenMessage: AppLanguage.localized("Today’s translation limit is reached. Keep reading and try again tomorrow."))
                         } else if let tok = selectedToken {
                             AppCard(backgroundColor: AppTheme.accent.opacity(0.08)) {
                                 VStack(alignment: .leading, spacing: 8) {

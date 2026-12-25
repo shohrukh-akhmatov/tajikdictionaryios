@@ -9,6 +9,12 @@ struct SettingsExternalLinkScope: Equatable {
     let localeRevision: UUID
 }
 
+private struct SettingsPurchasePresentation: Identifiable, Equatable {
+    let scope: SettingsExternalLinkScope
+    let request: StudyUpgradePaywallRequest
+    var id: UUID { request.id }
+}
+
 struct SettingsExternalLinkRequest: Identifiable, Equatable {
     let id: UUID
     let scope: SettingsExternalLinkScope
@@ -205,7 +211,8 @@ struct SettingsView: View {
     @State private var classicVisit: UUID?
     @State private var classicRevision = UUID()
     @State private var showProfileSwitcher = false
-    @State private var showPlusSheet = false
+    @State private var purchasePresentation: SettingsPurchasePresentation?
+    private var showPlusSheet: Bool { purchasePresentation != nil }
     @State private var supportPayload: SupportEmailPayload?
     @State private var externalMountedOwner: WordGameMountedOwner?
     @State private var externalOwnerCaptured = false
@@ -488,6 +495,7 @@ struct SettingsView: View {
 
     private func retireExternalPendingActions() {
         externalLinkGate.retire()
+        purchasePresentation = nil
         parentLinkRequest = nil
         retirePrivacyAction()
         retireBackupPicker()
@@ -743,6 +751,26 @@ struct SettingsView: View {
         .disabled(privacyActionID != nil)
     }
 
+    @ViewBuilder
+    private func purchaseManagementSection(_ renderedScope: SettingsExternalLinkScope?) -> some View {
+        if let renderedScope, renderedScope.owner.kind == .adult {
+            Section {
+                Button {
+                    guard renderedScope == externalScope, backupForeground,
+                          !classicOtherPresentation else { return }
+                    retirePrivacyAction()
+                    let receipt = PaywallAdultReceipt(id: UUID(), owner: renderedScope.owner)
+                    purchasePresentation = .init(scope: renderedScope,
+                        request: .init(receipt: receipt, visit: renderedScope.visit))
+                } label: {
+                    Label(AppLanguage.localized(StudyPlanOfferPolicy.offersEnabled ? "Jahon plans" : "Restore purchases"),
+                          systemImage: StudyPlanOfferPolicy.offersEnabled ? "sparkles" : "arrow.clockwise")
+                }
+                .disabled(!backupForeground || classicOtherPresentation)
+            }
+        }
+    }
+
     private func backupSection(_ renderedBackupScope: SettingsBackupPickerScope?) -> some View {
         Section(AppLanguage.localized( "Backup & Transfer")) {
             HStack(spacing: 12) {
@@ -892,20 +920,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("Subscriptions & Support") {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(settings.studyPlan == .free ? AppLanguage.localized("Jahon plans") : settings.studyPlan.title).font(.body.weight(.medium))
-                            Text(AppLanguage.localized("Choose the study tools that fit your day. Core learning stays free.")).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button(settings.studyPlan != .free ? AppLanguage.localized("View") : AppLanguage.localized("Upgrade")) {
-                            retirePrivacyAction()
-                            showPlusSheet = true
-                        }
-                        .buttonStyle(.adaptiveBordered)
-                    }
-                }
+                purchaseManagementSection(renderedExternalScope)
 
                 Section(AppLanguage.localized("App language")) {
                     Picker(AppLanguage.localized("App language"), selection: externalLanguageBinding) {
@@ -991,6 +1006,7 @@ struct SettingsView: View {
             .onChange(of: backupScenePhase) { _, phase in
                 if phase != .active {
                     retirePendingClassicStudy()
+                    purchasePresentation = nil
                     retireReminderForThisVisit(showRetry: true)
                     retirePrivacyAction()
                 }
@@ -1001,6 +1017,7 @@ struct SettingsView: View {
                 // The process notification covers an inactive -> active cycle
                 // that a coalesced scene observation might otherwise miss.
                 retirePendingClassicStudy()
+                purchasePresentation = nil
                 retireReminderForThisVisit(showRetry: true)
                 retirePrivacyAction()
                 // No picker has been opened for export preparation; an
@@ -1052,8 +1069,12 @@ struct SettingsView: View {
             .sheet(item: $supportPayload) { payload in
                 SupportFeedbackSheet(payload: payload)
             }
-            .sheet(isPresented: $showPlusSheet) {
-                PlusPaywallSheetView()
+            .sheet(item: $purchasePresentation) { presented in
+                PlusPaywallSheetView(upgradeAdmission: .init(request: presented.request, parentCurrent: {
+                    purchasePresentation == presented && backupForeground &&
+                        presented.scope == externalScope
+                }))
+                .id(presented.id)
             }
         }
     }

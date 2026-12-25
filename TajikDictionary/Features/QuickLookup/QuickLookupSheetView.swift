@@ -239,10 +239,10 @@ struct QuickLookupSheetView: View {
                         ContentUnavailableView(AppLanguage.localized("Today's translation allowance is unavailable."), systemImage: "exclamationmark.triangle")
                     } else if blocked && !settings.plusActive {
                         if readerPublicReadOnly {
-                            Text(AppLanguage.localized("You’ve used today’s 20 translations. Read on for free or unlock unlimited taps."))
+                            Text(AppLanguage.localized("Today’s translation limit is reached. Keep reading and try again tomorrow."))
                                 .foregroundStyle(AppTheme.textSecondary)
                         } else {
-                            StudyUpgrade("You’ve used today’s 20 translations. Read on for free or unlock unlimited taps.")
+                            StudyUpgrade("You’ve used today’s 20 translations. Read on for free or unlock unlimited taps.", hiddenMessage: AppLanguage.localized("Today’s translation limit is reached. Keep reading and try again tomorrow."))
                         }
                     } else if isLoading {
                         ProgressView()

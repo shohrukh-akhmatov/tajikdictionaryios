@@ -33,6 +33,23 @@ final class LaunchPlanTests: XCTestCase {
     }
 
     @MainActor
+    func testHiddenOfferPolicyAndFuturePlusOnlyCatalog() {
+        XCTAssertFalse(StudyPlanOfferPolicy.offersEnabled)
+        XCTAssertTrue(StudyPlanOfferPolicy.offeredProducts().isEmpty)
+        XCTAssertEqual(StudyPlanOfferPolicy.offeredProducts(enabled: true), [.monthly, .yearly])
+        for product in PlusProductId.allCases {
+            XCTAssertFalse(StudyPlanOfferPolicy.permitsNewPurchase(product))
+            XCTAssertFalse(StoreKitManager.shared.canPurchase(product, in: .free, adsRemoved: false))
+            XCTAssertEqual(StudyPlanOfferPolicy.permitsNewPurchase(product, enabled: true),
+                           product == .monthly || product == .yearly)
+        }
+        XCTAssertEqual(PlusProductId(rawValue: "jahon_pro_monthly")?.plan, .pro)
+        XCTAssertEqual(PlusProductId(rawValue: "zabonomuz_plus_family")?.plan, .pro)
+        XCTAssertEqual(PlusProductId(rawValue: "zabonomuz_plus_monthly")?.plan, .plus)
+        XCTAssertEqual(PlusProductId(rawValue: "jahon_adfree_yearly")?.plan, .adFree)
+    }
+
+    @MainActor
     func testUpgradeExpirationAndLegacyEntitlements() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

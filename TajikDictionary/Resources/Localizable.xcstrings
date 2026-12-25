@@ -1,6 +1,122 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "This feature is not available right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This feature is not available right now."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эта функция пока недоступна."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ин имконият ҳоло дастрас нест."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu imkoniyat hozircha mavjud emas."
+          }
+        }
+      }
+    },
+    "Daily sentence check limit reached. Try again tomorrow.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily sentence check limit reached. Try again tomorrow."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дневной лимит проверки предложений исчерпан. Попробуйте завтра."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Меъёри ҳаррӯзаи санҷиши ҷумлаҳо ба охир расид. Пагоҳ боз кӯшиш кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunlik gap tekshiruvi limiti tugadi. Ertaga yana urinib ko‘ring."
+          }
+        }
+      }
+    },
+    "Daily writing feedback limit reached. Keep drafting and try again tomorrow.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily writing feedback limit reached. Keep drafting and try again tomorrow."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дневной лимит проверки письма исчерпан. Продолжайте писать и попробуйте завтра."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Меъёри ҳаррӯзаи санҷиши навиштор ба охир расид. Навиштанро идома диҳед ва пагоҳ боз кӯшиш кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kunlik yozuv tekshiruvi limiti tugadi. Yozishni davom ettiring va ertaga yana urinib ko‘ring."
+          }
+        }
+      }
+    },
+    "Today’s translation limit is reached. Keep reading and try again tomorrow.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today’s translation limit is reached. Keep reading and try again tomorrow."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дневной лимит переводов исчерпан. Продолжайте читать и попробуйте завтра."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Меъёри тарҷумаҳои имрӯза ба охир расид. Хонданро идома диҳед ва пагоҳ боз кӯшиш кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bugungi tarjima limiti tugadi. O‘qishni davom ettiring va ertaga yana urinib ko‘ring."
+          }
+        }
+      }
+    },
     "Export is too large. Narrow the list or use the local backup in Settings.": {
       "extractionState": "manual",
       "localizations": {

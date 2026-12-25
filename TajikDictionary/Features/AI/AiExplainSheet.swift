@@ -260,7 +260,7 @@ struct AiExplainSheet: View {
         Picker("Action", selection: Binding(
             get: { selectedAction },
             set: { next in
-                guard selectedAction != next else { return }
+                guard selectedAction != next, next != "roleplay" || settings.plusActive || StudyPlanOfferPolicy.offersEnabled else { return }
                 // Retire synchronously, including action-away-and-back
                 // before SwiftUI publishes an onChange callback.
                 retireRoleplay(clearPrivate: true)
@@ -277,7 +277,9 @@ struct AiExplainSheet: View {
             Text(AppLanguage.localized("Explain simply")).tag("explain")
             Text(AppLanguage.localized("Compare words")).tag("compare")
             Text(AppLanguage.localized("Check my sentence")).tag("correct")
-            Text(AppLanguage.localized("Written Role-play")).tag("roleplay")
+            if settings.plusActive || StudyPlanOfferPolicy.offersEnabled || selectedAction == "roleplay" {
+                Text(AppLanguage.localized("Written Role-play")).tag("roleplay")
+            }
         }
         .pickerStyle(.menu)
     }

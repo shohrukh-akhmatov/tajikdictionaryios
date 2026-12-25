@@ -154,10 +154,12 @@ struct StudyUpgrade: View {
     @State private var visible = false
     let message: LocalizedStringKey
     let pro: Bool
+    let hiddenMessage: String?
 
-    init(_ message: LocalizedStringKey, pro: Bool = false) {
+    init(_ message: LocalizedStringKey, pro: Bool = false, hiddenMessage: String? = nil) {
         self.message = message
         self.pro = pro
+        self.hiddenMessage = hiddenMessage
     }
 
     @MainActor
@@ -175,7 +177,7 @@ struct StudyUpgrade: View {
 
     @MainActor
     private func parentCurrent(_ request: StudyUpgradePaywallRequest) -> Bool {
-        visible && interactive && presentation == request && visit.permits(request, observedOwner: observedOwner)
+        StudyPlanOfferPolicy.offersEnabled && !pro && visible && interactive && presentation == request && visit.permits(request, observedOwner: observedOwner)
     }
 
     @MainActor
@@ -196,16 +198,24 @@ struct StudyUpgrade: View {
     }
 
     var body: some View {
+        if StudyPlanOfferPolicy.offersEnabled && !pro {
+            offerBody
+        } else {
+            Text(hiddenMessage ?? AppLanguage.localized("This feature is not available right now."))
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var offerBody: some View {
         let renderedOwner = observedOwner
         let renderedToken = visit.token
-        VStack(alignment: .leading, spacing: 12) {
-            Label(pro ? AppLanguage.localized("Jahon Pro") : AppLanguage.localized("Jahon Plus"),
-                  systemImage: pro ? "person.2.fill" : "sparkles")
+        return VStack(alignment: .leading, spacing: 12) {
+            Label(AppLanguage.localized("Jahon Plus"), systemImage: "sparkles")
                 .font(.headline)
                 .foregroundStyle(AppTheme.accent)
-            Text(pro
-                 ? AppLanguage.localized("Everything in Plus, with separate space for each learner.")
-                 : AppLanguage.localized("For a learner who wants more room to practice."))
+            Text(AppLanguage.localized("For a learner who wants more room to practice."))
                 .font(.headline)
                 .foregroundStyle(AppTheme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -216,7 +226,7 @@ struct StudyUpgrade: View {
             if visible, interactive,
                visit.permitsButton(renderedOwner: renderedOwner, renderedToken: renderedToken, observedOwner: renderedOwner) {
                 Button {
-                    guard visible, interactive, presentation == nil,
+                    guard StudyPlanOfferPolicy.offersEnabled, !pro, visible, interactive, presentation == nil,
                           let request = visit.open(renderedOwner: renderedOwner, renderedToken: renderedToken,
                                                    observedOwner: observedOwner) else { return }
                     presentation = request
