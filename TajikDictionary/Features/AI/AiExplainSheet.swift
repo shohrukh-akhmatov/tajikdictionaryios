@@ -53,6 +53,59 @@ struct AiFeedbackUnavailableReceipt: Equatable {
     }
 }
 
+/// Exact local role-play authority. Entitlement activation distinguishes
+/// Plus -> Free -> Plus from an unchanged paid visit.
+struct AiRoleplayAccess: Equatable {
+    let owner: EntryDetailActionReceipt
+    let plan: StudyPlan
+    let entitlementActivation: UUID
+}
+
+struct AiRoleplaySnapshot: Equatable {
+    let access: AiRoleplayAccess
+    let visit: UUID
+    let scenario: String
+    let completedTurn: Int
+    let draftRevision: UUID
+    let draftBytes: [UInt8]
+}
+
+struct AiRoleplayRequest: Equatable {
+    let id = UUID()
+    let snapshot: AiRoleplaySnapshot
+
+    func permits(current: AiRoleplaySnapshot?, active: Self?, cancelled: Bool) -> Bool {
+        !cancelled && current == snapshot && active == self
+    }
+}
+
+/// Retiring UI authority never releases still-running native analysis.
+struct AiRoleplayWorkGate {
+    enum Completion: Equatable { case wrongDrain, retired, rejected, accepted }
+    private(set) var active: AiRoleplayRequest?
+    private(set) var draining: UUID?
+
+    mutating func begin(_ snapshot: AiRoleplaySnapshot) -> AiRoleplayRequest? {
+        guard active == nil, draining == nil else { return nil }
+        let request = AiRoleplayRequest(snapshot: snapshot)
+        active = request
+        draining = request.id
+        return request
+    }
+
+    mutating func retire() { active = nil }
+
+    mutating func finish(_ request: AiRoleplayRequest, current: AiRoleplaySnapshot?,
+                         cancelled: Bool) -> Completion {
+        guard draining == request.id else { return .wrongDrain }
+        draining = nil
+        guard active == request else { return .retired }
+        let accepted = request.permits(current: current, active: active, cancelled: cancelled)
+        active = nil
+        return accepted ? .accepted : .rejected
+    }
+}
+
 @MainActor
 struct AiExplainSheet: View {
     let detail: EntryDetail
@@ -73,6 +126,11 @@ struct AiExplainSheet: View {
     @State private var scenario = "cafe"
     @State private var turnIndex = 0
     @State private var roleplayInput = ""
+    @State private var roleplayAccess: AiRoleplayAccess?
+    @State private var roleplayVisit: UUID?
+    @State private var roleplayDraftRevision = UUID()
+    @State private var roleplayWork = AiRoleplayWorkGate()
+    @State private var roleplayTask: Task<Void, Never>?
 
     private static let scenarios: [(id: String, label: String.LocalizationValue)] = [
         ("cafe", "Café"),
@@ -137,8 +195,31 @@ struct AiExplainSheet: View {
                 settings: settings, context: modelContext, mountedOrigin: mountedOrigin,
                 routeEntryID: detail.entry.id, routeVisitID: visit
             )
+            resumeRoleplay()
+        }
+        .onChange(of: currentReportOwner) { _, observed in
+            if let originalReportOwner, observed != originalReportOwner {
+                retireRoleplay(clearPrivate: true)
+            }
+        }
+        .onChange(of: settings.writingAccessActivation) { _, _ in
+            if selectedAction == "roleplay" {
+                retireRoleplay(clearPrivate: true)
+                resumeRoleplay()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { resumeRoleplay() }
+            else { retireRoleplay(clearPrivate: false) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            retireRoleplay(clearPrivate: false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            resumeRoleplay()
         }
         .onDisappear {
+            retireRoleplay(clearPrivate: true)
             reportVisit = nil
             originalReportOwner = nil
             unavailableNotice = nil
@@ -147,37 +228,36 @@ struct AiExplainSheet: View {
 
     @ViewBuilder
     private var actionPicker: some View {
-        Picker("Action", selection: $selectedAction) {
+        Picker("Action", selection: Binding(
+            get: { selectedAction },
+            set: { next in
+                guard selectedAction != next else { return }
+                // Retire synchronously, including action-away-and-back
+                // before SwiftUI publishes an onChange callback.
+                retireRoleplay(clearPrivate: true)
+                selectedAction = next
+                response = nil
+                unavailableNotice = nil
+                if next == "explain" {
+                    Task { await runQuery("explain") }
+                } else if next == "roleplay" {
+                    resumeRoleplay()
+                }
+            }
+        )) {
             Text(AppLanguage.localized("Explain simply")).tag("explain")
             Text(AppLanguage.localized("Compare words")).tag("compare")
             Text(AppLanguage.localized("Check my sentence")).tag("correct")
             Text(AppLanguage.localized("Written Role-play")).tag("roleplay")
         }
         .pickerStyle(.menu)
-        .onChange(of: settings.studyPlan) { _, plan in
-            if selectedAction == "roleplay" {
-                response = nil
-                if plan >= .plus { Task { await runQuery("roleplay") } }
-            }
-        }
-        .onChange(of: selectedAction) { _, next in
-            response = nil
-            unavailableNotice = nil
-            if next == "explain" {
-                Task { await runQuery("explain") }
-            } else if next == "roleplay" && settings.plusActive {
-                turnIndex = 0
-                roleplayInput = ""
-                Task { await runQuery("roleplay") }
-            }
-        }
     }
 
     @ViewBuilder
     private var roleplaySection: some View {
         if selectedAction == "roleplay" && !settings.plusActive {
             StudyUpgrade("Unlock written role-play to practise everyday conversations.")
-        } else if selectedAction == "roleplay" {
+        } else if selectedAction == "roleplay", let rendered = currentRoleplaySnapshot {
             VStack(alignment: .leading, spacing: 8) {
                 Text(AppLanguage.localized("Written contextual production practice"))
                     .font(.caption2)
@@ -187,10 +267,7 @@ struct AiExplainSheet: View {
                         ForEach(Self.scenarios, id: \.id) { item in
                             let active = scenario == item.id
                             Button {
-                                scenario = item.id
-                                turnIndex = 0
-                                roleplayInput = ""
-                                Task { await runQuery("roleplay") }
+                                chooseRoleplayScenario(item.id, rendered: rendered)
                             } label: {
                                 Text(AppLanguage.localized(item.label))
                                     .font(.caption.weight(.semibold))
@@ -207,17 +284,29 @@ struct AiExplainSheet: View {
                     }
                 }
                 HStack {
-                    TextField(AppLanguage.localized("Your reply…"), text: $roleplayInput, axis: .vertical)
+                    TextField(AppLanguage.localized("Your reply…"), text: Binding(
+                        get: { roleplayControlsAreCurrent(rendered) ? roleplayInput : "" },
+                        set: { editRoleplayDraft($0, rendered: rendered) }
+                    ), axis: .vertical)
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(1...3)
-                    Button(AppLanguage.localized("Send")) {
-                        turnIndex += 1
-                        Task { await runQuery("roleplay") }
+                    Button {
+                        sendRoleplayReply(rendered)
+                    } label: {
+                        if roleplayWork.draining != nil {
+                            ProgressView().controlSize(.small)
+                                .accessibilityLabel(AppLanguage.localized("Thinking with dictionary facts…"))
+                        } else {
+                            Text(AppLanguage.localized("Send"))
+                        }
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
-                    .disabled(roleplayInput.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
+                    .disabled(roleplayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || roleplayWork.draining != nil)
                 }
             }
+        } else if selectedAction == "roleplay" {
+            Text(AppLanguage.localized("Close this screen and try again."))
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -240,7 +329,7 @@ struct AiExplainSheet: View {
 
     @ViewBuilder
     private var responseSection: some View {
-        if (response != nil || isLoading) && (selectedAction != "roleplay" || settings.plusActive) {
+        if (response != nil || isLoading) && (selectedAction != "roleplay" || currentRoleplaySnapshot != nil) {
             AppCard(backgroundColor: AppTheme.cardSubtle) {
                 VStack(alignment: .leading, spacing: 8) {
                     if isLoading {
@@ -289,13 +378,153 @@ struct AiExplainSheet: View {
         }
     }
 
+    private var currentRoleplayAccess: AiRoleplayAccess? {
+        guard let originalReportOwner, currentReportOwner == originalReportOwner,
+              settings.plusActive else { return nil }
+        return .init(owner: originalReportOwner, plan: settings.studyPlan,
+                     entitlementActivation: settings.writingAccessActivation)
+    }
+
+    private var currentRoleplaySnapshot: AiRoleplaySnapshot? {
+        guard selectedAction == "roleplay", reportForeground,
+              let access = roleplayAccess, access == currentRoleplayAccess,
+              let visit = roleplayVisit else { return nil }
+        return .init(access: access, visit: visit, scenario: scenario, completedTurn: turnIndex,
+                     draftRevision: roleplayDraftRevision, draftBytes: Array(roleplayInput.utf8))
+    }
+
+    /// Repeated keystrokes from the same text field are valid before a
+    /// re-render, but callbacks from an old scenario/visit/turn are not.
+    private func roleplayControlsAreCurrent(_ rendered: AiRoleplaySnapshot) -> Bool {
+        guard let current = currentRoleplaySnapshot else { return false }
+        return current.access == rendered.access && current.visit == rendered.visit &&
+            current.scenario == rendered.scenario && current.completedTurn == rendered.completedTurn
+    }
+
+    private func cancelRoleplayRequest() {
+        roleplayWork.retire()
+        // The worker may still be draining synchronous native grammar
+        // analysis. Do not release its exact drain token on cancellation.
+        roleplayTask?.cancel()
+        isLoading = false
+    }
+
+    private func retireRoleplay(clearPrivate: Bool) {
+        roleplayVisit = nil
+        cancelRoleplayRequest()
+        if clearPrivate {
+            roleplayAccess = nil
+            roleplayDraftRevision = UUID()
+            roleplayInput = ""
+            turnIndex = 0
+            scenario = "cafe"
+            if selectedAction == "roleplay" { response = nil }
+        }
+    }
+
+    private func resumeRoleplay() {
+        guard selectedAction == "roleplay", reportForeground,
+              let access = currentRoleplayAccess else { return }
+        if roleplayAccess != access {
+            retireRoleplay(clearPrivate: true)
+            roleplayAccess = access
+        }
+        if roleplayVisit == nil { roleplayVisit = UUID() }
+        if response == nil { showRoleplayPrompt() }
+    }
+
+    private var learnerGoal: String {
+        settings.aiMemoryEnabled ? (settings.learnerGoalTag.isEmpty ? "everyday" : settings.learnerGoalTag) : "general"
+    }
+
+    private func showRoleplayPrompt() {
+        guard currentRoleplaySnapshot != nil else { return }
+        // A turn-zero prompt needs no asynchronous writing analysis. This is
+        // the same offline fallback used by offlineStudyFeedback for nil input.
+        response = SupabaseSyncClient.offlineGroundedFallback(
+            action: "roleplay", headword: detail.entry.headword,
+            pos: detail.entry.pos?.label, translations: translations, example: firstExample,
+            baseLang: settings.appLanguage.rawValue, learnerLevel: settings.placementLevel?.rawValue ?? "A1",
+            learnerGoal: learnerGoal, userInput: nil, compareWith: nil, scenario: scenario,
+            targetLang: settings.studyMode.partner.rawValue
+        )
+    }
+
+    private func chooseRoleplayScenario(_ next: String, rendered: AiRoleplaySnapshot) {
+        guard roleplayControlsAreCurrent(rendered), next != scenario else { return }
+        cancelRoleplayRequest()
+        roleplayVisit = UUID()
+        roleplayDraftRevision = UUID()
+        scenario = next
+        turnIndex = 0
+        roleplayInput = ""
+        response = nil
+        showRoleplayPrompt()
+    }
+
+    private func editRoleplayDraft(_ value: String, rendered: AiRoleplaySnapshot) {
+        guard roleplayControlsAreCurrent(rendered),
+              !roleplayInput.utf8.elementsEqual(value.utf8) else { return }
+        // Exact draft ABA is retired synchronously, not by a deferred observer.
+        roleplayDraftRevision = UUID()
+        cancelRoleplayRequest()
+        roleplayInput = value
+    }
+
+    private func sendRoleplayReply(_ rendered: AiRoleplaySnapshot) {
+        guard currentRoleplaySnapshot == rendered,
+              !isLoading, rendered.completedTurn < Int.max else { return }
+        let submitted = String(decoding: rendered.draftBytes, as: UTF8.self)
+        guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let request = roleplayWork.begin(rendered) else { return }
+        isLoading = true
+        // Values are captured before suspension; only the exact current
+        // request may publish feedback or advance the committed turn.
+        let headword = detail.entry.headword
+        let pos = detail.entry.pos?.label
+        let verifiedTranslations = translations
+        let example = firstExample
+        let learnerLevel = settings.placementLevel?.rawValue ?? "A1"
+        let goal = learnerGoal
+        let baseLanguage = settings.appLanguage.rawValue
+        let targetLanguage = rendered.access.owner.studyMode.partner.rawValue
+        roleplayTask = Task { @MainActor in
+            guard request.permits(current: currentRoleplaySnapshot,
+                                  active: roleplayWork.active, cancelled: Task.isCancelled) else {
+                finishRoleplayReply(request, result: nil)
+                return
+            }
+            let result = await SupabaseSyncClient.shared.offlineStudyFeedback(
+                action: "roleplay", headword: headword, targetLang: targetLanguage,
+                baseLang: baseLanguage, pos: pos, translations: verifiedTranslations,
+                example: example, learnerLevel: learnerLevel, learnerGoal: goal,
+                userInput: submitted, scenario: rendered.scenario, turnIndex: rendered.completedTurn + 1
+            )
+            finishRoleplayReply(request, result: result)
+        }
+    }
+
+    private func finishRoleplayReply(_ request: AiRoleplayRequest, result: AiAssistantResponse?) {
+        // Release the exact worker only when it has returned. The pure gate
+        // separates drain ownership from authority to publish feedback.
+        let completion = roleplayWork.finish(request, current: currentRoleplaySnapshot,
+                                             cancelled: Task.isCancelled || result == nil)
+        guard completion != .wrongDrain else { return }
+        roleplayTask = nil
+        guard completion != .retired else { return }
+        isLoading = false
+        guard completion == .accepted, let result else { return }
+        response = result
+        turnIndex = request.snapshot.completedTurn + 1
+        roleplayDraftRevision = UUID()
+        roleplayInput = ""
+    }
+
     @MainActor
     private func runQuery(_ action: String) async {
-        guard action == selectedAction, action != "correct",
-              action != "roleplay" || settings.plusActive else { return }
+        guard action == selectedAction, action == "explain" || action == "compare" else { return }
         unavailableNotice = nil
-        let isRoleplay = action == "roleplay"
-        let goal = settings.aiMemoryEnabled ? (settings.learnerGoalTag.isEmpty ? "everyday" : settings.learnerGoalTag) : "general"
+        let goal = learnerGoal
         if action == "explain" || action == "compare" {
             response = SupabaseSyncClient.offlineGroundedFallback(
                 action: action,
@@ -317,24 +546,5 @@ struct AiExplainSheet: View {
             isLoading = false
             return
         }
-        isLoading = true
-        let result = await SupabaseSyncClient.shared.offlineStudyFeedback(
-            action: action,
-            headword: detail.entry.headword,
-            targetLang: isRoleplay ? settings.studyMode.partner.rawValue : detail.entry.language.rawValue,
-            baseLang: settings.appLanguage.rawValue,
-            pos: detail.entry.pos?.label,
-            translations: translations,
-            example: firstExample,
-            learnerLevel: settings.placementLevel?.rawValue ?? "A1",
-            learnerGoal: goal,
-            userInput: isRoleplay && turnIndex > 0 ? roleplayInput : nil,
-            compareWith: action == "compare" ? compareWith : nil,
-            scenario: isRoleplay ? scenario : nil,
-            turnIndex: isRoleplay ? turnIndex : 0
-        )
-        if selectedAction == action && settings.plusActive { response = result }
-        if isRoleplay { roleplayInput = "" }
-        isLoading = false
     }
 }
