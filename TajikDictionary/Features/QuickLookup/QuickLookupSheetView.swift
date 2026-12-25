@@ -312,6 +312,8 @@ struct QuickLookupSheetView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(AppLanguage.localized("Done")) {
+                        // Retire both possible request types before the sheet\u2019s dismissal transition.
+                        retireScopedLookup()
                         retireGlobalLookup()
                         dismiss()
                     }
