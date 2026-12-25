@@ -595,7 +595,7 @@ actor DictionaryRepository {
         let placeholders = orderedLangs.map { _ in "?" }.joined(separator: ",")
         let sql = """
         SELECT e.id, e.lang, e.headword, e.pos, e.search_key, e.frequency,
-               \(Self.previewColumn(entry: "e", limit: 4)) AS preview
+               \(Self.previewColumn(entry: "e", limit: 4, baseCode: mode.base.rawValue)) AS preview
         FROM entries e
         WHERE e.lang IN (\(placeholders))
           AND length(e.search_key) BETWEEN ? AND ?
