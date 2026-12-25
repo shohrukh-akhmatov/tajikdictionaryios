@@ -289,8 +289,10 @@ final class StudyAccessTests: XCTestCase {
         XCTAssertTrue(SentenceCheck.issues(in: "Yesterday I go to school").contains { $0.id == "yesterday_go" })
         XCTAssertTrue(SentenceCheck.issues(in: "Did she went home").contains { $0.id == "double_past_did" })
         XCTAssertTrue(SentenceCheck.issues(in: "He can goes").contains { $0.id == "modal_base" })
-        XCTAssertTrue(SentenceCheck.issues(in: "Does she go to school").isEmpty)
-        XCTAssertTrue(SentenceCheck.issues(in: "I went to school yesterday").isEmpty)
+        XCTAssertTrue(SentenceCheck.issues(in: "Does she go to school?").isEmpty)
+        XCTAssertTrue(SentenceCheck.issues(in: "I went to school yesterday.").isEmpty)
+        XCTAssertTrue(SentenceCheck.issues(in: "Does she go to school").contains { $0.id == "terminal_punct" })
+        XCTAssertTrue(SentenceCheck.issues(in: "I went to school yesterday").contains { $0.id == "terminal_punct" })
     }
 
     func testHarperCatchesGeneralGrammarSpellingAndJahonRules() {
@@ -298,7 +300,12 @@ final class StudyAccessTests: XCTestCase {
             $0.suggestion.lowercased().contains("a")
         })
         XCTAssertFalse(SentenceCheck.issues(in: "I went to the the park").isEmpty)
-        XCTAssertTrue(SentenceCheck.issues(in: "She has a beautifull house").contains {
+        let missingPunctuationAndSpelling = SentenceCheck.issues(in: "She has a beautifull house")
+        XCTAssertTrue(missingPunctuationAndSpelling.contains { $0.id == "terminal_punct" })
+        XCTAssertTrue(missingPunctuationAndSpelling.contains {
+            $0.suggestion.lowercased().contains("beautiful")
+        })
+        XCTAssertTrue(SentenceCheck.issues(in: "She has a beautifull house.").contains {
             $0.suggestion.lowercased().contains("beautiful")
         })
         XCTAssertTrue(SentenceCheck.issues(in: "Yesterday I eat bread").contains {

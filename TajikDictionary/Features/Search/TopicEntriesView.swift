@@ -306,8 +306,8 @@ struct TopicEntriesView: View {
                 let rowShape = UnevenRoundedRectangle(
                     topLeadingRadius: topRadius,
                     bottomLeadingRadius: bottomRadius,
-                    topTrailingRadius: topRadius,
                     bottomTrailingRadius: bottomRadius,
+                    topTrailingRadius: topRadius,
                     style: .continuous
                 )
                 VStack(alignment: .leading, spacing: 0) {

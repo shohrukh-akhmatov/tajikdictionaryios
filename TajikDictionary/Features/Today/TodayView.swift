@@ -449,7 +449,7 @@ struct TodayView: View {
     private func autoCaptureIds(for mode: DictionaryMode) -> [Int64] {
         TodayPriorityProjection.lookupSuggestions(
             history: history.map { (entryId: $0.entryId, lang: $0.lang, lookupCount: $0.lookupCount) },
-            base: mode.base, existingFlashcardIds: Set(flashcards.map(\.entryId)),
+            base: mode.base, existingFlashcardIDs: Set(flashcards.map(\.entryId)),
             autoLearnAll: settings.autoLearnAllLookups
         )
     }

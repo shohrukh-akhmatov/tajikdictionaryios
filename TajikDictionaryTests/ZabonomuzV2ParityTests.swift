@@ -460,12 +460,12 @@ final class ZabonomuzV2ParityTests: XCTestCase {
         let store = SettingsStore(defaults: defaults)
         let rawPlan = "  After dinner, I will review 5 words  "
         defaults.set(rawPlan, forKey: "if_then_plan_v2")
-        let profile = store.activeProfile
-        let scopedPlan = SettingsStore.IfThenPlanRecord(profileID: profile.id, createdAtMs: profile.createdAtMs,
+        let activeProfile = store.activeProfile
+        let scopedPlan = SettingsStore.IfThenPlanRecord(profileID: activeProfile.id, createdAtMs: activeProfile.createdAtMs,
                                                          revision: UUID(), text: rawPlan)
         let planData = try JSONEncoder().encode(scopedPlan)
         let plan = try XCTUnwrap(SettingsStore.IfThenPlanPreimage.capture(rawObject: planData,
-            profileID: profile.id, createdAtMs: profile.createdAtMs))
+            profileID: activeProfile.id, createdAtMs: activeProfile.createdAtMs))
         XCTAssertEqual(plan.text, rawPlan)
         XCTAssertEqual(plan.displayText, "After dinner, I will review 5 words")
         XCTAssertEqual(defaults.string(forKey: "if_then_plan_v2"), rawPlan)

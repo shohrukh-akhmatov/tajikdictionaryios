@@ -200,6 +200,10 @@ struct SettingsView: View {
     @State private var backupMessage: SettingsBackupPickerMessage?
     @Environment(\.savedWordProfileOrigin) private var wordGameOrigin
     @State private var placementLaunch: SettingsStore.PracticeCheckLaunchReceipt?
+    @State private var classicLaunch: StudyClassicLaunchReceipt?
+    @State private var classicMountedID: UUID?
+    @State private var classicVisit: UUID?
+    @State private var classicRevision = UUID()
     @State private var showProfileSwitcher = false
     @State private var showPlusSheet = false
     @State private var supportPayload: SupportEmailPayload?
@@ -561,12 +565,301 @@ struct SettingsView: View {
         }
     }
 
+    private var classicOrigin: WordGameLaunchOrigin? {
+        guard let captured = StudyClassicMountAdmission.capture(settings: settings, context: modelContext,
+                                                                origin: wordGameOrigin),
+              captured.owner == externalMountedOwner else { return nil }
+        return captured
+    }
+
+    private var classicOtherPresentation: Bool {
+        placementLaunch != nil || showProfileSwitcher || showPlusSheet || supportPayload != nil ||
+            parentLinkRequest != nil || privacyActionID != nil || privacyMessage != nil || backupGate.isBusy
+    }
+
+    private var renderedClassicReceipt: StudyClassicLaunchReceipt? {
+        guard classicLaunch == nil, backupForeground, !classicOtherPresentation,
+              let visit = classicVisit, let origin = classicOrigin, let repository else { return nil }
+        return .init(origin: origin, repositoryID: ObjectIdentifier(repository), parentVisit: visit,
+                     sourceRevision: classicRevision, source: .smartMix)
+    }
+
+    private func openClassicStudy(_ receipt: StudyClassicLaunchReceipt?) {
+        guard classicLaunch == nil, let receipt,
+              receipt.admitsTap(parentVisit: classicVisit, sourceRevision: classicRevision,
+                                source: .smartMix, origin: classicOrigin,
+                                repositoryID: repository.map { ObjectIdentifier($0) },
+                                foreground: backupForeground, optionsVisible: classicVisit != nil,
+                                otherPresentation: classicOtherPresentation) else { return }
+        classicMountedID = nil
+        classicLaunch = receipt
+    }
+
+    private func admitClassicStudyMount(_ receipt: StudyClassicLaunchReceipt) -> Bool {
+        // Normal navigation retires the parent visit. Only the exact pending handoff
+        // can be consumed, and the original learner/session/mode/repository must still match.
+        guard receipt.admitsInitialMount(pending: classicLaunch, mountedID: classicMountedID,
+                                        sourceRevision: classicRevision, source: .smartMix,
+                                        origin: classicOrigin, repositoryID: repository.map { ObjectIdentifier($0) },
+                                        foreground: backupForeground, optionsVisible: true,
+                                        otherPresentation: classicOtherPresentation) else { return false }
+        classicMountedID = receipt.id
+        return true
+    }
+
+    private func retirePendingClassicStudy() {
+        classicRevision = UUID()
+        if classicMountedID == nil { classicLaunch = nil }
+    }
+
+    private func learningSection(_ renderedReminderScope: AmbientReminderPermissionScope?,
+                                 placement renderedPlacement: SettingsStore.PracticeCheckLaunchReceipt?,
+                                 classic renderedClassic: StudyClassicLaunchReceipt?) -> some View {
+        Section(AppLanguage.localized( "Learning")) {
+            learningProfileAndGoals()
+            learningReminderRows(renderedReminderScope)
+            learningNavigationRows(renderedPlacement, classic: renderedClassic)
+        }
+    }
+
+    @ViewBuilder
+    private func learningProfileAndGoals() -> some View {
+        @Bindable var settings = settings
+        Button {
+            retirePrivacyAction()
+            showProfileSwitcher = true
+        } label: {
+            HStack(spacing: 12) {
+                ProfileAvatarCircle(
+                    avatar: settings.activeProfile.avatar,
+                    colorHex: settings.activeProfile.colorHex,
+                    size: 34,
+                    fontSize: 17
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(settings.activeProfile.localizedDisplayName)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text(AppLanguage.localized( "\(min(settings.profiles.count, settings.studyPlan.profileLimit)) / \(settings.studyPlan.profileLimit) profiles"))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        if settings.studyPlan == .pro && settings.profiles.count >= 2 {
+            Toggle(AppLanguage.localized( "Ask “Who's learning?” on Learn tab"), isOn: $settings.askWhoIsLearning)
+        }
+
+        Picker(AppLanguage.localized( "Daily word goal"), selection: $settings.dailyGoal) {
+            ForEach(SettingsStore.dailyGoalOptions(current: settings.dailyGoal), id: \.self) { goal in
+                Text("\(goal)").tag(goal)
+            }
+        }
+        .pickerStyle(.menu)
+
+        Picker(AppLanguage.localized("Weekly goal (days/week)"), selection: $settings.weeklyGoalDays) {
+            ForEach([2, 3, 5, 7], id: \.self) { days in
+                Text("\(days)").tag(days)
+            }
+        }
+        .pickerStyle(.segmented)
+
+        Toggle(AppLanguage.localized("Auto-learn every lookup"), isOn: $settings.autoLearnAllLookups)
+    }
+
+    @ViewBuilder
+    private func learningReminderRows(_ renderedReminderScope: AmbientReminderPermissionScope?) -> some View {
+        @Bindable var settings = settings
+        Toggle(AppLanguage.localized("Practice reminders"), isOn: Binding(
+            get: { settings.notificationsEnabled },
+            set: { changeReminder($0, rendered: renderedReminderScope) }
+        ))
+        .disabled(renderedReminderScope == nil || !reminderForeground ||
+                  (!settings.notificationsEnabled && settings.reminderPermissionGate.outstanding != nil))
+        if let request = settings.reminderPermissionGate.authorizedRequest,
+           request.scope == renderedReminderScope {
+            HStack {
+                ProgressView()
+                Spacer()
+                Button(AppLanguage.localized("Cancel")) {
+                    changeReminder(false, rendered: renderedReminderScope)
+                }
+                .disabled(!reminderForeground)
+            }
+        }
+        if settings.reminderPermissionUnconfirmed, renderedReminderScope != nil {
+            Text(AppLanguage.localized("Reminder permission could not be confirmed. Check notification settings and try again."))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        if settings.notificationsEnabled {
+            Picker(AppLanguage.localized("When works best for practice?"), selection: $settings.routineAnchor) {
+                ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
+                    Text(SettingsRoutineAnchorLabel.display(anchor)).tag(anchor)
+                }
+            }
+            Toggle(AppLanguage.localized("Hide meaning on lock screen"), isOn: $settings.lockScreenPrivate)
+        }
+    }
+
+    @ViewBuilder
+    private func learningNavigationRows(_ renderedPlacement: SettingsStore.PracticeCheckLaunchReceipt?,
+                                        classic renderedClassic: StudyClassicLaunchReceipt?) -> some View {
+        Button {
+            guard placementLaunch == nil, let renderedPlacement,
+                  settings.isCurrentPracticeCheckLaunch(renderedPlacement, owningContext: modelContext,
+                                                        mountedOrigin: wordGameOrigin) else { return }
+            retirePrivacyAction()
+            placementLaunch = renderedPlacement
+        } label: {
+            LabeledContent(
+                AppLanguage.localized( "Level Test"),
+                value: settings.placementLevel.map { "\($0.rawValue) · \($0.title)" } ?? AppLanguage.localized( "Not taken")
+            )
+        }
+        .disabled(renderedPlacement == nil)
+
+        Button {
+            openClassicStudy(renderedClassic)
+        } label: {
+            HStack {
+                Label(AppLanguage.localized( "Flashcards"), systemImage: "graduationcap")
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .disabled(renderedClassic == nil)
+        NavigationLink {
+            GrammarGuideView()
+        } label: {
+            Label(AppLanguage.localized( "Tajik Alphabet & Grammar"), systemImage: "text.book.closed")
+        }
+        .disabled(privacyActionID != nil)
+    }
+
+    private func backupSection(_ renderedBackupScope: SettingsBackupPickerScope?) -> some View {
+        Section(AppLanguage.localized( "Backup & Transfer")) {
+            HStack(spacing: 12) {
+                Image(systemName: "icloud.and.arrow.up")
+                    .foregroundStyle(AppTheme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(AppLanguage.localized( "Local backup"))
+                        .font(.subheadline.weight(.semibold))
+                    Text(AppLanguage.localized("Choose where to save a JSON file. Automatic cloud backup is unavailable."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Button {
+                beginBackup(.export, rendered: renderedBackupScope)
+            } label: {
+                Label(AppLanguage.localized( "Export profiles as JSON"), systemImage: "square.and.arrow.up")
+            }
+            .disabled(backupGate.isBusy)
+
+            Button {
+                beginBackup(.inspect, rendered: renderedBackupScope)
+            } label: {
+                Label(AppLanguage.localized( "Check backup file"), systemImage: "square.and.arrow.down")
+            }
+            .disabled(backupGate.isBusy)
+
+            if renderedBackupScope == nil {
+                Text(AppLanguage.localized("Saved data unavailable"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let backupMessage, backupMessage.scope == backupScope {
+                Text(backupMessage.text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        .disabled(renderedBackupScope == nil || !backupForeground)
+    }
+
+    private func aboutSection(_ renderedExternalScope: SettingsExternalLinkScope?) -> some View {
+        Section(AppLanguage.localized( "About")) {
+            LabeledContent(AppLanguage.localized( "App"), value: "\(BrandConfig.appDisplayName) \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")")
+            LabeledContent(AppLanguage.localized( "Dictionary version"), value: info?.dataVersion ?? "…")
+            if let formatted = DictionaryStatsFormatter.formatLines(from: info?.stats) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(AppLanguage.localized( "Offline word counts"))
+                    Text(formatted.languagesLine)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let extrasLine = formatted.extrasLine {
+                        Text(extrasLine)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            #if DEBUG
+            LabeledContent(AppLanguage.localized("Advertisement"),
+                           value: AdsManager.shared.localizedDiagnosticStatus())
+            #endif
+            Button {
+                retirePrivacyAction()
+                let diagnostics = SupportDiagnostics.buildSummary(extraContext: [
+                    ("App language", settings.appLanguage.rawValue),
+                    ("Dictionary mode", settings.mode.title),
+                    ("Production ads enabled", AdConfig.isEnabled ? "true" : "false"),
+                    ("Banner dispatch allowed by build", AdConfig.canLoadBanners ? "true" : "false"),
+                    ("Ads startup status", AdsManager.shared.diagnosticCode),
+                ])
+                supportPayload = SupportEmailPayload(
+                    subject: "\(BrandConfig.appDisplayName) Feedback",
+                    initialNote: "",
+                    diagnostics: diagnostics
+                )
+            } label: {
+                Label(AppLanguage.localized("Report a mistake / Suggest a word"), systemImage: "envelope")
+            }
+            externalLinkButton(.website, title: AppLanguage.localized( "Website"),
+                               symbol: "globe", scope: renderedExternalScope)
+            externalLinkButton(.support, title: AppLanguage.localized( "Support"),
+                               symbol: "questionmark.circle", scope: renderedExternalScope)
+            externalLinkButton(.privacyPolicy, title: AppLanguage.localized( "Privacy Policy"),
+                               symbol: "hand.raised.square", scope: renderedExternalScope)
+            externalLinkButton(.termsOfUse, title: AppLanguage.localized( "Terms of Use"),
+                               symbol: "doc.text", scope: renderedExternalScope)
+            Text(AppLanguage.localized("Frequency data: Leipzig Corpora Collection (CC BY 4.0) & OpenSubtitles 2018"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            if SettingsExternalLinkGate.permitsAdsPrivacy(renderedExternalScope, current: externalScope,
+                sdkChild: AdsManager.shared.isChildProfileActive) {
+                Button {
+                    presentAdsPrivacy(renderedExternalScope)
+                } label: {
+                    Label(AppLanguage.localized( "Privacy settings"), systemImage: "hand.raised")
+                }
+                .disabled(privacyActionID != nil)
+                if privacyActionID != nil {
+                    HStack {
+                        ProgressView()
+                        Spacer()
+                        Button(AppLanguage.localized("Cancel")) { retirePrivacyAction() }
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         @Bindable var settings = settings
         let renderedExternalScope = externalScope
         let renderedBackupScope = backupScope
         let renderedReminderScope = reminderScope
         let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext, mountedOrigin: wordGameOrigin)
+        let renderedClassic = renderedClassicReceipt
         NavigationStack {
             Form {
                 Section("Immersion Mode") {
@@ -643,216 +936,11 @@ struct SettingsView: View {
                     Toggle(AppLanguage.localized( "Slow speech (0.75×)"), isOn: $settings.slowSpeech)
                 }
 
-                Section(AppLanguage.localized( "Learning")) {
-                    Button {
-                        retirePrivacyAction()
-                        showProfileSwitcher = true
-                    } label: {
-                        HStack(spacing: 12) {
-                            ProfileAvatarCircle(
-                                avatar: settings.activeProfile.avatar,
-                                colorHex: settings.activeProfile.colorHex,
-                                size: 34,
-                                fontSize: 17
-                            )
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(settings.activeProfile.localizedDisplayName)
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(AppTheme.textPrimary)
-                                Text(AppLanguage.localized( "\(min(settings.profiles.count, settings.studyPlan.profileLimit)) / \(settings.studyPlan.profileLimit) profiles"))
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.textSecondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                learningSection(renderedReminderScope, placement: renderedPlacement, classic: renderedClassic)
 
-                    if settings.studyPlan == .pro && settings.profiles.count >= 2 {
-                        Toggle(AppLanguage.localized( "Ask “Who's learning?” on Learn tab"), isOn: $settings.askWhoIsLearning)
-                    }
+                backupSection(renderedBackupScope)
 
-                    Picker(AppLanguage.localized( "Daily word goal"), selection: $settings.dailyGoal) {
-                        ForEach(SettingsStore.dailyGoalOptions(current: settings.dailyGoal), id: \.self) { goal in
-                            Text("\(goal)").tag(goal)
-                        }
-                    }
-                    .pickerStyle(.menu)
-
-                    Picker(AppLanguage.localized("Weekly goal (days/week)"), selection: $settings.weeklyGoalDays) {
-                        ForEach([2, 3, 5, 7], id: \.self) { days in
-                            Text("\(days)").tag(days)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Toggle(AppLanguage.localized("Auto-learn every lookup"), isOn: $settings.autoLearnAllLookups)
-                    Toggle(AppLanguage.localized("Practice reminders"), isOn: Binding(
-                        get: { settings.notificationsEnabled },
-                        set: { changeReminder($0, rendered: renderedReminderScope) }
-                    ))
-                    .disabled(renderedReminderScope == nil || !reminderForeground ||
-                              (!settings.notificationsEnabled && settings.reminderPermissionGate.outstanding != nil))
-                    if let request = settings.reminderPermissionGate.authorizedRequest,
-                       request.scope == renderedReminderScope {
-                        HStack {
-                            ProgressView()
-                            Spacer()
-                            Button(AppLanguage.localized("Cancel")) {
-                                changeReminder(false, rendered: renderedReminderScope)
-                            }
-                            .disabled(!reminderForeground)
-                        }
-                    }
-                    if settings.reminderPermissionUnconfirmed, renderedReminderScope != nil {
-                        Text(AppLanguage.localized("Reminder permission could not be confirmed. Check notification settings and try again."))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    if settings.notificationsEnabled {
-                        Picker(AppLanguage.localized("When works best for practice?"), selection: $settings.routineAnchor) {
-                            ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
-                                Text(SettingsRoutineAnchorLabel.display(anchor)).tag(anchor)
-                            }
-                        }
-                        Toggle(AppLanguage.localized("Hide meaning on lock screen"), isOn: $settings.lockScreenPrivate)
-                    }
-
-                    Button {
-                        guard placementLaunch == nil, let renderedPlacement,
-                              settings.isCurrentPracticeCheckLaunch(renderedPlacement, owningContext: modelContext,
-                                                                    mountedOrigin: wordGameOrigin) else { return }
-                        retirePrivacyAction()
-                        placementLaunch = renderedPlacement
-                    } label: {
-                        LabeledContent(
-                            AppLanguage.localized( "Level Test"),
-                            value: settings.placementLevel.map { "\($0.rawValue) · \($0.title)" } ?? AppLanguage.localized( "Not taken")
-                        )
-                    }
-                    .disabled(renderedPlacement == nil)
-
-                    NavigationLink {
-                        StudyView()
-                    } label: {
-                        Label(AppLanguage.localized( "Flashcards"), systemImage: "graduationcap")
-                    }
-                    .disabled(privacyActionID != nil)
-                    NavigationLink {
-                        GrammarGuideView()
-                    } label: {
-                        Label(AppLanguage.localized( "Tajik Alphabet & Grammar"), systemImage: "text.book.closed")
-                    }
-                    .disabled(privacyActionID != nil)
-                }
-
-                Section(AppLanguage.localized( "Backup & Transfer")) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "icloud.and.arrow.up")
-                            .foregroundStyle(AppTheme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(AppLanguage.localized( "Local backup"))
-                                .font(.subheadline.weight(.semibold))
-                            Text(AppLanguage.localized("Choose where to save a JSON file. Automatic cloud backup is unavailable."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Button {
-                        beginBackup(.export, rendered: renderedBackupScope)
-                    } label: {
-                        Label(AppLanguage.localized( "Export profiles as JSON"), systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(backupGate.isBusy)
-
-                    Button {
-                        beginBackup(.inspect, rendered: renderedBackupScope)
-                    } label: {
-                        Label(AppLanguage.localized( "Check backup file"), systemImage: "square.and.arrow.down")
-                    }
-                    .disabled(backupGate.isBusy)
-
-                    if renderedBackupScope == nil {
-                        Text(AppLanguage.localized("Saved data unavailable"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else if let backupMessage, backupMessage.scope == backupScope {
-                        Text(backupMessage.text)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                .disabled(renderedBackupScope == nil || !backupForeground)
-
-                Section(AppLanguage.localized( "About")) {
-                    LabeledContent(AppLanguage.localized( "App"), value: "\(BrandConfig.appDisplayName) \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")")
-                    LabeledContent(AppLanguage.localized( "Dictionary version"), value: info?.dataVersion ?? "…")
-                    if let formatted = DictionaryStatsFormatter.formatLines(from: info?.stats) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(AppLanguage.localized( "Offline word counts"))
-                            Text(formatted.languagesLine)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            if let extrasLine = formatted.extrasLine {
-                                Text(extrasLine)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    #if DEBUG
-                    LabeledContent(AppLanguage.localized("Advertisement"),
-                                   value: AdsManager.shared.localizedDiagnosticStatus())
-                    #endif
-                    Button {
-                        retirePrivacyAction()
-                        let diagnostics = SupportDiagnostics.buildSummary(extraContext: [
-                            ("App language", settings.appLanguage.rawValue),
-                            ("Dictionary mode", settings.mode.title),
-                            ("Production ads enabled", AdConfig.isEnabled ? "true" : "false"),
-                            ("Banner dispatch allowed by build", AdConfig.canLoadBanners ? "true" : "false"),
-                            ("Ads startup status", AdsManager.shared.diagnosticCode),
-                        ])
-                        supportPayload = SupportEmailPayload(
-                            subject: "\(BrandConfig.appDisplayName) Feedback",
-                            initialNote: "",
-                            diagnostics: diagnostics
-                        )
-                    } label: {
-                        Label(AppLanguage.localized("Report a mistake / Suggest a word"), systemImage: "envelope")
-                    }
-                    externalLinkButton(.website, title: AppLanguage.localized( "Website"),
-                                       symbol: "globe", scope: renderedExternalScope)
-                    externalLinkButton(.support, title: AppLanguage.localized( "Support"),
-                                       symbol: "questionmark.circle", scope: renderedExternalScope)
-                    externalLinkButton(.privacyPolicy, title: AppLanguage.localized( "Privacy Policy"),
-                                       symbol: "hand.raised.square", scope: renderedExternalScope)
-                    externalLinkButton(.termsOfUse, title: AppLanguage.localized( "Terms of Use"),
-                                       symbol: "doc.text", scope: renderedExternalScope)
-                    Text(AppLanguage.localized("Frequency data: Leipzig Corpora Collection (CC BY 4.0) & OpenSubtitles 2018"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    if SettingsExternalLinkGate.permitsAdsPrivacy(renderedExternalScope, current: externalScope,
-                        sdkChild: AdsManager.shared.isChildProfileActive) {
-                        Button {
-                            presentAdsPrivacy(renderedExternalScope)
-                        } label: {
-                            Label(AppLanguage.localized( "Privacy settings"), systemImage: "hand.raised")
-                        }
-                        .disabled(privacyActionID != nil)
-                        if privacyActionID != nil {
-                            HStack {
-                                ProgressView()
-                                Spacer()
-                                Button(AppLanguage.localized("Cancel")) { retirePrivacyAction() }
-                            }
-                        }
-                    }
-                }
+                aboutSection(renderedExternalScope)
             }
             .navigationTitle(AppLanguage.localized( "Settings"))
             .scrollContentBackground(.hidden)
@@ -867,17 +955,42 @@ struct SettingsView: View {
                 }
                 if externalVisit == nil, externalMountedOwner != nil,
                    externalMountedOwner == currentExternalOwner { externalVisit = UUID() }
+                if classicVisit == nil {
+                    // A new parent appearance must not resurrect a pending
+                    // destination whose original visit left before child mount.
+                    if classicLaunch != nil && classicMountedID == nil { retirePendingClassicStudy() }
+                    classicVisit = UUID()
+                }
             }
             .onChange(of: currentExternalOwner) { _, _ in
                 if externalMountedOwner != currentExternalOwner { retireExternalActions() }
             }
-            .onChange(of: settings.appLanguage) { _, _ in invalidateExternalLocale() }
+            .onChange(of: settings.appLanguage) { _, _ in
+                invalidateExternalLocale()
+                retirePendingClassicStudy()
+            }
+            .onChange(of: classicOrigin) { _, _ in retirePendingClassicStudy() }
+            .onChange(of: repository.map { ObjectIdentifier($0) }) { _, _ in retirePendingClassicStudy() }
+            .onChange(of: classicOtherPresentation) { _, presented in
+                if presented { retirePendingClassicStudy() }
+            }
+            .onChange(of: classicLaunch?.id) { _, id in
+                if id == nil {
+                    classicMountedID = nil
+                    classicRevision = UUID()
+                }
+            }
+            .navigationDestination(item: $classicLaunch) { receipt in
+                StudyView(launchReceipt: receipt, admitInitialMount: { admitClassicStudyMount(receipt) })
+                    .id(receipt.id)
+            }
             .onChange(of: backupScope) { _, current in
                 if let active = backupGate.active, active.scope != current { retireBackupPicker() }
                 else if backupMessage?.scope != current { backupMessage = nil }
             }
             .onChange(of: backupScenePhase) { _, phase in
                 if phase != .active {
+                    retirePendingClassicStudy()
                     retireReminderForThisVisit(showRetry: true)
                     retirePrivacyAction()
                 }
@@ -887,13 +1000,18 @@ struct SettingsView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 // The process notification covers an inactive -> active cycle
                 // that a coalesced scene observation might otherwise miss.
+                retirePendingClassicStudy()
                 retireReminderForThisVisit(showRetry: true)
                 retirePrivacyAction()
                 // No picker has been opened for export preparation; an
                 // away-and-back must retire the original validation authority.
                 if backupGate.processing?.kind == .export { retireBackupPicker() }
             }
-            .onDisappear { retireExternalActions() }
+            .onDisappear {
+                classicVisit = nil
+                if classicLaunch == nil { classicRevision = UUID() }
+                retireExternalActions()
+            }
             .alert(AppLanguage.localized("Privacy settings"), isPresented: Binding(
                 get: { privacyMessage != nil }, set: { if !$0 { privacyMessage = nil } }
             )) {

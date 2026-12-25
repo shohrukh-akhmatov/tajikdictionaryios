@@ -182,6 +182,9 @@ enum WritingAnalyzer {
         for h in harperIssues {
             let cand = h.snippet.lowercased()
             let overlapsExisting = !cand.isEmpty && issues.contains { existing in
+                // The final-punctuation rule's snippet is context, not the
+                // offending word. It must not suppress unrelated spelling or grammar.
+                if existing.id == "terminal_punct", h.kind != "Punctuation" { return false }
                 let ex = existing.snippet.lowercased()
                 return !ex.isEmpty && (ex.contains(cand) || cand.contains(ex))
             }
