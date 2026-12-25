@@ -139,11 +139,16 @@ struct KnownCoverageCalculator {
     ]
 
     static func knownKeys(from flashcards: [FlashcardProgress]) -> Set<String> {
-        Set(
-            flashcards.filter {
-                $0.isKnownSkipped || $0.vocabState == "KNOWN" || $0.vocabState == "REVIEW" || $0.stabilityDays >= 5.0 || $0.masteryStage >= 2
-            }.map { TextNormalizer.searchKey($0.headword) }.filter { !$0.isEmpty }
-        )
+        Set(flashcards.compactMap { card -> String? in
+            // The bundled graded stories are English. Do not assume a
+            // same-spelling card in another language is English evidence.
+            guard card.lang.utf8.elementsEqual(Language.english.rawValue.utf8),
+                  !card.isSuspended, card.vocabState != VocabState.suspended.rawValue,
+                  card.isKnownSkipped || card.vocabState == "KNOWN" || card.vocabState == "REVIEW" ||
+                    card.stabilityDays >= 5.0 || card.masteryStage >= 2 else { return nil }
+            let key = TextNormalizer.searchKey(card.headword)
+            return key.isEmpty ? nil : key
+        })
     }
 
     static func calculateCoverage(text: String, knownHeadwords: Set<String>) -> Double {
@@ -177,6 +182,18 @@ struct KnownCoverageCalculator {
             w.count <= 2 || stopWords.contains(w) || knownKeys.contains(w) || knownTokenWords.contains(w)
         }.count
         return min(100, max(0, Int((Double(knownCount) / Double(rawWords.count) * 100.0).rounded())))
+    }
+}
+
+@MainActor
+enum GradedReaderPersonalRowsAdmission {
+    static func permits(ownerCurrent: Bool, publicReadOnly: Bool, context: ModelContext,
+                        cards: [FlashcardProgress], chunks: [ChunkCardRecord],
+                        progress: [GradedStoryProgressRecord]) -> Bool {
+        guard ownerCurrent, !publicReadOnly else { return false }
+        return TodayQueryRowsAdmission.allCurrent(cards, context: context) &&
+            TodayQueryRowsAdmission.allCurrent(chunks, context: context) &&
+            TodayQueryRowsAdmission.allCurrent(progress, context: context)
     }
 }
 
@@ -318,20 +335,25 @@ struct GradedReaderView: View {
         if narrationVisit != nil { narrationVisit = UUID() }
     }
 
-    private var knownKeys: Set<String> {
-        mountedStoryCurrent() ? KnownCoverageCalculator.knownKeys(from: flashcards) : []
+    private func personalStoryStateCurrent() -> Bool {
+        guard !publicRouteRequested, mountedStoryCurrent(), let owner = mountedStoryOwner,
+              let observed = narrationOwner, let narrationMountedOrigin,
+              owner.owner.profileID.utf8.elementsEqual(observed.owner.profileID.utf8),
+              narrationMountedOrigin.profileID.utf8.elementsEqual(owner.owner.profileID.utf8),
+              owner.mode.partner == .english, settings.admitsMountedProfileAuthority(owner.owner) else { return false }
+        return GradedReaderPersonalRowsAdmission.permits(ownerCurrent: true, publicReadOnly: false,
+            context: modelContext, cards: flashcards, chunks: chunkCards, progress: storyProgress)
     }
 
-    private var progressByStory: [String: GradedStoryProgressRecord] {
-        guard mountedStoryCurrent() else { return [:] }
-        return Dictionary(grouping: storyProgress, by: \.storyId).compactMapValues { rows in
-            rows.count == 1 ? rows.first : nil
+    private func progressByStory(from rows: [GradedStoryProgressRecord]) -> [String: GradedStoryProgressRecord] {
+        Dictionary(grouping: rows, by: \.storyId).compactMapValues { matches in
+            matches.count == 1 ? matches.first : nil
         }
     }
 
-    private var rankedStories: [(story: GradedStory, knownPct: Int, isIdeal: Bool)] {
-        guard mountedStoryCurrent() else {
-            return stories.sorted { $0.id < $1.id }.map { (story: $0, knownPct: 0, isIdeal: false) }
+    private func rankedStories(knownKeys: Set<String>?) -> [(story: GradedStory, knownPct: Int?, isIdeal: Bool)] {
+        guard let knownKeys else {
+            return stories.sorted { $0.id < $1.id }.map { (story: $0, knownPct: nil, isIdeal: false) }
         }
         let floorRank = settings.diagnosticVocabFloorRank
         let mapped = stories.map { story in
@@ -344,7 +366,7 @@ struct GradedReaderView: View {
             let dR = abs(rhs.knownPct - 96)
             if dL != dR { return dL < dR }
             return lhs.story.id < rhs.story.id
-        }
+        }.map { (story: $0.story, knownPct: Optional($0.knownPct), isIdeal: $0.isIdeal) }
     }
 
     var body: some View {
@@ -474,9 +496,15 @@ struct GradedReaderView: View {
     }
 
     private var storyListView: some View {
+        // Admit the mounted rows before reading any personal facts, then
+        // materialize each projection once for this complete render.
+        let personal = personalStoryStateCurrent()
+        let keys: Set<String>? = personal ? KnownCoverageCalculator.knownKeys(from: flashcards) : nil
+        let progress = personal ? progressByStory(from: storyProgress) : [:]
+        let ranked = rankedStories(knownKeys: keys)
         let filtered = levelFilter == "ALL"
-            ? rankedStories
-            : rankedStories.filter { $0.story.level.caseInsensitiveCompare(levelFilter) == .orderedSame }
+            ? ranked
+            : ranked.filter { $0.story.level.caseInsensitiveCompare(levelFilter) == .orderedSame }
 
         return ScrollView {
             VStack(spacing: 14) {
@@ -498,7 +526,13 @@ struct GradedReaderView: View {
                     }
                 }
 
-                if mountedStoryCurrent(), !chunkCards.isEmpty {
+                if !publicRouteRequested, !personal, mountedStoryOwner != nil {
+                    Text(AppLanguage.localized("Saved data unavailable"))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+
+                if personal, !chunkCards.isEmpty {
                     AppCard(cornerRadius: 14, backgroundColor: AppTheme.accentSoft.opacity(0.45)) {
                         HStack {
                             Text("Mined FSRS Phrase Chunks")
@@ -512,7 +546,7 @@ struct GradedReaderView: View {
 
                 ForEach(filtered, id: \.story.id) { item in
                     let story = item.story
-                    let prog = progressByStory[story.id]
+                    let prog = progress[story.id]
 
                     Button {
                         if publicRouteRequested {
@@ -543,7 +577,7 @@ struct GradedReaderView: View {
                                 HStack(spacing: 6) {
                                     PosBadge(label: story.level)
                                     PosBadge(label: story.genre)
-                                    if mountedStoryCurrent() && item.isIdeal {
+                                    if personal && item.isIdeal {
                                         Text("Ideal i+1 Match")
                                             .font(.caption2.bold())
                                             .padding(.horizontal, 8)
@@ -552,10 +586,10 @@ struct GradedReaderView: View {
                                             .foregroundStyle(.green)
                                     }
                                     Spacer()
-                                    if mountedStoryCurrent() {
-                                        Text("\(item.knownPct)% known")
+                                    if let knownPct = item.knownPct {
+                                        Text("\(knownPct)% known")
                                             .font(.caption.bold())
-                                            .foregroundStyle(item.knownPct >= 95 ? .green : AppTheme.accent)
+                                            .foregroundStyle(knownPct >= 95 ? .green : AppTheme.accent)
                                     }
                                 }
 
