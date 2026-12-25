@@ -292,6 +292,7 @@ struct GradedReaderView: View {
     @State private var statusBannerConfirmed = false
     @State private var lookupTarget: ReadingTarget?
     @State private var statusBanner: String?
+    @State private var oversizedLookupNotice = false
     @State private var storyNarrator: AVSpeechSynthesizer?
     @State private var narrationToken = UUID()
     @State private var cachedNarrationVoice: AVSpeechSynthesisVoice?
@@ -389,6 +390,7 @@ struct GradedReaderView: View {
     private func retireGradedLookup(rotateStory: Bool = false) {
         if rotateStory { lookupStoryVisit = UUID() }
         lookupGeneration = UUID()
+        oversizedLookupNotice = false
         lookupSource = nil
         lookupTarget = nil
     }
@@ -740,8 +742,13 @@ struct GradedReaderView: View {
         let hasNarrationInput = !publicRouteRequested &&
             bundledNarrationText(for: story, voice: cachedNarrationVoice) != nil
         let canListen = hasNarrationInput && renderedOrigin != nil
-        let phraseSelection = canShowOwnedStoryState ? GradedPhraseSelection.capture(storyID: story.id, prose: story.text,
-            start: spanStart, end: spanEnd) : nil
+        let phraseResult: GradedPhraseSelection.CaptureResult = canShowOwnedStoryState
+            ? GradedPhraseSelection.captureResult(storyID: story.id, prose: story.text, start: spanStart, end: spanEnd)
+            : .unavailable
+        let phraseSelection: GradedPhraseSelection? = {
+            if case .admitted(let value) = phraseResult { return value }
+            return nil
+        }()
         let renderedPhraseGeneration = phraseSelectionGeneration
         let renderedQuizRevision = quizAnswerRevision
         let renderedAnswers = selectedAnswers
@@ -801,6 +808,10 @@ struct GradedReaderView: View {
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
 
+                        if canLookup && oversizedLookupNotice {
+                            Text(AppLanguage.localized("Please check a shorter passage."))
+                                .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                        }
                         if publicRouteRequested && canLookup {
                             ReaderAllowanceLabel()
                             Text(AppLanguage.localized("Tap Word Lookup"))
@@ -831,6 +842,10 @@ struct GradedReaderView: View {
                             .pickerStyle(.segmented)
 
                             if phraseMode {
+                                if case .oversized = phraseResult {
+                                    Text(AppLanguage.localized("Please check a shorter passage."))
+                                        .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                                }
                                 Text(phraseSelection.map { AppLanguage.localized("Selected: \"\($0.phrase)\"") } ??
                                     AppLanguage.localized("Tap the first word, then the last word (2–5 words)."))
                                     .font(.caption)
@@ -884,13 +899,31 @@ struct GradedReaderView: View {
                                 repositoryID: renderedWordAuthority?.repositoryID, visit: renderedLookupVisit,
                                 generation: renderedLookupGeneration, mode: renderedLookupMode, sourceLanguage: .english,
                                 phraseGeneration: renderedPhraseGeneration, publicReadOnly: renderedWordAuthority?.publicReadOnly == true),
+                            onOversizedTokenTap: {
+                                guard lookupTarget == nil, let authority = renderedWordAuthority,
+                                      authority == currentWordLookupAuthority(), gradedReaderVisible,
+                                      scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                      renderedLookupVisit == lookupStoryVisit, renderedLookupGeneration == lookupGeneration,
+                                      renderedLookupMode == settings.studyMode,
+                                      exactCurrentStory(story) else { return }
+                                if phraseMode {
+                                    guard !publicRouteRequested, canShowOwnedStoryState,
+                                          renderedPhraseGeneration == phraseSelectionGeneration else { return }
+                                    spanStart = nil
+                                    spanEnd = nil
+                                    phraseSelectionGeneration = UUID()
+                                }
+                                oversizedLookupNotice = true
+                            },
                             onTokenTap: { idx, raw in
+                                guard ReaderRawInputBudget.admits(raw) else { return }
                                 if phraseMode {
                                     guard !publicRouteRequested, canShowOwnedStoryState, gradedReaderVisible, scenePhase == .active, UIApplication.shared.applicationState == .active,
                                           renderedLookupVisit == lookupStoryVisit, renderedPhraseGeneration == phraseSelectionGeneration,
                                           exactCurrentStory(story), GradedPhraseSelection.tokenMatches(prose: story.text, index: idx, raw: raw)
                                     else { return }
                                     phraseSelectionGeneration = UUID()
+                                    oversizedLookupNotice = false
                                     if !phraseWriteUnconfirmed { statusBanner = nil; statusBannerConfirmed = false }
                                     if spanStart == nil || spanEnd != nil {
                                         spanStart = idx
@@ -909,6 +942,7 @@ struct GradedReaderView: View {
                                           renderedLookupMode == settings.studyMode,
                                           exactCurrentStory(story), !phraseMode,
                                           GradedPhraseSelection.tokenMatches(prose: story.text, index: idx, raw: raw) else { return }
+                                    oversizedLookupNotice = false
                                     retireStoryNarrationVisit() // existing stop-before-lookup behavior
                                     let generation = UUID()
                                     lookupGeneration = generation

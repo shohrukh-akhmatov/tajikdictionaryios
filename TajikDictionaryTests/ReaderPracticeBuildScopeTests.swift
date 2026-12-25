@@ -12,6 +12,31 @@ final class ReaderPracticeBuildScopeTests: XCTestCase {
         XCTAssertEqual(ReaderPracticeTokens.candidates(in: (0..<100).map { "word\($0)" }.joined(separator: " ")).count, 60)
     }
 
+    func testOversizedTokensStayUnresolvedAndNeverBecomeTruncatedCandidates() {
+        let giant = String(repeating: "é", count: 2001)
+        let selected = ReaderPracticeTokens.selection(in: "I " + giant + " café I")
+        XCTAssertEqual(selected.candidates, ["I", "café"])
+        XCTAssertTrue(selected.oversizedUnresolved)
+        XCTAssertTrue(ReaderPracticeTokens.selection(in: giant).oversizedUnresolved)
+        XCTAssertTrue(ReaderPracticeTokens.candidates(in: giant).isEmpty)
+        XCTAssertTrue(ReaderRawInputBudget.admits(String(repeating: "é", count: 2000)))
+        XCTAssertFalse(ReaderRawInputBudget.admits(giant))
+        XCTAssertTrue(ReaderRawInputBudget.tokenMatches(prose: giant + " café", index: 1, raw: "café"))
+        XCTAssertFalse(ReaderRawInputBudget.tokenMatches(prose: giant + " café", index: 1, raw: "café"))
+        XCTAssertFalse(ReaderRawInputBudget.tokenMatches(prose: giant, index: 0, raw: giant))
+        XCTAssertNil(ReaderRawInputBudget.boundedToken(in: giant as NSString, range: NSRange(location: 0, length: 2001)))
+        let wide = String(repeating: "a", count: 4001)
+        XCTAssertNil(ReaderRawInputBudget.boundedToken(in: wide as NSString, range: NSRange(location: 0, length: 4001)))
+    }
+
+    func testFirstCompleteSentenceNeverTruncatesOrSubstitutesLaterSentence() {
+        XCTAssertEqual(ReaderRawInputBudget.firstSentence(in: "...  Hello there! Later."), .admitted("Hello there"))
+        XCTAssertEqual(ReaderRawInputBudget.firstSentence(in: "   "), .empty)
+        XCTAssertEqual(ReaderRawInputBudget.firstSentence(in: String(repeating: "é", count: 2001) + ". Short."), .oversized)
+        let exact = String(repeating: "é", count: 2000)
+        XCTAssertEqual(ReaderRawInputBudget.firstSentence(in: exact + "! later"), .admitted(exact))
+    }
+
     func testPracticeSpellingRejectsNormalizedHomographAliases() {
         XCTAssertTrue(ReaderPracticeTokens.sameSpelling("Ҳафта", "ҳафта"))
         XCTAssertFalse(ReaderPracticeTokens.sameSpelling("ҳафта", "хафта"))

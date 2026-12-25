@@ -30,6 +30,21 @@ final class GradedReaderOwnedStorageTests: XCTestCase {
         XCTAssertNil(GradedPhraseSelection.capture(storyID: "synthetic", prose: "We read small books today really.", start: 0, end: 5))
     }
 
+    func testOversizedInterveningTokenAndEnclosingSentenceCannotBeSaved() throws {
+        let giant = String(repeating: "é", count: 2001)
+        let prose = "We " + giant + " read small books."
+        guard case .oversized = GradedPhraseSelection.captureResult(storyID: "synthetic", prose: prose, start: 0, end: 2)
+        else { return XCTFail("Oversized selected span must be explicitly unavailable") }
+        guard case .oversized = GradedPhraseSelection.captureResult(storyID: "synthetic", prose: prose, start: 2, end: 3)
+        else { return XCTFail("Oversized enclosing sentence must be explicitly unavailable") }
+        XCTAssertNil(GradedPhraseSelection.capture(storyID: "synthetic", prose: prose, start: 2, end: 3))
+        XCTAssertTrue(GradedPhraseSelection.tokenMatches(prose: prose, index: 2, raw: "read"))
+        XCTAssertFalse(GradedPhraseSelection.tokenMatches(prose: prose, index: 1, raw: giant))
+        XCTAssertNil(GradedPhraseSelection.capture(storyID: "synthetic", prose: prose, start: Int.min, end: Int.max))
+        let store = try container()
+        XCTAssertEqual(try ModelContext(store).fetchCount(FetchDescriptor<ChunkCardRecord>()), 0)
+    }
+
     func testNewPhraseHasNoInventedBaseOrTranslationAndExistingScheduleIsPreserved() throws {
         let store = try container(), selection = try phrase()
         let now = Date(timeIntervalSinceReferenceDate: 500)

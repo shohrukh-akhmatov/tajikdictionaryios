@@ -84,6 +84,83 @@ enum ReaderPrivateText {
     }
 }
 
+enum ReaderRawInputBudget {
+    static let maximumBytes = 4_000
+
+    static func admits<S: StringProtocol>(_ raw: S) -> Bool {
+        raw.utf8.prefix(maximumBytes + 1).count <= maximumBytes
+    }
+
+    static func hasNonWhitespace(_ text: String) -> Bool {
+        text.unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) }
+    }
+
+    enum Sentence: Equatable { case admitted(String), oversized, empty }
+
+    /// Find the first complete sentence without materializing all other segments.
+    static func firstSentence(in text: String) -> Sentence {
+        let separators = CharacterSet(charactersIn: ".!?\n")
+        let scalars = text.unicodeScalars
+        var start = scalars.startIndex
+        func segment(until end: String.Index) -> Sentence {
+            let slice = scalars[start..<end]
+            var bytes = 0
+            for scalar in slice {
+                let value = scalar.value
+                bytes += value <= 0x7F ? 1 : value <= 0x7FF ? 2 : value <= 0xFFFF ? 3 : 4
+                if bytes > maximumBytes { return .oversized }
+            }
+            let raw = String(slice)
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? .empty : .admitted(clean)
+        }
+        var index = start
+        var segmentBytes = 0
+        while index != scalars.endIndex {
+            let scalar = scalars[index]
+            if separators.contains(scalar) {
+                let value = segment(until: index)
+                if value != .empty { return value }
+                start = scalars.index(after: index)
+                segmentBytes = 0
+            } else {
+                let value = scalar.value
+                segmentBytes += value <= 0x7F ? 1 : value <= 0x7FF ? 2 : value <= 0xFFFF ? 3 : 4
+                if segmentBytes > maximumBytes { return .oversized }
+            }
+            scalars.formIndex(after: &index)
+        }
+        let value = segment(until: scalars.endIndex)
+        if value != .empty { return value }
+        let fallback = text.prefix(120)
+        guard admits(fallback) else { return .oversized }
+        let clean = String(fallback)
+        return hasNonWhitespace(clean) ? .admitted(clean) : .empty
+    }
+
+    static func boundedToken(in text: NSString, range: NSRange) -> String? {
+        guard range.length <= maximumBytes else { return nil }
+        let word = text.substring(with: range)
+        return admits(word) ? word : nil
+    }
+
+    static func tokenMatches(prose: String, index: Int, raw: String) -> Bool {
+        guard index >= 0, admits(raw), let regex = try? NSRegularExpression(pattern: "\\S+") else { return false }
+        let text = prose as NSString
+        var ordinal = 0
+        var matches = false
+        regex.enumerateMatches(in: prose, range: NSRange(location: 0, length: text.length)) { match, _, stop in
+            guard let match else { return }
+            if ordinal == index {
+                matches = boundedToken(in: text, range: match.range)?.utf8.elementsEqual(raw.utf8) == true
+                stop.pointee = true
+            }
+            ordinal += 1
+        }
+        return matches
+    }
+}
+
 /// A passage supplies candidate words, not learner knowledge evidence. Preserve
 /// distinct spellings rather than collapsing dictionary normalization aliases.
 enum ReaderPracticeTokens {
@@ -91,17 +168,34 @@ enum ReaderPracticeTokens {
         lhs.lowercased() == rhs.lowercased()
     }
 
-    static func candidates(in text: String) -> [String] {
+    struct Selection: Sendable {
+        let candidates: [String]
+        let oversizedUnresolved: Bool
+    }
+
+    static func candidates(in text: String) -> [String] { selection(in: text).candidates }
+
+    static func selection(in text: String) -> Selection {
         var seen = Set<String>()
         var result: [String] = []
-        for raw in text.split(whereSeparator: { $0.isWhitespace }) {
+        var oversized = false
+        var index = text.startIndex
+        while index != text.endIndex, result.count < 60 {
+            if text[index].isWhitespace {
+                text.formIndex(after: &index)
+                continue
+            }
+            let start = index
+            repeat { text.formIndex(after: &index) }
+            while index != text.endIndex && !text[index].isWhitespace
+            let raw = text[start..<index]
+            guard ReaderRawInputBudget.admits(raw) else { oversized = true; continue }
             let clean = String(raw).trimmingCharacters(in: .punctuationCharacters)
             guard clean.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }),
                   seen.insert(clean.lowercased()).inserted else { continue }
             result.append(clean)
-            if result.count == 60 { break }
         }
-        return result
+        return Selection(candidates: result, oversizedUnresolved: oversized)
     }
 }
 
@@ -303,6 +397,7 @@ struct ReaderView: View {
     @State private var sentenceOwner: WordGameLaunchOrigin?
     @State private var sentenceRepositoryID: ObjectIdentifier?
     @State private var deckStatus: String?
+    @State private var lookupNotice: String?
     @State private var importError: String?
     @State private var libraryError: String?
     @State private var activeLibraryRowID: PersistentIdentifier?
@@ -460,7 +555,20 @@ struct ReaderView: View {
                             tapScope: .init(owner: renderedOrigin, repositoryID: renderedRepository.map { ObjectIdentifier($0) },
                                 visit: renderedSentenceVisit, generation: renderedGeneration, mode: renderedReaderMode,
                                 sourceLanguage: renderedSourceLanguage),
+                            onOversizedTokenTap: {
+                                guard let renderedOrigin, let renderedRepository, let renderedSentenceVisit,
+                                      renderedSentenceVisit == sentenceVisit, renderedOrigin == sentenceOwner,
+                                      sentenceReaderAuthorityCurrent(), UIApplication.shared.applicationState == .active,
+                                      lookupTarget == nil, !showGradedReader, practiceReceipt == nil,
+                                      !showFileImporter, !importing, sentenceRequest == nil,
+                                      text.utf8.elementsEqual(renderedText.utf8), readerMode == renderedReaderMode,
+                                      renderedSourceLanguage == knownSourceLanguage,
+                                      repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
+                                else { return }
+                                lookupNotice = AppLanguage.localized("Please check a shorter passage.")
+                            },
                             onTokenTap: { index, tok in
+                                guard ReaderRawInputBudget.admits(tok) else { return }
                                 let q = tok.trimmingCharacters(in: .punctuationCharacters)
                                 if !q.isEmpty {
                                     guard let renderedOrigin, let renderedRepository, let renderedSentenceVisit,
@@ -469,11 +577,12 @@ struct ReaderView: View {
                                           lookupTarget == nil, !showGradedReader, practiceReceipt == nil,
                                           !showFileImporter, !importing, sentenceRequest == nil,
                                           text.utf8.elementsEqual(renderedText.utf8),
-                                          GradedPhraseSelection.tokenMatches(prose: renderedText, index: index, raw: tok),
+                                          ReaderRawInputBudget.tokenMatches(prose: renderedText, index: index, raw: tok),
                                           readerMode == renderedReaderMode,
                                           renderedSourceLanguage == knownSourceLanguage,
                                           repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
                                     else { return }
+                                    lookupNotice = nil
                                     rotateSentenceExplanation()
                                     guard let lookupVisit = sentenceVisit else { return }
                                     let generation = UUID()
@@ -487,6 +596,10 @@ struct ReaderView: View {
                             }
                         )
                         .padding(20)
+                    }
+
+                    if let lookupNotice {
+                        Text(lookupNotice).font(.caption).foregroundStyle(AppTheme.textSecondary)
                     }
 
                     TextEditor(text: Binding(get: { text }, set: editSentenceReaderText))
@@ -507,11 +620,15 @@ struct ReaderView: View {
                               renderedSourceLanguage == knownSourceLanguage,
                               repository.map({ ObjectIdentifier($0) }) == ObjectIdentifier(renderedRepository)
                         else { return }
-                        let firstSentence = renderedText
-                            .components(separatedBy: CharacterSet(charactersIn: ".!?\n"))
-                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                            .first(where: { !$0.isEmpty }) ?? String(renderedText.prefix(120))
-                        guard !firstSentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                        let firstSentence: String
+                        switch ReaderRawInputBudget.firstSentence(in: renderedText) {
+                        case .admitted(let value): firstSentence = value
+                        case .oversized:
+                            lookupNotice = AppLanguage.localized("Please check a shorter passage.")
+                            return
+                        case .empty: return
+                        }
+                        lookupNotice = nil
                         sentenceRequest = .init(owner: renderedOrigin, readerVisit: renderedSentenceVisit,
                             readerText: renderedText, sentence: firstSentence, mode: renderedReaderMode,
                             repositoryID: ObjectIdentifier(renderedRepository), sourceLanguage: renderedSourceLanguage)
@@ -520,7 +637,7 @@ struct ReaderView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBordered)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                    .disabled(!ReaderRawInputBudget.hasNonWhitespace(text) ||
                               renderedOrigin == nil || renderedRepository == nil || renderedSentenceVisit == nil)
 
                     Button {
@@ -592,7 +709,7 @@ struct ReaderView: View {
                     .disabled(isBuildingDeck || renderedOrigin == nil || renderedSentenceVisit == nil ||
                               renderedRepository == nil || renderedOrigin?.mode != renderedReaderMode ||
                               (privateTextOwner == nil && !ReaderSamplePreset.allowsPractice(activeSample, for: renderedReaderMode)) ||
-                              renderedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                              !ReaderRawInputBudget.hasNonWhitespace(renderedText))
 
                     if privateTextOwner == nil, !ReaderSamplePreset.allowsPractice(activeSample, for: renderedReaderMode),
                        let practiceSample = ReaderSamplePreset.practiceSample(for: renderedReaderMode) {
@@ -852,6 +969,7 @@ struct ReaderView: View {
 
     private func retireWordLookup() {
         lookupGeneration = UUID()
+        lookupNotice = nil
         lookupSource = nil
         lookupTarget = nil
     }
@@ -946,7 +1064,17 @@ struct ReaderView: View {
         defer { isBuildingDeck = false }
         // Coverage and unknown-word classification require qualified progress
         // evidence; this route only offers actual dictionary-backed practice.
-        let passageTokens = ReaderPracticeTokens.candidates(in: renderedText)
+        let selection = await Task.detached(priority: .userInitiated) {
+            ReaderPracticeTokens.selection(in: renderedText)
+        }.value
+        // Hold the existing single physical build slot until this scan returns;
+        // a retired visit must not publish even a read-only result.
+        guard currentPractice() else { return }
+        guard !selection.oversizedUnresolved else {
+            deckStatus = AppLanguage.localized("Please check a shorter passage.")
+            return
+        }
+        let passageTokens = selection.candidates
 
         var seenIds = Set<Int64>()
         var readerIdentities: [WordGameReaderLookupIdentity] = []
@@ -1030,12 +1158,13 @@ struct BookProseTextView: UIViewRepresentable {
     var fontScale: CGFloat = 1.0
     let tapScope: BookProseTapScope
     @ScaledMetric(relativeTo: .body) private var proseSize: CGFloat = 18
+    var onOversizedTokenTap: () -> Void = {}
     let onTokenTap: (Int, String) -> Void
 
     private static let tokenIndexKey = NSAttributedString.Key("ReaderTokenIndex")
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onTokenTap: onTokenTap,
+        Coordinator(onTokenTap: onTokenTap, onOversizedTokenTap: onOversizedTokenTap,
             generation: .init(scope: tapScope, text: rawText, fontScale: fontScale, proseSize: proseSize))
     }
 
@@ -1070,6 +1199,7 @@ struct BookProseTextView: UIViewRepresentable {
     func updateUIView(_ uiView: UITextView, context: Context) {
         context.coordinator.updateTapScope(tapScope, text: rawText, fontScale: fontScale, proseSize: proseSize)
         context.coordinator.onTokenTap = onTokenTap
+        context.coordinator.onOversizedTokenTap = onOversizedTokenTap
         let (attributed, tokens) = buildAttributedText()
         context.coordinator.tokens = tokens
         uiView.attributedText = attributed
@@ -1102,10 +1232,11 @@ struct BookProseTextView: UIViewRepresentable {
         var tokens: [String] = []
         if let regex = try? NSRegularExpression(pattern: "\\S+") {
             let nsText = rawText as NSString
-            let matches = regex.matches(in: rawText, range: NSRange(location: 0, length: nsText.length))
-            for (idx, match) in matches.enumerated() {
-                let tok = nsText.substring(with: match.range)
-                tokens.append(tok)
+            regex.enumerateMatches(in: rawText, range: NSRange(location: 0, length: nsText.length)) { match, _, _ in
+                guard let match else { return }
+                let idx = tokens.count
+                // Empty sentinel retains the token ordinal/range, never its oversized string.
+                tokens.append(ReaderRawInputBudget.boundedToken(in: nsText, range: match.range) ?? "")
                 result.addAttribute(Self.tokenIndexKey, value: idx, range: match.range)
 
                 let inSpan: Bool = {
@@ -1125,14 +1256,17 @@ struct BookProseTextView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onTokenTap: (Int, String) -> Void
+        var onOversizedTokenTap: () -> Void
         var tokens: [String] = []
         private var generation: BookProseTapGeneration
         private var tapRecognizers: [UITapGestureRecognizer] = []
         private struct Start { let revision: UUID; let bounds: CGSize }
         private var pending: [ObjectIdentifier: Start] = [:]
 
-        init(onTokenTap: @escaping (Int, String) -> Void, generation: BookProseTapGeneration) {
+        init(onTokenTap: @escaping (Int, String) -> Void, onOversizedTokenTap: @escaping () -> Void = {},
+             generation: BookProseTapGeneration) {
             self.onTokenTap = onTokenTap
+            self.onOversizedTokenTap = onOversizedTokenTap
             self.generation = generation
         }
 
@@ -1166,7 +1300,8 @@ struct BookProseTextView: UIViewRepresentable {
             pos.x -= tv.textContainerInset.left
             pos.y -= tv.textContainerInset.top
             guard let hit = Self.tokenHit(at: pos, in: tv, tokens: tokens) else { return }
-            onTokenTap(hit.index, hit.word)
+            if hit.word.isEmpty { onOversizedTokenTap() }
+            else { onTokenTap(hit.index, hit.word) }
         }
 
         /// Coordinate in the text container. The nearest insertion point may
@@ -1184,9 +1319,14 @@ struct BookProseTextView: UIViewRepresentable {
             var tokenRange = NSRange()
             guard let idx = attributed.attribute(BookProseTextView.tokenIndexKey, at: charIndex,
                                                   effectiveRange: &tokenRange) as? Int,
-                  tokens.indices.contains(idx),
-                  (attributed.string as NSString).substring(with: tokenRange).utf8.elementsEqual(tokens[idx].utf8)
+                  tokens.indices.contains(idx)
             else { return nil }
+            let current = ReaderRawInputBudget.boundedToken(in: attributed.string as NSString, range: tokenRange)
+            if tokens[idx].isEmpty {
+                guard current == nil else { return nil }
+                return (idx, "") // explicit oversized tap, never a lookup query
+            }
+            guard current?.utf8.elementsEqual(tokens[idx].utf8) == true else { return nil }
             return (idx, tokens[idx])
         }
     }

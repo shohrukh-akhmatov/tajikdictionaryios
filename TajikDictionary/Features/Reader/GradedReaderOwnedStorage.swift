@@ -9,45 +9,72 @@ struct GradedPhraseSelection: Equatable {
     let phrase: String
     let contextSentence: String
 
-    private static func tokenRanges(in prose: String) -> [NSRange] {
-        let text = prose as NSString
-        guard let regex = try? NSRegularExpression(pattern: "\\S+") else { return [] }
-        return regex.matches(in: prose, range: NSRange(location: 0, length: text.length)).map(\.range)
+    enum CaptureResult {
+        case admitted(GradedPhraseSelection)
+        case oversized
+        case unavailable
     }
 
     static func tokenMatches(prose: String, index: Int, raw: String) -> Bool {
-        let ranges = tokenRanges(in: prose)
-        guard ranges.indices.contains(index) else { return false }
-        return (prose as NSString).substring(with: ranges[index]).utf8.elementsEqual(raw.utf8)
+        ReaderRawInputBudget.tokenMatches(prose: prose, index: index, raw: raw)
     }
 
     static func capture(storyID: String, prose: String, start: Int?, end: Int?) -> Self? {
-        guard !storyID.isEmpty, let start, let end else { return nil }
-        let lo = min(start, end), hi = max(start, end)
-        let ranges = tokenRanges(in: prose)
-        guard ranges.indices.contains(lo), ranges.indices.contains(hi), (2...5).contains(hi - lo + 1) else { return nil }
-        let ns = prose as NSString
-        guard ranges[lo...hi].allSatisfy({ range in
-            ns.substring(with: range).unicodeScalars.contains(where: { CharacterSet.letters.contains($0) })
-        }) else { return nil }
-        let selected = NSRange(location: ranges[lo].location, length: NSMaxRange(ranges[hi]) - ranges[lo].location)
-        let phrase = ns.substring(with: selected).trimmingCharacters(in:
-            CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.!?;:\"'“”‘’")))
-        guard !phrase.isEmpty else { return nil }
+        guard case .admitted(let value) = captureResult(storyID: storyID, prose: prose, start: start, end: end)
+        else { return nil }
+        return value
+    }
 
-        // Require one actual enclosing sentence; never pick a different
-        // occurrence by a fuzzy text search or fabricate a dictionary hit.
+    static func captureResult(storyID: String, prose: String, start: Int?, end: Int?) -> CaptureResult {
+        guard !storyID.isEmpty, let start, let end else { return .unavailable }
+        let lo = min(start, end), hi = max(start, end)
+        guard lo >= 0, (1...4).contains(hi - lo),
+              let regex = try? NSRegularExpression(pattern: "\\S+") else { return .unavailable }
+        let ns = prose as NSString
+        var ordinal = 0
+        var ranges: [NSRange] = []
+        // Retain only the selected two-to-five token ranges.
+        regex.enumerateMatches(in: prose, range: NSRange(location: 0, length: ns.length)) { match, _, stop in
+            guard let match else { return }
+            if ordinal >= lo && ordinal <= hi { ranges.append(match.range) }
+            if ordinal == hi { stop.pointee = true }
+            ordinal += 1
+        }
+        guard ranges.count == hi - lo + 1, let first = ranges.first, let last = ranges.last
+        else { return .unavailable }
+        let selected = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
+        guard let rawPhrase = ReaderRawInputBudget.boundedToken(in: ns, range: selected)
+        else { return .oversized }
+        for range in ranges {
+            guard let token = ReaderRawInputBudget.boundedToken(in: ns, range: range) else { return .oversized }
+            guard token.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return .unavailable }
+        }
+        let phrase = rawPhrase.trimmingCharacters(in:
+            CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",.!?;:\"'“”‘’")))
+        guard !phrase.isEmpty else { return .unavailable }
+
+        // Require one actual enclosing sentence; do not materialize other
+        // sentences or accept a truncated context.
         var contexts: [String] = []
-        prose.enumerateSubstrings(in: prose.startIndex..<prose.endIndex, options: .bySentences) { _, range, _, _ in
+        var oversizedContext = false
+        prose.enumerateSubstrings(in: prose.startIndex..<prose.endIndex,
+            options: [.bySentences, .substringNotRequired]) { _, range, _, stop in
             let contextRange = NSRange(range, in: prose)
             if contextRange.location <= selected.location && NSMaxRange(contextRange) >= NSMaxRange(selected) {
-                let context = String(prose[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let raw = ReaderRawInputBudget.boundedToken(in: ns, range: contextRange) else {
+                    oversizedContext = true
+                    stop = true
+                    return
+                }
+                let context = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !context.isEmpty { contexts.append(context) }
+                if contexts.count > 1 { stop = true }
             }
         }
-        guard contexts.count == 1, let context = contexts.first else { return nil }
-        return .init(storyID: storyID, prose: Array(prose.utf8), start: lo, end: hi,
-            phrase: phrase, contextSentence: context)
+        if oversizedContext { return .oversized }
+        guard contexts.count == 1, let context = contexts.first else { return .unavailable }
+        return .admitted(.init(storyID: storyID, prose: Array(prose.utf8), start: lo, end: hi,
+            phrase: phrase, contextSentence: context))
     }
 
     static func == (a: Self, b: Self) -> Bool {
