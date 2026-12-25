@@ -1530,14 +1530,51 @@ final class SettingsStore {
         let id = rec.id
         var query = FetchDescriptor<ErrorEventRecord>(predicate: #Predicate { $0.id == id })
         query.fetchLimit = 2
+        let earSource = "pronunciation_lab"
+        let earSession = "ear_trainer"
+        let isEar = source.utf8.elementsEqual(earSource.utf8) &&
+            sessionId.utf8.elementsEqual(earSession.utf8)
+        let earScope = FetchDescriptor<ErrorEventRecord>(predicate: #Predicate {
+            $0.source == earSource && $0.sessionId == earSession
+        })
+        var expectedEarCount: Int?
+        var expectedOtherCount: Int?
         do {
             guard try writer.fetch(query).isEmpty, authorize(), !context.hasChanges else { return .unavailable }
+            if isEar {
+                let total = try writer.fetchCount(FetchDescriptor<ErrorEventRecord>())
+                let earCount = try writer.fetchCount(earScope)
+                guard total >= 0, (0...total).contains(earCount) else { return .unavailable }
+                let otherCount = total - earCount
+                // Keep the unrelated diagnostic history intact. Legacy stores with
+                // 500+ unrelated events may exceed the overall budget by this one
+                // newly recorded Ear Trainer event; never erase other diagnostics.
+                let keepPrevious = max(0, 499 - otherCount)
+                let excess = max(0, earCount - keepPrevious)
+                if excess > 0 {
+                    var oldestQuery = earScope
+                    oldestQuery.sortBy = [SortDescriptor(\.createdAt), SortDescriptor(\.id)]
+                    oldestQuery.fetchLimit = excess
+                    let oldest = try writer.fetch(oldestQuery)
+                    guard oldest.count == excess,
+                          oldest.allSatisfy({
+                              $0.source.utf8.elementsEqual(earSource.utf8) &&
+                                  $0.sessionId.utf8.elementsEqual(earSession.utf8)
+                          }), authorize(), !context.hasChanges else { return .unavailable }
+                    for row in oldest { writer.delete(row) }
+                }
+                expectedEarCount = earCount - excess + 1
+                expectedOtherCount = otherCount
+            }
+            // Stage the actual current error after pruning older owned rows, so
+            // a backward clock or tied timestamp cannot erase this event.
             writer.insert(rec)
             guard authorize(), !context.hasChanges else {
                 writer.rollback()
                 return .unavailable
             }
         } catch {
+            writer.rollback()
             return .unavailable
         }
         do {
@@ -1559,6 +1596,14 @@ final class SettingsStore {
               row.actualText.utf8.elementsEqual(actualText.utf8),
               abs(row.createdAt.timeIntervalSince(now)) < 0.001,
               authorize(), !context.hasChanges else { return .unconfirmed }
+        if let expectedEarCount, let expectedOtherCount {
+            guard let observedEarCount = try? reader.fetchCount(earScope),
+                  let observedTotal = try? reader.fetchCount(FetchDescriptor<ErrorEventRecord>()),
+                  observedEarCount == expectedEarCount,
+                  observedTotal >= observedEarCount,
+                  observedTotal - observedEarCount == expectedOtherCount,
+                  authorize(), !context.hasChanges else { return .unconfirmed }
+        }
         return .confirmed
     }
 

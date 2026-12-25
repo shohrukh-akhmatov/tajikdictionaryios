@@ -85,6 +85,63 @@ final class EarTrainerErrorAdmissionTests: XCTestCase {
         }
     }
 
+    func testEarRetentionUsesOnlyRemainingBudgetAndPreservesCurrentAfterClockRollback() throws {
+        try withSettings { settings in
+            let container = try store(), borrowed = ModelContext(container)
+            borrowed.autosaveEnabled = false
+            // Two unrelated rows, one sharing the source or session individually.
+            borrowed.insert(ErrorEventRecord(id: "other-source", category: "grammar", source: "fixture",
+                itemId: "other", sessionId: "ear_trainer", expectedText: "", actualText: ""))
+            borrowed.insert(ErrorEventRecord(id: "other-session", category: "grammar", source: "pronunciation_lab",
+                itemId: "other", sessionId: "other", expectedText: "", actualText: ""))
+            for index in 0..<499 {
+                borrowed.insert(ErrorEventRecord(id: String(format: "ear-%03d", index),
+                    category: "pronunciation:fixture", source: "pronunciation_lab", itemId: "old",
+                    sessionId: "ear_trainer", expectedText: "", actualText: "",
+                    createdAt: Date(timeIntervalSinceReferenceDate: 20000)))
+            }
+            try borrowed.save()
+            XCTAssertEqual(record(settings, context: borrowed), .confirmed)
+            let reader = ModelContext(container)
+            let rows = try reader.fetch(FetchDescriptor<ErrorEventRecord>())
+            XCTAssertEqual(rows.count, 500)
+            XCTAssertTrue(rows.contains { $0.id == "other-source" })
+            XCTAssertTrue(rows.contains { $0.id == "other-session" })
+            XCTAssertFalse(rows.contains { $0.id == "ear-000" })
+            XCTAssertFalse(rows.contains { $0.id == "ear-001" })
+            XCTAssertTrue(rows.contains { $0.id == "ear-002" })
+            XCTAssertEqual(rows.filter { $0.source == "pronunciation_lab" && $0.sessionId == "ear_trainer" }.count, 498)
+            XCTAssertEqual(rows.filter { $0.expectedText == "ship" && $0.actualText == "sheep" }.count, 1)
+        }
+    }
+
+    func testLegacyUnrelatedHistoryRetainsOnlyCurrentEarEventAndFailedSaveRollsBack() throws {
+        try withSettings { settings in
+            let container = try store(), borrowed = ModelContext(container)
+            borrowed.autosaveEnabled = false
+            for index in 0..<501 {
+                borrowed.insert(ErrorEventRecord(category: "grammar", source: "fixture",
+                    itemId: "\(index)", sessionId: "previous", expectedText: "", actualText: ""))
+            }
+            for index in 0..<3 {
+                borrowed.insert(ErrorEventRecord(id: "old-\(index)", category: "pronunciation:fixture",
+                    source: "pronunciation_lab", itemId: "old", sessionId: "ear_trainer", expectedText: "", actualText: ""))
+            }
+            try borrowed.save()
+            let fixtureError = NSError(domain: "Fixture", code: 2)
+            XCTAssertEqual(record(settings, context: borrowed, save: { _ in throw fixtureError }), .unconfirmed)
+            XCTAssertEqual(try ModelContext(container).fetchCount(FetchDescriptor<ErrorEventRecord>()), 504)
+            XCTAssertEqual(record(settings, context: borrowed), .confirmed)
+            let reader = ModelContext(container)
+            let all = try reader.fetch(FetchDescriptor<ErrorEventRecord>())
+            XCTAssertEqual(all.count, 502)
+            XCTAssertEqual(all.filter { $0.source == "fixture" }.count, 501)
+            XCTAssertEqual(all.filter { $0.source == "pronunciation_lab" }.count, 1)
+            XCTAssertTrue(all.contains { $0.expectedText == "ship" && $0.actualText == "sheep" })
+            XCTAssertFalse(all.contains { $0.id.hasPrefix("old-") })
+        }
+    }
+
     func testDirtyBorrowedContextAndRevokedOwnerCannotWriteOrSaveOtherEdits() throws {
         try withSettings { settings in
             let container = try store(), dirty = ModelContext(container)
