@@ -37920,6 +37920,35 @@
         }
       }
     },
+    "Please enter a shorter answer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please enter a shorter answer."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пожалуйста, введите более короткий ответ."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лутфан, ҷавоби кӯтоҳтар ворид кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iltimos, qisqaroq javob kiriting."
+          }
+        }
+      }
+    },
     "Please check a shorter passage.": {
       "extractionState": "manual",
       "localizations": {
