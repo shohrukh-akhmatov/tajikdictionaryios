@@ -412,7 +412,8 @@ final class DuelWordEngine: @unchecked Sendable {
         requiredLetter: String,
         usedLemmaIds: Set<Int64>,
         minLength: Int = 2,
-        topicFilter: String = ""
+        topicFilter: String = "",
+        nextMinLength: Int? = nil
     ) -> DuelValidationResult {
         guard supportsLanguage(lang) else {
             return .rejected(reason: .unsupportedLang, expectedLetter: requiredLetter, minLength: minLength)
@@ -449,7 +450,7 @@ final class DuelWordEngine: @unchecked Sendable {
                 lang: lang,
                 preferred: direct.next,
                 usedLemmaIds: nextUsed,
-                minLength: minLength,
+                minLength: nextMinLength ?? minLength,
                 topicFilter: topicFilter
             )
             return .accepted(
@@ -478,7 +479,7 @@ final class DuelWordEngine: @unchecked Sendable {
                 lang: lang,
                 preferred: inflected.next,
                 usedLemmaIds: nextUsed,
-                minLength: minLength,
+                minLength: nextMinLength ?? minLength,
                 topicFilter: topicFilter
             )
             return .accepted(
@@ -546,6 +547,19 @@ final class DuelWordEngine: @unchecked Sendable {
             return String(raw.dropLast())
         }
         return raw
+    }
+
+    /// Match header sequence counts completed moves, not the move now being submitted.
+    /// The move that reaches 12 or 24 still uses the preceding header's minimum.
+    static func minimumWordLengthAfterAcceptedEvents(matchFormat: String, completedEvents: Int,
+                                                     currentMinLength: Int = 2) -> Int {
+        guard matchFormat == "escalating" else { return currentMinLength }
+        return completedEvents >= 24 ? 5 : (completedEvents >= 12 ? 4 : 2)
+    }
+
+    static func minimumWordLengthForObservedEvent(matchFormat: String, eventSeq: Int) -> Int? {
+        guard eventSeq > 0 else { return nil }
+        return minimumWordLengthAfterAcceptedEvents(matchFormat: matchFormat, completedEvents: eventSeq - 1)
     }
 
     /// Resolves turn length in seconds for the given timer policy and format (default: 45s).

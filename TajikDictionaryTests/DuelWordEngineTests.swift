@@ -357,3 +357,115 @@ final class LocalDuelDeadlineTests: XCTestCase {
         XCTAssertNotEqual(old, LocalDuelTurnReceipt(round: 2, turnSeq: 3, lives: 3, deadline: 100))
     }
 }
+
+
+extension DuelWordEngineTests {
+    func testEscalatingMinimumFollowsCompletedHeaderSequence() {
+        let cases: [(Int, Int, Int)] = [
+            (1, 2, 2), (11, 2, 2), (12, 2, 4), (13, 4, 4),
+            (23, 4, 4), (24, 4, 5), (25, 5, 5)
+        ]
+        for (eventSeq, eventMinimum, nextMinimum) in cases {
+            XCTAssertEqual(DuelWordEngine.minimumWordLengthForObservedEvent(
+                matchFormat: "escalating", eventSeq: eventSeq), eventMinimum)
+            XCTAssertEqual(DuelWordEngine.minimumWordLengthAfterAcceptedEvents(
+                matchFormat: "escalating", completedEvents: eventSeq), nextMinimum)
+            XCTAssertEqual(DuelWordEngine.minimumWordLengthForObservedEvent(
+                matchFormat: "classic", eventSeq: eventSeq), 2)
+        }
+        XCTAssertNil(DuelWordEngine.minimumWordLengthForObservedEvent(matchFormat: "escalating", eventSeq: 0))
+        XCTAssertNil(DuelWordEngine.minimumWordLengthForObservedEvent(matchFormat: "escalating", eventSeq: Int.min))
+        XCTAssertEqual(DuelWordEngine.minimumWordLengthForObservedEvent(matchFormat: "escalating", eventSeq: Int.max), 5)
+        XCTAssertEqual(DuelWordEngine.minimumWordLengthAfterAcceptedEvents(
+            matchFormat: "three_lives", completedEvents: 24, currentMinLength: 3), 3)
+    }
+
+    func testLocalAcceptanceUsesCurrentMinimumButFallbackUsesFutureMinimum() throws {
+        // Synthetic lexicon: x has only a two-letter reply; n has only a
+        // four-letter reply. The only five-letter reply starts with a.
+        // This verifies the actual decoder/validator without production data.
+        let data = Data("""
+        {
+          "lexicon_version":"synthetic","rule_version":"synthetic",
+          "words":{"en":[
+            [1,"ax","a","x",1,"n"],[2,"xi","x","i",1,"n"],
+            [3,"ice","i","e",1,"n"],[4,"apple","a","e",1,"n"],
+            [5,"yarn","y","n",1,"n"],[6,"near","n","r",1,"n"]
+          ]},
+          "inflections":{"en":[["ix",3,"x"]]}
+        }
+        """.utf8)
+        let engine = try DuelWordEngine(data: data)
+        for (input, required, expectedID, isInflected) in [
+            ("ax", "a", Int64(1), false), ("ix", "i", Int64(3), true)
+        ] {
+            let current = engine.validateLocalMove(lang: "en", rawInput: input,
+                requiredLetter: required, usedLemmaIds: [], minLength: 2)
+            guard case .accepted(_, _, let oldID, let oldLetter, let oldInflected, _, _, let oldFallback) = current else {
+                return XCTFail("Expected valid current-minimum word")
+            }
+            XCTAssertEqual(oldID, expectedID)
+            XCTAssertEqual(oldLetter, "x")
+            XCTAssertEqual(oldInflected, isInflected)
+            XCTAssertFalse(oldFallback)
+            XCTAssertTrue(engine.candidatesForLetter(lang: "en", startLetter: oldLetter,
+                usedLemmaIds: [expectedID], minLength: 4).isEmpty)
+
+            let crossing = engine.validateLocalMove(lang: "en", rawInput: input,
+                requiredLetter: required, usedLemmaIds: [], minLength: 2,
+                nextMinLength: 4)
+            guard case .accepted(_, _, let newID, let newLetter, let newInflected, _, _, let newFallback) = crossing else {
+                return XCTFail("New minimum must not reject the crossing word")
+            }
+            XCTAssertEqual(newID, expectedID)
+            XCTAssertEqual(newInflected, isInflected)
+            XCTAssertTrue(newFallback)
+            XCTAssertNotEqual(newLetter, oldLetter)
+            XCTAssertFalse(engine.candidatesForLetter(lang: "en", startLetter: newLetter,
+                usedLemmaIds: [expectedID], minLength: 4).isEmpty)
+
+            guard case .rejected(.belowMinLength, _, _) = engine.validateLocalMove(lang: "en",
+                rawInput: input, requiredLetter: required, usedLemmaIds: [], minLength: 4,
+                nextMinLength: 4) else {
+                return XCTFail("The next event must reject that same short word")
+            }
+        }
+
+        // The observed move uses the preceding header threshold as well.
+        let boundaryCases: [(String, String, String, Int64, Int)] = [
+            ("ax", "a", "x", 1, 12), ("yarn", "y", "n", 5, 24)
+        ]
+        for (input, required, claimedNext, id, sequence) in boundaryCases {
+            let before = try XCTUnwrap(DuelWordEngine.minimumWordLengthForObservedEvent(
+                matchFormat: "escalating", eventSeq: sequence))
+            let after = try XCTUnwrap(DuelWordEngine.minimumWordLengthForObservedEvent(
+                matchFormat: "escalating", eventSeq: sequence + 1))
+            guard case .valid = engine.verifyPeerMove(lang: "en", submittedText: input,
+                expectedStartLetter: required, claimedLemmaEntryId: id, claimedNextLetter: claimedNext,
+                usedLemmaIds: [], minLength: before) else {
+                return XCTFail("The boundary event is valid under the preceding header")
+            }
+            guard case .invalid(let reason) = engine.verifyPeerMove(lang: "en", submittedText: input,
+                expectedStartLetter: required, claimedLemmaEntryId: id, claimedNextLetter: claimedNext,
+                usedLemmaIds: [], minLength: after) else {
+                return XCTFail("The next event requires the raised minimum")
+            }
+            XCTAssertEqual(reason, DuelRejectReason.belowMinLength.rawValue)
+        }
+
+        guard case .accepted(_, _, let yarnID, let nextLetter, _, _, _, let fallback) =
+            engine.validateLocalMove(lang: "en", rawInput: "yarn", requiredLetter: "y",
+                usedLemmaIds: [], minLength: 4, nextMinLength: 5) else {
+            return XCTFail("Event 24 still accepts a four-letter word")
+        }
+        XCTAssertEqual(nextLetter, "a")
+        XCTAssertTrue(fallback)
+        XCTAssertFalse(engine.candidatesForLetter(lang: "en", startLetter: nextLetter,
+            usedLemmaIds: [yarnID], minLength: 5).isEmpty)
+        guard case .rejected(.belowMinLength, _, _) =
+            engine.validateLocalMove(lang: "en", rawInput: "yarn", requiredLetter: "y",
+                usedLemmaIds: [], minLength: 5, nextMinLength: 5) else {
+            return XCTFail("Event 25 requires five letters")
+        }
+    }
+}
