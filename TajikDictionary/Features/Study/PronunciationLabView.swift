@@ -14,12 +14,29 @@ struct MinimalPairItem: Identifiable {
     let contrastNote: String
 }
 
-private struct EarQuestionScope: Equatable {
+struct EarQuestionScope: Equatable {
     let mountedVisit: UUID
     let question: UUID
     let pairID: String
-    let profileActivation: UUID
-    let practiceSession: UUID
+    let targetIsA: Bool
+    let owner: WordGameLaunchOrigin
+
+    /// Mint only at stable lab/selection/foreground boundaries. Repeated
+    /// notifications or a change in the conditional content keep the visit.
+    static func reconciledVisit(_ existing: UUID?, owner: WordGameLaunchOrigin?,
+                                observed: WordGameLaunchOrigin?, mounted: Bool,
+                                foreground: Bool, earSelected: Bool) -> UUID? {
+        guard mounted, foreground, earSelected, let owner, observed == owner else { return nil }
+        return existing ?? UUID()
+    }
+
+    static func admit(visit: UUID?, question: UUID, pairID: String, targetIsA: Bool,
+                      owner: WordGameLaunchOrigin?, observed: WordGameLaunchOrigin?,
+                      mounted: Bool, foreground: Bool, earSelected: Bool) -> Self? {
+        guard mounted, foreground, earSelected, let visit, let owner, observed == owner else { return nil }
+        return .init(mountedVisit: visit, question: question, pairID: pairID,
+                     targetIsA: targetIsA, owner: owner)
+    }
 }
 
 private enum PronunciationLabFailure {
@@ -40,6 +57,7 @@ struct PronunciationLabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.savedWordProfileOrigin) private var mountedOrigin
     @Environment(SettingsStore.self) private var settings
 
     @State private var selectedTab = 0 // 0 = Minimal Pairs, 1 = Ear Trainer, 2 = 4s Shadowing
@@ -51,7 +69,10 @@ struct PronunciationLabView: View {
     @State private var earTargetIsA = true
     @State private var earMountedVisit: UUID?
     @State private var earQuestionReceipt = UUID()
+    @State private var earOrigin: WordGameLaunchOrigin?
+    @State private var didLatchEarOrigin = false
     @State private var earFeedback: (isCorrect: Bool, expected: String, ipa: String?)?
+    @State private var earWriteOutcome: SettingsStore.ErrorEventWriteOutcome?
     @State private var earScore = 0
     @State private var earAttempts = 0
 
@@ -152,17 +173,28 @@ struct PronunciationLabView: View {
             .onAppear {
                 guard !labIsMounted else { return }
                 labIsMounted = true
+                if !didLatchEarOrigin {
+                    didLatchEarOrigin = true
+                    earOrigin = observedEarOrigin
+                }
+                reconcileEarVisit()
                 if selectedTab == 2 { shadowVisitID = UUID() }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active, labIsMounted, selectedTab == 2, shadowVisitID == nil {
-                    shadowVisitID = UUID()
-                } else if phase != .active {
+                if phase == .active {
+                    reconcileEarVisit()
+                    if labIsMounted, selectedTab == 2, shadowVisitID == nil {
+                        shadowVisitID = UUID()
+                    }
+                } else {
                     retireForegroundAudio()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 retireForegroundAudio()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                reconcileEarVisit()
             }
             .onChange(of: settings.practiceSessionID) { _, _ in
                 retireWordAudio()
@@ -171,6 +203,17 @@ struct PronunciationLabView: View {
             .onChange(of: settings.savedWordActivation) { _, _ in
                 retireWordAudio()
                 reconcileShadowScope()
+            }
+            .onChange(of: observedEarOrigin) { _, observed in
+                guard didLatchEarOrigin, earOrigin != observed else { return }
+                // A replaced or unproven owner cannot regain this mounted lab.
+                earOrigin = nil
+                earMountedVisit = nil
+                earQuestionReceipt = UUID()
+                earFeedback = nil
+                earWriteOutcome = nil
+                earScore = 0
+                earAttempts = 0
             }
             .onDisappear {
                 stopAllAudio()
@@ -228,7 +271,20 @@ struct PronunciationLabView: View {
     private var earTrainerView: some View {
         let pair = minimalPairs[earIndex % minimalPairs.count]
         let renderedQuestion = currentEarQuestion
-        return VStack(spacing: 18) {
+        // Keep the presentation container stable when optional admission or
+        // feedback changes; the lab owns visit creation/retirement, not this
+        // conditional child's appearance/disappearance.
+        return ZStack {
+            if renderedQuestion != nil {
+                earTrainerContent(pair: pair, renderedQuestion: renderedQuestion)
+            } else {
+                ContentUnavailableView(AppLanguage.localized("Saved data unavailable"), systemImage: "ear")
+            }
+        }
+    }
+
+    private func earTrainerContent(pair: MinimalPairItem, renderedQuestion: EarQuestionScope?) -> some View {
+        VStack(spacing: 18) {
             AppCard(cornerRadius: 20) {
                 VStack(spacing: 14) {
                     Text(AppLanguage.localized("Score: \(earScore) / \(earAttempts)"))
@@ -244,6 +300,7 @@ struct PronunciationLabView: View {
                         .multilineTextAlignment(.center)
 
                     Button {
+                        guard let renderedQuestion, renderedQuestion == currentEarQuestion else { return }
                         playCurrentEarTarget(pair: pair)
                     } label: {
                         Label(AppLanguage.localized("Play Sound"), systemImage: "play.circle.fill")
@@ -257,7 +314,7 @@ struct PronunciationLabView: View {
                         Button {
                             guard let renderedQuestion, renderedQuestion == currentEarQuestion,
                                   earFeedback == nil else { return }
-                            submitEarChoice(choseA: true, pair: pair)
+                            submitEarChoice(choseA: true, pair: pair, question: renderedQuestion)
                         } label: {
                             VStack {
                                 Text(pair.wordA).font(.headline)
@@ -272,7 +329,7 @@ struct PronunciationLabView: View {
                         Button {
                             guard let renderedQuestion, renderedQuestion == currentEarQuestion,
                                   earFeedback == nil else { return }
-                            submitEarChoice(choseA: false, pair: pair)
+                            submitEarChoice(choseA: false, pair: pair, question: renderedQuestion)
                         } label: {
                             VStack {
                                 Text(pair.wordB).font(.headline)
@@ -293,6 +350,14 @@ struct PronunciationLabView: View {
                         Text(verbatim: "\(outcome) \(answerMessage)")
                             .font(.subheadline.bold())
                             .foregroundStyle(earFeedback.isCorrect ? .green : .orange)
+                        if let earWriteOutcome, earWriteOutcome != .confirmed {
+                            // The exercise answer is valid independently of the
+                            // optional diagnostic write. Do not imply it saved.
+                            Text(AppLanguage.localized(earWriteOutcome == .unconfirmed
+                                ? "Could not confirm saved practice" : "Could not save this practice"))
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
                         Button(AppLanguage.localized("Next Pair")) {
                             advanceEarPair(expected: renderedQuestion, afterFeedback: true)
                         }
@@ -308,8 +373,6 @@ struct PronunciationLabView: View {
                 .padding(18)
             }
         }
-        .onAppear { earMountedVisit = UUID() }
-        .onDisappear { earMountedVisit = nil }
     }
 
     private var shadowingView: some View {
@@ -444,6 +507,8 @@ struct PronunciationLabView: View {
     }
 
     private func retireForegroundAudio() {
+        earMountedVisit = nil
+        earQuestionReceipt = UUID()
         shadowVisitID = nil
         clearShadowRecording()
         retireWordAudio()
@@ -454,13 +519,29 @@ struct PronunciationLabView: View {
         speakWord(word)
     }
 
+    private var observedEarOrigin: WordGameLaunchOrigin? {
+        guard let mountedOrigin,
+              let proof = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
+              mountedOrigin.profileID.utf8.elementsEqual(proof.owner.profileID.utf8),
+              settings.admitsMountedProfileAuthority(proof.owner) else { return nil }
+        return proof
+    }
+
+    private func reconcileEarVisit() {
+        earMountedVisit = EarQuestionScope.reconciledVisit(earMountedVisit,
+            owner: earOrigin, observed: observedEarOrigin, mounted: labIsMounted,
+            foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
+            earSelected: selectedTab == 1)
+    }
+
     private var currentEarQuestion: EarQuestionScope? {
-        guard selectedTab == 1, let earMountedVisit else { return nil }
-        return EarQuestionScope(
-            mountedVisit: earMountedVisit, question: earQuestionReceipt,
-            pairID: minimalPairs[earIndex % minimalPairs.count].id,
-            profileActivation: settings.savedWordActivation, practiceSession: settings.practiceSessionID
-        )
+        guard selectedTab == 1, labIsMounted, earMountedVisit != nil,
+              scenePhase == .active, UIApplication.shared.applicationState == .active else { return nil }
+        return EarQuestionScope.admit(visit: earMountedVisit, question: earQuestionReceipt,
+            pairID: minimalPairs[earIndex % minimalPairs.count].id, targetIsA: earTargetIsA,
+            owner: earOrigin, observed: observedEarOrigin, mounted: labIsMounted,
+            foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
+            earSelected: selectedTab == 1)
     }
 
     private func advanceEarPair(expected: EarQuestionScope?, afterFeedback: Bool) {
@@ -471,30 +552,30 @@ struct PronunciationLabView: View {
         earIndex = (earIndex + 1) % minimalPairs.count
         earTargetIsA = Bool.random()
         earFeedback = nil
+        earWriteOutcome = nil
         if afterFeedback {
             playCurrentEarTarget(pair: minimalPairs[earIndex])
         }
     }
 
-    private func submitEarChoice(choseA: Bool, pair: MinimalPairItem) {
-        earAttempts += 1
-        let expected = earTargetIsA ? pair.wordA : pair.wordB
+    private func submitEarChoice(choseA: Bool, pair: MinimalPairItem, question: EarQuestionScope) {
+        guard currentEarQuestion == question, earFeedback == nil, pair.id == question.pairID else { return }
+        let expected = question.targetIsA ? pair.wordA : pair.wordB
         let actual = choseA ? pair.wordA : pair.wordB
-        let ok = choseA == earTargetIsA
+        let ok = choseA == question.targetIsA
+        let outcome: SettingsStore.ErrorEventWriteOutcome? = ok ? nil : settings.recordErrorEvent(
+            context: modelContext, category: "pronunciation:\(pair.id)", source: "pronunciation_lab",
+            itemId: pair.id, sessionId: "ear_trainer", expectedText: expected, actualText: actual,
+            authorize: { currentEarQuestion == question && earFeedback == nil }
+        )
+        guard currentEarQuestion == question, earFeedback == nil else { return }
+        earAttempts += 1
+        earWriteOutcome = outcome
         if ok {
             earScore += 1
             earFeedback = (true, expected, nil)
         } else {
-            earFeedback = (false, expected, earTargetIsA ? pair.ipaA : pair.ipaB)
-            settings.recordErrorEvent(
-                context: modelContext,
-                category: "pronunciation:\(pair.id)",
-                source: "pronunciation_lab",
-                itemId: pair.id,
-                sessionId: "ear_trainer",
-                expectedText: expected,
-                actualText: actual
-            )
+            earFeedback = (false, expected, question.targetIsA ? pair.ipaA : pair.ipaB)
         }
     }
 
@@ -506,6 +587,7 @@ struct PronunciationLabView: View {
             clearShadowRecording()
         }
         selectedTab = tab
+        reconcileEarVisit()
         if tab == 2 && labIsMounted { shadowVisitID = UUID() }
     }
 
@@ -786,6 +868,8 @@ struct PronunciationLabView: View {
 
     private func stopAllAudio() {
         labIsMounted = false
+        earMountedVisit = nil
+        earQuestionReceipt = UUID()
         shadowVisitID = nil
         clearShadowRecording()
         retireWordAudio()

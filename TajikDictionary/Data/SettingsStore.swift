@@ -1502,6 +1502,13 @@ final class SettingsStore {
     }
 
 
+    enum ErrorEventWriteOutcome: Equatable {
+        case confirmed, unavailable, unconfirmed
+    }
+
+    /// Only an exact mounted owner/visit may authorize this isolated write.
+    /// Never save a dirty borrowed UI context or delete unrelated error history.
+    @discardableResult
     func recordErrorEvent(
         context: SwiftData.ModelContext,
         category: String,
@@ -1509,26 +1516,50 @@ final class SettingsStore {
         itemId: String,
         sessionId: String,
         expectedText: String = "",
-        actualText: String = ""
-    ) {
-        let rec = ErrorEventRecord(
-            category: category,
-            source: source,
-            itemId: itemId,
-            sessionId: sessionId,
-            expectedText: expectedText,
-            actualText: actualText,
-            createdAt: Date.now
-        )
-        context.insert(rec)
-
-        let desc = FetchDescriptor<ErrorEventRecord>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
-        if let all = try? context.fetch(desc), all.count > 500 {
-            for old in all.dropFirst(500) {
-                context.delete(old)
+        actualText: String = "",
+        now: Date = .now,
+        authorize: () -> Bool,
+        save: (ModelContext) throws -> Void = { try $0.save() }
+    ) -> ErrorEventWriteOutcome {
+        guard authorize(), !context.hasChanges,
+              now.timeIntervalSinceReferenceDate.isFinite else { return .unavailable }
+        let writer = ModelContext(context.container)
+        writer.autosaveEnabled = false
+        let rec = ErrorEventRecord(category: category, source: source, itemId: itemId,
+            sessionId: sessionId, expectedText: expectedText, actualText: actualText, createdAt: now)
+        let id = rec.id
+        var query = FetchDescriptor<ErrorEventRecord>(predicate: #Predicate { $0.id == id })
+        query.fetchLimit = 2
+        do {
+            guard try writer.fetch(query).isEmpty, authorize(), !context.hasChanges else { return .unavailable }
+            writer.insert(rec)
+            guard authorize(), !context.hasChanges else {
+                writer.rollback()
+                return .unavailable
             }
+        } catch {
+            return .unavailable
         }
-        try? context.save()
+        do {
+            try save(writer)
+            guard !writer.hasChanges else { writer.rollback(); return .unconfirmed }
+        } catch {
+            writer.rollback()
+            return .unconfirmed
+        }
+        // A failed readback may have followed a real commit. No repeat write.
+        guard authorize(), !context.hasChanges else { return .unconfirmed }
+        let reader = ModelContext(context.container)
+        reader.autosaveEnabled = false
+        guard let rows = try? reader.fetch(query), rows.count == 1, let row = rows.first,
+              row.id == id, row.category.utf8.elementsEqual(category.utf8),
+              row.source.utf8.elementsEqual(source.utf8), row.itemId.utf8.elementsEqual(itemId.utf8),
+              row.sessionId.utf8.elementsEqual(sessionId.utf8),
+              row.expectedText.utf8.elementsEqual(expectedText.utf8),
+              row.actualText.utf8.elementsEqual(actualText.utf8),
+              abs(row.createdAt.timeIntervalSince(now)) < 0.001,
+              authorize(), !context.hasChanges else { return .unconfirmed }
+        return .confirmed
     }
 
     @MainActor
