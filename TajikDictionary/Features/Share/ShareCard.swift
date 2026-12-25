@@ -822,7 +822,7 @@ struct ShareCardButton: View {
         }
         .onChange(of: content) { _, _ in presented = nil }
         .sheet(item: $presented) { request in
-            ShareCardSheet(content: request.content, current: { stillCurrent(request) })
+            ShareCardSheet(content: request.content, owner: request.origin, current: { stillCurrent(request) })
                 .id(request.id)
         }
     }
@@ -832,28 +832,78 @@ extension ShareCardContent: Identifiable {
     var id: Int { hashValue }
 }
 
+/// One exact preview attempt. The owner comes from the original share
+/// button receipt; changing format/theme or explicitly retrying rotates it.
+struct ShareCardRenderReceipt: Equatable {
+    let owner: WordGameLaunchOrigin
+    let visit: UUID
+    let revision: UUID
+    let content: ShareCardContent
+}
+
+struct ShareCardRenderState {
+    enum Status: Equatable { case idle, loading, ready, failed }
+    private(set) var receipt: ShareCardRenderReceipt?
+    private var status = Status.idle
+
+    func status(for expected: ShareCardRenderReceipt) -> Status {
+        receipt == expected ? status : .idle
+    }
+
+    mutating func begin(_ expected: ShareCardRenderReceipt, current: ShareCardRenderReceipt?) -> Bool {
+        guard current == expected, receipt != expected || status == .idle else { return false }
+        receipt = expected
+        status = .loading
+        return true
+    }
+
+    mutating func finish(_ expected: ShareCardRenderReceipt, current: ShareCardRenderReceipt?,
+                         rendered: Bool, cancelled: Bool) -> Bool {
+        guard current == expected, receipt == expected, status == .loading else { return false }
+        status = rendered && !cancelled ? .ready : .failed
+        return true
+    }
+
+    /// Native PNG decoding can fail even after rendering produced data.
+    mutating func failReady(_ expected: ShareCardRenderReceipt, current: ShareCardRenderReceipt?) -> Bool {
+        guard current == expected, receipt == expected, status == .ready else { return false }
+        status = .failed
+        return true
+    }
+
+    mutating func retire() {
+        receipt = nil
+        status = .idle
+    }
+}
+
 /// Preview of the card plus format/theme controls; external handoff checks
 /// both the original owner and the exact rendered format/theme at allocation.
 private struct ShareCardSheet: View {
     let content: ShareCardContent
+    let owner: WordGameLaunchOrigin
     let current: @MainActor () -> Bool
 
     private struct NativeRequest: Identifiable {
         let id = UUID()
-        let content: ShareCardContent
+        let receipt: ShareCardRenderReceipt
         let png: Data
+        let image: UIImage
     }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTheme: ShareTheme
     @State private var selectedFormat: ShareFormat
     @State private var rendered: (image: Image, payload: ShareCardImage)?
-    @State private var renderedFor: ShareCardContent?
+    @State private var renderState = ShareCardRenderState()
     @State private var nativeRequest: NativeRequest?
     @State private var visible = false
+    @State private var renderVisit: UUID?
+    @State private var renderRevision = UUID()
 
-    init(content: ShareCardContent, current: @escaping @MainActor () -> Bool) {
+    init(content: ShareCardContent, owner: WordGameLaunchOrigin, current: @escaping @MainActor () -> Bool) {
         self.content = content
+        self.owner = owner
         self.current = current
         _selectedTheme = State(initialValue: content.theme)
         _selectedFormat = State(initialValue: content.format)
@@ -863,35 +913,86 @@ private struct ShareCardSheet: View {
         content.withTheme(selectedTheme).withFormat(selectedFormat)
     }
 
+    private var currentRenderReceipt: ShareCardRenderReceipt? {
+        guard visible, let visit = renderVisit, current(), scenePhase == .active,
+              UIApplication.shared.applicationState == .active else { return nil }
+        return .init(owner: owner, visit: visit, revision: renderRevision, content: effectiveContent)
+    }
+
+    private func retireRender(endVisit: Bool = false) {
+        if endVisit { renderVisit = nil }
+        renderRevision = UUID()
+        renderState.retire()
+        rendered = nil
+        nativeRequest = nil
+    }
+
+    private func retry(_ expected: ShareCardRenderReceipt) {
+        guard currentRenderReceipt == expected, renderState.status(for: expected) == .failed else { return }
+        retireRender()
+    }
+
     var body: some View {
-        NavigationStack {
+        let receipt = currentRenderReceipt
+        return NavigationStack {
             VStack(spacing: 16) {
                 formatPicker
 
                 Group {
-                    if current(), renderedFor == effectiveContent, let rendered {
-                        rendered.image
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxHeight: 420)
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .shadow(color: .black.opacity(0.22), radius: 14, y: 7)
-                            .padding(.horizontal, 24)
-                            .accessibilityLabel(effectiveContent.shareText)
+                    if let receipt {
+                        switch renderState.status(for: receipt) {
+                        case .ready:
+                            if let rendered {
+                                rendered.image
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxHeight: 420)
+                                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                                    .shadow(color: .black.opacity(0.22), radius: 14, y: 7)
+                                    .padding(.horizontal, 24)
+                                    .accessibilityLabel(receipt.content.shareText)
+                            }
+                        case .failed:
+                            VStack(spacing: 12) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .font(.title)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                    .accessibilityHidden(true)
+                                Button {
+                                    retry(receipt)
+                                } label: {
+                                    Label(AppLanguage.localized("Try again"), systemImage: "arrow.clockwise")
+                                }
+                                .buttonStyle(.adaptiveBordered)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 240)
+                        case .idle, .loading:
+                            ProgressView()
+                                .frame(height: 360)
+                        }
                     } else {
-                        ProgressView()
-                            .frame(height: 360)
+                        Text(AppLanguage.localized("Close this screen and try again."))
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .padding(24)
                     }
                 }
 
                 themePicker
 
-                if visible, current(), scenePhase == .active,
-                   renderedFor == effectiveContent, let rendered {
+                if let receipt, renderState.status(for: receipt) == .ready, let rendered {
                     Button {
-                        guard visible, current(), scenePhase == .active,
-                              renderedFor == effectiveContent, nativeRequest == nil else { return }
-                        nativeRequest = NativeRequest(content: effectiveContent, png: rendered.payload.png)
+                        guard currentRenderReceipt == receipt,
+                              renderState.status(for: receipt) == .ready, nativeRequest == nil,
+                              self.rendered?.payload.png == rendered.payload.png else { return }
+                        guard let image = UIImage(data: rendered.payload.png) else {
+                            if renderState.failReady(receipt, current: currentRenderReceipt) {
+                                self.rendered = nil
+                            }
+                            return
+                        }
+                        nativeRequest = NativeRequest(receipt: receipt, png: rendered.payload.png, image: image)
                     } label: {
                         Label(AppLanguage.localized("Share"), systemImage: "square.and.arrow.up")
                             .frame(maxWidth: .infinity)
@@ -905,34 +1006,58 @@ private struct ShareCardSheet: View {
             .background(AppTheme.background)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(AppLanguage.localized("Close")) { dismiss() }
+                    Button(AppLanguage.localized("Close")) {
+                        visible = false
+                        retireRender(endVisit: true)
+                        dismiss()
+                    }
                 }
             }
         }
         .presentationDetents([.large])
-        .onAppear { visible = true }
-        .onDisappear { visible = false; nativeRequest = nil }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { nativeRequest = nil }
+        .onAppear {
+            visible = true
+            if renderVisit == nil, current(), scenePhase == .active,
+               UIApplication.shared.applicationState == .active {
+                renderVisit = UUID()
+            }
         }
-        .onChange(of: effectiveContent) { _, _ in nativeRequest = nil }
-        .task(id: effectiveContent) {
-            let expected = effectiveContent
+        .onDisappear {
+            visible = false
+            retireRender(endVisit: true)
+        }
+        .onChange(of: current()) { _, admitted in
+            if !admitted { retireRender(endVisit: true) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { retireRender(endVisit: true) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            retireRender(endVisit: true)
+        }
+        .task(id: receipt) {
+            guard let receipt, !Task.isCancelled,
+                  renderState.begin(receipt, current: currentRenderReceipt) else { return }
             rendered = nil
-            renderedFor = nil
-            guard current(), !Task.isCancelled else { return }
-            let result = ShareCardRenderer.render(expected)
-            guard current(), effectiveContent == expected, !Task.isCancelled else { return }
-            rendered = result
-            renderedFor = result == nil ? nil : expected
+            nativeRequest = nil
+            let result = ShareCardRenderer.render(receipt.content)
+            guard renderState.finish(receipt, current: currentRenderReceipt,
+                                     rendered: result != nil, cancelled: Task.isCancelled) else { return }
+            if renderState.status(for: receipt) == .ready {
+                rendered = result
+            }
         }
         .sheet(item: $nativeRequest) { request in
-            if let image = UIImage(data: request.png) {
-                ShareCardActivitySheet(items: [image, request.content.shareText], current: {
-                    visible && current() && scenePhase == .active &&
-                        nativeRequest?.id == request.id && renderedFor == request.content &&
-                        effectiveContent == request.content && rendered?.payload.png == request.png
+            if currentRenderReceipt == request.receipt {
+                ShareCardActivitySheet(items: [request.image, request.receipt.content.shareText], current: {
+                    currentRenderReceipt == request.receipt &&
+                        nativeRequest?.id == request.id &&
+                        renderState.status(for: request.receipt) == .ready &&
+                        rendered?.payload.png == request.png
                 }).id(request.id)
+            } else {
+                Text(AppLanguage.localized("Close this screen and try again."))
+                    .padding()
             }
         }
     }
@@ -949,6 +1074,8 @@ private struct ShareCardSheet: View {
     private func formatChip(for format: ShareFormat) -> some View {
         let isSelected = selectedFormat == format
         return Button {
+            guard currentRenderReceipt != nil, format != selectedFormat else { return }
+            retireRender()
             selectedFormat = format
         } label: {
             Text(format.label)
@@ -980,6 +1107,8 @@ private struct ShareCardSheet: View {
             endPoint: .bottomTrailing
         )
         return Button {
+            guard currentRenderReceipt != nil, theme != selectedTheme else { return }
+            retireRender()
             selectedTheme = theme
         } label: {
             HStack(spacing: 6) {
