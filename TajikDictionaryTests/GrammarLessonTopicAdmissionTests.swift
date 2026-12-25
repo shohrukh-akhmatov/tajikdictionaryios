@@ -115,6 +115,69 @@ final class GrammarLessonTopicAdmissionTests: XCTestCase {
         XCTAssertFalse(visit.allows("owner-a", observed: "owner-a", foreground: true))
     }
 
+    func testFreshRouteRecoveryRequiresExactRetiredVisitAndCleanForeground() {
+        struct Owner: Equatable { let id: String; let activation: UUID }
+        let owner = Owner(id: "same-profile", activation: UUID())
+        let replaced = Owner(id: owner.id, activation: UUID())
+        var visit = GrammarLessonVisitFence<Owner>()
+        visit.mount(observed: owner, foreground: true)
+        func permits(_ observed: Owner?, foreground: Bool = true, visible: Bool = true,
+                     clean: Bool = true, modalIdle: Bool = true) -> Bool {
+            visit.permitsFreshRoute(observed: observed, foreground: foreground,
+                visible: visible, cleanStorage: clean, modalIdle: modalIdle)
+        }
+        XCTAssertFalse(permits(owner))
+        visit.revoke()
+        XCTAssertTrue(permits(owner))
+        XCTAssertFalse(permits(replaced))
+        XCTAssertFalse(permits(nil))
+        XCTAssertFalse(permits(owner, foreground: false))
+        XCTAssertFalse(permits(owner, visible: false))
+        XCTAssertFalse(permits(owner, clean: false))
+        XCTAssertFalse(permits(owner, modalIdle: false))
+        // An old visit must never be reauthorized by the recovery predicate.
+        visit.mount(observed: owner, foreground: true)
+        XCTAssertFalse(visit.allows(owner, observed: owner, foreground: true))
+        var fresh = GrammarLessonVisitFence<Owner>()
+        fresh.mount(observed: owner, foreground: true)
+        XCTAssertTrue(fresh.allows(owner, observed: owner, foreground: true))
+        var missing = GrammarLessonVisitFence<Owner>()
+        missing.mount(observed: nil, foreground: true)
+        XCTAssertFalse(missing.permitsFreshRoute(observed: owner, foreground: true,
+            visible: true, cleanStorage: true, modalIdle: true))
+    }
+
+    func testRouteReplacementPreservesCurrentStepAndFencesOldRetryEvents() {
+        var route = GrammarLessonRouteReplacement()
+        let original = route.generation
+        XCTAssertNil(route.initialStep)
+        XCTAssertFalse(route.reopen(expected: UUID(), step: 3))
+        XCTAssertFalse(route.reopen(expected: original, step: -1))
+        XCTAssertFalse(route.reopen(expected: original, step: 4))
+        XCTAssertEqual(route.generation, original)
+        XCTAssertTrue(route.reopen(expected: original, step: 3))
+        XCTAssertEqual(route.initialStep, 3)
+        let fresh = route.generation
+        XCTAssertNotEqual(fresh, original)
+        XCTAssertFalse(route.reopen(expected: original, step: 1))
+        XCTAssertEqual(route.initialStep, 3)
+        XCTAssertEqual(route.generation, fresh)
+        XCTAssertTrue(route.reopen(expected: fresh, step: 1))
+        XCTAssertEqual(route.initialStep, 1)
+        XCTAssertNotEqual(route.generation, fresh)
+    }
+
+    func testRenderedStepActionRejectsPreviousStepAndAwayBackGeneration() {
+        let first = UUID(), next = UUID()
+        let rendered = GrammarLessonStepAction(navigation: first, step: 3)
+        XCTAssertTrue(rendered.matches(navigation: first, step: 3))
+        XCTAssertFalse(rendered.matches(navigation: first, step: 2))
+        XCTAssertFalse(rendered.matches(navigation: next, step: 3))
+        let fresh = GrammarLessonStepAction(navigation: next, step: 3)
+        XCTAssertTrue(fresh.matches(navigation: next, step: 3))
+        XCTAssertFalse(rendered.matches(navigation: next, step: 3))
+    }
+
     @MainActor
     private func makeContainer() throws -> ModelContainer {
         try ModelContainer(for: GrammarTopicProgressRecord.self,
