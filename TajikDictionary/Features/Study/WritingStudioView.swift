@@ -286,6 +286,26 @@ struct WritingStudioTimer: Equatable {
     }
 }
 
+/// Logical cancellation does not immediately stop Harper's serial native work.
+/// Keep the exact physical slot until its continuation actually returns.
+struct WritingStudioAnalysisSlot {
+    private(set) var ticket: UUID?
+    var isBusy: Bool { ticket != nil }
+
+    mutating func begin() -> UUID? {
+        guard !isBusy else { return nil }
+        let id = UUID()
+        ticket = id
+        return id
+    }
+
+    mutating func finish(_ id: UUID) -> Bool {
+        guard ticket == id else { return false }
+        ticket = nil
+        return true
+    }
+}
+
 @MainActor
 struct WritingStudioView: View {
     @Environment(\.dismiss) private var dismiss
@@ -298,8 +318,8 @@ struct WritingStudioView: View {
     @State private var userText = ""
     @State private var suggestions: [WritingGrammarIssue]?
     @State private var resultCheck: WritingStudioCheck?
-    @State private var activeCheckID: UUID?
-    @State private var isAnalyzing = false
+    @State private var analysisSlot = WritingStudioAnalysisSlot()
+    private var isAnalyzing: Bool { analysisSlot.isBusy }
     @State private var analysisTask: Task<Void, Never>?
     @State private var timer = WritingStudioTimer()
     @State private var timerTask: Task<Void, Never>?
@@ -379,10 +399,9 @@ struct WritingStudioView: View {
 
     private func invalidateAnalysis() {
         revision = UUID()
+        // Editing retires the logical result but does not release the physical
+        // analysis slot while Harper may still be running the cancelled work.
         analysisTask?.cancel()
-        analysisTask = nil
-        activeCheckID = nil
-        isAnalyzing = false
         suggestions = nil
         resultCheck = nil
     }
@@ -710,8 +729,11 @@ struct WritingStudioView: View {
                         HStack(spacing: 8) {
                             if isAnalyzing {
                                 ProgressView().controlSize(.small)
+                                    .accessibilityHidden(true)
                             }
-                            Text(AppLanguage.localized("Check writing offline"))
+                            Text(isAnalyzing
+                                 ? AppLanguage.localized("Analyzing tokens & grammar offline…")
+                                 : AppLanguage.localized("Check writing offline"))
                                 .font(.headline)
                         }
                         .frame(maxWidth: .infinity)
@@ -802,13 +824,16 @@ struct WritingStudioView: View {
         if timer.running && !timer.pause(at: ProcessInfo.processInfo.systemUptime) { revokeVisit(); return }
 
         let textSnapshot = String(decoding: expected.draft, as: UTF8.self)
-        let checkID = UUID()
-        activeCheckID = checkID
+        guard let checkID = analysisSlot.begin() else { return }
         suggestions = nil
         resultCheck = nil
-        isAnalyzing = true
 
         analysisTask = Task { @MainActor in
+            // An edit before this task begins need not enqueue any work.
+            guard !Task.isCancelled else {
+                finishAnalysis(checkID)
+                return
+            }
             let result = await WritingAnalyzer.analyzeAsync(
                 text: textSnapshot,
                 // Preserve offline grammar-pattern advice. Presence is
@@ -817,10 +842,7 @@ struct WritingStudioView: View {
                 targetWords: []
             )
             // An obsolete completion must not clear a newer request.
-            guard activeCheckID == checkID else { return }
-            activeCheckID = nil
-            analysisTask = nil
-            isAnalyzing = false
+            guard finishAnalysis(checkID) else { return }
             allowanceDate = .now
             // No suspension between checking the exact owner/request, spending
             // the installed budget, and publishing the advisory result.
@@ -831,5 +853,12 @@ struct WritingStudioView: View {
             suggestions = result.issues
             resultCheck = expected
         }
+    }
+
+    @discardableResult
+    private func finishAnalysis(_ id: UUID) -> Bool {
+        guard analysisSlot.finish(id) else { return false }
+        analysisTask = nil
+        return true
     }
 }
