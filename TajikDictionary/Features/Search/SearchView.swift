@@ -30,6 +30,22 @@ struct VoiceSearchRouteReceipt: Equatable {
     }
 }
 
+/// A generic History route, never an ambient HistoryItem or numeric word ID.
+struct RecentHistoryRouteScope: Equatable {
+    let owner: WordGameMountedOwner
+    let repositoryID: ObjectIdentifier
+    let dictionaryModeActivation: UUID
+}
+
+struct RecentHistoryRouteReceipt: Equatable {
+    let id = UUID()
+    let scope: RecentHistoryRouteScope
+
+    func matches(currentScope: RecentHistoryRouteScope?, activeReceipt: Self?) -> Bool {
+        scope == currentScope && self == activeReceipt
+    }
+}
+
 struct SearchView: View {
     private struct PicturedWordReveal {
         let scope: ExplorePicturedWord.Scope
@@ -48,7 +64,6 @@ struct SearchView: View {
     var onOpenYou: () -> Void = {}
     var onAdsBrowseEvent: (@MainActor (RootAdsBrowseEvent) -> Void)? = nil
     var todayDashboard: ((Bool) -> AnyView)? = nil
-    @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var recent: [HistoryItem]
     @State private var viewModel: SearchViewModel?
     @State private var query: String = ""
     @State private var searchTask: Task<Void, Never>?
@@ -60,6 +75,8 @@ struct SearchView: View {
     @State private var photoOCRReceipt: PhotoOCRRouteReceipt?
     @State private var photoOCRMount: UUID?
     @State private var adsBrowseVisit: UUID?
+    @State private var recentHistoryVisible = false
+    @State private var recentHistoryReceipt: RecentHistoryRouteReceipt?
 
     @MainActor
     private var adsBrowseOwner: WordGameMountedOwner? {
@@ -67,12 +84,15 @@ struct SearchView: View {
     }
 
     @MainActor
-    private var adsBrowseReady: Bool {
+    private var dictionaryHomeCurrent: Bool {
         repository != nil && scenePhase == .active && navigationPath.isEmpty &&
             supportPayload == nil && photoOCRReceipt == nil && deepLinkEntryId == nil &&
             requestedSegment == nil && activeSegment == .explore &&
             query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+
+    @MainActor
+    private var adsBrowseReady: Bool { dictionaryHomeCurrent }
 
     @MainActor
     private func publishAdsBrowseVisit(_ visit: UUID) {
@@ -86,14 +106,47 @@ struct SearchView: View {
     }
 
     @MainActor
+    private var recentHistoryScope: RecentHistoryRouteScope? {
+        guard recentHistoryVisible, dictionaryHomeCurrent, UIApplication.shared.applicationState == .active,
+              let repository, let savedWordOrigin,
+              let owner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: savedWordOrigin),
+              savedWordOrigin.profileID.utf8.elementsEqual(owner.profileID.utf8),
+              settings.activeProfileId.utf8.elementsEqual(owner.profileID.utf8),
+              settings.admitsMountedProfileAuthority(owner) else { return nil }
+        return .init(owner: owner, repositoryID: ObjectIdentifier(repository),
+                     dictionaryModeActivation: settings.dictionaryModeActivation)
+    }
+
+    @MainActor
+    private func reconcileRecentHistoryRoute() {
+        guard let scope = recentHistoryScope else {
+            recentHistoryReceipt = nil
+            return
+        }
+        if recentHistoryReceipt?.scope != scope {
+            recentHistoryReceipt = .init(scope: scope)
+        }
+    }
+
+    @MainActor
+    private func openRecentHistory(_ expected: RecentHistoryRouteReceipt) {
+        guard expected.matches(currentScope: recentHistoryScope, activeReceipt: recentHistoryReceipt) else { return }
+        recentHistoryReceipt = nil
+        retireVoiceRoute()
+        activeSegment = .history
+    }
+
+    @MainActor
     private func retireVoiceRoute() {}
 
     @MainActor
     private func editQuery(_ next: String) {
         guard !query.utf8.elementsEqual(next.utf8) else { return }
+        recentHistoryReceipt = nil
         query = next
         selectedPosFilter = nil
         triggerSearch(next, mode: settings.mode)
+        reconcileRecentHistoryRoute()
     }
 
     init(
@@ -268,8 +321,10 @@ struct SearchView: View {
         .onChange(of: requestedSegment) { _, seg in
             guard let seg else { return }
             retireVoiceRoute()
+            recentHistoryReceipt = nil
             activeSegment = seg
             requestedSegment = nil
+            reconcileRecentHistoryRoute()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             retireVoiceRoute()
@@ -340,7 +395,9 @@ struct SearchView: View {
                 Picker("", selection: Binding(get: { activeSegment }, set: { next in
                     if activeSegment != next {
                         retireVoiceRoute()
+                        recentHistoryReceipt = nil
                         activeSegment = next
+                        reconcileRecentHistoryRoute()
                     }
                 })) {
                     ForEach(DictionarySegment.allCases) { seg in
@@ -586,7 +643,10 @@ struct SearchView: View {
     }
 
     private var homeScrollView: some View {
-        ScrollView {
+        let renderedHistory = recentHistoryReceipt.flatMap {
+            $0.matches(currentScope: recentHistoryScope, activeReceipt: recentHistoryReceipt) ? $0 : nil
+        }
+        return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 let picturedWord = (viewModel?.wordOfTheDay).flatMap { word in
                     word.mode == settings.mode && word.civilDay == SettingsStore.todayEpochDay() ? word : nil
@@ -608,50 +668,52 @@ struct SearchView: View {
                         })
                 }
 
-                if !recent.isEmpty {
-                    let items = Array(recent.prefix(5))
-                    VStack(alignment: .leading, spacing: 8) {
-                        SectionHeader(
-                            title: AppLanguage.localized( "Recent searches"),
-                            actionTitle: AppLanguage.localized("See all")
-                        ) {
-                            retireVoiceRoute()
-                            activeSegment = .history
-                        }
-
-                        AppCard {
-                            ForEach(Array(items.enumerated()), id: \.element.entryId) { idx, item in
-                                NavigationLink(value: item.entryId) {
-                                    HStack {
-                                        WordRowView(
-                                            language: item.language,
-                                            headword: item.headword,
-                                            pos: nil,
-                                            preview: item.preview
-                                        )
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(AppTheme.textSecondary.opacity(0.6))
-                                    }
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 8)
-                                    .frame(maxWidth: .infinity)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-
-                                if idx < items.count - 1 {
-                                    Divider()
-                                        .padding(.horizontal, 16)
-                                }
+                // HistoryPane already owns and validates the learner's history.
+                // Don't hydrate or display a second ambient SwiftData query here.
+                if let renderedHistory {
+                    AppCard {
+                        Button {
+                            openRecentHistory(renderedHistory)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Label(AppLanguage.localized("Recent searches"), systemImage: "clock")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Spacer()
+                                Text(AppLanguage.localized("See all"))
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.accent)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                    .accessibilityHidden(true)
                             }
+                            .padding(16)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.adaptivePlain)
                     }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
             .padding(.bottom, 24)
+        }
+        .onAppear {
+            recentHistoryVisible = true
+            reconcileRecentHistoryRoute()
+        }
+        .onDisappear {
+            recentHistoryVisible = false
+            recentHistoryReceipt = nil
+        }
+        .onChange(of: recentHistoryScope) { _, _ in reconcileRecentHistoryRoute() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            recentHistoryReceipt = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            reconcileRecentHistoryRoute()
         }
     }
 
@@ -780,9 +842,4 @@ struct SearchView: View {
         }
     }
 
-    private func clearHistory() {
-        for item in recent {
-            modelContext.delete(item)
-        }
-    }
 }
