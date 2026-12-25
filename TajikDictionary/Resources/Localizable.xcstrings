@@ -8929,6 +8929,35 @@
         }
       }
     },
+    "Could not load graded stories." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load graded stories."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось загрузить адаптированные рассказы."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ҳикояҳои мутобиқшударо бор кардан муяссар нашуд."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Darajaga mos hikoyalarni yuklab bo‘lmadi."
+          }
+        }
+      }
+    },
     "Could not confirm saved change. Please reopen this word." : {
       "localizations" : {
         "en" : {
