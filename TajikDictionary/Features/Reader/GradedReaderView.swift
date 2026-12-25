@@ -8,7 +8,7 @@ private struct GradedNarrationVoiceBox: @unchecked Sendable {
     let voice: AVSpeechSynthesisVoice?
 }
 
-struct GradedStoryQuestion: Codable, Identifiable {
+struct GradedStoryQuestion: Codable, Identifiable, Sendable {
     var id: String
     var prompt: String
     var options: [String]
@@ -21,14 +21,14 @@ struct GradedStoryQuestion: Codable, Identifiable {
     }
 }
 
-struct GradedStoryToken: Codable {
+struct GradedStoryToken: Codable, Sendable {
     var w: String
     var id: Int64
     var freq: Int
     var lemma: String
 }
 
-struct GradedStory: Codable, Identifiable {
+struct GradedStory: Codable, Identifiable, Sendable {
     var id: String
     var level: String
     var title: String
@@ -125,8 +125,70 @@ struct GradedStoryLookupSource: Equatable {
     }
 }
 
-private struct GradedReadersEnvelope: Codable {
+private struct GradedReadersEnvelope: Codable, Sendable {
     var stories: [GradedStory]
+}
+
+/// Catalogue contents are immutable bundled public data. The attempt scope
+/// prevents delayed reads from publishing into another visible route.
+struct GradedReaderCatalogScope: Equatable {
+    let visit: UUID
+    let registeredLaunch: GradedReaderLaunchReceipt?
+    let publicLaunch: GradedReaderPublicLaunchReceipt?
+    let mountedRegistered: GradedReaderLaunchReceipt?
+    let mountedPublic: GradedReaderPublicLaunchReceipt?
+    let owner: WordGameLaunchOrigin?
+    let ownerProfileBytes: [UInt8]?
+    let repositoryID: ObjectIdentifier?
+    let publicReadOnly: Bool
+}
+
+struct GradedReaderCatalogLoadState {
+    enum Phase: Equatable { case idle, loading, ready, unavailable(UUID) }
+    enum Completion: Equatable { case ignored, retired, confirmed, unavailable }
+    struct Attempt: Equatable {
+        let id: UUID
+        let scope: GradedReaderCatalogScope
+    }
+
+    private(set) var phase: Phase = .idle
+    private(set) var activeAttempt: Attempt?
+
+    static func reconciledVisit(_ existing: UUID?, visible: Bool, foreground: Bool, eligible: Bool) -> UUID? {
+        guard visible, foreground, eligible else { return nil }
+        return existing ?? UUID()
+    }
+
+    mutating func begin(scope: GradedReaderCatalogScope?, retry: UUID? = nil,
+                        renderedRetryScope: GradedReaderCatalogScope? = nil) -> Attempt? {
+        // One physical read remains outstanding until its actual callback.
+        guard activeAttempt == nil, let scope else { return nil }
+        switch phase {
+        case .idle: guard retry == nil, renderedRetryScope == nil else { return nil }
+        case .unavailable(let ticket):
+            guard retry == ticket, renderedRetryScope == scope else { return nil }
+        case .loading, .ready: return nil
+        }
+        let attempt = Attempt(id: UUID(), scope: scope)
+        activeAttempt = attempt
+        phase = .loading
+        return attempt
+    }
+
+    mutating func finish(id: UUID, currentScope: GradedReaderCatalogScope?, loaded: Bool) -> Completion {
+        guard let attempt = activeAttempt, attempt.id == id else { return .ignored }
+        activeAttempt = nil
+        guard currentScope == attempt.scope else {
+            phase = .idle
+            return .retired
+        }
+        if loaded {
+            phase = .ready
+            return .confirmed
+        }
+        phase = .unavailable(UUID())
+        return .unavailable
+    }
 }
 
 struct KnownCoverageCalculator {
@@ -234,8 +296,11 @@ struct GradedReaderView: View {
     @State private var narrationToken = UUID()
     @State private var cachedNarrationVoice: AVSpeechSynthesisVoice?
     @State private var cachedNarrationVoiceLoaded = false
+    @State private var cachedNarrationVoiceLoading = false
     @State private var narrationVisit: UUID?
-    @State private var narrationCatalogConfirmed = false
+    @State private var catalogVisit: UUID?
+    @State private var catalogLoad = GradedReaderCatalogLoadState()
+    private var narrationCatalogConfirmed: Bool { catalogLoad.phase == .ready }
     @State private var lookupOwnerLatched = false
     @State private var mountedStoryOwner: WordGameLaunchOrigin?
     @State private var mountedLaunchReceipt: GradedReaderLaunchReceipt?
@@ -252,6 +317,16 @@ struct GradedReaderView: View {
     }
 
     private var publicRouteRequested: Bool { publicRouteLatched || publicLaunchReceipt != nil }
+
+    private var currentCatalogScope: GradedReaderCatalogScope? {
+        guard gradedReaderVisible, scenePhase == .active, UIApplication.shared.applicationState == .active,
+              let catalogVisit, !publicRouteRequested || canShowOwnedStoryState else { return nil }
+        let owner = narrationOwner
+        return .init(visit: catalogVisit, registeredLaunch: launchReceipt, publicLaunch: publicLaunchReceipt,
+            mountedRegistered: mountedLaunchReceipt, mountedPublic: mountedPublicReceipt,
+            owner: owner, ownerProfileBytes: owner.map { Array($0.owner.profileID.utf8) },
+            repositoryID: repository.map { ObjectIdentifier($0) }, publicReadOnly: publicRouteRequested)
+    }
 
     private var canShowOwnedStoryState: Bool {
         if publicRouteRequested {
@@ -378,7 +453,25 @@ struct GradedReaderView: View {
                 } else if let story = selectedStory {
                     storyDetailView(story)
                 } else {
-                    storyListView
+                    switch catalogLoad.phase {
+                    case .ready:
+                        storyListView
+                    case .idle, .loading:
+                        ProgressView()
+                            .accessibilityLabel(Text(AppLanguage.localized("Graded Stories")))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    case .unavailable(let ticket):
+                        let renderedScope = currentCatalogScope
+                        VStack(spacing: 12) {
+                            ContentUnavailableView(AppLanguage.localized("Could not load graded stories."),
+                                systemImage: "books.vertical")
+                            Button(AppLanguage.localized("Retry")) {
+                                startCatalogLoad(retry: ticket, renderedRetryScope: renderedScope)
+                            }
+                            .buttonStyle(.adaptiveBorderedProminent)
+                            .disabled(renderedScope == nil)
+                        }
+                    }
                 }
             }
             .background(AppTheme.background)
@@ -402,6 +495,7 @@ struct GradedReaderView: View {
                             stopStoryNarration()
                             narrationVisit = nil
                             gradedReaderVisible = false
+                            catalogVisit = nil
                             retireGradedLookup(rotateStory: true)
                             dismiss()
                         }
@@ -445,7 +539,7 @@ struct GradedReaderView: View {
                 }
                 narrationVisit = UUID()
                 loadNarrationVoiceIfNeeded()
-                if !publicRouteRequested || canShowOwnedStoryState { loadBundledStories() }
+                resumeCatalogVisit()
             }
             .onChange(of: narrationOwner) { _, observed in
                 if let publicReceipt = mountedPublicReceipt, publicReceipt.owner != observed {
@@ -469,12 +563,18 @@ struct GradedReaderView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                catalogVisit = nil
                 retireStoryNarrationVisit()
                 retireGradedLookup(rotateStory: true)
             }
-            .onChange(of: scenePhase) { _, _ in
+            .onChange(of: scenePhase) { _, phase in
                 retireStoryNarrationVisit()
                 retireGradedLookup(rotateStory: true)
+                if phase == .active { resumeCatalogVisit() }
+                else { catalogVisit = nil }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                resumeCatalogVisit()
             }
             .onChange(of: repository.map { ObjectIdentifier($0) }) { _, observed in
                 if let publicReceipt = mountedPublicReceipt, publicReceipt.repositoryID != observed {
@@ -490,6 +590,7 @@ struct GradedReaderView: View {
                 stopStoryNarration()
                 narrationVisit = nil
                 gradedReaderVisible = false
+                catalogVisit = nil
                 retireGradedLookup(rotateStory: true)
             }
         }
@@ -942,11 +1043,15 @@ struct GradedReaderView: View {
     }
 
     private func loadNarrationVoiceIfNeeded() {
-        guard !cachedNarrationVoiceLoaded else { return }
+        // The public read-only catalogue has no Listen action or narration.
+        guard !publicRouteRequested, !cachedNarrationVoiceLoaded, !cachedNarrationVoiceLoading else { return }
+        cachedNarrationVoiceLoading = true
         DispatchQueue.global(qos: .userInitiated).async {
             let box = GradedNarrationVoiceBox(voice: Self.narrationVoice())
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    cachedNarrationVoiceLoading = false
+                    guard !publicRouteRequested else { return }
                     cachedNarrationVoice = box.voice
                     cachedNarrationVoiceLoaded = true
                 }
@@ -1034,16 +1139,45 @@ struct GradedReaderView: View {
         if current() { quizWriteOutcome = outcome }
     }
 
-    private func loadBundledStories() {
+    nonisolated private static func readBundledStories() -> [GradedStory]? {
+        guard let url = Bundle.main.url(forResource: "graded_readers", withExtension: "json"),
+              url.isFileURL, let data = try? Data(contentsOf: url),
+              let env = try? JSONDecoder().decode(GradedReadersEnvelope.self, from: data),
+              !env.stories.isEmpty else { return nil }
+        return env.stories
+    }
+
+    private func resumeCatalogVisit() {
+        catalogVisit = GradedReaderCatalogLoadState.reconciledVisit(catalogVisit,
+            visible: gradedReaderVisible,
+            foreground: scenePhase == .active && UIApplication.shared.applicationState == .active,
+            eligible: !publicRouteRequested || canShowOwnedStoryState)
+        if catalogVisit != nil { startCatalogLoad() }
+    }
+
+    private func startCatalogLoad(retry: UUID? = nil, renderedRetryScope: GradedReaderCatalogScope? = nil) {
+        guard let attempt = catalogLoad.begin(scope: currentCatalogScope, retry: retry,
+            renderedRetryScope: renderedRetryScope) else { return }
         retireStoryNarrationVisit()
         retireGradedLookup(rotateStory: true)
-        narrationCatalogConfirmed = false
-        if let url = Bundle.main.url(forResource: "graded_readers", withExtension: "json"),
-           let data = try? Data(contentsOf: url),
-           let env = try? JSONDecoder().decode(GradedReadersEnvelope.self, from: data),
-           !env.stories.isEmpty {
-            stories = env.stories
-            narrationCatalogConfirmed = true
+        let id = attempt.id
+        DispatchQueue.global(qos: .userInitiated).async {
+            let loaded = Self.readBundledStories()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    switch catalogLoad.finish(id: id, currentScope: currentCatalogScope, loaded: loaded != nil) {
+                    case .confirmed:
+                        if let loaded { stories = loaded }
+                    case .retired:
+                        // The physical slot was released. A different current
+                        // eligible route may now perform one read; failures
+                        // of its own active attempt still require explicit Retry.
+                        startCatalogLoad()
+                    case .ignored, .unavailable:
+                        break
+                    }
+                }
+            }
         }
     }
 }
