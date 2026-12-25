@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// Admission is latched once; the mounted practice check independently
 /// revalidates the same immutable receipt before any recovery or load.
@@ -36,6 +37,31 @@ struct PracticeCheckLaunchPresentation: View {
     }
 }
 
+/// Listening evidence belongs to the exact admitted item/owner/foreground
+/// visit, not the displayed cloze text or a previously loaded audio player.
+struct PlacementListeningScope<Owner: Equatable>: Equatable {
+    let owner: Owner
+    let attempt: UUID
+    let item: UUID
+    let foregroundVisit: UUID
+    let itemID: [UInt8]
+    let audioFile: [UInt8]
+}
+
+struct PlacementListeningPlayback<Owner: Equatable>: Equatable {
+    let scope: PlacementListeningScope<Owner>
+    let request: UUID
+    let replayCountBeforeStart: Int
+
+    func qualifies(current: PlacementListeningScope<Owner>?,
+                   currentPlayback: Self?, replayCount: Int,
+                   didFinishSuccessfully: Bool) -> Bool {
+        guard current == scope, currentPlayback == self, didFinishSuccessfully,
+              replayCountBeforeStart >= 0, replayCountBeforeStart < Int.max else { return false }
+        return replayCount == replayCountBeforeStart + 1
+    }
+}
+
 struct PlacementTestView: View {
     let launch: SettingsStore.PracticeCheckLaunchReceipt
     private struct ItemOrigin: Sendable {
@@ -45,6 +71,7 @@ struct PlacementTestView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
     @Environment(SettingsStore.self) private var settings
@@ -75,6 +102,12 @@ struct PlacementTestView: View {
     @State private var audioPlayer = BundledSentenceAudioPlayer()
     @State private var advanceTask: Task<Void, Never>?
     @State private var listeningSkipped = false
+    private typealias ListeningScope = PlacementListeningScope<SettingsStore.PracticeCheckOrigin>
+    private typealias ListeningPlayback = PlacementListeningPlayback<SettingsStore.PracticeCheckOrigin>
+    @State private var listeningForegroundVisit = UUID()
+    @State private var placementVisible = false
+    @State private var listeningPlayback: ListeningPlayback?
+    @State private var qualifiedListeningScope: ListeningScope?
 
     var body: some View {
         let owner = settings.capturePracticeCheckOrigin(owningContext: modelContext, mountedOrigin: savedWordOrigin)
@@ -109,6 +142,13 @@ struct PlacementTestView: View {
                     loadFailed = true
                 }
             }
+            .onAppear { placementVisible = true }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active { retireListeningEvidence() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retireListeningEvidence()
+            }
             .onChange(of: owner) { _, observedOwner in
                 guard mountAttempted, mountedOwner != observedOwner else { return }
                 resetMountedState()
@@ -121,6 +161,7 @@ struct PlacementTestView: View {
                 }
             }
             .onDisappear {
+                placementVisible = false
                 resetMountedState()
             }
         }
@@ -162,7 +203,8 @@ struct PlacementTestView: View {
     private func resetMountedState() {
         if let attemptID { settings.endPracticeCheck(attempt: attemptID) }
         advanceTask?.cancel()
-        audioPlayer.stop()
+        retireListeningEvidence()
+        listeningSkipped = false
         attemptID = nil
         itemReceipt = UUID()
         stepper = nil
@@ -331,7 +373,7 @@ struct PlacementTestView: View {
         showHint = false
         writeFailed = false
         checkedOutcome = nil
-        audioPlayer.stop()
+        retireListeningEvidence()
 
         if let next = stepper.nextItem() {
             currentItem = next
@@ -406,7 +448,7 @@ struct PlacementTestView: View {
                     listeningView(data, origin: origin)
                 }
 
-                if checkedOutcome == nil {
+                if checkedOutcome == nil && canSubmitResponse(for: item, origin: origin) {
                     Button(role: .destructive) {
                         submitSkip(item: item, origin: origin)
                     } label: {
@@ -544,24 +586,83 @@ struct PlacementTestView: View {
         }
     }
 
+    private func retireListeningEvidence() {
+        listeningForegroundVisit = UUID()
+        listeningPlayback = nil
+        qualifiedListeningScope = nil
+        audioPlayer.stop()
+    }
+
+    private func listeningScope(_ data: DiagnosticListeningItem, origin: ItemOrigin) -> ListeningScope? {
+        guard placementVisible, scenePhase == .active,
+              UIApplication.shared.applicationState == .active,
+              owns(origin), checkedOutcome == nil,
+              case .listening(let actual)? = currentItem,
+              actual.id.utf8.elementsEqual(data.id.utf8),
+              actual.audioFile.utf8.elementsEqual(data.audioFile.utf8) else { return nil }
+        return .init(owner: origin.owner, attempt: origin.attempt, item: origin.item,
+                     foregroundVisit: listeningForegroundVisit, itemID: Array(data.id.utf8),
+                     audioFile: Array(data.audioFile.utf8))
+    }
+
+    private func qualifiedPlayback(_ scope: ListeningScope) -> Bool {
+        if qualifiedListeningScope == scope { return true }
+        guard let request = listeningPlayback else { return false }
+        return request.qualifies(current: scope, currentPlayback: listeningPlayback,
+            replayCount: audioPlayer.replayCount, didFinishSuccessfully: audioPlayer.didFinishSuccessfully)
+    }
+
+    private func canSubmitResponse(for item: DiagnosticItemKind, origin: ItemOrigin) -> Bool {
+        guard owns(origin), checkedOutcome == nil else { return false }
+        guard case .listening(let data) = item else { return true }
+        guard let scope = listeningScope(data, origin: origin) else { return false }
+        return qualifiedPlayback(scope)
+    }
+
+    private func toggleListeningAudio(_ data: DiagnosticListeningItem, origin: ItemOrigin) {
+        guard ownsAction(origin), let scope = listeningScope(data, origin: origin) else { return }
+        // Preserve an already qualified completed play when the learner chooses
+        // an optional replay; stopping that replay is not a new measurement.
+        if qualifiedPlayback(scope) { qualifiedListeningScope = scope }
+        if audioPlayer.isPlaying || audioPlayer.isPreparing {
+            listeningPlayback = nil
+            audioPlayer.stop()
+            return
+        }
+        guard audioPlayer.replayCount >= 0, audioPlayer.replayCount < Int.max else { return }
+        let request = ListeningPlayback(scope: scope, request: UUID(),
+                                        replayCountBeforeStart: audioPlayer.replayCount)
+        listeningPlayback = request
+        audioPlayer.play(filename: data.audioFile, admit: {
+            listeningPlayback == request && listeningScope(data, origin: origin) == scope
+        })
+    }
+
+    private func skipUnmeasuredListening(_ data: DiagnosticListeningItem, origin: ItemOrigin) {
+        // Listening is last in the full diagnostic. Preserve the established
+        // non-measured outcome without adding an incorrect response or touching
+        // earlier grammar/vocabulary results.
+        guard ownsAction(origin), listeningScope(data, origin: origin) != nil else { return }
+        retireListeningEvidence()
+        listeningSkipped = true
+        finishTest(owner: origin.owner, attempt: origin.attempt)
+    }
+
     private func listeningView(_ data: DiagnosticListeningItem, origin: ItemOrigin) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 Button {
-                    guard ownsAction(origin) else { return }
-                    if audioPlayer.isPlaying {
-                        audioPlayer.stop()
-                    } else {
-                        audioPlayer.play(filename: data.audioFile)
-                    }
+                    toggleListeningAudio(data, origin: origin)
                 } label: {
-                    Image(systemName: audioPlayer.isPlaying ? "stop.circle.fill" : "play.circle.fill")
+                    Image(systemName: (audioPlayer.isPlaying || audioPlayer.isPreparing) ? "stop.circle.fill" : "play.circle.fill")
                         .font(.largeTitle)
                         .foregroundStyle(Color.accentColor)
                 }
+                .accessibilityLabel(Text((audioPlayer.isPlaying || audioPlayer.isPreparing)
+                    ? AppLanguage.localized("Stop audio") : AppLanguage.localized("Play audio")))
 
                 Button {
-                    guard ownsAction(origin) else { return }
+                    guard listeningScope(data, origin: origin) != nil else { return }
                     let nextRate: Float = audioPlayer.playbackRate == 1.0 ? 0.75 : (audioPlayer.playbackRate == 0.75 ? 1.15 : 1.0)
                     audioPlayer.setRate(nextRate)
                 } label: {
@@ -572,9 +673,17 @@ struct PlacementTestView: View {
                         .background(Color.secondary.opacity(0.15), in: Capsule())
                 }
 
-                Text("Listen to the audio and fill the blank")
+                Text(AppLanguage.localized("Listen to the audio and fill the blank"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+            }
+
+            if audioPlayer.loadError != nil {
+                Text(AppLanguage.localized("Listening audio unavailable"))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if !canSubmitResponse(for: .listening(data), origin: origin), checkedOutcome == nil {
+                Text(AppLanguage.localized("Listen First"))
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Text(data.promptWithBlank)
@@ -592,17 +701,16 @@ struct PlacementTestView: View {
                 if ownsAction(origin) { singleInput.append($0) }
             }
 
-            Button("Check") {
+            Button(AppLanguage.localized("Check")) {
                 submitSingle(data.accepted, typoTolerance: false, item: .listening(data), origin: origin)
             }
             .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
+            .disabled(!canSubmitResponse(for: .listening(data), origin: origin))
 
             if checkedOutcome == nil {
-                Button("Can't listen right now - skip listening") {
-                    guard ownsAction(origin), checkedOutcome == nil else { return }
-                    listeningSkipped = true
-                    finishTest(owner: origin.owner, attempt: origin.attempt)
+                Button(AppLanguage.localized("Can't listen right now - skip listening")) {
+                    skipUnmeasuredListening(data, origin: origin)
                 }
                 .buttonStyle(.adaptiveBorderless)
                 .foregroundStyle(.secondary)
@@ -673,14 +781,14 @@ struct PlacementTestView: View {
     }
 
     private func submitSingle(_ accepted: [String], typoTolerance: Bool, item: DiagnosticItemKind, origin: ItemOrigin) {
-        guard ownsAction(origin), checkedOutcome == nil else { return }
+        guard ownsAction(origin), canSubmitResponse(for: item, origin: origin) else { return }
         let ok = DiagnosticAnswerGrader.gradeBlank(singleInput, accepted: accepted, typoTolerance: typoTolerance)
         submitResponse(item: item, response: DiagnosticRecordedResponse(itemId: item.id, singleInput: singleInput),
                        correct: ok, target: accepted.first ?? "", origin: origin)
     }
 
     private func submitSkip(item: DiagnosticItemKind, origin: ItemOrigin) {
-        guard ownsAction(origin), checkedOutcome == nil else { return }
+        guard ownsAction(origin), canSubmitResponse(for: item, origin: origin) else { return }
         let target: String
         switch item {
         case .dualCloze(let x): target = x.blanks.compactMap(\.accepted.first).joined(separator: " | ")
@@ -694,11 +802,19 @@ struct PlacementTestView: View {
 
     private func submitResponse(item: DiagnosticItemKind, response: DiagnosticRecordedResponse,
                                 correct: Bool, target: String, origin: ItemOrigin) {
-        guard ownsAction(origin), checkedOutcome == nil, currentItem?.id == item.id, let p = payload, let stepper,
+        guard ownsAction(origin), canSubmitResponse(for: item, origin: origin),
+              currentItem?.id == item.id, let p = payload, let stepper,
               stepper.nextItem()?.id == item.id,
               let candidate = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: stepper.draft) else { return }
         let priorCount = candidate.recordedResponses().count
-        candidate.submitResponse(item: item, response: response)
+        var admittedResponse = response
+        // Only the exact active item's completed playback can stamp a new
+        // response. Resume replays the original optional stamps unchanged.
+        if case .listening(let data) = item {
+            guard let scope = listeningScope(data, origin: origin), qualifiedPlayback(scope) else { return }
+            admittedResponse.listeningEvidence = .completed(payload: p, item: data)
+        }
+        candidate.submitResponse(item: item, response: admittedResponse)
         guard candidate.recordedResponses().count == priorCount + 1 else { return }
         guard settings.savePractice(PracticeState(draft: candidate.draft, report: settings.practiceState.report),
                                     owningContext: modelContext, mountedOrigin: savedWordOrigin, origin: origin.owner, attempt: origin.attempt),
@@ -710,6 +826,7 @@ struct PlacementTestView: View {
         self.stepper = candidate
         answerFocused = false
         checkedOutcome = (correct, target)
+        if case .listening = item { retireListeningEvidence() }
         advanceTask?.cancel()
         advanceTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(1200))

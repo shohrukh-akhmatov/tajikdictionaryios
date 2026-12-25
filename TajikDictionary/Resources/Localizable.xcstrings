@@ -20179,6 +20179,35 @@
         }
       }
     },
+    "Not measured · previous audio evidence unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not measured · previous audio evidence unavailable"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не измерено · нет данных о предыдущем прослушивании"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Санҷида нашуд · далели шунидани пешина дастрас нест"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O‘lchanmadi · avvalgi tinglash dalili mavjud emas"
+          }
+        }
+      }
+    },
     "Not measured · not offered" : {
       "extractionState" : "manual",
       "localizations" : {
