@@ -495,7 +495,7 @@ final class WordGameOwnedWriterTests: XCTestCase {
     }
 
     /// AUTHORED / UNRUN on Windows (no xcodebuild/swiftc). Run via Xcode on macOS.
-    func testMissedDaysApplyZeroPenaltyToScheduleAndCardMastery() {
+    func testMissedDaysApplyZeroPenaltyToScheduleAndCardMastery() throws {
         let initial = FsrsState(
             stabilityDays: 10.0, difficulty: 5.0, reps: 3, lapses: 0,
             vocabState: .review, recognitionReps: 2, productionReps: 1
@@ -523,9 +523,9 @@ final class WordGameOwnedWriterTests: XCTestCase {
             dateKey: WordGameEngine.dateKey(for: now.addingTimeInterval(-30 * FsrsScheduler.daySeconds)),
             wordsReviewed: 5, wordsLearned: 2, xpEarned: 50, roundsCompleted: 1
         )
-        let summary = WordGameEngine.computeSummary(
+        let summary = try XCTUnwrap(WordGameEngine.computeSummary(
             progress: [cardSnap], logs: [oldLog], dailyGoal: 10, now: now
-        )
+        ))
         XCTAssertEqual(summary.masteredCount, 1)
         XCTAssertEqual(summary.totalXp, 50)
     }

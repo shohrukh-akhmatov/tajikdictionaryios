@@ -742,13 +742,16 @@ enum WordGameEngine {
 
     /// Short starter training ramp to help beginners build the daily habit effortlessly.
     static func recommendedRoundSize(
-        completedRounds: Int,
+        completedRounds: Int?,
         profileKind: ProfileKind,
         preferredSize: Int? = nil
     ) -> Int {
         if let pref = preferredSize {
             return max(3, min(20, pref))
         }
+        // Unknown historical counters do not prove a beginner session.
+        // Keep a small usable round without presenting an invented count.
+        guard let completedRounds else { return 5 }
         switch profileKind {
         case .adult:
             switch completedRounds {
@@ -766,8 +769,8 @@ enum WordGameEngine {
         }
     }
 
-    static func isStarterWarmUp(completedRounds: Int) -> Bool {
-        completedRounds < 3
+    static func isStarterWarmUp(completedRounds: Int?) -> Bool {
+        completedRounds.map { $0 < 3 } == true
     }
 
     /// Parses a cloze template containing a single `{{target}}` marker into `(prefix, target, suffix)`.
@@ -1425,6 +1428,55 @@ enum WordGameEngine {
         return remMin > 0 ? "\(hours)h \(remMin)m" : "\(hours)h"
     }
 
+    /// Round selection is not a lifetime statistic. Unknown history may use
+    /// a neutral size, but must not become a fabricated count or starter claim.
+    static func checkedCompletedRounds(logs: [DailyStudySnapshot]) -> Int? {
+        var seen = Set<String>()
+        var total = 0
+        for row in logs {
+            guard !row.dateKey.isEmpty, seen.insert(row.dateKey).inserted,
+                  row.roundsCompleted >= 0 else { return nil }
+            let next = total.addingReportingOverflow(row.roundsCompleted)
+            guard !next.overflow else { return nil }
+            total = next.partialValue
+        }
+        return total
+    }
+
+    /// An ambiguous day or impossible counter invalidates lifetime totals.
+    /// Never deduplicate, saturate, or write repaired values into the store.
+    private struct CheckedDailyAggregate {
+        var byKey: [String: DailyStudySnapshot] = [:]
+        var xp = 0
+        var seconds = 0
+        var reviews = 0
+        var correct = 0
+        var rounds = 0
+
+        init?(_ rows: [DailyStudySnapshot]) {
+            for row in rows {
+                guard !row.dateKey.isEmpty,
+                      byKey.updateValue(row, forKey: row.dateKey) == nil,
+                      row.wordsReviewed >= 0, row.wordsLearned >= 0,
+                      row.xpEarned >= 0, row.studySeconds >= 0,
+                      row.roundsCompleted >= 0,
+                      (0...row.wordsReviewed).contains(row.correctReviews) else { return nil }
+                let newXP = xp.addingReportingOverflow(row.xpEarned)
+                let newSeconds = seconds.addingReportingOverflow(row.studySeconds)
+                let newReviews = reviews.addingReportingOverflow(row.wordsReviewed)
+                let newCorrect = correct.addingReportingOverflow(row.correctReviews)
+                let newRounds = rounds.addingReportingOverflow(row.roundsCompleted)
+                guard !newXP.overflow, !newSeconds.overflow, !newReviews.overflow,
+                      !newCorrect.overflow, !newRounds.overflow else { return nil }
+                xp = newXP.partialValue
+                seconds = newSeconds.partialValue
+                reviews = newReviews.partialValue
+                correct = newCorrect.partialValue
+                rounds = newRounds.partialValue
+            }
+        }
+    }
+
     static func computeSummary(
         progress: [WordProgressSnapshot],
         logs: [DailyStudySnapshot],
@@ -1434,8 +1486,13 @@ enum WordGameEngine {
         placementBaselineWords: Int = 0,
         now: Date = .now,
         calendar: Calendar = .current
-    ) -> GamificationSummary {
-        let totalXp = logs.reduce(0) { $0 + $1.xpEarned }
+    ) -> GamificationSummary? {
+        guard let aggregate = CheckedDailyAggregate(logs),
+              placementBaselineWords >= 0, now.timeIntervalSinceReferenceDate.isFinite,
+              lexiconStats.totalTajik >= 0, lexiconStats.tier90Count >= 0,
+              lexiconStats.tier80Count >= 0, lexiconStats.tier70Count >= 0,
+              lexiconStats.tierOtherCount >= 0 else { return nil }
+        let totalXp = aggregate.xp
         let levelStep = 100
         let level = max(1, (totalXp / levelStep) + 1)
         let xpInCurrentLevel = totalXp % levelStep
@@ -1486,12 +1543,12 @@ enum WordGameEngine {
             }
         }
 
-        let todayLog = logs.first { $0.dateKey == todayKey }
+        let todayLog = aggregate.byKey[todayKey]
         let todayReviewed = todayLog?.wordsReviewed ?? 0
         let todayLearned = todayLog?.wordsLearned ?? 0
-        let totalStudySeconds = logs.reduce(0) { $0 + $1.studySeconds }
-        let totalReviews = logs.reduce(0) { $0 + $1.wordsReviewed }
-        let totalCorrect = logs.reduce(0) { $0 + $1.correctReviews }
+        let totalStudySeconds = aggregate.seconds
+        let totalReviews = aggregate.reviews
+        let totalCorrect = aggregate.correct
         let accuracyPct = totalReviews > 0 ? Int((Double(totalCorrect) / Double(totalReviews) * 100.0).rounded()) : 0
 
         let encountered = progress.filter { $0.lastReviewedAt != nil || $0.isKnownSkipped }.count
@@ -1510,7 +1567,7 @@ enum WordGameEngine {
             return partial
         }
         let effectiveKnown = Double(placementBaselineWords) + weightedActiveKnown
-        let estimatedKnownWords = Int(effectiveKnown.rounded())
+        guard let estimatedKnownWords = Int(exactly: effectiveKnown.rounded()) else { return nil }
         let coveragePct = textRecognitionPercent(effectiveKnownWords: effectiveKnown)
 
         // CEFR level combines placement test result & earned mastery
@@ -1544,7 +1601,7 @@ enum WordGameEngine {
         ]
 
         // Last 7 days activity chart
-        let logByKey = Dictionary(uniqueKeysWithValues: logs.map { ($0.dateKey, $0) })
+        let logByKey = aggregate.byKey
         let dayFormatter = DateFormatter()
         dayFormatter.calendar = calendar
         dayFormatter.dateFormat = "E"

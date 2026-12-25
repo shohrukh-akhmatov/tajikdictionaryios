@@ -258,7 +258,7 @@ private struct LearnContent: View {
         }.count
     }
 
-    private var summary: GamificationSummary {
+    private var summary: GamificationSummary? {
         WordGameEngine.computeSummary(
             progress: progress.map(\.snapshot),
             logs: dailyLogs.map(\.snapshot),
@@ -406,7 +406,7 @@ private struct LearnContent: View {
                         }
                     }
 
-                    if settings.studyPlan == .pro {
+                    if settings.studyPlan == .pro, let summary {
                         let renderedAdd = settings.captureProfileEditor(nil)
                         let renderedSwitches = Dictionary(uniqueKeysWithValues: settings.profiles.compactMap { profile in
                             settings.captureProfileSwitch(profile).map { (profile.id, $0) }
@@ -560,8 +560,8 @@ private struct LearnContent: View {
                 }
                 selectedSource = .smartMix
             }
-            .onChange(of: summary.totalXp) { _, _ in syncActiveProfileStats() }
-            .onChange(of: summary.todayReviewed) { _, _ in syncActiveProfileStats() }
+            .onChange(of: summary?.totalXp) { _, _ in syncActiveProfileStats() }
+            .onChange(of: summary?.todayReviewed) { _, _ in syncActiveProfileStats() }
             .sheet(isPresented: $showProfileSwitcher) {
                 ProfileSwitcherSheet()
             }
@@ -707,15 +707,18 @@ private struct LearnContent: View {
     }
 
     private var cappedDueCount: Int {
-        ZeroWillpowerEngine.cappedDueCount(
-            rawDueCount: summary.dueNowCount,
-            dailyGoal: settings.dailyGoal,
-            isComebackMode: isComebackMode
+        // Due cards are independent of ambiguous lifetime activity logs.
+        let now = Date.now
+        let dueCount = progress.filter {
+            !$0.isKnownSkipped && $0.lastReviewedAt != nil && $0.nextReviewAt <= now
+        }.count
+        return ZeroWillpowerEngine.cappedDueCount(
+            rawDueCount: dueCount, dailyGoal: settings.dailyGoal, isComebackMode: isComebackMode
         )
     }
 
     private var shouldShowPost50RestCue: Bool {
-        ZeroWillpowerEngine.shouldShowPost50RestCue(todayReviewed: summary.todayReviewed)
+        summary.map { ZeroWillpowerEngine.shouldShowPost50RestCue(todayReviewed: $0.todayReviewed) } == true
     }
 
     // Profile-local app states only. Duplicate IDs are not additional words;
@@ -806,6 +809,9 @@ private struct LearnContent: View {
                 .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 16))
             }
             .buttonStyle(.plain)
+        } else if originIsCurrent {
+            Text(AppLanguage.localized("Saved data unavailable"))
+                .font(.caption).foregroundStyle(AppTheme.textSecondary)
         }
     }
 
@@ -832,8 +838,7 @@ private struct LearnContent: View {
     }
 
     private func syncActiveProfileStats() {
-        guard originIsCurrent else { return }
-        let s = summary
+        guard originIsCurrent, let s = summary else { return }
         let latestKey = dailyLogs.filter { $0.wordsReviewed > 0 }.map(\.dateKey).max()
         settings.updateProfileStats(
             ProfileStatsSnapshot(
@@ -851,20 +856,24 @@ private struct LearnContent: View {
         )
     }
 
-    private var completedRounds: Int {
-        dailyLogs.reduce(0) { $0 + $1.roundsCompleted }
+    private var completedRounds: Int? {
+        WordGameEngine.checkedCompletedRounds(logs: dailyLogs.map(\.snapshot))
+    }
+
+    private var mayChooseRoundSize: Bool {
+        completedRounds.map { $0 >= 3 } == true
     }
 
     private var activeRoundSize: Int {
         WordGameEngine.recommendedRoundSize(
             completedRounds: completedRounds,
             profileKind: settings.activeProfile.kind,
-            preferredSize: (!settings.activeProfile.isChild && completedRounds >= 3) ? preferredRoundSize : nil
+            preferredSize: (!settings.activeProfile.isChild && mayChooseRoundSize) ? preferredRoundSize : nil
         )
     }
 
     private var trainerStartTitle: String {
-        if WordGameEngine.isStarterWarmUp(completedRounds: completedRounds) {
+        if let completedRounds, WordGameEngine.isStarterWarmUp(completedRounds: completedRounds) {
             switch completedRounds {
             case ...0: return AppLanguage.localized( "Start \(activeRoundSize)-Card Quick Warm-Up")
             case 1: return AppLanguage.localized( "Start \(activeRoundSize)-Card Warm-Up")
@@ -943,7 +952,7 @@ private struct LearnContent: View {
                         }
                     }
 
-                    if !settings.activeProfile.isChild && completedRounds >= 3 {
+                    if !settings.activeProfile.isChild && mayChooseRoundSize {
                         HStack(spacing: 8) {
                             Text(AppLanguage.localized( "Session"))
                                 .font(.caption.weight(.medium))
@@ -1076,78 +1085,87 @@ private struct LearnContent: View {
                 .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)
+        } else if originIsCurrent {
+            Text(AppLanguage.localized("Saved data unavailable"))
+                .font(.caption).foregroundStyle(AppTheme.textSecondary)
         }
     }
 
+    @ViewBuilder
     private var streakAndLevelCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                HStack(spacing: 10) {
-                    Image(systemName: "flame.fill")
-                        .font(.title3)
-                        .foregroundStyle(summary.currentStreakDays > 0 ? .orange : AppTheme.textSecondary)
-                        .frame(width: 40, height: 40)
-                        .background(
-                            (summary.currentStreakDays > 0 ? Color.orange.opacity(0.14) : AppTheme.cardSubtle),
-                            in: Circle()
-                        )
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(summary.currentStreakDays) \(AppLanguage.localized( "day streak"))")
-                            .font(.headline)
-                            .foregroundStyle(AppTheme.textPrimary)
-                        Text("\(AppLanguage.localized( "Best")): \(summary.longestStreakDays)d")
-                            .font(.caption)
+        if let summary {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: "flame.fill")
+                            .font(.title3)
+                            .foregroundStyle(summary.currentStreakDays > 0 ? .orange : AppTheme.textSecondary)
+                            .frame(width: 40, height: 40)
+                            .background(
+                                (summary.currentStreakDays > 0 ? Color.orange.opacity(0.14) : AppTheme.cardSubtle),
+                                in: Circle()
+                            )
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(summary.currentStreakDays) \(AppLanguage.localized( "day streak"))")
+                                .font(.headline)
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Text("\(AppLanguage.localized( "Best")): \(summary.longestStreakDays)d")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                    }
+                    Spacer()
+                    if !settings.activeProfile.isChild {
+                        ShareCardButton(content: .progress(summary), title: AppLanguage.localized( "Share"), style: .pill)
+                            .padding(.trailing, 4)
+                    }
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text("Lv. \(summary.level) · \(summary.levelTitle)")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(AppTheme.accent)
+                        Text("\(summary.totalXp) XP")
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(AppTheme.textSecondary)
                     }
                 }
-                Spacer()
-                if !settings.activeProfile.isChild {
-                    ShareCardButton(content: .progress(summary), title: AppLanguage.localized( "Share"), style: .pill)
-                        .padding(.trailing, 4)
-                }
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text("Lv. \(summary.level) · \(summary.levelTitle)")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(AppTheme.accent)
-                    Text("\(summary.totalXp) XP")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-            }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(AppLanguage.localized( "Today's goal"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(AppTheme.textSecondary)
-                    Spacer()
-                    Text("\(summary.todayReviewed) / \(summary.dailyGoal)")
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(summary.todayReviewed >= summary.dailyGoal ? AppTheme.accent : AppTheme.textSecondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(AppLanguage.localized( "Today's goal"))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        Text("\(summary.todayReviewed) / \(summary.dailyGoal)")
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(summary.todayReviewed >= summary.dailyGoal ? AppTheme.accent : AppTheme.textSecondary)
+                    }
+                    ProgressView(
+                        value: Double(min(summary.todayReviewed, summary.dailyGoal)),
+                        total: Double(max(1, summary.dailyGoal))
+                    )
+                    .tint(AppTheme.accent)
                 }
-                ProgressView(
-                    value: Double(min(summary.todayReviewed, summary.dailyGoal)),
-                    total: Double(max(1, summary.dailyGoal))
-                )
-                .tint(AppTheme.accent)
-            }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(AppLanguage.localized( "Level progress"))
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                    Spacer()
-                    Text("\(summary.xpInCurrentLevel) / \(summary.xpForNextLevel) XP")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(AppTheme.textSecondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(AppLanguage.localized( "Level progress"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        Text("\(summary.xpInCurrentLevel) / \(summary.xpForNextLevel) XP")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    ProgressView(
+                        value: Double(summary.xpInCurrentLevel),
+                        total: Double(summary.xpForNextLevel)
+                    )
+                    .tint(AppTheme.accent)
                 }
-                ProgressView(
-                    value: Double(summary.xpInCurrentLevel),
-                    total: Double(summary.xpForNextLevel)
-                )
-                .tint(AppTheme.accent)
             }
+        } else {
+            Text(AppLanguage.localized("Saved data unavailable"))
+                .font(.caption).foregroundStyle(AppTheme.textSecondary)
         }
     }
 

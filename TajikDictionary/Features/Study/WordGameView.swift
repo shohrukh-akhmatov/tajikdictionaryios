@@ -376,11 +376,11 @@ struct WordGameRoundReadSnapshot {
     let activeIDs: [Int64]
     let weakIDs: [Int64]
     let favorites: [SavedPracticeSource]
-    let completedRounds: Int
+    let completedRounds: Int?
     let startOffset: Int
 
     init(progress: [WordProgressSnapshot], storageIdentities: [WordGameStoredProgressIdentity],
-         favorites: [SavedPracticeSource], completedRounds: Int, startOffset: Int) throws {
+         favorites: [SavedPracticeSource], completedRounds: Int?, startOffset: Int) throws {
         var byID: [Int64: WordProgressSnapshot] = [:]
         for row in progress {
             guard byID.updateValue(row, forKey: row.entryId) == nil else {
@@ -1007,8 +1007,8 @@ struct WordGameView: View {
         let saved = try readContext.fetch(FetchDescriptor<FavoriteItem>(
             sortBy: [SortDescriptor(\FavoriteItem.addedAt, order: .reverse)]
         )).map { SavedPracticeSource(entryID: $0.entryId, lang: $0.lang, headword: $0.headword, preview: $0.preview) }
-        let completed = try readContext.fetch(FetchDescriptor<DailyStudyLog>())
-            .reduce(0) { $0 + $1.roundsCompleted }
+        let logs = try readContext.fetch(FetchDescriptor<DailyStudyLog>())
+        let completed = WordGameEngine.checkedCompletedRounds(logs: logs.map(\.snapshot))
         let offset = settings.hasCompletedPlacement ? settings.placementBaselineWords : 0
         guard roundLoadScope == scope else { throw WordGameRoundReadError.staleOwner }
         return try .init(progress: cards, storageIdentities: identities, favorites: saved,
@@ -1032,10 +1032,6 @@ struct WordGameView: View {
 
     private func canDispatchDelayedRoundAction(_ authority: WordGameDelayedRoundAuthority) -> Bool {
         !Task.isCancelled && delayedRoundAuthority == authority
-    }
-
-    private var completedRoundsCount: Int {
-        dailyLogs.reduce(0) { $0 + $1.roundsCompleted }
     }
 
     var body: some View {
@@ -1938,7 +1934,7 @@ struct WordGameView: View {
             placementLevel: settings.placementLevel,
             placementBaselineWords: settings.placementBaselineWords
         )
-        let acknowledgedRounds = snapshot.logs.reduce(0) { $0 + $1.roundsCompleted }
+        let acknowledgedRounds = WordGameEngine.checkedCompletedRounds(logs: snapshot.logs)
         let nextSize = WordGameEngine.recommendedRoundSize(
             completedRounds: acknowledgedRounds,
             profileKind: scope.owner.mount.kind
@@ -1975,32 +1971,41 @@ struct WordGameView: View {
                         .multilineTextAlignment(.center)
                 }
 
-                let weeklyHabit = ZeroWillpowerEngine.computeWeeklyHabit(logs: snapshot.logs, goalDays: settings.weeklyGoalDays)
-                Text("\(weeklyHabit.completedDaysThisWeek) of \(weeklyHabit.goalDays) learning days this week")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.success)
+                if summary != nil {
+                    let weeklyHabit = ZeroWillpowerEngine.computeWeeklyHabit(logs: snapshot.logs, goalDays: settings.weeklyGoalDays)
+                    Text("\(weeklyHabit.completedDaysThisWeek) of \(weeklyHabit.goalDays) learning days this week")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.success)
+                } else {
+                    Text(AppLanguage.localized("Saved data unavailable"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
 
                 HStack(spacing: 12) {
                     statPill(value: "+\(sessionXp)", label: "XP", color: .blue)
                     statPill(value: totalAttempts == 0 ? "—" : "\(accuracy)%", label: AppLanguage.localized( "Accuracy"), color: .green)
-                    statPill(value: "\(summary.currentStreakDays)d", label: AppLanguage.localized( "Streak"), color: .orange)
+                    if let summary {
+                        statPill(value: "\(summary.currentStreakDays)d", label: AppLanguage.localized( "Streak"), color: .orange)
+                    }
                 }
 
-                HStack(spacing: 10) {
-                    Text("\(summary.cefrLevel.rawValue) · \(String(format: "%.1f%%", summary.textRecognitionPercent)) \(AppLanguage.localized( "Text recognized"))")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.accentColor.opacity(0.12), in: Capsule())
-
-                    if summary.todayReviewed >= summary.dailyGoal {
-                        Label(AppLanguage.localized( "Daily goal met"), systemImage: "checkmark.circle.fill")
+                if let summary {
+                    HStack(spacing: 10) {
+                        Text("\(summary.cefrLevel.rawValue) · \(String(format: "%.1f%%", summary.textRecognitionPercent)) \(AppLanguage.localized( "Text recognized"))")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.green)
-                            .padding(.horizontal, 10)
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(Color.green.opacity(0.12), in: Capsule())
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+
+                        if summary.todayReviewed >= summary.dailyGoal {
+                            Label(AppLanguage.localized( "Daily goal met"), systemImage: "checkmark.circle.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.green.opacity(0.12), in: Capsule())
+                        }
                     }
                 }
 
@@ -2032,16 +2037,18 @@ struct WordGameView: View {
                 }
 
                 VStack(spacing: 10) {
-                    ShareCardButton(
-                        content: .round(
-                            xp: sessionXp,
-                            accuracy: accuracy,
-                            newWords: newlyLearnedInRound,
-                            streakDays: summary.currentStreakDays,
-                            cefr: summary.cefrLevel.rawValue
-                        ),
-                        prominent: true
-                    )
+                    if let summary {
+                        ShareCardButton(
+                            content: .round(
+                                xp: sessionXp,
+                                accuracy: accuracy,
+                                newWords: newlyLearnedInRound,
+                                streakDays: summary.currentStreakDays,
+                                cefr: summary.cefrLevel.rawValue
+                            ),
+                            prominent: true
+                        )
+                    }
 
                     Button {
                         guard let shownReceipt, let shownScope, roundFinished,
@@ -2143,7 +2150,7 @@ struct WordGameView: View {
         // A fetch failure is a Retry state, never evidence of an empty deck.
         let inputs = try? readRoundSnapshot(scope)
         guard !Task.isCancelled, categoryHintViewVisible, roundLoadScope == scope else { return }
-        let recordedRounds = inputs?.completedRounds ?? 0
+        let recordedRounds = inputs?.completedRounds
         let setup: WordGameRoundSetup
         if let retry, retry.setup.readSnapshotSucceeded {
             setup = retry.setup
