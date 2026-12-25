@@ -8929,6 +8929,64 @@
         }
       }
     },
+    "Tip: Tap a word below for an instant dictionary lookup." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tip: Tap a word below for an instant dictionary lookup."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Совет: нажмите на слово ниже, чтобы сразу найти его в словаре."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Маслиҳат: калимаи поёнро зер кунед, то онро фавран дар луғат ёбед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maslahat: so‘zni lug‘atdan darhol topish uchun quyidagi so‘zga bosing."
+          }
+        }
+      }
+    },
+    "Open the dictionary to save words." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the dictionary to save words."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте словарь, чтобы сохранять слова."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Барои захира кардани калимаҳо луғатро кушоед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "So‘zlarni saqlash uchun lug‘atni oching."
+          }
+        }
+      }
+    },
     "Could not load graded stories." : {
       "extractionState" : "manual",
       "localizations" : {
