@@ -11,6 +11,7 @@ struct SettingsExternalLinkScope: Equatable {
 
 private struct SettingsPurchasePresentation: Identifiable, Equatable {
     let scope: SettingsExternalLinkScope
+    let offerRevision: UUID
     let request: StudyUpgradePaywallRequest
     var id: UUID { request.id }
 }
@@ -212,6 +213,7 @@ struct SettingsView: View {
     @State private var classicRevision = UUID()
     @State private var showProfileSwitcher = false
     @State private var purchasePresentation: SettingsPurchasePresentation?
+    @State private var purchaseOfferRevision = UUID()
     private var showPlusSheet: Bool { purchasePresentation != nil }
     @State private var supportPayload: SupportEmailPayload?
     @State private var externalMountedOwner: WordGameMountedOwner?
@@ -495,7 +497,7 @@ struct SettingsView: View {
 
     private func retireExternalPendingActions() {
         externalLinkGate.retire()
-        purchasePresentation = nil
+        retirePurchasePresentation()
         parentLinkRequest = nil
         retirePrivacyAction()
         retireBackupPicker()
@@ -751,16 +753,27 @@ struct SettingsView: View {
         .disabled(privacyActionID != nil)
     }
 
+    private var purchaseOtherPresentation: Bool {
+        placementLaunch != nil || classicLaunch != nil || showProfileSwitcher || supportPayload != nil ||
+            parentLinkRequest != nil || privacyActionID != nil || privacyMessage != nil || backupGate.isBusy
+    }
+
+    private func retirePurchasePresentation() {
+        purchasePresentation = nil
+        purchaseOfferRevision = UUID()
+    }
+
     @ViewBuilder
     private func purchaseManagementSection(_ renderedScope: SettingsExternalLinkScope?) -> some View {
+        let renderedOfferRevision = purchaseOfferRevision
         if let renderedScope, renderedScope.owner.kind == .adult {
             Section {
                 Button {
-                    guard renderedScope == externalScope, backupForeground,
-                          !classicOtherPresentation else { return }
+                    guard renderedScope == externalScope, renderedOfferRevision == purchaseOfferRevision,
+                          backupForeground, purchasePresentation == nil, !purchaseOtherPresentation else { return }
                     retirePrivacyAction()
                     let receipt = PaywallAdultReceipt(id: UUID(), owner: renderedScope.owner)
-                    purchasePresentation = .init(scope: renderedScope,
+                    purchasePresentation = .init(scope: renderedScope, offerRevision: renderedOfferRevision,
                         request: .init(receipt: receipt, visit: renderedScope.visit))
                 } label: {
                     Label(AppLanguage.localized(StudyPlanOfferPolicy.offersEnabled ? "Jahon plans" : "Restore purchases"),
@@ -1006,7 +1019,7 @@ struct SettingsView: View {
             .onChange(of: backupScenePhase) { _, phase in
                 if phase != .active {
                     retirePendingClassicStudy()
-                    purchasePresentation = nil
+                    retirePurchasePresentation()
                     retireReminderForThisVisit(showRetry: true)
                     retirePrivacyAction()
                 }
@@ -1017,7 +1030,7 @@ struct SettingsView: View {
                 // The process notification covers an inactive -> active cycle
                 // that a coalesced scene observation might otherwise miss.
                 retirePendingClassicStudy()
-                purchasePresentation = nil
+                retirePurchasePresentation()
                 retireReminderForThisVisit(showRetry: true)
                 retirePrivacyAction()
                 // No picker has been opened for export preparation; an
@@ -1071,8 +1084,8 @@ struct SettingsView: View {
             }
             .sheet(item: $purchasePresentation) { presented in
                 PlusPaywallSheetView(upgradeAdmission: .init(request: presented.request, parentCurrent: {
-                    purchasePresentation == presented && backupForeground &&
-                        presented.scope == externalScope
+                    purchasePresentation == presented && presented.offerRevision == purchaseOfferRevision &&
+                        backupForeground && !purchaseOtherPresentation && presented.scope == externalScope
                 }))
                 .id(presented.id)
             }

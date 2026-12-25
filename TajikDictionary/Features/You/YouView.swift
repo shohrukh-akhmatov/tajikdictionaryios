@@ -222,7 +222,15 @@ struct YouView: View {
 
     @State private var lexiconStats: LexiconStats = .fallback
     @State private var showProfileSwitcher = false
-    @State private var showPlus = false
+    private struct PurchasePresentation: Identifiable, Equatable {
+        let parent: YouMountedActionReceipt
+        let offerRevision: UUID
+        let request: StudyUpgradePaywallRequest
+        var id: UUID { request.id }
+    }
+    @State private var purchasePresentation: PurchasePresentation?
+    @State private var purchaseOfferRevision = UUID()
+    private var showPlus: Bool { purchasePresentation != nil }
     @State private var showHistory = false
     @State private var showSettings = false
     @State private var showParentGate = false
@@ -662,10 +670,15 @@ struct YouView: View {
                 copiedBackupCode = nil
                 gatedAction = nil
                 approvedParentAction = nil
+                retirePurchasePresentation()
             }
-            .onChange(of: ifThenScenePhase) { _, _ in reconcileIfThenEditor() }
+            .onChange(of: ifThenScenePhase) { _, phase in
+                if phase != .active { retirePurchasePresentation() }
+                reconcileIfThenEditor()
+            }
             .onChange(of: ifThenCompetingPresentation) { _, _ in reconcileIfThenEditor() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retirePurchasePresentation()
                 retireIfThenEditor()
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
@@ -680,9 +693,11 @@ struct YouView: View {
                 if let approved = approvedParentAction, approved.receipt != observed {
                     approvedParentAction = nil
                 }
+                if let pending = purchasePresentation, pending.parent != observed {
+                    retirePurchasePresentation()
+                }
                 if observed == nil {
                     showProfileSwitcher = false
-                    showPlus = false
                     showHistory = false
                     showSettings = false
                 }
@@ -702,7 +717,14 @@ struct YouView: View {
                 }
             }
             .sheet(isPresented: $showProfileSwitcher) { ProfileSwitcherSheet() }
-            .sheet(isPresented: $showPlus) { PlusPaywallSheetView() }
+            .sheet(item: $purchasePresentation) { presented in
+                PlusPaywallSheetView(upgradeAdmission: .init(request: presented.request, parentCurrent: {
+                    purchasePresentation == presented && presented.offerRevision == purchaseOfferRevision &&
+                        owns(presented.parent) && !purchaseOtherPresentation &&
+                        ifThenScenePhase == .active && UIApplication.shared.applicationState == .active
+                }))
+                .id(presented.id)
+            }
             .sheet(isPresented: $showHistory) { HistoryView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showParentGate, onDismiss: {
@@ -727,6 +749,7 @@ struct YouView: View {
 
     @ViewBuilder
     private func purchaseAndRewardSection(_ currentMount: YouMountedActionReceipt) -> some View {
+        let renderedOfferRevision = purchaseOfferRevision
         if StudyPlanOfferPolicy.offersEnabled || settings.practiceMilestones != nil {
             Section {
                 if let record = settings.practiceMilestones, record.until > .distantPast {
@@ -742,15 +765,36 @@ struct YouView: View {
                         }
                     }
                 }
-                if StudyPlanOfferPolicy.offersEnabled {
+                if StudyPlanOfferPolicy.offersEnabled && currentMount.origin.owner.kind == .adult {
                     Button {
-                        runGuarded(.plans, rendered: currentMount)
+                        openPurchasePlans(currentMount, revision: renderedOfferRevision)
                     } label: {
                         Label(AppLanguage.localized("Jahon plans"), systemImage: "sparkles")
                     }
                 }
             }
         }
+    }
+
+    private var purchaseOtherPresentation: Bool {
+        showProfileSwitcher || showHistory || showSettings || showParentGate ||
+            gatedAction != nil || approvedParentAction != nil
+    }
+
+    private func retirePurchasePresentation() {
+        purchasePresentation = nil
+        purchaseOfferRevision = UUID()
+    }
+
+    private func openPurchasePlans(_ rendered: YouMountedActionReceipt, revision: UUID) {
+        guard StudyPlanOfferPolicy.offersEnabled, revision == purchaseOfferRevision,
+              owns(rendered), rendered.origin.owner.kind == .adult,
+              purchasePresentation == nil, !purchaseOtherPresentation,
+              ifThenScenePhase == .active, UIApplication.shared.applicationState == .active else { return }
+        retireIfThenEditor()
+        let receipt = PaywallAdultReceipt(id: UUID(), owner: rendered.origin.owner)
+        purchasePresentation = .init(parent: rendered, offerRevision: revision,
+                                     request: .init(receipt: receipt, visit: rendered.mount))
     }
 
     private func runGuarded(_ action: YouLocalAction, rendered: YouMountedActionReceipt) {
@@ -770,7 +814,7 @@ struct YouView: View {
         retireIfThenEditor()
         switch action {
         case .profiles: showProfileSwitcher = true
-        case .plans: if StudyPlanOfferPolicy.offersEnabled { showPlus = true }
+        case .plans: return // Requires a fresh, explicit adult offer control.
         case .settings: showSettings = true
         }
     }

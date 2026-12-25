@@ -33,15 +33,15 @@ final class LaunchPlanTests: XCTestCase {
     }
 
     @MainActor
-    func testHiddenOfferPolicyAndFuturePlusOnlyCatalog() {
-        XCTAssertFalse(StudyPlanOfferPolicy.offersEnabled)
-        XCTAssertTrue(StudyPlanOfferPolicy.offeredProducts().isEmpty)
-        XCTAssertEqual(StudyPlanOfferPolicy.offeredProducts(enabled: true), [.monthly, .yearly])
+    func testActivePlusOnlyOfferPolicyAndDisabledFallback() {
+        XCTAssertTrue(StudyPlanOfferPolicy.offersEnabled)
+        XCTAssertEqual(StudyPlanOfferPolicy.offeredProducts(), [.monthly, .yearly])
+        XCTAssertTrue(StudyPlanOfferPolicy.offeredProducts(enabled: false).isEmpty)
         for product in PlusProductId.allCases {
-            XCTAssertFalse(StudyPlanOfferPolicy.permitsNewPurchase(product))
-            XCTAssertFalse(StoreKitManager.shared.canPurchase(product, in: .free, adsRemoved: false))
-            XCTAssertEqual(StudyPlanOfferPolicy.permitsNewPurchase(product, enabled: true),
-                           product == .monthly || product == .yearly)
+            let isPlus = product == .monthly || product == .yearly
+            XCTAssertEqual(StudyPlanOfferPolicy.permitsNewPurchase(product), isPlus)
+            XCTAssertEqual(StoreKitManager.shared.canPurchase(product, in: .free, adsRemoved: false), isPlus)
+            XCTAssertFalse(StudyPlanOfferPolicy.permitsNewPurchase(product, enabled: false))
         }
         XCTAssertEqual(PlusProductId(rawValue: "jahon_pro_monthly")?.plan, .pro)
         XCTAssertEqual(PlusProductId(rawValue: "zabonomuz_plus_family")?.plan, .pro)

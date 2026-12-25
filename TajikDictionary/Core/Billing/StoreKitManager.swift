@@ -38,7 +38,7 @@ enum PlusProductId: String, CaseIterable, Identifiable {
 /// Release visibility is not entitlement state. Existing purchases and
 /// restoration still recognize every historical product identifier.
 enum StudyPlanOfferPolicy {
-    static let offersEnabled = false
+    static let offersEnabled = true
     static func offeredProducts(enabled: Bool = offersEnabled) -> [PlusProductId] {
         enabled ? [.monthly, .yearly] : []
     }
