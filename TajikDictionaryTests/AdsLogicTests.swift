@@ -293,6 +293,27 @@ final class TcfConsentSignalsTests: XCTestCase {
         }
     }
 
+    func testGoogleLimitedRequiresExplicitFreshGdprStorageDenialAndTc() {
+        // Structural fixture only, not a valid CMP disclosure or serving authorization.
+        let denied = TcfConsentSignals(gdprApplies: 1, purposeConsents: "0100000000", additionalConsent: "2~1033~dv.")
+        XCTAssertTrue(denied.allowsGoogleLimited(consentObtained: true, tcString: "Cabc-def_012.Qt"))
+        XCTAssertFalse(denied.allowsStorage(consentNotRequired: false))
+        XCTAssertFalse(denied.allowsPersonalization(consentNotRequired: false))
+        XCTAssertFalse(denied.allowsYandex(consentNotRequired: false))
+        XCTAssertFalse(denied.allowsGoogleLimited(consentObtained: false, tcString: "Cabc"))
+        for tc in [nil, "", "invalid", "Cabc.", "C abc", "Cabc~foo"] as [String?] {
+            XCTAssertFalse(denied.allowsGoogleLimited(consentObtained: true, tcString: tc))
+        }
+        for value in [nil, -1, 0, 2] as [Int?] {
+            let s = TcfConsentSignals(gdprApplies: value, purposeConsents: "0100", additionalConsent: nil)
+            XCTAssertFalse(s.allowsGoogleLimited(consentObtained: true, tcString: "Cabc"))
+        }
+        for purposes in [nil, "", "1", "0x11", "1xxx", "1100"] as [String?] {
+            let s = TcfConsentSignals(gdprApplies: 1, purposeConsents: purposes, additionalConsent: nil)
+            XCTAssertFalse(s.allowsGoogleLimited(consentObtained: true, tcString: "Cabc"))
+        }
+    }
+
     func testReadsUmpValuesFromUserDefaults() throws {
         let suite = "TcfConsentSignalsTests"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

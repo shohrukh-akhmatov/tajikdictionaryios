@@ -90,6 +90,7 @@ struct InlineBannerAd: View {
         let _ = ads.canShowAds
         let _ = ads.isAdsSuppressed
         let _ = ads.authorityGeneration
+        let consentGeneration = ads.bannerConsentGeneration
         let _ = ads.consentDrainGeneration
         let _ = AdsAvailability.shared.isOnline
         let _ = scope?.readySnapshot
@@ -100,9 +101,12 @@ struct InlineBannerAd: View {
             if current, let authority = ads.captureAdLoadTicket() {
                 let slot = AdConfig.slot(for: placement)
                 if slot.configured {
-                    WaterfallBannerSlot(slot: slot, authority: authority, admitted: { current })
+                    WaterfallBannerSlot(slot: slot, authority: authority, admitted: {
+                        current && ads.bannerConsentGeneration == consentGeneration
+                    })
                         .id(ObjectIdentifier(authority))
                         .id(placement)
+                        .id(consentGeneration)
                 }
             }
         }
@@ -400,6 +404,10 @@ private struct BannerHost: UIViewRepresentable {
             AdsManager.log("Requesting Yandex banner")
             view.loadAd(with: AdRequest(adUnitID: slot.yandex))
         case .google:
+            guard AdsManager.shared.prepareGoogleBannerRequest(authority), admitted() else {
+                coordinator.isActive = false
+                return container
+            }
             let view = BannerView(adSize: inlineAdaptiveBanner(width: width, maxHeight: 250))
             coordinator.googleView = view
             view.adUnitID = slot.admob

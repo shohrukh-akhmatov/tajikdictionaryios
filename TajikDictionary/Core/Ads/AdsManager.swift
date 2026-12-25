@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 @preconcurrency import GoogleMobileAds
 import Observation
@@ -22,6 +23,7 @@ final class AdsManager {
     /// A stale physical consent operation drained; Root may re-evaluate the new mounted adult.
     private(set) var consentDrainGeneration = 0
     private(set) var authorityGeneration = UUID()
+    private(set) var bannerConsentGeneration = UUID()
 
     enum StartupStatus: String {
         case awaitingBrowse, checkingConsent, consentUnavailable, initializing, sdkUnavailable, ready
@@ -116,7 +118,8 @@ final class AdsManager {
     }
 
     func isAdLoadCurrent(_ ticket: AdultAuthority) -> Bool {
-        current(ticket) && canShowAds && !isAdsSuppressed
+        guard current(ticket), canShowAds, !isAdsSuppressed, let proof = confirmedConsent else { return false }
+        return proof.authority === ticket && consentAllowsSdk(proof)
     }
 
     func mayDispatchAdLoad(_ ticket: AdultAuthority) -> Bool {
@@ -141,6 +144,7 @@ final class AdsManager {
         adultAuthority?.retired = true
         adultAuthority = nil
         authorityGeneration = UUID()
+        bannerConsentGeneration = UUID()
         startupStatus = .awaitingBrowse
         confirmedConsent = nil
         privacyFormShowing = false
@@ -156,7 +160,11 @@ final class AdsManager {
             revokeAdultWork()
         }
     }
-    var isAdsSuppressed = false
+    var isAdsSuppressed = false {
+        didSet {
+            if oldValue != isAdsSuppressed { bannerConsentGeneration = UUID() }
+        }
+    }
 
     private static let sdkInitTimeout: Duration = .seconds(15)
     // Google documents a 30-second initialization callback timeout.
@@ -164,10 +172,30 @@ final class AdsManager {
     /// Only hit if the privacy form's callback is genuinely lost (the user may be reading it).
     private static let privacyFormTimeout: Duration = .seconds(5 * 60)
 
+    private struct ConsentSnapshot: Equatable {
+        let signals: TcfConsentSignals
+        let tcString: String?
+        let notRequired: Bool
+        let obtained: Bool
+        var limited: Bool { !notRequired && signals.allowsGoogleLimited(consentObtained: obtained, tcString: tcString) }
+        var allowed: Bool { signals.allowsStorage(consentNotRequired: notRequired) || limited }
+    }
+
+    private func currentConsentSnapshot() -> ConsentSnapshot? {
+        guard ConsentManager.canRequestAds else { return nil }
+        let notRequired = ConsentManager.isConsentNotRequired
+        let obtained = ConsentManager.isConsentObtained
+        guard notRequired != obtained else { return nil }
+        return ConsentSnapshot(signals: TcfConsentSignals.from(),
+            tcString: UserDefaults.standard.object(forKey: "IABTCF_TCString") as? String,
+            notRequired: notRequired, obtained: obtained)
+    }
+
     @MainActor
     private final class ConsentAttempt {
         let authority: AdultAuthority
         var timedOut = false
+        var snapshot: ConsentSnapshot?
         init(_ authority: AdultAuthority) { self.authority = authority }
     }
 
@@ -176,6 +204,7 @@ final class AdsManager {
     @ObservationIgnored private var activeSdkFlow: ConsentAttempt?
     @ObservationIgnored private let yandexInit = SdkInitLeg()
     @ObservationIgnored private let googleInit = SdkInitLeg()
+    @ObservationIgnored private var googleStartedLimited: Bool?
     @ObservationIgnored private var privacyFormShowing = false
     @ObservationIgnored private var yandexConsent = YandexConsentLatch()
 
@@ -194,6 +223,7 @@ final class AdsManager {
         }
         let attempt = ConsentAttempt(authority)
         consentAttempt = attempt
+        bannerConsentGeneration = UUID()
         startupStatus = .checkingConsent
         Self.log("Starting ad consent check")
         // Conservative defaults before either SDK can start.
@@ -227,6 +257,7 @@ final class AdsManager {
         let attempt = ConsentAttempt(authority)
         consentAttempt = attempt
         confirmedConsent = nil
+        bannerConsentGeneration = UUID()
         privacyFormShowing = true
         canShowAds = false
         yandexConsent.revoke { YandexAds.setUserConsent($0) }
@@ -259,7 +290,11 @@ final class AdsManager {
         isPrivacyOptionsRequired = ConsentManager.isPrivacyOptionsRequired
         startupStatus = .awaitingBrowse
         consentDrainGeneration &+= 1
-        return !Task.isCancelled && stillCurrentVisit() && !attempt.timedOut ? outcome : .unavailable
+        let visitStillCurrent = !Task.isCancelled && stillCurrentVisit() && !attempt.timedOut
+        if visitStillCurrent, outcome == .presented, let snapshot = currentConsentSnapshot() {
+            restrictForLimitedConsent(snapshot)
+        }
+        return visitStillCurrent ? outcome : .unavailable
     }
 
     private func completeConsentAttempt(_ attempt: ConsentAttempt, confirmed: Bool) -> Bool {
@@ -271,19 +306,31 @@ final class AdsManager {
         }
         privacyFormShowing = false
         isPrivacyOptionsRequired = ConsentManager.isPrivacyOptionsRequired
-        guard confirmed, !attempt.timedOut, ConsentManager.canRequestAds else {
+        guard confirmed, !attempt.timedOut, let snapshot = currentConsentSnapshot(), snapshot.allowed else {
             confirmedConsent = nil
             canShowAds = false
             return false
         }
+        restrictForLimitedConsent(snapshot)
+        attempt.snapshot = snapshot
         confirmedConsent = attempt
         return true
     }
 
     private func consentAllowsSdk(_ proof: ConsentAttempt) -> Bool {
         guard AdConfig.canLoadBanners, !isAdsSuppressed, admitsAdSdkStart(proof.authority), confirmedConsent === proof,
-              !privacyFormShowing, consentAttempt == nil, ConsentManager.canRequestAds else { return false }
-        return TcfConsentSignals.from().allowsStorage(consentNotRequired: ConsentManager.isConsentNotRequired)
+              !privacyFormShowing, consentAttempt == nil,
+              let saved = proof.snapshot, saved == currentConsentSnapshot(), saved.allowed else { return false }
+        // No mode switch from an already dispatched ordinary initialization.
+        // Its internal preload/refresh behavior must be verified before reuse for LTD.
+        if saved.limited {
+            guard googleStartedLimited != false,
+                  let flag = UserDefaults.standard.object(forKey: "gad_has_consent_for_cookies") as? NSNumber,
+                  CFGetTypeID(flag) != CFBooleanGetTypeID(),
+                  !["f", "d"].contains(String(cString: flag.objCType)),
+                  flag.doubleValue == 0 else { return false }
+        }
+        return true
     }
 
     private func consentAllowsInitialization(_ proof: ConsentAttempt, leaf: (@MainActor () -> Bool)?) -> Bool {
@@ -346,6 +393,30 @@ final class AdsManager {
         yandexConsent.apply(allowsYandex && allowsPersonalization) { YandexAds.setUserConsent($0) }
     }
 
+    /// A genuine denial immediately tightens any prior Google session. This
+    /// never starts an SDK in Settings and never grants ad eligibility.
+    private func restrictForLimitedConsent(_ snapshot: ConsentSnapshot) {
+        guard snapshot.limited else { return }
+        UserDefaults.standard.set(0, forKey: "gad_has_consent_for_cookies")
+        if googleStartedLimited != nil {
+            MobileAds.shared.requestConfiguration.publisherPrivacyPersonalizationState = .disabled
+        }
+    }
+
+    private func applyGooglePrivacy(_ snapshot: ConsentSnapshot) {
+        restrictForLimitedConsent(snapshot)
+        let existingRestriction = (UserDefaults.standard.object(forKey: "gad_has_consent_for_cookies") as? NSNumber)?.intValue == 0
+        if snapshot.limited || existingRestriction || !snapshot.signals.allowsPersonalization(consentNotRequired: snapshot.notRequired) {
+            MobileAds.shared.requestConfiguration.publisherPrivacyPersonalizationState = .disabled
+        }
+    }
+
+    func prepareGoogleBannerRequest(_ authority: AdultAuthority) -> Bool {
+        guard mayRequestBanner(.google, authority: authority), let snapshot = confirmedConsent?.snapshot else { return false }
+        applyGooglePrivacy(snapshot)
+        return true
+    }
+
     private func initializeSDKsIfNeeded(_ proof: ConsentAttempt, leaf: (@MainActor () -> Bool)?) async {
         // A failed or denied Yandex initialization must not prevent Google
         // from becoming eligible under the same verified consent proof.
@@ -361,7 +432,10 @@ final class AdsManager {
                 }
             }
         })
-        _ = await awaitSdkLeg(googleInit, proof: proof, leaf: leaf, timeout: Self.googleInitTimeout, operation: {
+        _ = await awaitSdkLeg(googleInit, proof: proof, leaf: leaf, timeout: Self.googleInitTimeout, operation: { [weak self] in
+            guard let self, let snapshot = proof.snapshot else { return }
+            self.googleStartedLimited = snapshot.limited
+            self.applyGooglePrivacy(snapshot)
             _ = await MobileAds.shared.start()
         })
     }

@@ -96,6 +96,10 @@ enum ConsentManager {
 
     /// UMP decided no consent is needed here (outside GDPR regions). Used by `TcfConsentSignals`
     /// when UMP wrote no `IABTCF_gdprApplies` value.
+    static var isConsentObtained: Bool {
+        ConsentInformation.shared.consentStatus == .obtained
+    }
+
     static var isConsentNotRequired: Bool {
         ConsentInformation.shared.consentStatus == .notRequired
     }

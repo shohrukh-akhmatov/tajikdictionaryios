@@ -57,6 +57,17 @@ struct TcfConsentSignals: Sendable, Equatable {
         return hasConsent(for: 3) && hasConsent(for: 4)
     }
 
+    /// Structural guard only; the Google-certified CMP and SDK decide actual LTD eligibility.
+    func allowsGoogleLimited(consentObtained: Bool, tcString: String?) -> Bool {
+        guard consentObtained, gdprApplies == 1,
+              let bits = purposeConsents, bits.first == "0", bits.allSatisfy({ $0 == "0" || $0 == "1" }),
+              let tcString, !tcString.isEmpty else { return false }
+        let segments = tcString.split(separator: ".", omittingEmptySubsequences: false)
+        return tcString.first == "C" && segments.allSatisfy { segment in
+            !segment.isEmpty && segment.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }
+        }
+    }
+
     private func hasConsent(for oneBasedId: Int) -> Bool {
         guard let purposeConsents, purposeConsents.count >= oneBasedId,
               purposeConsents.allSatisfy({ $0 == "0" || $0 == "1" }) else { return false }
