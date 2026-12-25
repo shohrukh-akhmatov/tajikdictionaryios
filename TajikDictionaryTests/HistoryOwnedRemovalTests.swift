@@ -21,6 +21,36 @@ final class HistoryOwnedRemovalTests: XCTestCase {
         return try XCTUnwrap(HistoryRemovalSnapshot.capture(reader.fetch(FetchDescriptor<HistoryItem>())))
     }
 
+    func testDisplayQueryKeepsFullHistoryAtCapAndDetectsOverflowWithoutPruning() throws {
+        let container = try store(), writer = ModelContext(container)
+        writer.autosaveEnabled = false
+        let cap = HistoryItem.maxItems
+        func append(_ index: Int) {
+            writer.insert(HistoryItem(entryId: Int64(index), lang: "en", headword: "synthetic",
+                preview: "fixture", viewedAt: Date(timeIntervalSinceReferenceDate: Double(index)), lookupCount: 1))
+        }
+        for index in 1...cap { append(index) }
+        try writer.save()
+
+        let descriptor = HistoryRemovalSnapshot.displayFetchDescriptor()
+        XCTAssertEqual(descriptor.fetchLimit, cap + 1)
+        let reader = ModelContext(container)
+        let complete = try reader.fetch(descriptor)
+        XCTAssertEqual(complete.count, cap)
+        XCTAssertNotNil(HistoryRemovalSnapshot.capture(complete))
+        XCTAssertEqual(complete.first?.entryId, Int64(cap))
+
+        append(cap + 1)
+        append(cap + 2)
+        try writer.save()
+        let after = ModelContext(container)
+        let overflow = try after.fetch(descriptor)
+        XCTAssertEqual(overflow.count, cap + 1)
+        XCTAssertEqual(overflow.first?.entryId, Int64(cap + 2))
+        XCTAssertNil(HistoryRemovalSnapshot.capture(overflow))
+        XCTAssertEqual(try after.fetchCount(FetchDescriptor<HistoryItem>()), cap + 2)
+    }
+
     func testSingleDeleteConfirmsReadbackWithoutRemovingOtherRow() throws {
         let container = try store(), context = ModelContext(container)
         try insert(1, in: context)

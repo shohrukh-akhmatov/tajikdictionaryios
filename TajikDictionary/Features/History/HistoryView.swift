@@ -21,6 +21,14 @@ struct HistoryRemovalSnapshot: Equatable {
         viewedAt = row.viewedAt; lookupCount = row.lookupCount
     }
 
+    /// Bound the mounted read while preserving one overflow sentinel. Never
+    /// silently display a truncated list as the complete clearable history.
+    static func displayFetchDescriptor() -> FetchDescriptor<HistoryItem> {
+        var descriptor = FetchDescriptor<HistoryItem>(sortBy: [SortDescriptor(\.viewedAt, order: .reverse)])
+        descriptor.fetchLimit = HistoryItem.maxItems + 1
+        return descriptor
+    }
+
     @MainActor static func capture(_ rows: [HistoryItem]) -> [Self]? {
         guard rows.count <= HistoryItem.maxItems else { return nil }
         let values = rows.compactMap { Self($0) }
@@ -97,9 +105,13 @@ struct HistoryPane: View {
     @State private var clearRequest: HistoryRemovalRequest?
     @State private var confirmedRemoved: [HistoryRemovalSnapshot] = []
     @State private var removalUnconfirmed = false
-    @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var history: [HistoryItem]
+    @Query private var history: [HistoryItem]
     @Query private var favorites: [FavoriteItem]
     @State private var showClearConfirm = false
+
+    init() {
+        _history = Query(HistoryRemovalSnapshot.displayFetchDescriptor(), transaction: nil)
+    }
 
     private var currentOwner: WordGameMountedOwner? {
         WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: origin)
@@ -123,9 +135,13 @@ struct HistoryPane: View {
         let renderedOwner = admitsMounted ? mountedOwner : nil
         let renderedVisit = visit
         let renderedRevision = revision
-        let rows = visibleRows ?? []
-        let renderedHistory = visibleRows.flatMap(HistoryRemovalSnapshot.capture)
-        let byID = Dictionary(grouping: favorites.filter { $0.modelContext === modelContext && !$0.isDeleted }, by: \.entryId)
+        let visibleHistory = visibleRows
+        let rows = visibleHistory ?? []
+        let renderedHistory = visibleHistory.flatMap(HistoryRemovalSnapshot.capture)
+        let referencedIDs = Set(rows.map(\.entryId))
+        let byID = Dictionary(grouping: favorites.filter {
+            referencedIDs.contains($0.entryId) && $0.modelContext === modelContext && !$0.isDeleted
+        }, by: \.entryId)
         VStack(spacing: 0) {
             if renderedHistory != nil, !rows.isEmpty {
                 HStack {
