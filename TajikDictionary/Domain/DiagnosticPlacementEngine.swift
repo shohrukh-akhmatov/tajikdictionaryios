@@ -295,6 +295,42 @@ enum DiagnosticBand {
     }
 }
 
+/// Bound a single submitted item's raw answer before any normalization,
+/// adaptive replay, scoring, or preference write. Separators count between
+/// distinct logical fields; the original strings stay unchanged.
+enum DiagnosticPlacementInputBudget {
+    static let maxBytes = 4_000
+
+    static func admits(singleInput: String = "", blankInputs: [String] = []) -> Bool {
+        var remaining = maxBytes
+        func consume(_ value: String) -> Bool {
+            // Only inspect at most the remaining budget plus one byte.
+            let count = value.utf8.prefix(remaining + 1).count
+            guard count <= remaining else { return false }
+            remaining -= count
+            return true
+        }
+        guard consume(singleInput) else { return false }
+        for (index, blank) in blankInputs.enumerated() {
+            if index > 0 || !singleInput.isEmpty {
+                guard remaining > 0 else { return false }
+                remaining -= 1
+            }
+            guard consume(blank) else { return false }
+        }
+        return true
+    }
+
+    static func admits(_ response: DiagnosticRecordedResponse) -> Bool {
+        admits(singleInput: response.singleInput, blankInputs: response.blankInputs)
+    }
+
+    static func admits(_ draft: PracticeDraft) -> Bool {
+        let maxResponses = draft.mode == .quick ? 9 : 23
+        return draft.responses.count <= maxResponses && draft.responses.allSatisfy { admits($0) }
+    }
+}
+
 enum DiagnosticAnswerGrader {
     private static let ukUsPairs: [String: String] = [
         "practise": "practice", "practice": "practise",
@@ -366,6 +402,7 @@ enum DiagnosticAnswerGrader {
     }
 
     static func gradeBlank(_ rawInput: String, accepted: [String], typoTolerance: Bool) -> Bool {
+        guard DiagnosticPlacementInputBudget.admits(singleInput: rawInput) else { return false }
         let norm = normalize(rawInput)
         if norm.isEmpty { return false }
         let normAccepted = accepted.map(normalize)
@@ -592,6 +629,9 @@ enum DiagnosticPlacementEngine {
     static func evaluate(payload: DiagnosticPayload, mode: DiagnosticMode,
                          responses: [DiagnosticRecordedResponse], skipListening: Bool) -> DiagnosticReport {
         var result = DiagnosticReport()
+        // Unknown oversized input is not evidence of either a correct or
+        // incorrect answer. The mounted save path refuses this case entirely.
+        guard responses.allSatisfy({ DiagnosticPlacementInputBudget.admits($0) }) else { return result }
         result.listeningSkipped = skipListening
         result.listeningEvidenceVersion = DiagnosticListeningEvidence.currentVersion
         var unverifiedListeningOffers = 0
@@ -644,11 +684,14 @@ enum DiagnosticPlacementEngine {
         }
 
         convenience init?(payload: DiagnosticPayload, draft: PracticeDraft) {
-            guard payload.fingerprint == draft.fingerprint else { return nil }
+            guard payload.fingerprint == draft.fingerprint,
+                  DiagnosticPlacementInputBudget.admits(draft) else { return nil }
             self.init(payload: payload, mode: draft.mode)
             for response in draft.responses {
                 guard let item = nextItem(), item.id == response.itemId else { return nil }
+                let previousCount = responses.count
                 submitResponse(item: item, response: response)
+                guard responses.count == previousCount + 1 else { return nil }
             }
         }
 
@@ -684,7 +727,8 @@ enum DiagnosticPlacementEngine {
         }
 
         func submitResponse(item: DiagnosticItemKind, response: DiagnosticRecordedResponse) {
-            guard item.id == response.itemId, nextItem()?.id == item.id else { return }
+            guard DiagnosticPlacementInputBudget.admits(response),
+                  item.id == response.itemId, nextItem()?.id == item.id else { return }
             answeredIds.insert(item.id)
             responses.append(response)
             let observation = DiagnosticPlacementEngine.evaluate(payload: payload, mode: mode,

@@ -263,6 +263,7 @@ struct PlacementTestView: View {
     private func launcherView(owner: SettingsStore.PracticeCheckOrigin) -> some View {
         let receipt = itemReceipt
         let saved = settings.currentPracticeCheckState(owningContext: modelContext, mountedOrigin: savedWordOrigin, origin: owner)
+        let heldOversizedDraft = saved?.draft.map { !DiagnosticPlacementInputBudget.admits($0) } ?? false
         return ScrollView {
             VStack(spacing: 24) {
                 Text("English practice check")
@@ -276,7 +277,10 @@ struct PlacementTestView: View {
                         Text(AppLanguage.localized("Could not save this practice"))
                             .foregroundStyle(.secondary)
                     }
-                    if let draft = saved?.draft,
+                    if heldOversizedDraft {
+                        Text(AppLanguage.localized("Saved data unavailable"))
+                            .foregroundStyle(.secondary)
+                    } else if let draft = saved?.draft,
                        let p = payload,
                        DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: draft) != nil {
                         Button("Resume practice check") {
@@ -297,25 +301,27 @@ struct PlacementTestView: View {
                         }
                         .buttonStyle(.adaptiveBordered)
                     }
-                    Button {
-                        guard launcherIsCurrent(owner, receipt: receipt) else { return }
-                        startTest(mode: .quick, owner: owner)
-                    } label: {
-                        Text(AppLanguage.localized("Quick Check (~90s)"))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.adaptiveBorderedProminent)
-                    .controlSize(.large)
+                    if !heldOversizedDraft {
+                        Button {
+                            guard launcherIsCurrent(owner, receipt: receipt) else { return }
+                            startTest(mode: .quick, owner: owner)
+                        } label: {
+                            Text(AppLanguage.localized("Quick Check (~90s)"))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                        .controlSize(.large)
 
-                    Button {
-                        guard launcherIsCurrent(owner, receipt: receipt) else { return }
-                        startTest(mode: .full, owner: owner)
-                    } label: {
-                        Text("Full practice check (includes listening)")
-                            .frame(maxWidth: .infinity)
+                        Button {
+                            guard launcherIsCurrent(owner, receipt: receipt) else { return }
+                            startTest(mode: .full, owner: owner)
+                        } label: {
+                            Text("Full practice check (includes listening)")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.adaptiveBordered)
+                        .controlSize(.large)
                     }
-                    .buttonStyle(.adaptiveBordered)
-                    .controlSize(.large)
                 }
                 .padding(.horizontal)
 
@@ -332,13 +338,17 @@ struct PlacementTestView: View {
     }
 
     private func startTest(mode: DiagnosticMode, owner: SettingsStore.PracticeCheckOrigin) {
-        guard ownerIsCurrent(owner), let p = payload else { return }
+        guard ownerIsCurrent(owner), let p = payload,
+              let saved = settings.currentPracticeCheckState(owningContext: modelContext,
+                  mountedOrigin: savedWordOrigin, origin: owner),
+              saved.draft.map({ DiagnosticPlacementInputBudget.admits($0) }) ?? true else { return }
         beginTest(.init(payload: p, mode: mode), owner: owner, persistInitialDraft: true)
     }
 
     private func beginTest(_ newStepper: DiagnosticPlacementEngine.AdaptiveStepper,
                            owner: SettingsStore.PracticeCheckOrigin, persistInitialDraft: Bool) {
         guard ownerIsCurrent(owner), isLauncher, attemptID == nil,
+              DiagnosticPlacementInputBudget.admits(newStepper.draft),
               let attempt = settings.beginPracticeCheck(owningContext: modelContext, mountedOrigin: savedWordOrigin, origin: owner) else { return }
         if persistInitialDraft && !settings.savePractice(
             PracticeState(draft: newStepper.draft, report: settings.practiceState.report),
@@ -389,7 +399,8 @@ struct PlacementTestView: View {
 
     private func finishTest(owner: SettingsStore.PracticeCheckOrigin, attempt: UUID) {
         guard ownsAction(owner: owner, attempt: attempt), report == nil,
-              let p = payload, let s = stepper, listeningSkipped || s.nextItem() == nil else { return }
+              let p = payload, let s = stepper, listeningSkipped || s.nextItem() == nil,
+              DiagnosticPlacementInputBudget.admits(s.draft) else { return }
         let result = DiagnosticPlacementEngine.evaluate(
             payload: p,
             mode: s.mode,
@@ -448,6 +459,12 @@ struct PlacementTestView: View {
                     listeningView(data, origin: origin)
                 }
 
+                if checkedOutcome == nil && !inputWithinBudget(for: item) {
+                    Text(AppLanguage.localized("Please enter a shorter answer."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 if checkedOutcome == nil && canSubmitResponse(for: item, origin: origin) {
                     Button(role: .destructive) {
                         submitSkip(item: item, origin: origin)
@@ -456,6 +473,7 @@ struct PlacementTestView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBordered)
+                    .disabled(!inputWithinBudget(for: item))
                     .padding(.top)
                 }
             }
@@ -510,6 +528,7 @@ struct PlacementTestView: View {
             }
             .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
+            .disabled(!inputWithinBudget(for: .dualCloze(data)))
 
             outcomeBanner(origin: origin)
         }
@@ -541,6 +560,7 @@ struct PlacementTestView: View {
             }
             .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
+            .disabled(!inputWithinBudget(for: .morphology(data)))
 
             outcomeBanner(origin: origin)
         }
@@ -581,6 +601,7 @@ struct PlacementTestView: View {
             }
             .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
+            .disabled(!inputWithinBudget(for: .vocabProbe(data)))
 
             outcomeBanner(origin: origin)
         }
@@ -706,7 +727,8 @@ struct PlacementTestView: View {
             }
             .buttonStyle(.adaptiveBorderedProminent)
             .frame(maxWidth: .infinity)
-            .disabled(!canSubmitResponse(for: .listening(data), origin: origin))
+            .disabled(!canSubmitResponse(for: .listening(data), origin: origin) ||
+                      !inputWithinBudget(for: .listening(data)))
 
             if checkedOutcome == nil {
                 Button(AppLanguage.localized("Can't listen right now - skip listening")) {
@@ -751,6 +773,16 @@ struct PlacementTestView: View {
         }
     }
 
+    private func inputWithinBudget(for item: DiagnosticItemKind) -> Bool {
+        switch item {
+        case .dualCloze(let data):
+            guard data.blanks.count <= dualInputs.count else { return false }
+            return DiagnosticPlacementInputBudget.admits(blankInputs: Array(dualInputs.prefix(data.blanks.count)))
+        default:
+            return DiagnosticPlacementInputBudget.admits(singleInput: singleInput)
+        }
+    }
+
     private func inputBinding(_ origin: ItemOrigin, index: Int? = nil) -> Binding<String> {
         Binding {
             guard owns(origin) else { return "" }
@@ -766,7 +798,8 @@ struct PlacementTestView: View {
     }
 
     private func submitDualCloze(_ data: DiagnosticDualClozeItem, origin: ItemOrigin) {
-        guard ownsAction(origin), checkedOutcome == nil, data.blanks.count <= dualInputs.count else { return }
+        guard ownsAction(origin), checkedOutcome == nil,
+              inputWithinBudget(for: .dualCloze(data)) else { return }
         var allCorrect = true
         var targetStr = ""
         for idx in data.blanks.indices {
@@ -781,14 +814,16 @@ struct PlacementTestView: View {
     }
 
     private func submitSingle(_ accepted: [String], typoTolerance: Bool, item: DiagnosticItemKind, origin: ItemOrigin) {
-        guard ownsAction(origin), canSubmitResponse(for: item, origin: origin) else { return }
+        guard ownsAction(origin), canSubmitResponse(for: item, origin: origin),
+              inputWithinBudget(for: item) else { return }
         let ok = DiagnosticAnswerGrader.gradeBlank(singleInput, accepted: accepted, typoTolerance: typoTolerance)
         submitResponse(item: item, response: DiagnosticRecordedResponse(itemId: item.id, singleInput: singleInput),
                        correct: ok, target: accepted.first ?? "", origin: origin)
     }
 
     private func submitSkip(item: DiagnosticItemKind, origin: ItemOrigin) {
-        guard ownsAction(origin), canSubmitResponse(for: item, origin: origin) else { return }
+        guard ownsAction(origin), canSubmitResponse(for: item, origin: origin),
+              inputWithinBudget(for: item) else { return }
         let target: String
         switch item {
         case .dualCloze(let x): target = x.blanks.compactMap(\.accepted.first).joined(separator: " | ")
@@ -803,6 +838,7 @@ struct PlacementTestView: View {
     private func submitResponse(item: DiagnosticItemKind, response: DiagnosticRecordedResponse,
                                 correct: Bool, target: String, origin: ItemOrigin) {
         guard ownsAction(origin), canSubmitResponse(for: item, origin: origin),
+              DiagnosticPlacementInputBudget.admits(response),
               currentItem?.id == item.id, let p = payload, let stepper,
               stepper.nextItem()?.id == item.id,
               let candidate = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: stepper.draft) else { return }
