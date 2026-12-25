@@ -143,6 +143,17 @@ struct SettingsBackupPickerGate {
     mutating func retire() { active = nil }
 }
 
+enum SettingsRoutineAnchorLabel {
+    static func display(_ anchor: RoutineAnchor) -> String {
+        switch anchor {
+        case .morningTea: return AppLanguage.localized("After morning tea")
+        case .commute: return AppLanguage.localized("On the commute")
+        case .lunch: return AppLanguage.localized("Lunch break")
+        case .evening: return AppLanguage.localized("Before sleep")
+        }
+    }
+}
+
 private struct SettingsBackupPickerMessage {
     let scope: SettingsBackupPickerScope
     let text: String
@@ -648,7 +659,7 @@ struct SettingsView: View {
                     if settings.notificationsEnabled {
                         Picker(AppLanguage.localized("When works best for practice?"), selection: $settings.routineAnchor) {
                             ForEach(RoutineAnchor.allCases, id: \.self) { anchor in
-                                Text(anchor.rawValue.replacingOccurrences(of: "_", with: " ").capitalized).tag(anchor)
+                                Text(SettingsRoutineAnchorLabel.display(anchor)).tag(anchor)
                             }
                         }
                         Toggle(AppLanguage.localized("Hide meaning on lock screen"), isOn: $settings.lockScreenPrivate)
