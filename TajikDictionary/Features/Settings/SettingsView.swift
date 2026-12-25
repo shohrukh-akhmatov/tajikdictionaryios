@@ -115,6 +115,31 @@ struct SettingsBackupPickerGate {
         active == operation && current == operation.scope && operation.scope.mounted.owner.kind == .adult
     }
 
+    // The export snapshot is captured synchronously on its owning actor. Its
+    // pure byte validation may suspend; no file picker exists during this phase.
+    mutating func beginExportPreparation(_ operation: SettingsBackupPickerOperation,
+                                         current: SettingsBackupPickerScope?) -> Bool {
+        guard presented == operation, operation.kind == .export, processing == nil,
+              permits(operation, current: current) else { return false }
+        presented = nil
+        processing = operation
+        return true
+    }
+
+    mutating func finishExportPreparation(_ operation: SettingsBackupPickerOperation,
+                                          current: SettingsBackupPickerScope?,
+                                          foreground: Bool, valid: Bool) -> Bool {
+        guard presented == nil, processing == operation, operation.kind == .export else { return false }
+        let admitted = permits(operation, current: current) && foreground && valid
+        processing = nil
+        if admitted {
+            presented = operation
+        } else if active == operation {
+            active = nil
+        }
+        return admitted
+    }
+
     mutating func drain(_ operation: SettingsBackupPickerOperation,
                         current: SettingsBackupPickerScope?) -> Bool {
         guard presented == operation else { return false }
@@ -274,6 +299,12 @@ struct SettingsView: View {
         backupMessage = .init(scope: operation.scope, text: text)
     }
 
+    private var backupMayPresent: Bool {
+        backupForeground && !showProfileSwitcher && !showPlusSheet && parentLinkRequest == nil &&
+            externalLinkGate.presentedID == nil && supportPayload == nil && placementLaunch == nil &&
+            privacyMessage == nil && settings.reminderPermissionGate.outstanding == nil
+    }
+
     private func beginBackup(_ kind: SettingsBackupPickerKind, rendered: SettingsBackupPickerScope?) {
         guard let operation = backupGate.begin(kind, rendered: rendered, current: backupScope,
                                                foreground: backupForeground) else { return }
@@ -289,7 +320,31 @@ struct SettingsView: View {
                 setBackupMessage(AppLanguage.localized("Could not save backup file"), operation: operation)
                 return
             }
-            exportDocument = FavoritesBackupDocument(data: data)
+            guard backupGate.beginExportPreparation(operation, current: backupScope) else {
+                backupGate.cancel(operation)
+                return
+            }
+            backupTask = Task { @MainActor in
+                let worker = Task.detached(priority: .userInitiated) {
+                    guard !Task.isCancelled else { return false }
+                    return FavoritesBackupImportPreflight.isValidatedProfileExport(data)
+                }
+                let valid = await withTaskCancellationHandler(operation: { await worker.value },
+                                                               onCancel: { worker.cancel() })
+                guard backupGate.processing == operation else { return }
+                let canPresent = !Task.isCancelled && backupMayPresent
+                let mayReportFailure = canPresent && backupGate.permits(operation, current: backupScope)
+                let admitted = backupGate.finishExportPreparation(operation, current: backupScope,
+                                                                  foreground: canPresent, valid: valid)
+                backupTask = nil
+                if admitted {
+                    exportDocument = FavoritesBackupDocument(data: data)
+                    backupPresented = true
+                } else if mayReportFailure {
+                    setBackupMessage(AppLanguage.localized("Could not save backup file"), operation: operation)
+                }
+            }
+            return
         }
         backupPresented = true
     }
@@ -460,7 +515,7 @@ struct SettingsView: View {
         reminderForeground && privacyMessage == nil && !showProfileSwitcher && !showPlusSheet &&
             parentLinkRequest == nil && externalLinkGate.presentedID == nil &&
             supportPayload == nil && placementLaunch == nil && !backupPresented &&
-            backupGate.presented == nil && settings.reminderPermissionGate.outstanding == nil
+            !backupGate.isBusy && settings.reminderPermissionGate.outstanding == nil
     }
 
     private func retirePrivacyAction() {
@@ -826,13 +881,17 @@ struct SettingsView: View {
                     retireReminderForThisVisit(showRetry: true)
                     retirePrivacyAction()
                 }
-                if phase == .background { retireBackupPicker() }
+                if phase == .background ||
+                    (phase != .active && backupGate.processing?.kind == .export) { retireBackupPicker() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 // The process notification covers an inactive -> active cycle
                 // that a coalesced scene observation might otherwise miss.
                 retireReminderForThisVisit(showRetry: true)
                 retirePrivacyAction()
+                // No picker has been opened for export preparation; an
+                // away-and-back must retire the original validation authority.
+                if backupGate.processing?.kind == .export { retireBackupPicker() }
             }
             .onDisappear { retireExternalActions() }
             .alert(AppLanguage.localized("Privacy settings"), isPresented: Binding(

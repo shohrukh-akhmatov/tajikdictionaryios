@@ -42,6 +42,14 @@ enum FavoritesBackupImportPreflight {
         }
     }
 
+    /// Use exactly the same bounded preflight as Check Backup, but accept only
+    /// the versioned profile envelope produced by this legacy export path.
+    /// No import or restore authority is granted by this test.
+    static func isValidatedProfileExport(_ data: Data) -> Bool {
+        if case .legacyUnresolved(.profilesV1(version: .v1), _) = inspect(data) { return true }
+        return false
+    }
+
     /// Syntax-only reuse of the bounded strict reader; callers still own their
     /// typed shape and semantic admission. No backup classification changes.
     static func hasStrictJSONShape(_ data: Data, maxBytes: Int,

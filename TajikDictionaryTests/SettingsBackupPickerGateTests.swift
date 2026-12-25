@@ -97,6 +97,39 @@ final class SettingsBackupPickerGateTests: XCTestCase {
         XCTAssertFalse(gate.isBusy)
     }
 
+    func testExportPreparationDoesNotPresentUntilExactValidCompletion() {
+        var gate = SettingsBackupPickerGate()
+        let original = scope()
+        let first = gate.begin(.export, rendered: original, current: original, foreground: true)!
+        XCTAssertTrue(gate.beginExportPreparation(first, current: original))
+        XCTAssertNil(gate.presented)
+        XCTAssertEqual(gate.processing, first)
+        XCTAssertFalse(gate.drain(first, current: original))
+        XCTAssertNil(gate.begin(.inspect, rendered: original, current: original, foreground: true))
+        XCTAssertFalse(gate.finishExportPreparation(first, current: original, foreground: true, valid: false))
+        XCTAssertFalse(gate.isBusy)
+        let next = gate.begin(.export, rendered: original, current: original, foreground: true)!
+        XCTAssertTrue(gate.beginExportPreparation(next, current: original))
+        XCTAssertTrue(gate.finishExportPreparation(next, current: original, foreground: true, valid: true))
+        XCTAssertEqual(gate.presented, next)
+        XCTAssertNil(gate.processing)
+        XCTAssertFalse(gate.finishExportPreparation(first, current: original, foreground: true, valid: true))
+        XCTAssertTrue(gate.drain(next, current: original))
+    }
+
+    func testRetiredPreparationDrainsWithoutPresentingOrAdoptingAwayAndBack() {
+        var gate = SettingsBackupPickerGate()
+        let original = scope()
+        let first = gate.begin(.export, rendered: original, current: original, foreground: true)!
+        XCTAssertTrue(gate.beginExportPreparation(first, current: original))
+        gate.retire()
+        gate.cancel(first)
+        XCTAssertTrue(gate.isBusy)
+        XCTAssertFalse(gate.finishExportPreparation(first, current: original, foreground: true, valid: true))
+        XCTAssertNil(gate.presented)
+        XCTAssertFalse(gate.isBusy)
+    }
+
     func testChangedOwnerAtPickerCompletionCannotInspectOrReportExport() {
         var gate = SettingsBackupPickerGate()
         let original = scope()

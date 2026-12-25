@@ -36,8 +36,19 @@ final class FavoritesBackupImportPreflightTests: XCTestCase {
             exportedAt: Date(timeIntervalSince1970: 1)
         )
         XCTAssertEqual(Preflight.inspect(profiles), .legacyUnresolved(.profilesV1(version: .v1), original: profiles))
+        XCTAssertTrue(Preflight.isValidatedProfileExport(profiles))
+        XCTAssertFalse(Preflight.isValidatedProfileExport(encoded))
         let historical = try JSONEncoder().encode([row])
         XCTAssertEqual(Preflight.inspect(historical), .legacyUnresolved(.favoritesArray, original: historical))
+    }
+
+    func testExportConfirmationRejectsOversizedOrOverComplexProfileEnvelope() {
+        let head = "{\"format\":\"tajikdictionary.profile-backup\",\"version\":1,\"profiles\":[],\"future\":"
+        let oversized = data(head + "\"" + String(repeating: "x", count: Preflight.maxBytes) + "\"}")
+        XCTAssertFalse(Preflight.isValidatedProfileExport(oversized))
+        let overComplex = data(head + "[" + String(repeating: "0,", count: Preflight.maxNodes) + "0]}")
+        XCTAssertLessThan(overComplex.count, Preflight.maxBytes)
+        XCTAssertFalse(Preflight.isValidatedProfileExport(overComplex))
     }
 
     func testKnownLegacyAbsentVersionAndOpaqueUnknownFieldsRemainExact() {
