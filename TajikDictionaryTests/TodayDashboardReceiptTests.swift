@@ -210,4 +210,31 @@ final class TodayDashboardReceiptTests: XCTestCase {
         mounted.delete(original)
         XCTAssertFalse(TodayQueryRowsAdmission.allCurrent([original], context: mounted))
     }
+
+    func testAutoCaptureRetainsValidRankingThresholdLimitAndExistingExclusion() {
+        let history: [(entryId: Int64, lookupCount: Int)] =
+            (1...12).map { (Int64($0), $0) }
+        let excluded: Set<Int64> = [12]
+        XCTAssertEqual(TodayAutoCaptureProjection.candidateIds(history: history,
+            existingFlashcardIds: excluded, autoLearnAll: false), (2...11).reversed().map { Int64($0) })
+        XCTAssertEqual(TodayAutoCaptureProjection.candidateIds(history: [(4, 1), (8, 2)],
+            existingFlashcardIds: [], autoLearnAll: false), [8])
+        XCTAssertEqual(TodayAutoCaptureProjection.candidateIds(history: [(4, 1), (8, 2)],
+            existingFlashcardIds: [], autoLearnAll: true), [8, 4])
+        XCTAssertEqual(TodayAutoCaptureProjection.candidateIds(history: [], existingFlashcardIds: [],
+            autoLearnAll: true), [])
+    }
+
+    func testAutoCaptureDuplicateAndInvalidIdsSuppressOnlySuggestions() {
+        let valid: [(entryId: Int64, lookupCount: Int)] = [(4, 7), (8, 3)]
+        let invalidRows: [(entryId: Int64, lookupCount: Int)] = [(4, 7), (4, 1), (0, 7), (.min, 7)]
+        for invalid in invalidRows {
+            for autoLearnAll in [false, true] {
+                XCTAssertEqual(TodayAutoCaptureProjection.candidateIds(history: valid + [invalid],
+                    existingFlashcardIds: [], autoLearnAll: autoLearnAll), [])
+            }
+        }
+        XCTAssertEqual(TodayAutoCaptureProjection.candidateIds(history: valid,
+            existingFlashcardIds: [], autoLearnAll: false), [4, 8])
+    }
 }

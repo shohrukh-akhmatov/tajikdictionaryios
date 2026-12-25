@@ -147,6 +147,29 @@ enum TodayRecentErrorProjection {
     }
 }
 
+/// Invalid/ambiguous history suppresses only optional lookup suggestions.
+// Never merge conflicting stored rows into a fabricated lookup count.
+enum TodayAutoCaptureProjection {
+    static func candidateIds(
+        history: [(entryId: Int64, lookupCount: Int)],
+        existingFlashcardIds: Set<Int64>,
+        autoLearnAll: Bool
+    ) -> [Int64] {
+        var counts: [Int64: Int] = [:]
+        for row in history {
+            guard row.entryId > 0,
+                  counts.updateValue(row.lookupCount, forKey: row.entryId) == nil else {
+                return []
+            }
+        }
+        return ZeroWillpowerEngine.autoCaptureCandidateIds(
+            lookupCountsByEntryId: counts,
+            existingFlashcardIds: existingFlashcardIds,
+            autoLearnAll: autoLearnAll
+        )
+    }
+}
+
 @MainActor
 struct TodayView: View {
     private struct TodayWordOfTheDay {
@@ -226,11 +249,9 @@ struct TodayView: View {
     }
 
     private var autoCaptureIds: [Int64] {
-        let counts = Dictionary(uniqueKeysWithValues: history.map { ($0.entryId, $0.lookupCount) })
-        let existingIds = Set(flashcards.map(\.entryId))
-        return ZeroWillpowerEngine.autoCaptureCandidateIds(
-            lookupCountsByEntryId: counts,
-            existingFlashcardIds: existingIds,
+        TodayAutoCaptureProjection.candidateIds(
+            history: history.map { (entryId: $0.entryId, lookupCount: $0.lookupCount) },
+            existingFlashcardIds: Set(flashcards.map(\.entryId)),
             autoLearnAll: settings.autoLearnAllLookups
         )
     }
