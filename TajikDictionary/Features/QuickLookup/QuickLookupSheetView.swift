@@ -132,6 +132,7 @@ struct QuickLookupSheetView: View {
     @State private var summary = ""
     @State private var loadedQuery: String?
     @State private var blocked = false
+    @State private var translationAllowanceUnavailable = false
     @State private var isLoading = true
     @State private var detail: EntryDetail?
     @State private var saved = false
@@ -219,6 +220,7 @@ struct QuickLookupSheetView: View {
         scopedAttempted = true
         scopedSpeechGeneration = UUID()
         scopedSpeechFailed = false
+        translationAllowanceUnavailable = false
         summary = ""
         detail = nil
         isLoading = false
@@ -233,6 +235,8 @@ struct QuickLookupSheetView: View {
                         ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
                     } else if !readerScoped && (!globalPresentationCurrent() || globalLoadFailed) {
                         ContentUnavailableView(AppLanguage.localized("Dictionary lookup unavailable."), systemImage: "exclamationmark.triangle")
+                    } else if readerScoped && translationAllowanceUnavailable {
+                        ContentUnavailableView(AppLanguage.localized("Today's translation allowance is unavailable."), systemImage: "exclamationmark.triangle")
                     } else if blocked && !settings.plusActive {
                         if readerPublicReadOnly {
                             Text(AppLanguage.localized("You’ve used today’s 20 translations. Read on for free or unlock unlimited taps."))
@@ -374,11 +378,11 @@ struct QuickLookupSheetView: View {
         let generation = UUID()
         func current() -> Bool {
             scopedSpeechGeneration == generation && scopedCurrent(request) && !isLoading &&
-                (!blocked || settings.plusActive) && scopedSpeechLocale(language) == locale &&
+                !translationAllowanceUnavailable && (!blocked || settings.plusActive) && scopedSpeechLocale(language) == locale &&
                 self.detail?.entry.id == entryID && self.detail?.entry.language == language &&
                 self.detail?.entry.headword.utf8.elementsEqual(headword.utf8) == true
         }
-        guard scopedCurrent(request), !isLoading, (!blocked || settings.plusActive),
+        guard scopedCurrent(request), !isLoading, !translationAllowanceUnavailable, (!blocked || settings.plusActive),
               self.detail?.entry.id == entryID, self.detail?.entry.language == language,
               self.detail?.entry.headword.utf8.elementsEqual(headword.utf8) == true,
               scopedSpeechLocale(language) == locale, AVSpeechSynthesisVoice(language: locale) != nil else { return }
@@ -415,6 +419,7 @@ struct QuickLookupSheetView: View {
         detail = nil
         isLoading = true
         blocked = false
+        translationAllowanceUnavailable = false
         scopedLoadFailed = false
         guard !Task.isCancelled, scopedCurrent(captured) else { return }
         do {
@@ -423,11 +428,18 @@ struct QuickLookupSheetView: View {
             if let (loaded, translation) = result {
                 // Retain the existing allowance semantics, but never spend on
                 // behalf of a dismissed or newly mounted Reader owner.
-                let allowed = settings.consume(.translations)
+                let allowanceDate = Date.now
+                let allowed = settings.consume(.translations, now: allowanceDate)
                 guard !Task.isCancelled, scopedCurrent(captured) else { return }
                 blocked = !allowed
-                summary = translation
-                detail = loaded
+                translationAllowanceUnavailable = !allowed &&
+                    settings.allowanceStorageUnavailable(.translations, now: allowanceDate)
+                // An unavailable allowance is not an exhausted, successful
+                // entitlement check. Do not keep a revealable detail or speech payload.
+                if !translationAllowanceUnavailable {
+                    summary = translation
+                    detail = loaded
+                }
             }
             loadedQuery = captured.query
             isLoading = false
@@ -461,6 +473,7 @@ struct QuickLookupSheetView: View {
         summary = ""
         detail = nil
         blocked = false
+        translationAllowanceUnavailable = false
         isLoading = true
         defer {
             if Task.isCancelled, globalRequest == request { retireGlobalLookup() }

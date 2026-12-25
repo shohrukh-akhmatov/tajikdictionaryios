@@ -159,6 +159,7 @@ struct SentenceExplainerSheet: View {
     var readerRequest: SentenceExplanationRequest? = nil
     var parentCurrent: @MainActor () -> Bool = { false }
     @State private var blocked = false
+    @State private var translationAllowanceUnavailable = false
     var onClose: () -> Void = {}
 
     @Environment(\.dictionaryRepository) private var repository
@@ -293,7 +294,10 @@ struct SentenceExplainerSheet: View {
                             }
                         }
 
-                        if blocked {
+                        if translationAllowanceUnavailable {
+                            Text(AppLanguage.localized("Today's translation allowance is unavailable."))
+                                .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                        } else if blocked {
                             StudyUpgrade("Unlock unlimited reader translations or try again tomorrow.")
                         } else if let tok = selectedToken {
                             AppCard(backgroundColor: AppTheme.accent.opacity(0.08)) {
@@ -547,6 +551,7 @@ struct SentenceExplainerSheet: View {
         tokenGloss = nil
         tokenIpa = nil
         blocked = false
+        translationAllowanceUnavailable = false
         lookupLoading = false
         lookupUnavailable = false
         grammarRoute = .init(topicID: topicID, mount: mount)
@@ -566,6 +571,7 @@ struct SentenceExplainerSheet: View {
         tokenGloss = nil
         tokenIpa = nil
         blocked = false
+        translationAllowanceUnavailable = false
         lookupLoading = false
         lookupUnavailable = false
         isLoading = false
@@ -581,6 +587,7 @@ struct SentenceExplainerSheet: View {
         tokenGloss = nil
         tokenIpa = nil
         blocked = false
+        translationAllowanceUnavailable = false
         lookupUnavailable = false
         lookupLoading = true
         lookupTask = Task { @MainActor in
@@ -607,9 +614,17 @@ struct SentenceExplainerSheet: View {
                 let admittedAtCompletion = eligible()
                 guard fence.claimCompletion(attempt, tokenID: selectedToken?.id, authorityCurrent: admittedAtCompletion),
                       eligible() else { return }
-                let admitted = settings.consume(.translations)
+                let allowanceDate = Date.now
+                let admitted = settings.consume(.translations, now: allowanceDate)
                 guard eligible() else { return }
-                guard admitted else { blocked = true; return }
+                guard admitted else {
+                    if settings.allowanceStorageUnavailable(.translations, now: allowanceDate) {
+                        translationAllowanceUnavailable = true
+                    } else {
+                        blocked = true
+                    }
+                    return
+                }
                 tokenGloss = summary
                 tokenIpa = detail.entry.ipa
                 return

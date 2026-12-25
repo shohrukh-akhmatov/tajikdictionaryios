@@ -10,7 +10,9 @@ struct ReaderAllowanceLabel: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            if let left = settings.remaining(.translations, now: context.date) {
+            if settings.allowanceStorageUnavailable(.translations, now: context.date) {
+                Text(AppLanguage.localized("Today's translation allowance is unavailable."))
+            } else if let left = settings.remaining(.translations, now: context.date) {
                 Text("Tap to translate · \(left) of 20 left today")
             } else {
                 Text("Tap to translate · Unlimited")

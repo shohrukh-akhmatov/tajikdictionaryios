@@ -172,24 +172,29 @@ struct SentenceCheckView: View {
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 let left = settings.remaining(.sentences, now: context.date)
                 VStack(alignment: .leading, spacing: 8) {
-                    if let left {
-                        Text(AppLanguage.localized("\(left) of 3 free sentences left today")).font(.caption)
-                    }
-                    if left == 0 {
-                        StudyUpgrade("Check more sentences with Plus, or come back tomorrow.")
+                    if settings.allowanceStorageUnavailable(.sentences, now: context.date) {
+                        Text(AppLanguage.localized("Today's check allowance is unavailable. Your draft remains editable."))
+                            .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Button { check(rendered) } label: {
-                            HStack(spacing: 8) {
-                                if isChecking {
-                                    ProgressView().controlSize(.small).accessibilityHidden(true)
-                                }
-                                Text(isChecking
-                                     ? AppLanguage.localized("Analyzing tokens & grammar offline…")
-                                     : AppLanguage.localized("Check grammar"))
-                            }
+                        if let left {
+                            Text(AppLanguage.localized("\(left) of 3 free sentences left today")).font(.caption)
                         }
-                        .buttonStyle(.adaptiveBorderedProminent)
-                        .disabled(isChecking || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !checked.isEmpty)
+                        if left == 0 {
+                            StudyUpgrade("Check more sentences with Plus, or come back tomorrow.")
+                        } else {
+                            Button { check(rendered) } label: {
+                                HStack(spacing: 8) {
+                                    if isChecking {
+                                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                                    }
+                                    Text(isChecking
+                                         ? AppLanguage.localized("Analyzing tokens & grammar offline…")
+                                         : AppLanguage.localized("Check grammar"))
+                                }
+                            }
+                            .buttonStyle(.adaptiveBorderedProminent)
+                            .disabled(isChecking || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !checked.isEmpty)
+                        }
                     }
                 }
             }
@@ -250,6 +255,11 @@ struct SentenceCheckView: View {
 
     private func check(_ rendered: SentenceCheckRequest?) {
         guard let request = rendered, request == currentRequest, checked.isEmpty, !isChecking else { return }
+        let allowanceDate = Date.now
+        if settings.allowanceStorageUnavailable(.sentences, now: allowanceDate) {
+            message = AppLanguage.localized("Today's check allowance is unavailable. Your draft remains editable.")
+            return
+        }
         guard request.draft.count <= 4000 else {
             message = AppLanguage.localized("Please check a shorter passage.")
             return
@@ -261,7 +271,7 @@ struct SentenceCheckView: View {
         }
         guard SentenceCheckAdmission.permits(request: request, current: currentRequest,
             completed: completedRequest, isCancelled: false, count: sentences.count,
-            remaining: settings.remaining(.sentences, now: .now)) else {
+            remaining: settings.remaining(.sentences, now: allowanceDate)) else {
             message = quotaMessage(sentences.count)
             return
         }
@@ -289,7 +299,9 @@ struct SentenceCheckView: View {
                 completed: completedRequest, isCancelled: Task.isCancelled, count: sentences.count,
                 resultsCount: results.count, remaining: settings.remaining(.sentences, now: allowanceDate),
                 consume: { settings.consume(.sentences, count: sentences.count, now: allowanceDate) }) else {
-                message = quotaMessage(sentences.count)
+                message = settings.allowanceStorageUnavailable(.sentences, now: allowanceDate)
+                    ? AppLanguage.localized("Today's check allowance is unavailable. Your draft remains editable.")
+                    : quotaMessage(sentences.count)
                 return
             }
             checked = results

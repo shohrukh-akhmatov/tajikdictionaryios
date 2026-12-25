@@ -265,6 +265,64 @@
         }
       }
     },
+    "Today's check allowance is unavailable. Your draft remains editable." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's check allowance is unavailable. Your draft remains editable."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сегодняшний лимит проверок недоступен. Вы можете продолжать редактировать черновик."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Имкони санҷиши имрӯза дастрас нест. Шумо метавонед таҳрири сиёҳнависро идома диҳед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bugungi tekshiruv imkoniyati mavjud emas. Qoralamani tahrirlashda davom etishingiz mumkin."
+          }
+        }
+      }
+    },
+    "Today's translation allowance is unavailable." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today's translation allowance is unavailable."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сегодняшний лимит переводов недоступен."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Имкони тарҷумаи имрӯза дастрас нест."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bugungi tarjima imkoniyati mavjud emas."
+          }
+        }
+      }
+    },
     "____" : {
       "extractionState" : "stale",
       "localizations" : {

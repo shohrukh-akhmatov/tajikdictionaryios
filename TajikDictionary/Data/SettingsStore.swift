@@ -582,25 +582,81 @@ final class SettingsStore {
     }
     var plusActive: Bool { studyPlan >= .plus }
     var adsRemoved = false
-    private var dailyUsage: [String: Int] = [:] {
+    // Preserve malformed legacy values and unknown keys rather than replacing
+    // the whole map with an empty one. A malformed individual feature does not
+    // grant a new allowance or block a different valid feature.
+    private var dailyUsage: [String: Any] = [:] {
         didSet { defaults.set(dailyUsage, forKey: "study_daily_usage_v1") }
+    }
+    private var dailyUsageStorageAvailable = true
+
+    private static let quotaFeatures: [StudyAllowance] = [.sentences, .translations, .writingFeedback]
+
+    private static func quotaInteger(_ raw: Any?) -> Int? {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: number.objCType))
+        else { return nil }
+        return Int(number.stringValue)
+    }
+
+    private func allowanceFrame(_ feature: StudyAllowance, now: Date) -> (day: Int, storedDay: Int?, used: Int)? {
+        guard dailyUsageStorageAvailable, now.timeIntervalSince1970.isFinite else { return nil }
+        let seconds = Calendar.current.startOfDay(for: now).timeIntervalSince1970
+        guard let day = Int(exactly: seconds) else { return nil }
+        let storedDay: Int?
+        if dailyUsage.isEmpty {
+            storedDay = nil
+        } else {
+            guard let recorded = Self.quotaInteger(dailyUsage["day"]), recorded <= day else { return nil }
+            storedDay = recorded
+        }
+        let storedUsed: Int
+        if let raw = dailyUsage[feature.rawValue] {
+            guard let parsed = Self.quotaInteger(raw), parsed >= 0 else { return nil }
+            storedUsed = parsed
+        } else {
+            storedUsed = 0
+        }
+        return (day, storedDay, storedDay == day ? storedUsed : 0)
+    }
+
+    /// A held or malformed allowance is not evidence that the learner used all checks.
+    func allowanceStorageUnavailable(_ feature: StudyAllowance, now: Date = .now) -> Bool {
+        feature.limit(for: studyPlan) != nil && allowanceFrame(feature, now: now) == nil
     }
 
     // One allowance per installation, shared across profiles and entry points.
     func remaining(_ feature: StudyAllowance, now: Date = .now) -> Int? {
         guard let limit = feature.limit(for: studyPlan) else { return nil }
-        let day = Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970)
-        let used = dailyUsage["day"] == day ? dailyUsage[feature.rawValue, default: 0] : 0
-        return max(0, limit - used)
+        guard let frame = allowanceFrame(feature, now: now), frame.used < limit else { return 0 }
+        return limit - frame.used
     }
 
     func consume(_ feature: StudyAllowance, count: Int = 1, now: Date = .now) -> Bool {
         guard count > 0 else { return false }
-        guard let available = remaining(feature, now: now) else { return true }
-        guard count <= available else { return false }
-        let day = Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970)
-        if dailyUsage["day"] != day { dailyUsage = ["day": day] }
-        dailyUsage[feature.rawValue, default: 0] += count
+        guard let limit = feature.limit(for: studyPlan) else { return true }
+        guard let frame = allowanceFrame(feature, now: now),
+              frame.used < limit, count <= limit - frame.used else { return false }
+        var next = dailyUsage
+        if frame.storedDay != frame.day {
+            // The usual new-day reset applies to valid known counters, never
+            // to malformed counters or unknown fields.
+            for item in Self.quotaFeatures {
+                if let old = Self.quotaInteger(next[item.rawValue]), old >= 0 {
+                    next.removeValue(forKey: item.rawValue)
+                }
+            }
+        }
+        let updated = frame.used + count
+        next["day"] = frame.day
+        next[feature.rawValue] = updated
+        dailyUsage = next
+        guard let persisted = defaults.dictionary(forKey: "study_daily_usage_v1"),
+              Self.quotaInteger(persisted["day"]) == frame.day,
+              Self.quotaInteger(persisted[feature.rawValue]) == updated else {
+            dailyUsageStorageAvailable = false
+            return false
+        }
         return true
     }
 
@@ -1465,7 +1521,13 @@ final class SettingsStore {
         self.legacyWidgetDefaults = legacyWidgetDefaults
             ?? (defaults === UserDefaults.standard ? UserDefaults(suiteName: "group.com.shohlabs.langlearn") : nil)
         self.preOpenInventory = preOpenInventory ?? PreOpenLegacyInventory.scanDefault()
-        self.dailyUsage = defaults.dictionary(forKey: "study_daily_usage_v1") as? [String: Int] ?? [:]
+        if let rawUsage = defaults.object(forKey: "study_daily_usage_v1") {
+            if let usage = rawUsage as? [String: Any] {
+                self.dailyUsage = usage
+            } else {
+                self.dailyUsageStorageAvailable = false
+            }
+        }
         let loadedProfiles: [LearnerProfile] = {
             if let data = defaults.data(forKey: Keys.profilesData),
                let list = try? JSONDecoder().decode([LearnerProfile].self, from: data),

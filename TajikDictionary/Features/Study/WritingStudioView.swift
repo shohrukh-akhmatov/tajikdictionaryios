@@ -713,7 +713,12 @@ struct WritingStudioView: View {
                     }
 
                     let remainingFeedback = settings.remaining(.writingFeedback, now: allowanceDate)
-                    if let remainingFeedback {
+                    let allowanceUnavailable = settings.allowanceStorageUnavailable(.writingFeedback, now: allowanceDate)
+                    if allowanceUnavailable {
+                        Text(AppLanguage.localized("Today's check allowance is unavailable. Your draft remains editable."))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    } else if let remainingFeedback {
                         Text(AppLanguage.localized("Writing feedback checks left today: \(remainingFeedback)"))
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
@@ -740,11 +745,11 @@ struct WritingStudioView: View {
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
                     .controlSize(.large)
-                    .disabled(isAnalyzing || !WritingStudioFeedbackAdmission.canEvaluate(
+                    .disabled(allowanceUnavailable || isAnalyzing || !WritingStudioFeedbackAdmission.canEvaluate(
                         request: renderedCheck, current: currentCheck, completed: resultCheck,
                         remaining: remainingFeedback))
 
-                    if remainingFeedback == 0 {
+                    if remainingFeedback == 0, !allowanceUnavailable {
                         StudyUpgrade("Your daily writing feedback is used up. Keep drafting and reviewing, or unlock unlimited feedback.")
                     }
 
