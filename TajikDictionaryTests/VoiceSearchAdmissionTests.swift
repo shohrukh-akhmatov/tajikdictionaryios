@@ -67,3 +67,36 @@ final class VoiceSearchAdmissionTests: XCTestCase {
         XCTAssertFalse(route(id: "caf\u{00E9}").matches(route(id: "cafe\u{0301}")))
     }
 }
+
+@MainActor
+final class SearchFrameAdmissionTests: XCTestCase {
+    func testRawQueryAndModeEpochRejectStaleFrames() {
+        let epoch = UUID()
+        let receipt = SearchFrameReceipt(generation: UUID(), queryBytes: Data("caf\u{00E9}".utf8),
+                                         mode: .tjEn, modeActivation: epoch)
+        XCTAssertTrue(receipt.matches(query: "caf\u{00E9}", mode: .tjEn, modeActivation: epoch))
+        XCTAssertFalse(receipt.matches(query: "cafe\u{0301}", mode: .tjEn, modeActivation: epoch))
+        XCTAssertFalse(receipt.matches(query: "caf\u{00E9}", mode: .tjEn, modeActivation: UUID()))
+    }
+
+    func testRealRepositoryCompletionAndABAInvalidateActionableFrame() async throws {
+        let vm = SearchViewModel(repository: try DictionaryRepository())
+        let mode = DictionaryMode.tjEn
+        let epoch = UUID()
+        let first = vm.beginSearch(query: "book", mode: mode, modeActivation: epoch)
+        await vm.runSearchNow(first)
+        XCTAssertNotNil(vm.currentFrame(query: "book", mode: mode, modeActivation: epoch))
+        XCTAssertTrue(vm.admits(first, query: "book", mode: mode, modeActivation: epoch))
+
+        let second = vm.beginSearch(query: "other", mode: mode, modeActivation: epoch)
+        XCTAssertNil(vm.completedFrame)
+        let third = vm.beginSearch(query: "book", mode: mode, modeActivation: epoch)
+        XCTAssertNotEqual(first, third)
+        await vm.runSearchNow(second)
+        XCTAssertNil(vm.completedFrame)
+        await vm.runSearchNow(third)
+        XCTAssertFalse(vm.admits(first, query: "book", mode: mode, modeActivation: epoch))
+        XCTAssertTrue(vm.admits(third, query: "book", mode: mode, modeActivation: epoch))
+        XCTAssertFalse(vm.admits(third, query: "book", mode: mode, modeActivation: UUID()))
+    }
+}

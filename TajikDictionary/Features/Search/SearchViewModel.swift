@@ -40,26 +40,41 @@ struct ExplorePicturedWord {
     }
 }
 
+/// A completed result is actionable only for this exact query, mode activation, and request.
+struct SearchFrameReceipt: Equatable {
+    let generation: UUID
+    let queryBytes: Data
+    let mode: DictionaryMode
+    let modeActivation: UUID
+
+    func matches(query: String, mode: DictionaryMode, modeActivation: UUID) -> Bool {
+        queryBytes == Data(query.utf8) && self.mode == mode && self.modeActivation == modeActivation
+    }
+}
+
+struct CompletedSearchFrame {
+    let receipt: SearchFrameReceipt
+    let outcome: SearchOutcome
+}
+
 @MainActor
 @Observable
 final class SearchViewModel {
     private let repository: DictionaryRepository
-    private var searchTask: Task<Void, Never>?
+    private(set) var request: SearchFrameReceipt?
+    private(set) var completedFrame: CompletedSearchFrame?
+    private(set) var failedReceipt: SearchFrameReceipt?
 
-    var query: String = "" {
-        didSet { scheduleSearch() }
+    func currentFrame(query: String, mode: DictionaryMode, modeActivation: UUID) -> CompletedSearchFrame? {
+        guard let frame = completedFrame, frame.receipt == request,
+              frame.receipt.matches(query: query, mode: mode, modeActivation: modeActivation) else { return nil }
+        return frame
     }
 
-    var outcome: SearchOutcome = .empty
-    private var completedAdQuery: String?
-    private var completedAdMode: DictionaryMode?
-
-    func hasCurrentPopulatedResults(query: String, mode: DictionaryMode) -> Bool {
-        completedAdQuery == query && completedAdMode == mode &&
-            outcome.suggestedMode == nil && !outcome.results.isEmpty
+    func admits(_ receipt: SearchFrameReceipt, query: String, mode: DictionaryMode, modeActivation: UUID) -> Bool {
+        currentFrame(query: query, mode: mode, modeActivation: modeActivation)?.receipt == receipt
     }
     private(set) var wordOfTheDay: ExplorePicturedWord?
-    private var searchRevision = 0
     private var wordRevision = 0
     private var cachedDay: Int?
     private var cachedWordOfTheDay: (entry: Entry, image: UIImage, previews: [DictionaryMode: String])?
@@ -108,52 +123,27 @@ final class SearchViewModel {
         }
     }
 
-    func runSearchNow(mode: DictionaryMode) async {
-        guard !Task.isCancelled else { return }
-        searchRevision += 1
-        completedAdQuery = nil
-        completedAdMode = nil
-        let revision = searchRevision
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            outcome = .empty
-            return
-        }
-        let activeQuery = query
+    /// Call before the debounce, even if the next query is empty.
+    func beginSearch(query: String, mode: DictionaryMode, modeActivation: UUID) -> SearchFrameReceipt {
+        let receipt = SearchFrameReceipt(generation: UUID(), queryBytes: Data(query.utf8),
+                                         mode: mode, modeActivation: modeActivation)
+        request = receipt
+        completedFrame = nil
+        failedReceipt = nil
+        return receipt
+    }
+
+    func runSearchNow(_ receipt: SearchFrameReceipt) async {
+        guard !Task.isCancelled, receipt == request,
+              let query = String(data: receipt.queryBytes, encoding: .utf8),
+              !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         do {
-            let res = try await repository.search(query: activeQuery, mode: mode)
-            if revision == searchRevision, !Task.isCancelled, query == activeQuery {
-                outcome = res
-                completedAdQuery = activeQuery
-                completedAdMode = mode
-            }
+            let res = try await repository.search(query: query, mode: receipt.mode)
+            guard receipt == request, !Task.isCancelled else { return }
+            completedFrame = CompletedSearchFrame(receipt: receipt, outcome: res)
         } catch {
-            if revision == searchRevision, !Task.isCancelled, query == activeQuery {
-                outcome = .empty
-            }
-        }
-    }
-
-    func onModeChanged(_ mode: DictionaryMode) {
-        scheduleSearch(currentMode: mode)
-        Task { await refreshWordOfTheDay(mode: mode) }
-    }
-
-    private func scheduleSearch(currentMode: DictionaryMode? = nil) {
-        searchRevision += 1
-        completedAdQuery = nil
-        completedAdMode = nil
-        searchTask?.cancel()
-        let currentQuery = query
-        if currentQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            outcome = .empty
-            return
-        }
-        guard let mode = currentMode else { return }
-        searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            await runSearchNow(mode: mode)
+            guard receipt == request, !Task.isCancelled else { return }
+            failedReceipt = receipt
         }
     }
 }

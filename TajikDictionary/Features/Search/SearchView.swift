@@ -90,7 +90,10 @@ struct SearchView: View {
 
     @MainActor
     private func editQuery(_ next: String) {
+        guard !query.utf8.elementsEqual(next.utf8) else { return }
         query = next
+        selectedPosFilter = nil
+        triggerSearch(next, mode: settings.mode)
     }
 
     init(
@@ -228,6 +231,7 @@ struct SearchView: View {
             if viewModel == nil, let repository {
                 let vm = SearchViewModel(repository: repository)
                 viewModel = vm
+                triggerSearch(query, mode: settings.mode)
                 await vm.refreshWordOfTheDay(mode: settings.mode)
             }
             if let entryId = deepLinkEntryId {
@@ -278,10 +282,6 @@ struct SearchView: View {
         }
         .onChange(of: activeSegment) { _, _ in retireVoiceRoute() }
         .onChange(of: settings.appLanguage) { _, _ in retireVoiceRoute() }
-        .onChange(of: query) { _, newValue in
-            selectedPosFilter = nil
-            triggerSearch(newValue, mode: settings.mode)
-        }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             Task { await viewModel?.refreshWordOfTheDay(mode: settings.mode) }
         }
@@ -302,7 +302,8 @@ struct SearchView: View {
             picturedWordReveal = nil
             SpeechSpeaker.shared.stop()
         }
-        .onChange(of: settings.mode) { _, newMode in
+        .onChange(of: settings.dictionaryModeActivation) { _, _ in
+            let newMode = settings.mode
             retireVoiceRoute()
             picturedWordReveal = nil
             if settings.immersionMode == .immersion { SpeechSpeaker.shared.stop() }
@@ -333,6 +334,7 @@ struct SearchView: View {
     @ViewBuilder
     private var contentView: some View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let frame = viewModel?.currentFrame(query: query, mode: settings.mode, modeActivation: settings.dictionaryModeActivation)
         if trimmed.isEmpty {
             VStack(spacing: 0) {
                 Picker("", selection: Binding(get: { activeSegment }, set: { next in
@@ -360,31 +362,34 @@ struct SearchView: View {
                     HistoryPane()
                 }
             }
-        } else if let suggested = viewModel?.outcome.suggestedMode {
+        } else if let frame, let suggested = frame.outcome.suggestedMode {
             ContentUnavailableView {
                 Label(AppLanguage.localized( "Different language detected"), systemImage: "character.bubble")
             } description: {
                 Text("No matches in \(settings.mode.title). Switch to \(suggested.title)?")
             } actions: {
                 Button("Switch to \(suggested.title)") {
+                    guard admitsSearchFrame(frame.receipt) else { return }
                     settings.mode = suggested
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
             }
-        } else if let outcome = viewModel?.outcome, outcome.results.isEmpty {
+        } else if let frame, frame.outcome.results.isEmpty {
             ContentUnavailableView {
                 Label(AppLanguage.localized( "No Results for \"\(trimmed)\""), systemImage: "magnifyingglass")
             } description: {
                 Text(AppLanguage.localized( "Check the spelling or try a different word."))
             } actions: {
                 Button {
+                    guard admitsSearchFrame(frame.receipt) else { return }
                     presentMissingWordSupport(query: trimmed)
                 } label: {
                     Label(AppLanguage.localized("Report missing word"), systemImage: "envelope")
                 }
                 .buttonStyle(.adaptiveBordered)
             }
-        } else if let outcome = viewModel?.outcome {
+        } else if let frame {
+            let outcome = frame.outcome
             ScrollView {
                 VStack(spacing: 12) {
                     if outcome.matchType != .direct {
@@ -404,6 +409,7 @@ struct SearchView: View {
 
                             if outcome.matchType == .words {
                                 Button {
+                                    guard admitsSearchFrame(frame.receipt) else { return }
                                     presentMissingWordSupport(query: trimmed)
                                 } label: {
                                     Label(AppLanguage.localized("Report missing word"), systemImage: "envelope")
@@ -428,6 +434,7 @@ struct SearchView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 Button {
+                                    guard admitsSearchFrame(frame.receipt) else { return }
                                     selectedPosFilter = nil
                                 } label: {
                                     Text(AppLanguage.localized("All"))
@@ -445,6 +452,7 @@ struct SearchView: View {
                                 ForEach(presentPos, id: \.self) { pos in
                                     let isSelected = selectedPosFilter == pos
                                     Button {
+                                        guard admitsSearchFrame(frame.receipt) else { return }
                                         selectedPosFilter = isSelected ? nil : pos
                                     } label: {
                                         Text(pos.label)
@@ -466,7 +474,10 @@ struct SearchView: View {
 
                     AppCard {
                         ForEach(Array(filteredResults.enumerated()), id: \.element.id) { idx, row in
-                            NavigationLink(value: row.id) {
+                            Button {
+                                guard admitsSearchFrame(frame.receipt) else { return }
+                                navigationPath.append(row.id)
+                            } label: {
                                 HStack {
                                     WordRowView(
                                         language: row.language,
@@ -497,7 +508,10 @@ struct SearchView: View {
                             SectionHeader(title: AppLanguage.localized( "Phrases with “\(trimmed)”"))
                             AppCard {
                                 ForEach(Array(outcome.phrases.enumerated()), id: \.element.id) { idx, row in
-                                    NavigationLink(value: row.id) {
+                                    Button {
+                                        guard admitsSearchFrame(frame.receipt) else { return }
+                                        navigationPath.append(row.id)
+                                    } label: {
                                         HStack {
                                             WordRowView(
                                                 language: row.language,
@@ -527,12 +541,36 @@ struct SearchView: View {
                     }
 
                     InlineBannerAd(placement: .searchResults, admitted: {
-                        viewModel?.hasCurrentPopulatedResults(query: query, mode: settings.mode) == true
+                        admitsSearchFrame(frame.receipt) && frame.outcome.suggestedMode == nil && !frame.outcome.results.isEmpty
                     })
                 }
                 .padding(16)
             }
+        } else if let failure = viewModel?.failedReceipt,
+                  failure == viewModel?.request,
+                  failure.matches(query: query, mode: settings.mode, modeActivation: settings.dictionaryModeActivation) {
+            VStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .accessibilityHidden(true)
+                Button(AppLanguage.localized("Try again")) {
+                    guard failure == viewModel?.failedReceipt,
+                          failure == viewModel?.request,
+                          failure.matches(query: query, mode: settings.mode, modeActivation: settings.dictionaryModeActivation) else { return }
+                    triggerSearch(query, mode: settings.mode)
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
+            }
+        } else {
+            ProgressView()
         }
+    }
+
+    private func admitsSearchFrame(_ receipt: SearchFrameReceipt) -> Bool {
+        scenePhase == .active && navigationPath.isEmpty && supportPayload == nil &&
+            photoOCRReceipt == nil &&
+            viewModel?.admits(receipt, query: query, mode: settings.mode,
+                              modeActivation: settings.dictionaryModeActivation) == true
     }
 
     private func presentMissingWordSupport(query: String) {
@@ -733,15 +771,12 @@ struct SearchView: View {
     private func triggerSearch(_ text: String, mode: DictionaryMode) {
         searchTask?.cancel()
         guard let vm = viewModel else { return }
-        vm.query = text
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            vm.outcome = .empty
-            return
-        }
+        let receipt = vm.beginSearch(query: text, mode: mode, modeActivation: settings.dictionaryModeActivation)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            await vm.runSearchNow(mode: mode)
+            await vm.runSearchNow(receipt)
         }
     }
 
