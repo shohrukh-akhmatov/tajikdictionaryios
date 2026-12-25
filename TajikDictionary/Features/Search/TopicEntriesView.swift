@@ -231,12 +231,13 @@ struct TopicEntriesView: View {
         .navigationTitle(TopicLocalization.displayName(for: topic))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let receipt, let entries = readState.rows(for: receipt), !entries.isEmpty, let renderedOrigin {
+            if let receipt, let entries = readState.rows(for: receipt), !entries.isEmpty,
+               let verifiedOwner = receipt.context.owner, let renderedOrigin, renderedOrigin.owner == verifiedOwner {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         guard activeGame == nil, selectedEntry == nil, currentRead == receipt,
                               readState.rows(for: receipt)?.isEmpty == false,
-                              renderedOrigin.owner == receipt.context.owner,
+                              renderedOrigin.owner == verifiedOwner, receipt.context.owner == verifiedOwner,
                               let selected = renderedOrigin.selectingDictionaryMode(receipt.context.mode,
                                   settings: settings, context: modelContext, origin: wordGameOrigin) else { return }
                         activeGame = selected.receipt(source: .topic(topic))
