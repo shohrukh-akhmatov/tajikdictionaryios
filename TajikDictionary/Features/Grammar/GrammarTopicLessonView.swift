@@ -197,6 +197,90 @@ enum GrammarLessonStageWriter {
     }
 }
 
+/// Bounded read-only badge projection. An old diagnostic flag (or a flag
+/// already cleared by a historical startup reconciliation) is not a test.
+/// Never rewrite the raw lesson record or its scheduling fields here.
+struct GrammarLessonEarnedBadge: Equatable {
+    let lessonStageMask: Int
+    let bestScorePct: Int
+    let passed: Bool
+
+    static func progressDescriptor(topicID: String) -> FetchDescriptor<GrammarTopicProgressRecord> {
+        var d = FetchDescriptor<GrammarTopicProgressRecord>(
+            predicate: #Predicate { $0.topicId == topicID })
+        d.fetchLimit = 2 // detect an ambiguous matching row, never hydrate the whole course
+        return d
+    }
+
+    static func bestTestDescriptor(topicID: String) -> FetchDescriptor<GrammarTestAttemptRecord> {
+        var d = FetchDescriptor<GrammarTestAttemptRecord>(
+            predicate: #Predicate { row in
+                row.targetId == topicID && row.scope == "topic" && row.totalCount > 0 &&
+                    row.correctCount >= 0 && row.correctCount <= row.totalCount &&
+                    row.scorePct >= 0 && row.scorePct <= 100
+            },
+            sortBy: [SortDescriptor(\GrammarTestAttemptRecord.scorePct, order: .reverse),
+                     SortDescriptor(\GrammarTestAttemptRecord.id)])
+        d.fetchLimit = 1
+        return d
+    }
+
+    static func passedTestDescriptor(topicID: String) -> FetchDescriptor<GrammarTestAttemptRecord> {
+        var d = FetchDescriptor<GrammarTestAttemptRecord>(
+            predicate: #Predicate { row in
+                row.targetId == topicID && row.scope == "topic" && row.passed &&
+                    row.totalCount > 0 && row.correctCount > 0 &&
+                    row.correctCount <= row.totalCount && row.scorePct >= 0 && row.scorePct <= 100
+            },
+            sortBy: [SortDescriptor(\GrammarTestAttemptRecord.scorePct, order: .reverse),
+                     SortDescriptor(\GrammarTestAttemptRecord.id)])
+        d.fetchLimit = 1
+        return d
+    }
+
+    /// The actual writer uses floor(correct * 100 / total). Full-width
+    /// arithmetic validates that exact integer ratio without overflow, even
+    /// for damaged historical counts near Int.max.
+    static func exactRecordedScore(correct: Int, total: Int) -> Int? {
+        guard total > 0, correct >= 0, correct <= total else { return nil }
+        let product = UInt(correct).multipliedFullWidth(by: 100)
+        let quotient = UInt(total).dividingFullWidth(product).quotient
+        return Int(quotient) // 0...100 by the validated count bounds
+    }
+
+    @MainActor
+    static func project(topicID: String, unitID: String, levelID: String, context: ModelContext,
+                        progress: [GrammarTopicProgressRecord], bestTests: [GrammarTestAttemptRecord],
+                        passedTests: [GrammarTestAttemptRecord]) -> Self? {
+        guard !context.hasChanges, progress.count == 1,
+              TodayQueryRowsAdmission.allCurrent(progress, context: context),
+              let row = progress.first, row.topicId.utf8.elementsEqual(topicID.utf8),
+              row.unitId.utf8.elementsEqual(unitID.utf8), row.levelId.utf8.elementsEqual(levelID.utf8),
+              row.lessonStageMask >= 0 else { return nil }
+
+        func valid(_ rows: [GrammarTestAttemptRecord], requiresPass: Bool) -> GrammarTestAttemptRecord? {
+            guard rows.count == 1, TodayQueryRowsAdmission.allCurrent(rows, context: context),
+                  let test = rows.first, !test.id.isEmpty, test.scope.utf8.elementsEqual("topic".utf8),
+                  test.targetId.utf8.elementsEqual(topicID.utf8), test.totalCount > 0,
+                  (0...test.totalCount).contains(test.correctCount), (0...100).contains(test.scorePct),
+                  exactRecordedScore(correct: test.correctCount, total: test.totalCount) == test.scorePct,
+                  !requiresPass || (test.passed && test.correctCount > 0) else { return nil }
+            return test
+        }
+        // Stored attempts do not carry the authored test version or pass mark.
+        // Report only their actual sane recorded score/pass, not a new claim
+        // about the current test question set. Preserve all raw legacy fields.
+        let best = valid(bestTests, requiresPass: false)
+        let passed = valid(passedTests, requiresPass: true)
+        // If the highest-scoring row is inconsistent, do not look past
+        // the bounded query or invent its score. A separately verified pass
+        // can still provide its own genuine recorded score.
+        return .init(lessonStageMask: row.lessonStageMask,
+                     bestScorePct: max(best?.scorePct ?? 0, passed?.scorePct ?? 0),
+                     passed: passed != nil)
+    }
+}
+
 struct GrammarTopicLessonView: View {
     let topicId: String
     let repository: GrammarRepository
@@ -229,6 +313,19 @@ private struct GrammarTopicLessonRoute: View {
     @Environment(\.dictionaryRepository) private var dictionaryRepository
     @Environment(\.scenePhase) private var scenePhase
     @Query private var progressRecords: [GrammarTopicProgressRecord]
+    @Query private var bestTopicTests: [GrammarTestAttemptRecord]
+    @Query private var passedTopicTests: [GrammarTestAttemptRecord]
+
+    init(topicId: String, repository: GrammarRepository, initialStep: Int,
+         onReopen: @escaping (Int) -> Void) {
+        self.topicId = topicId
+        self.repository = repository
+        self.initialStep = initialStep
+        self.onReopen = onReopen
+        _progressRecords = Query(GrammarLessonEarnedBadge.progressDescriptor(topicID: topicId), transaction: nil)
+        _bestTopicTests = Query(GrammarLessonEarnedBadge.bestTestDescriptor(topicID: topicId), transaction: nil)
+        _passedTopicTests = Query(GrammarLessonEarnedBadge.passedTestDescriptor(topicID: topicId), transaction: nil)
+    }
 
     private typealias LessonLoad = GrammarLessonLoad<GrammarTopicDetail>
     @State private var lessonLoad = LessonLoad()
@@ -300,14 +397,18 @@ private struct GrammarTopicLessonRoute: View {
     private var canPresentProgress: Bool {
         guard ownerCurrent, !stageWriteUnconfirmed, let detail, (0...4).contains(detail.practice.count) else { return false }
         let rows = matchingProgress
-        guard rows.count <= 1 else { return false }
+        guard rows.count <= 1, rows.count == progressRecords.count,
+              TodayQueryRowsAdmission.allCurrent(rows, context: modelContext) else { return false }
         guard let row = rows.first else { return true }
         return row.unitId.utf8.elementsEqual(detail.index.unitId.utf8) &&
             row.levelId.utf8.elementsEqual(detail.index.level.utf8) && row.lessonStageMask >= 0
     }
 
-    private var topicProgress: GrammarTopicProgressRecord? {
-        canPresentProgress ? matchingProgress.first : nil
+    private var topicProgress: GrammarLessonEarnedBadge? {
+        guard canPresentProgress, ownerCurrent, lessonVisible, let detail else { return nil }
+        return GrammarLessonEarnedBadge.project(topicID: topicId, unitID: detail.index.unitId,
+            levelID: detail.index.level, context: modelContext, progress: matchingProgress,
+            bestTests: bestTopicTests, passedTests: passedTopicTests)
     }
 
     var body: some View {
