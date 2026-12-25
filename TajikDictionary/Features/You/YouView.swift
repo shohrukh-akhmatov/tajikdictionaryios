@@ -212,7 +212,7 @@ struct YouView: View {
     }
 
 
-    private var summary: GamificationSummary {
+    private var summary: GamificationSummary? {
         WordGameEngine.computeSummary(
             progress: flashcards.map(\.snapshot),
             logs: dailyLogs.map(\.snapshot),
@@ -246,7 +246,7 @@ struct YouView: View {
         }
         NavigationStack {
             List {
-                if let currentMount = renderedMount, let progressReceipt = renderedProgressReceipt {
+                if let currentMount = renderedMount {
                 let evidence = YouPracticeEvidence.compute(flashcards.map {
                     YouPracticeEvidenceRow(entryID: $0.entryId, language: $0.lang, headword: $0.headword,
                                            isSuspended: $0.isSuspended || $0.vocabState == VocabState.suspended.rawValue,
@@ -263,26 +263,33 @@ struct YouView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(settings.activeProfile.localizedDisplayName)
                                 .font(.headline)
-                            Text("Weekly streak: \(habit.weeklyStreakWeeks) wk")
-                                .font(.subheadline)
-                                .foregroundStyle(AppTheme.accent)
+                            if renderedProgressReceipt != nil {
+                                Text("Weekly streak: \(habit.weeklyStreakWeeks) wk")
+                                    .font(.subheadline)
+                                    .foregroundStyle(AppTheme.accent)
+                            }
                         }
                         Spacer()
                         ProfileHeaderChip(activeProfile: settings.activeProfile, profileCount: min(settings.studyPlan.profileLimit, settings.profiles.count)) {
                             runGuarded(.profiles, rendered: currentMount)
                         }
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("\(habit.completedDaysThisWeek) of \(habit.goalDays) learning days this week")
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.textSecondary)
-                        ProgressView(value: habit.fraction)
-                            .tint(AppTheme.accent)
-                        if habit.isPausedThisWeek {
-                            Text(AppLanguage.localized("Paused safely — pick up anytime"))
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.success)
+                    if renderedProgressReceipt != nil {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("\(habit.completedDaysThisWeek) of \(habit.goalDays) learning days this week")
+                                .font(.subheadline)
+                                .foregroundStyle(AppTheme.textSecondary)
+                            ProgressView(value: habit.fraction)
+                                .tint(AppTheme.accent)
+                            if habit.isPausedThisWeek {
+                                Text(AppLanguage.localized("Paused safely — pick up anytime"))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.success)
+                            }
                         }
+                    } else {
+                        Text(AppLanguage.localized("Saved data unavailable"))
+                            .font(.caption).foregroundStyle(AppTheme.textSecondary)
                     }
                 }
 
@@ -486,10 +493,12 @@ struct YouView: View {
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
                     }
-                    NavigationLink {
-                        LearnProgressView(receipt: progressReceipt)
-                    } label: {
-                        Label(AppLanguage.localized("Detailed Progress"), systemImage: "chart.bar.fill")
+                    if let progressReceipt = renderedProgressReceipt {
+                        NavigationLink {
+                            LearnProgressView(receipt: progressReceipt)
+                        } label: {
+                            Label(AppLanguage.localized("Detailed Progress"), systemImage: "chart.bar.fill")
+                        }
                     }
                     Button {
                         guard owns(currentMount) else { return }

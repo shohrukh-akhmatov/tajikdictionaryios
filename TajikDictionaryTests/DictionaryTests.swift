@@ -126,8 +126,8 @@ final class DictionaryTests: XCTestCase {
         XCTAssertTrue(settings.deletedFavoriteIds(for: profileB.id).isEmpty)
     }
 
-    func testEmptySummaryHasNoCorrectAnswers() {
-        let summary = WordGameEngine.computeSummary(progress: [], logs: [], dailyGoal: 10)
+    func testEmptySummaryHasNoCorrectAnswers() throws {
+        let summary = try XCTUnwrap(WordGameEngine.computeSummary(progress: [], logs: [], dailyGoal: 10))
         XCTAssertEqual(summary.totalReviews, 0)
         XCTAssertEqual(summary.overallAccuracyPercent, 0)
     }
@@ -485,7 +485,7 @@ final class DictionaryTests: XCTestCase {
         )
     }
 
-    func testWordGameClozeAndSummaryStreak() {
+    func testWordGameClozeAndSummaryStreak() throws {
         let cloze = WordGameEngine.makeClozeSentence(exampleTg: "Салом, дӯстам!", targetHeadword: "салом")
         XCTAssertEqual(cloze, "____, дӯстам!")
 
@@ -498,7 +498,7 @@ final class DictionaryTests: XCTestCase {
             DailyStudySnapshot(dateKey: WordGameEngine.dateKey(for: yesterday, calendar: cal), wordsReviewed: 10, wordsLearned: 4, xpEarned: 110, roundsCompleted: 1),
             DailyStudySnapshot(dateKey: WordGameEngine.dateKey(for: today, calendar: cal), wordsReviewed: 5, wordsLearned: 2, xpEarned: 60, roundsCompleted: 0),
         ]
-        let summary = WordGameEngine.computeSummary(
+        let summary = try XCTUnwrap(WordGameEngine.computeSummary(
             progress: [
                 WordProgressSnapshot(entryId: 1, masteryStage: 4, stabilityDays: 14, lastReviewedAt: today, nextReviewAt: today.addingTimeInterval(14 * WordGameEngine.daySeconds)),
             ],
@@ -506,7 +506,7 @@ final class DictionaryTests: XCTestCase {
             dailyGoal: 10,
             now: today,
             calendar: cal
-        )
+        ))
         XCTAssertEqual(summary.currentStreakDays, 2)
         XCTAssertEqual(summary.totalXp, 170)
         XCTAssertEqual(summary.level, 2)

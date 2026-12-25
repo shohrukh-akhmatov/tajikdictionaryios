@@ -2276,18 +2276,18 @@ final class SettingsStore {
     }()
 
     func refreshStats(for profileId: String, context: ModelContext) {
-        let cards = (try? context.fetch(FetchDescriptor<FlashcardProgress>())) ?? []
-        let logs = (try? context.fetch(FetchDescriptor<DailyStudyLog>())) ?? []
+        guard let cards = try? context.fetch(FetchDescriptor<FlashcardProgress>()),
+              let logs = try? context.fetch(FetchDescriptor<DailyStudyLog>()) else { return }
         let cfg = profileSettingsBackup(for: profileId)
         let placementLvl = cfg.placementLevel.flatMap(CefrLevel.init(rawValue:))
-        let summary = WordGameEngine.computeSummary(
+        guard let summary = WordGameEngine.computeSummary(
             progress: cards.map(\.snapshot),
             logs: logs.map(\.snapshot),
             dailyGoal: cfg.dailyGoal,
             lexiconStats: Self.familyLexicon,
             placementLevel: placementLvl,
             placementBaselineWords: cfg.placementBaselineWords
-        )
+        ) else { return }
         let latestKey = logs.filter { $0.wordsReviewed > 0 }.map(\.dateKey).max()
         // Week snapshot for the Family board (WEEKLY_CHALLENGES.md §7); absent record means no
         // ranked attempt yet this week.

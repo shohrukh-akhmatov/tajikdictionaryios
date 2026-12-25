@@ -35,10 +35,11 @@ struct ProgressSummaryReceipt {
     static func capture(settings: SettingsStore, context: ModelContext,
                         mountedOrigin: SavedWordProfileOrigin?,
                         expectedMountedOwner: WordGameMountedOwner? = nil,
-                        summary: () -> GamificationSummary, vocabularyCount: () -> Int) -> Self? {
+                        summary: () -> GamificationSummary?, vocabularyCount: () -> Int) -> Self? {
         guard let current = currentOrigin(settings: settings, context: context, mountedOrigin: mountedOrigin),
-              expectedMountedOwner.map({ sameOwner($0, current.owner) }) ?? true else { return nil }
-        return .init(origin: current, summary: summary(), vocabularyCount: vocabularyCount())
+              expectedMountedOwner.map({ sameOwner($0, current.owner) }) ?? true,
+              let admittedSummary = summary() else { return nil }
+        return .init(origin: current, summary: admittedSummary, vocabularyCount: vocabularyCount())
     }
 
     @MainActor
