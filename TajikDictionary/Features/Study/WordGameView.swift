@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import OSLog
+import UIKit
 
 /// A word/phrase answer may remain editable at any length, but no oversized
 /// pasted draft enters grading, hint processing or a duplicated text projection.
@@ -898,6 +899,89 @@ private struct WordGameDelayedRoundAuthority: Equatable {
     let rewardID: UUID
 }
 
+/// Raw UTF-8 equality, not Swift's canonically equivalent String equality,
+/// is required for the actual displayed attempt and feedback inputs.
+struct WordGameMistakeText: Equatable {
+    let value: String
+    init(_ value: String) { self.value = value }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.value.utf8.elementsEqual(rhs.value.utf8) }
+}
+
+struct WordGameMistakeFeedbackScope: Equatable {
+    let revision: UUID
+    let roundReceipt: UUID
+    let exercise: UUID
+    let owner: WordGameRoundOwner
+    let ownerProfileID: WordGameMistakeText
+    let repositoryID: ObjectIdentifier?
+    let entryID: Int64
+    let challenge: ChallengeKind
+    let attempt: WordGameMistakeText
+    let buildTarget: WordGameMistakeText
+    let displayedTarget: WordGameMistakeText
+    let headword: WordGameMistakeText
+    let preview: WordGameMistakeText
+    let posLabel: WordGameMistakeText?
+    let hintTag: WordGameMistakeText?
+    let example: WordGameMistakeText?
+    let targetLanguage: WordGameMistakeText
+    let presentationLanguage: WordGameMistakeText
+    let learnerLevel: WordGameMistakeText
+}
+
+/// Retiring an attempt clears its presentation, never its physical request.
+/// Only that request's actual return releases the drain slot.
+struct WordGameMistakeFeedbackState {
+    struct Request: Equatable {
+        let id: UUID
+        let scope: WordGameMistakeFeedbackScope
+    }
+    private struct Display {
+        let scope: WordGameMistakeFeedbackScope
+        let text: String
+    }
+
+    private(set) var revision = UUID()
+    private var display: Display?
+    private var physicalRequest: Request?
+    var isDraining: Bool { physicalRequest != nil }
+
+    mutating func retirePresentation() {
+        revision = UUID()
+        display = nil
+    }
+
+    func explanation(for current: WordGameMistakeFeedbackScope?) -> String? {
+        guard let current, current.revision == revision, display?.scope == current else { return nil }
+        return display?.text
+    }
+
+    @discardableResult
+    mutating func publishLocal(_ text: String, scope: WordGameMistakeFeedbackScope,
+                               current: WordGameMistakeFeedbackScope?) -> Bool {
+        guard scope.revision == revision, scope == current else { return false }
+        display = Display(scope: scope, text: text)
+        return true
+    }
+
+    mutating func begin(scope: WordGameMistakeFeedbackScope,
+                        current: WordGameMistakeFeedbackScope?) -> Request? {
+        guard physicalRequest == nil, scope == current, explanation(for: scope) != nil else { return nil }
+        let request = Request(id: UUID(), scope: scope)
+        physicalRequest = request
+        return request
+    }
+
+    @discardableResult
+    mutating func finish(_ request: Request, response: String?, current: WordGameMistakeFeedbackScope?,
+                         cancelled: Bool) -> Bool {
+        guard physicalRequest == request else { return false }
+        physicalRequest = nil
+        guard !cancelled, let response else { return false }
+        return publishLocal(response, scope: request.scope, current: current)
+    }
+}
+
 /// Reporting needs a separately approved owner-bound transport and actual
 /// acknowledgement. While that boundary is held, show only a local status.
 enum WordGameAnswerReportPresentation {
@@ -959,8 +1043,7 @@ struct WordGameView: View {
     @State private var categoryHintViewVisible = false
     @State private var categoryHintRoundLearner: BasicCategoryHintScope.Learner?
     @State private var consecutiveMisses: Int = 0
-    @State private var mistakeExplanation: String? = nil
-    @State private var mistakeAiLoading: Bool = false
+    @State private var mistakeFeedback = WordGameMistakeFeedbackState()
     @State private var pendingMcGuessWindow: Bool = false
     @State private var pendingMultipleChoice = false
     @State private var committedEvaluationExercise: UUID?
@@ -1117,6 +1200,7 @@ struct WordGameView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
+                        mistakeFeedback.retirePresentation()
                         categoryHintViewVisible = false
                         categoryHintExercise = UUID()
                         readyRoundActionReceipt = nil
@@ -1167,6 +1251,7 @@ struct WordGameView: View {
         .onChange(of: displayedScope) { _, newScope in
             // The complete scope already revokes delayed actions on the same turn.
             if resolvedRoundLoadScope != newScope {
+                mistakeFeedback.retirePresentation()
                 readyRoundActionReceipt = nil
                 categoryHintExercise = UUID()
                 categoryHintRoundLearner = nil
@@ -1176,10 +1261,17 @@ struct WordGameView: View {
             }
             SpeechSpeaker.shared.stop()
         }
+        .onChange(of: settings.appLanguage) { _, _ in mistakeFeedback.retirePresentation() }
+        .onChange(of: settings.placementLevel) { _, _ in mistakeFeedback.retirePresentation() }
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { mistakeFeedback.retirePresentation() }
             if phase != .active, localPractice != nil { retireLocalPractice() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            mistakeFeedback.retirePresentation()
+        }
         .onDisappear {
+            mistakeFeedback.retirePresentation()
             if localPractice != nil { retireLocalPractice() }
             readyRoundActionReceipt = nil
             activeRoundLoadReceipt = nil
@@ -1196,6 +1288,7 @@ struct WordGameView: View {
                 guard localPractice == nil, categoryHintViewVisible, roundLoadScope == scope,
                       writeFailure != .saveUnconfirmed, pendingCompletion == nil,
                       scope.readerBatch == nil, mode != scope.learner.studyMode else { return }
+                mistakeFeedback.retirePresentation()
                 readyRoundActionReceipt = nil
                 activeRoundLoadReceipt = nil
                 categoryHintExercise = UUID()
@@ -1280,6 +1373,7 @@ struct WordGameView: View {
                                           item.hasUsableMultipleChoices, WordGameTypingAdmission.fits(typedAnswer) else { return }
                                     if !queue.isEmpty {
                                         queue[0].challengeKind = .multipleChoice
+                                        mistakeFeedback.retirePresentation()
                                         categoryHintExercise = UUID()
                                     }
                                     consecutiveMisses = 0
@@ -1590,7 +1684,7 @@ struct WordGameView: View {
             }
 
             if cardPhase == .revealed {
-                mistakeDiagnosisSection(item: item, attempt: selectedChoice ?? "", renderedAuthority: renderedAuthority)
+                mistakeDiagnosisSection(item: item, renderedAuthority: renderedAuthority)
                 Button {
                     guard canUseRenderedRoundAction(renderedAuthority, item: item) else { return }
                     requeueAfterReveal(item: item, renderedAuthority: renderedAuthority)
@@ -1855,7 +1949,7 @@ struct WordGameView: View {
                 }
 
                 if cardPhase == .revealed {
-                    mistakeDiagnosisSection(item: item, attempt: lastAttempt, renderedAuthority: renderedAuthority)
+                    mistakeDiagnosisSection(item: item, renderedAuthority: renderedAuthority)
                 }
 
                 if WordGameAnswerReportPresentation.showsUnavailable(
@@ -2533,6 +2627,7 @@ struct WordGameView: View {
     private func handleMultipleChoice(_ choice: String, item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) {
         guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
               cardPhase == .answering, selectedChoice == nil, !pendingMultipleChoice else { return }
+        mistakeFeedback.retirePresentation()
         selectedChoice = choice
         let isCorrect = choice.caseInsensitiveCompare(item.targetAnswer) == .orderedSame
         if isCorrect {
@@ -2559,6 +2654,7 @@ struct WordGameView: View {
         guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
               cardPhase == .answering else { return }
         guard let trimmed = WordGameTypingAdmission.submittedText(input) else { return }
+        mistakeFeedback.retirePresentation()
         switch WordGameEngine.checkTypedAnswer(input: trimmed, target: item.buildTarget, acceptedAnswers: item.acceptedAnswers) {
         case .exact:
             guard let ack = persistEvaluation(
@@ -2606,6 +2702,7 @@ struct WordGameView: View {
         guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
               cardPhase == .revealed, committedEvaluationExercise == authority.exercise else { return }
         guard let trimmed = WordGameTypingAdmission.submittedText(input) else { return }
+        mistakeFeedback.retirePresentation()
         if WordGameEngine.checkTypedAnswer(input: trimmed, target: item.buildTarget, acceptedAnswers: item.acceptedAnswers) == .exact {
             KeyboardDismisser.dismiss()
             lastAttempt = ""
@@ -2640,6 +2737,7 @@ struct WordGameView: View {
         totalAttempts += 1
         comboCount = 0
         consecutiveMisses += 1
+        mistakeFeedback.retirePresentation()
         cardPhase = .revealed
         // The historical global mistake aggregate has no learner provenance.
         // The actual learner-specific error event was committed with the grade.
@@ -2935,6 +3033,7 @@ struct WordGameView: View {
         if let authority = failureRecoveryAuthority, let failure = writeFailure {
             Button(AppLanguage.localized("Continue without saving")) {
                 guard writeFailure == failure, failureRecoveryAuthority == authority else { return }
+                mistakeFeedback.retirePresentation()
                 localPractice = WordGameLocalPracticeState(items: queue)
                 localPracticeRoute = authority
                 localPracticeAnswer = ""
@@ -3093,8 +3192,7 @@ struct WordGameView: View {
         progressiveHintText = nil
         progressiveHintProgress = WordGameProgressiveHintProgress()
         categoryHintExercise = UUID()
-        mistakeExplanation = nil
-        mistakeAiLoading = false
+        mistakeFeedback.retirePresentation()
         pendingMcGuessWindow = false
         pendingMultipleChoice = false
         committedEvaluationExercise = nil
@@ -3103,69 +3201,99 @@ struct WordGameView: View {
         selectedConfidence = nil
     }
 
-    @ViewBuilder
-    private func mistakeDiagnosisSection(item: GameRoundItem, attempt: String, renderedAuthority: WordGameDelayedRoundAuthority?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button(AppLanguage.localized("Why was this wrong?")) {
-                guard canUseRenderedRoundAction(renderedAuthority, item: item),
-                      WordGameTypingAdmission.fits(attempt) else { return }
-                mistakeExplanation = WordGameEngine.diagnoseMistake(
-                    attempt: attempt,
-                    target: item.buildTarget,
-                    headword: item.card.headword,
-                    preview: item.card.preview,
-                    posLabel: item.card.pos?.label,
-                    hintTag: item.clozePrompt?.hintTag,
-                    example: item.clozePrompt?.fullSentence ?? item.card.examplePartner,
-                    localizedPresentation: true
-                )
-            }
-            .font(.caption.weight(.semibold))
-            .buttonStyle(.adaptiveBorderless)
+    private func currentMistakeFeedbackScope(item: GameRoundItem,
+                                             authority: WordGameDelayedRoundAuthority?) -> WordGameMistakeFeedbackScope? {
+        guard cardPhase == .revealed, scenePhase == .active, UIApplication.shared.applicationState == .active,
+              let authority, canUseRenderedRoundAction(authority, item: item),
+              let actualOwner = currentMountedOwner, ProgressSummaryReceipt.sameOwner(authority.scope.owner.mount, actualOwner),
+              let savedWordOrigin,
+              actualOwner.profileID.utf8.elementsEqual(savedWordOrigin.profileID.utf8),
+              actualOwner.profileID.utf8.elementsEqual(settings.activeProfileId.utf8),
+              settings.admitsMountedProfileAuthority(actualOwner) else { return nil }
+        let attempt = item.challengeKind == .multipleChoice ? (selectedChoice ?? "") : lastAttempt
+        guard WordGameTypingAdmission.fits(attempt) else { return nil }
+        return .init(revision: mistakeFeedback.revision,
+                     roundReceipt: authority.receipt, exercise: authority.exercise, owner: authority.scope.owner,
+                     ownerProfileID: .init(actualOwner.profileID), repositoryID: authority.scope.repository,
+                     entryID: item.id, challenge: item.challengeKind,
+                     attempt: .init(attempt), buildTarget: .init(item.buildTarget),
+                     displayedTarget: .init(item.targetAnswer), headword: .init(item.card.headword),
+                     preview: .init(item.card.preview), posLabel: item.card.pos.map { .init($0.label) },
+                     hintTag: (item.clozePrompt?.hintTag).map(WordGameMistakeText.init),
+                     example: (item.clozePrompt?.fullSentence ?? item.card.examplePartner).map(WordGameMistakeText.init),
+                     targetLanguage: .init(authority.scope.learner.studyMode.partner.rawValue),
+                     presentationLanguage: .init(settings.appLanguage.rawValue),
+                     learnerLevel: .init(settings.placementLevel?.rawValue ?? "A2"))
+    }
 
-            if let mistakeExplanation {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(mistakeExplanation)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Button(mistakeAiLoading ? "..." : AppLanguage.localized("Compare my answer offline")) {
-                        guard let authority = renderedAuthority, canUseRenderedRoundAction(authority, item: item),
-                              WordGameTypingAdmission.fits(attempt) else { return }
-                        mistakeAiLoading = true
-                        let example = item.clozePrompt?.fullSentence ?? item.card.examplePartner
-                        let targetLang = settings.studyMode.partner.rawValue
-                        let baseLang = settings.appLanguage.rawValue
-                        let level = settings.placementLevel?.rawValue ?? "A2"
-                        Task {
-                            guard canDispatchDelayedRoundAction(authority), currentItem?.id == item.id else { return }
-                            let resp = await SupabaseSyncClient.shared.offlineStudyFeedback(
-                                action: "explain_mistake",
-                                headword: item.card.headword,
-                                targetLang: targetLang,
-                                baseLang: baseLang,
-                                pos: item.card.pos?.label,
-                                translations: [item.card.preview],
-                                example: example,
-                                learnerLevel: level,
-                                learnerGoal: "everyday",
-                                userInput: attempt,
-                                compareWith: item.buildTarget
-                            )
-                            guard canDispatchDelayedRoundAction(authority), currentItem?.id == item.id else { return }
-                            self.mistakeExplanation = resp.text
-                            self.mistakeAiLoading = false
-                        }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.adaptiveBorderless)
-                    .disabled(mistakeAiLoading)
+    @ViewBuilder
+    private func mistakeDiagnosisSection(item: GameRoundItem, renderedAuthority: WordGameDelayedRoundAuthority?) -> some View {
+        if let scope = currentMistakeFeedbackScope(item: item, authority: renderedAuthority) {
+            VStack(alignment: .leading, spacing: 8) {
+                Button(AppLanguage.localized("Why was this wrong?")) {
+                    guard currentMistakeFeedbackScope(item: item, authority: renderedAuthority) == scope else { return }
+                    let explanation = WordGameEngine.diagnoseMistake(
+                        attempt: scope.attempt.value,
+                        target: scope.buildTarget.value,
+                        headword: scope.headword.value,
+                        preview: scope.preview.value,
+                        posLabel: scope.posLabel?.value,
+                        hintTag: scope.hintTag?.value,
+                        example: scope.example?.value,
+                        localizedPresentation: true
+                    )
+                    let current = currentMistakeFeedbackScope(item: item, authority: renderedAuthority)
+                    mistakeFeedback.publishLocal(explanation, scope: scope, current: current)
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AppTheme.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.adaptiveBorderless)
+
+                if let explanation = mistakeFeedback.explanation(for: scope) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(explanation)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Button(mistakeFeedback.isDraining ? "..." : AppLanguage.localized("Compare my answer offline")) {
+                            let current = currentMistakeFeedbackScope(item: item, authority: renderedAuthority)
+                            guard let request = mistakeFeedback.begin(scope: scope, current: current) else { return }
+                            Task { @MainActor in
+                                var response: String?
+                                // Always release the matching physical request after its actual
+                                // return (or before invocation if the captured route is retired).
+                                defer {
+                                    let current = currentMistakeFeedbackScope(item: item, authority: renderedAuthority)
+                                    mistakeFeedback.finish(request, response: response, current: current,
+                                                           cancelled: Task.isCancelled)
+                                }
+                                guard !Task.isCancelled,
+                                      currentMistakeFeedbackScope(item: item, authority: renderedAuthority) == request.scope else { return }
+                                let result = await SupabaseSyncClient.shared.offlineStudyFeedback(
+                                    action: "explain_mistake",
+                                    headword: request.scope.headword.value,
+                                    targetLang: request.scope.targetLanguage.value,
+                                    baseLang: request.scope.presentationLanguage.value,
+                                    pos: request.scope.posLabel?.value,
+                                    translations: [request.scope.preview.value],
+                                    example: request.scope.example?.value,
+                                    learnerLevel: request.scope.learnerLevel.value,
+                                    learnerGoal: "everyday",
+                                    userInput: request.scope.attempt.value,
+                                    compareWith: request.scope.buildTarget.value
+                                )
+                                response = result.text
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.adaptiveBorderless)
+                        .disabled(mistakeFeedback.isDraining)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AppTheme.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func elapsedMs() -> Int64 {
