@@ -198,8 +198,10 @@ actor SupabaseSyncClient {
     private var cachedSyncRevision: Int = 0
     private var cachedSyncContentHash: String = ""
 
+    // No production provider yet binds this receipt to a current learner and installation.
+    // A caller cannot promote a self-created receipt into a global session.
     func mountSession(_ admission: FirebaseCallableAdmission) {
-        mountedAdmission = admission
+        unmountSession()
     }
 
     func unmountSession() {
@@ -227,8 +229,7 @@ actor SupabaseSyncClient {
     // Deny before payload construction, caches, hashing or legacy registration.
     // A future provider must explicitly mount or forward its exact receipt.
     private func permitsPrivateCallable(admission: FirebaseCallableAdmission?) -> Bool {
-        let resolved = admission ?? mountedAdmission
-        guard !Task.isCancelled, let resolved, resolved.isAdmitted else { return false }
+        guard !Task.isCancelled, let resolved = admission, resolved.isAdmitted else { return false }
         return FirebaseCallableRouteAdmission.allows(
             backend: cachedConfig.duelsBackend, callableBase: cachedConfig.functionsBaseUrl,
             configFresh: firebaseConfigPermit.admits(), trustedAdmission: true
@@ -1529,36 +1530,18 @@ actor SupabaseSyncClient {
         return (obj["ok"] as? Bool) ?? false
     }
 
+    // Held until a trusted owner and config receipt spans both requests and publication.
     func fetchRtdbLiveProjection(matchId: String) async -> (RemoteDuelMatch?, RemoteDuelMove?) {
-        guard let admission = mountedAdmission, permitsPrivateCallable(admission: admission),
-              let session = await FirebaseAuthSession.shared.validSession(admission: admission),
-              let hURL = FirebaseProjectConfig.approvedRTDBLiveChildURL(
-                base: cachedConfig.rtdbUrl, matchId: matchId, child: "h", idToken: session.idToken
-              ),
-              let lastURL = FirebaseProjectConfig.approvedRTDBLiveChildURL(
-                base: cachedConfig.rtdbUrl, matchId: matchId, child: "last", idToken: session.idToken
-              ) else { return (nil, nil) }
-        var hReq = URLRequest(url: hURL, timeoutInterval: 6)
-        hReq.httpMethod = "GET"
-        guard let hData = await FirebaseHTTPTransport.data(for: hReq, admit: admission.isCurrent),
-              let hObj = try? JSONSerialization.jsonObject(with: hData) as? [String: Any],
-              let match = parseMatch(hObj, fallbackId: matchId) else { return (nil, nil) }
-        var lastReq = URLRequest(url: lastURL, timeoutInterval: 6)
-        lastReq.httpMethod = "GET"
-        let lastObj = (await FirebaseHTTPTransport.data(for: lastReq, admit: admission.isCurrent))
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        let move = Self.parseCompactLastMove(match: match, last: lastObj)
-        if match.status == "finished" || match.status == "voided" {
-            matchMoveCache.removeValue(forKey: matchId)
-        }
-        return (match, move)
+        (nil, nil)
     }
 
     private func postFirebaseFunction(name: String, body: [String: Any],
                                       admission: FirebaseCallableAdmission? = nil) async -> Data? {
         let now = Date().timeIntervalSince1970
         guard now >= callableCooldownUntil else { return nil }
-        guard !Task.isCancelled, let admission = admission ?? mountedAdmission,
+        guard !Task.isCancelled, let admission,
+              let epoch = admission.ownerEpoch, !epoch.isEmpty,
+              let appCheck = admission.appCheckToken?(), !appCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               permitsPrivateCallable(admission: admission),
               let url = FirebaseProjectConfig.approvedCallableURL(base: cachedConfig.functionsBaseUrl, name: name),
               let envelope = try? JSONSerialization.data(withJSONObject: ["data": body]) else { return nil }
@@ -1583,9 +1566,7 @@ actor SupabaseSyncClient {
         req.httpBody = envelope
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(receipt.idToken)", forHTTPHeaderField: "Authorization")
-        if let appCheck = admission.appCheckToken?(), !appCheck.isEmpty {
-            req.setValue(appCheck, forHTTPHeaderField: "X-Firebase-AppCheck")
-        }
+        req.setValue(appCheck, forHTTPHeaderField: "X-Firebase-AppCheck")
         let (maybeData, statusCode) = await FirebaseHTTPTransport.dataWithStatus(for: req, admit: scoped.isCurrent)
         if statusCode == 429 {
             callableCooldownUntil = Date().timeIntervalSince1970 + Self.rateLimitBackoffSeconds

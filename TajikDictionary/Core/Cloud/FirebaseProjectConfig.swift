@@ -6,7 +6,7 @@ struct FirebaseProjectConfig: Sendable, Equatable {
     static let approvedBundleID = "tj.tajikdictionary"
     static let approvedRegion = "europe-west1"
     static let approvedCallableOrigin = "https://\(approvedRegion)-\(approvedProjectID).cloudfunctions.net"
-    static let approvedRTDBSuffix = ".europe-west1.firebasedatabase.app"
+    static let approvedRTDBHost = "zabonomuz-default-rtdb.europe-west1.firebasedatabase.app"
 
     static func approvedRTDBOrigin(_ raw: String) -> URL? {
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21,8 +21,7 @@ struct FirebaseProjectConfig: Sendable, Equatable {
               components.fragment == nil,
               components.path.isEmpty || components.path == "/",
               let host = components.host?.lowercased(),
-              host.hasSuffix(approvedRTDBSuffix),
-              host.count > approvedRTDBSuffix.count else {
+              host == approvedRTDBHost else {
             return nil
         }
         return URL(string: "https://\(host)")
@@ -345,25 +344,8 @@ actor FirebaseAuthSession {
         return FirebaseRefreshResponse(uid: uid, idToken: token, refreshToken: nextRefresh, expiresIn: expiresIn)
     }
 
+    // A caller-supplied config is not an approved current learner/installation grant.
     static func signUpAnonymousExplicit(config: FirebaseProjectConfig? = .bundled) async -> FirebaseRefreshResponse? {
-        guard let config, config.matchesApprovedProject,
-              var parts = URLComponents(string: "https://identitytoolkit.googleapis.com/v1/accounts:signUp") else {
-            return nil
-        }
-        parts.queryItems = [URLQueryItem(name: "key", value: config.apiKey)]
-        guard let url = parts.url else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 8)
-        request.httpMethod = "POST"
-        request.httpBody = Data(#"{"returnSecureToken":true}"#.utf8)
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(config.bundleId, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
-        guard let data = await FirebaseHTTPTransport.data(for: request),
-              let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let uid = response["localId"] as? String,
-              let token = response["idToken"] as? String,
-              let refresh = response["refreshToken"] as? String,
-              let seconds = response["expiresIn"] as? String,
-              let expiresIn = Double(seconds) else { return nil }
-        return FirebaseRefreshResponse(uid: uid, idToken: token, refreshToken: refresh, expiresIn: expiresIn)
+        nil
     }
 }
