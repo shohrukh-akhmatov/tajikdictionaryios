@@ -112,6 +112,103 @@ final class StudyAccessTests: XCTestCase {
     }
 
     @MainActor
+    func testMalformedFeatureAllowanceDoesNotTrapOrSpendExistingCorruptBytes() throws {
+        let suite = "quota-corrupt-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date.now
+        let day = Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970)
+        let key = "study_daily_usage_v1"
+        defaults.set(["day": day, "writingFeedback": Int.min, "sentences": 1,
+                      "translations": "invalid", "futureMetadata": Data([7])] as [String: Any], forKey: key)
+        let settings = SettingsStore(defaults: defaults)
+        XCTAssertTrue(settings.allowanceStorageUnavailable(.writingFeedback, now: now))
+        XCTAssertEqual(settings.remaining(.writingFeedback, now: now), 0)
+        XCTAssertFalse(settings.consume(.writingFeedback, now: now))
+        XCTAssertEqual(defaults.dictionary(forKey: key)?["writingFeedback"] as? Int, Int.min)
+        XCTAssertTrue(settings.allowanceStorageUnavailable(.translations, now: now))
+        XCTAssertFalse(settings.consume(.translations, now: now))
+        XCTAssertFalse(settings.allowanceStorageUnavailable(.sentences, now: now))
+        XCTAssertEqual(settings.remaining(.sentences, now: now), 2)
+        XCTAssertTrue(settings.consume(.sentences, count: 2, now: now))
+        XCTAssertFalse(settings.consume(.sentences, now: now))
+        let stored = try XCTUnwrap(defaults.dictionary(forKey: key))
+        XCTAssertEqual(stored["writingFeedback"] as? Int, Int.min)
+        XCTAssertEqual(stored["translations"] as? String, "invalid")
+        XCTAssertEqual(stored["futureMetadata"] as? Data, Data([7]))
+        XCTAssertEqual(stored["sentences"] as? Int, 3)
+    }
+
+    @MainActor
+    func testPriorValidDayResetsValidCountersButNeverRepairsCorruptSibling() throws {
+        let suite = "quota-prior-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date.now
+        let day = Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970)
+        let key = "study_daily_usage_v1"
+        defaults.set(["day": day - 86_400, "writingFeedback": -1, "sentences": 3,
+                      "translations": 20] as [String: Any], forKey: key)
+        let settings = SettingsStore(defaults: defaults)
+        XCTAssertEqual(settings.remaining(.sentences, now: now), 3)
+        XCTAssertTrue(settings.consume(.sentences, count: 3, now: now))
+        XCTAssertEqual(settings.remaining(.sentences, now: now), 0)
+        XCTAssertEqual(settings.remaining(.translations, now: now), 20)
+        XCTAssertTrue(settings.allowanceStorageUnavailable(.writingFeedback, now: now))
+        XCTAssertFalse(settings.consume(.writingFeedback, now: now))
+        XCTAssertEqual(defaults.dictionary(forKey: key)?["writingFeedback"] as? Int, -1)
+        XCTAssertEqual(defaults.dictionary(forKey: key)?["day"] as? Int, day)
+    }
+
+    @MainActor
+    func testMalformedWholeAllowanceAndBackwardDayHoldLimitedOnly() throws {
+        let suite = "quota-shape-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "study_daily_usage_v1"
+        defaults.set("unknown legacy bytes", forKey: key)
+        let malformed = SettingsStore(defaults: defaults)
+        XCTAssertTrue(malformed.allowanceStorageUnavailable(.sentences))
+        XCTAssertFalse(malformed.consume(.sentences))
+        XCTAssertEqual(defaults.string(forKey: key), "unknown legacy bytes")
+        malformed.studyPlan = .plus
+        XCTAssertFalse(malformed.allowanceStorageUnavailable(.sentences))
+        XCTAssertNil(malformed.remaining(.sentences))
+        XCTAssertTrue(malformed.consume(.sentences, count: Int.max))
+        XCTAssertEqual(defaults.string(forKey: key), "unknown legacy bytes")
+
+        let now = Date.now
+        let day = Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970)
+        defaults.set(["day": day + 86_400, "sentences": 2], forKey: key)
+        let rolledBack = SettingsStore(defaults: defaults)
+        XCTAssertTrue(rolledBack.allowanceStorageUnavailable(.sentences, now: now))
+        XCTAssertFalse(rolledBack.consume(.sentences, now: now))
+        XCTAssertEqual(defaults.dictionary(forKey: key)?["sentences"] as? Int, 2)
+        XCTAssertEqual(defaults.dictionary(forKey: key)?["day"] as? Int, day + 86_400)
+    }
+
+    @MainActor
+    func testQuotaRejectsBoolAndFloatingCountersAndSaturatesHugePositiveCount() throws {
+        let suite = "quota-types-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let now = Date.now
+        let day = Int(Calendar.current.startOfDay(for: now).timeIntervalSince1970)
+        let key = "study_daily_usage_v1"
+        defaults.set(["day": day, "writingFeedback": true, "translations": 1.25,
+                      "sentences": Int.max] as [String: Any], forKey: key)
+        let settings = SettingsStore(defaults: defaults)
+        XCTAssertTrue(settings.allowanceStorageUnavailable(.writingFeedback, now: now))
+        XCTAssertTrue(settings.allowanceStorageUnavailable(.translations, now: now))
+        XCTAssertFalse(settings.allowanceStorageUnavailable(.sentences, now: now))
+        XCTAssertEqual(settings.remaining(.sentences, now: now), 0)
+        XCTAssertFalse(settings.consume(.sentences, count: Int.max, now: now))
+        XCTAssertEqual(defaults.dictionary(forKey: key)?["writingFeedback"] as? Bool, true)
+        XCTAssertEqual(defaults.dictionary(forKey: key)?["translations"] as? Double, 1.25)
+        XCTAssertEqual(defaults.dictionary(forKey: key)?["sentences"] as? Int, Int.max)
+    }
+
+    @MainActor
     func testOneProfileUntilProAndSafeDowngrade() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
