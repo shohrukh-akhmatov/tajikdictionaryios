@@ -2099,12 +2099,92 @@ final class SettingsStore {
         }
     }
 
+    /// Preserve the existing truncation-to-milliseconds wire convention,
+    /// but never trap when a legacy Date cannot be represented by Int64.
+    static func backupEpochMilliseconds(_ date: Date) throws -> Int64 {
+        let milliseconds = date.timeIntervalSince1970 * 1000
+        guard milliseconds.isFinite,
+              let exact = Int64(exactly: milliseconds.rounded(.towardZero)) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return exact
+    }
+
+    /// Read every grammar row from the same owner-scoped, non-writing context
+    /// used for the rest of this profile's export. No new schema or restore.
+    static func grammarBackupRecords(in context: ModelContext) throws
+        -> (topics: [FavoritesBackup.GrammarTopicProgressBackup],
+            attempts: [FavoritesBackup.GrammarTestAttemptBackup]) {
+        let topics = try context.fetch(FetchDescriptor<GrammarTopicProgressRecord>())
+        let attempts = try context.fetch(FetchDescriptor<GrammarTestAttemptRecord>())
+        return try projectGrammarBackupRecords(topics: topics, attempts: attempts, context: context)
+    }
+
+    static func projectGrammarBackupRecords(topics: [GrammarTopicProgressRecord],
+                                            attempts: [GrammarTestAttemptRecord], context: ModelContext) throws
+        -> (topics: [FavoritesBackup.GrammarTopicProgressBackup],
+            attempts: [FavoritesBackup.GrammarTestAttemptBackup]) {
+        func hasIdentity(_ value: String) -> Bool {
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard topics.allSatisfy({ $0.modelContext === context && !$0.isDeleted }),
+              attempts.allSatisfy({ $0.modelContext === context && !$0.isDeleted }),
+              Set(topics.map(\.topicId)).count == topics.count,
+              Set(attempts.map(\.id)).count == attempts.count else { throw CocoaError(.fileWriteUnknown) }
+        let topicRecords = try topics.map { row -> FavoritesBackup.GrammarTopicProgressBackup in
+            guard hasIdentity(row.topicId), hasIdentity(row.unitId), hasIdentity(row.levelId),
+                  row.lessonStageMask >= 0, (0...100).contains(row.bestScorePct),
+                  row.receptiveMastery.isFinite, (0.0...1.0).contains(row.receptiveMastery),
+                  row.productiveMastery.isFinite, (0.0...1.0).contains(row.productiveMastery),
+                  row.stabilityDays.isFinite, row.stabilityDays >= 0,
+                  row.difficulty.isFinite, (1.0...10.0).contains(row.difficulty),
+                  row.repetitions >= 0, row.lapses >= 0 else { throw CocoaError(.fileWriteUnknown) }
+            // The existing cross-platform wire uses zero for a missing due
+            // date, not a made-up review time. A real date that would collide
+            // with that sentinel cannot be represented faithfully.
+            let next = try row.nextReviewAt.map { try backupEpochMilliseconds($0) } ?? 0
+            guard row.nextReviewAt == nil || next != 0 else { throw CocoaError(.fileWriteUnknown) }
+            return .init(topicId: row.topicId, unitId: row.unitId, levelId: row.levelId,
+                lessonStageMask: row.lessonStageMask, bestScorePct: row.bestScorePct,
+                passed: row.passed, testedOut: row.testedOut, receptiveMastery: row.receptiveMastery,
+                productiveMastery: row.productiveMastery, stabilityDays: row.stabilityDays,
+                difficulty: row.difficulty, repetitions: row.repetitions, lapses: row.lapses,
+                lastReviewedAtMs: try row.lastReviewedAt.map { try backupEpochMilliseconds($0) },
+                nextReviewAtMs: next, weakTargetsJson: row.weakTargetsJson,
+                updatedAtMs: try backupEpochMilliseconds(row.updatedAt))
+        }
+        let attemptRecords = try attempts.map { row -> FavoritesBackup.GrammarTestAttemptBackup in
+            guard hasIdentity(row.id), hasIdentity(row.scope), hasIdentity(row.targetId),
+                  (0...100).contains(row.scorePct), row.totalCount >= 0,
+                  (0...row.totalCount).contains(row.correctCount) else { throw CocoaError(.fileWriteUnknown) }
+            return .init(id: row.id, scope: row.scope, targetId: row.targetId,
+                scorePct: row.scorePct, correctCount: row.correctCount, totalCount: row.totalCount,
+                passed: row.passed, missedTargetsJson: row.missedTargetsJson,
+                createdAtMs: try backupEpochMilliseconds(row.createdAt))
+        }
+        // Keep every stored row and its byte-exact identity and opaque
+        // target JSON. Deterministic array ordering does not alter evidence.
+        return (topicRecords.sorted { $0.topicId.utf8.lexicographicallyPrecedes($1.topicId.utf8) },
+                attemptRecords.sorted { $0.id.utf8.lexicographicallyPrecedes($1.id.utf8) })
+    }
+
     /// Return only the requested file. A failed query must never look like an empty profile.
     func exportAllProfilesData() throws -> Data {
+        let before = qualifiedStoreRegistrationObservation()
+        if let registry = QualifiedStorePathAdmission.registeredIdentities(before) {
+            guard registry.active.role == ProfileKind.adult.rawValue else { throw CocoaError(.fileWriteUnknown) }
+        } else {
+            guard hasUntouchedDefaultAdultProfileRegistry() else { throw CocoaError(.fileWriteUnknown) }
+        }
+        let exportedProfiles = before.observedProfiles
+        let activeID = before.observedActiveID
+        var usedContainers = Set<ObjectIdentifier>()
         var entries: [FavoritesBackup.ProfileEntryBackup] = []
-        for profile in profiles {
+        for profile in exportedProfiles {
             let container = try modelContainer(for: profile.id)
-            guard !container.mainContext.hasChanges else { throw CocoaError(.fileWriteUnknown) }
+            guard registeredModelContainerID(for: profile.id) == ObjectIdentifier(container),
+                  usedContainers.insert(ObjectIdentifier(container)).inserted,
+                  !container.mainContext.hasChanges else { throw CocoaError(.fileWriteUnknown) }
             let ctx = ModelContext(container)
             ctx.autosaveEnabled = false
             let favs = try ctx.fetch(FetchDescriptor<FavoriteItem>())
@@ -2112,16 +2192,17 @@ final class SettingsStore {
             let logs = try ctx.fetch(FetchDescriptor<DailyStudyLog>())
             let weeklyRecords = try ctx.fetch(FetchDescriptor<WeeklyChallengeRecord>())
                 .sorted { $0.weekKey < $1.weekKey }
-            let favRecords = favs.map { item in
+            let grammar = try Self.grammarBackupRecords(in: ctx)
+            let favRecords = try favs.map { item in
                 FavoritesBackup.Record(
                     entryId: item.entryId,
                     lang: item.lang,
                     headword: item.headword,
                     preview: item.preview,
-                    addedAt: Int64(item.addedAt.timeIntervalSince1970 * 1000)
+                    addedAt: try Self.backupEpochMilliseconds(item.addedAt)
                 )
             }
-            let cardRecords = cards.map { item in
+            let cardRecords = try cards.map { item in
                 FavoritesBackup.FlashcardRecord(
                     entryId: item.entryId,
                     lang: item.lang,
@@ -2130,11 +2211,11 @@ final class SettingsStore {
                     repetitions: item.repetitions,
                     intervalDays: item.intervalDays,
                     easeFactor: item.easeFactor,
-                    nextReviewAt: Int64(item.nextReviewAt.timeIntervalSince1970 * 1000),
+                    nextReviewAt: try Self.backupEpochMilliseconds(item.nextReviewAt),
                     masteryStage: item.masteryStage,
                     stabilityDays: item.stabilityDays,
                     lapses: item.lapses,
-                    lastReviewedAt: item.lastReviewedAt.map { Int64($0.timeIntervalSince1970 * 1000) },
+                    lastReviewedAt: try item.lastReviewedAt.map { try Self.backupEpochMilliseconds($0) },
                     isKnownSkipped: item.isKnownSkipped,
                     difficulty: item.difficulty,
                     vocabState: item.vocabState,
@@ -2159,7 +2240,7 @@ final class SettingsStore {
                     correctReviews: item.correctReviews
                 )
             }
-            let weeklyBackupRecords = weeklyRecords.map { item in
+            let weeklyBackupRecords = try weeklyRecords.map { item in
                 FavoritesBackup.WeeklyChallengeRecordBackup(
                     weekKey: item.weekKey,
                     bestScore: item.bestScore,
@@ -2167,7 +2248,7 @@ final class SettingsStore {
                     attempts: item.attempts,
                     bestStreakDays: item.bestStreakDays,
                     bestWeeklyXp: item.bestWeeklyXp,
-                    lastPlayedAt: Int64(item.lastPlayedAt.timeIntervalSince1970 * 1000),
+                    lastPlayedAt: try Self.backupEpochMilliseconds(item.lastPlayedAt),
                     sprintXpClaimed: item.sprintXpClaimed,
                     explorerXpClaimed: item.explorerXpClaimed,
                     habitXpClaimed: item.habitXpClaimed,
@@ -2182,11 +2263,18 @@ final class SettingsStore {
                     flashcards: cardRecords,
                     dailyLogs: logRecords,
                     weeklyChallenges: weeklyBackupRecords,
-                    deletedFavoriteIds: deletedFavoriteIds(for: profile.id).sorted()
+                    deletedFavoriteIds: deletedFavoriteIds(for: profile.id).sorted(),
+                    grammarTopicProgress: grammar.topics,
+                    grammarTestAttempts: grammar.attempts
                 )
             )
         }
-        return try FavoritesBackup.encodeProfiles(profiles: entries, activeProfileId: activeProfile.id)
+        let after = qualifiedStoreRegistrationObservation()
+        guard before.rawProfiles == after.rawProfiles,
+              before.rawActiveID.map { Array($0.utf8) } == after.rawActiveID.map { Array($0.utf8) },
+              activeID.utf8.elementsEqual(after.observedActiveID.utf8), before.activation == after.activation,
+              entries.count == exportedProfiles.count else { throw CocoaError(.fileWriteUnknown) }
+        return try FavoritesBackup.encodeProfiles(profiles: entries, activeProfileId: activeID)
     }
 
     /// Imports either a multi-profile `ProfileBackup v1` JSON or a legacy single-profile backup (v1/v2).
