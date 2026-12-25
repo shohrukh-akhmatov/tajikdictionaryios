@@ -85,6 +85,21 @@ struct YouPracticeEvidence: Equatable {
     let production: Int
     let milestoneWords: Int
 
+    @MainActor
+    static func compute(cards: [FlashcardProgress], now: Date = .now) -> Self {
+        compute(cards.map {
+            YouPracticeEvidenceRow(entryID: $0.entryId, language: $0.lang, headword: $0.headword,
+                                   isSuspended: $0.isSuspended || $0.vocabState == VocabState.suspended.rawValue,
+                                   isMarkedKnown: $0.isKnownSkipped,
+                                   hasRawKnownState: $0.vocabState == VocabState.known.rawValue,
+                                   reviewStage: $0.masteryStage,
+                                   reviewedAt: $0.lastReviewedAt, form: $0.formReps,
+                                   recognition: $0.recognitionReps, context: $0.contextReps,
+                                   collocation: $0.collocationReps, listening: $0.listeningReps,
+                                   production: $0.productionReps)
+        }, now: now)
+    }
+
     static func compute(_ rows: [YouPracticeEvidenceRow], now: Date = .now) -> Self {
         // Numeric IDs are unique in the normal store. Exclude ambiguous groups
         // rather than inventing a count from invalid/duplicate word identity.
@@ -242,22 +257,16 @@ struct YouView: View {
         let renderedProgressReceipt = renderedMount.flatMap { mounted in
             ProgressSummaryReceipt.capture(settings: settings, context: modelContext,
                                            mountedOrigin: backupMountedOrigin, expectedMountedOwner: mounted.origin.owner,
-                                           summary: { summary }, vocabularyCount: { flashcards.count })
+                                           summary: { summary }, vocabularyCount: { flashcards.count },
+                                           vocabularyEvidence: { YouPracticeEvidence.compute(cards: flashcards) })
         }
         NavigationStack {
             List {
                 if let currentMount = renderedMount {
-                let evidence = YouPracticeEvidence.compute(flashcards.map {
-                    YouPracticeEvidenceRow(entryID: $0.entryId, language: $0.lang, headword: $0.headword,
-                                           isSuspended: $0.isSuspended || $0.vocabState == VocabState.suspended.rawValue,
-                                           isMarkedKnown: $0.isKnownSkipped,
-                                           hasRawKnownState: $0.vocabState == VocabState.known.rawValue,
-                                           reviewStage: $0.masteryStage,
-                                           reviewedAt: $0.lastReviewedAt, form: $0.formReps,
-                                           recognition: $0.recognitionReps, context: $0.contextReps,
-                                           collocation: $0.collocationReps, listening: $0.listeningReps,
-                                           production: $0.productionReps)
-                })
+                // Reuse the exact frozen mounted evidence when progress admission succeeds.
+                // A missing summary still permits the already-admitted local practice display.
+                let evidence = renderedProgressReceipt?.vocabularyEvidence
+                    ?? YouPracticeEvidence.compute(cards: flashcards)
                 Section {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {

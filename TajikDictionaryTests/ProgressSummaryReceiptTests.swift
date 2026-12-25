@@ -91,8 +91,45 @@ final class ProgressSummaryReceiptTests: XCTestCase {
             }, vocabularyCount: {
                 reads += 1
                 return 0
+            }, vocabularyEvidence: {
+                reads += 1
+                return YouPracticeEvidence.compute([])
             }))
         XCTAssertEqual(reads, 0)
         XCTAssertNil(settings.registeredModelContainerID(for: profile.id))
+    }
+
+    func testFrozenVocabularyEvidenceNeverDerivesTajikMasteryFromEnglishPlacement() throws {
+        let settings = NSObject()
+        let context = NSObject()
+        let container = NSObject()
+        let origin = WordGameLaunchOrigin(owner: .init(
+            settingsID: ObjectIdentifier(settings), profileID: "learner", createdAtMs: 1,
+            kind: .adult, activation: UUID(), contextID: ObjectIdentifier(context),
+            containerID: ObjectIdentifier(container)), practiceSessionID: UUID(), mode: .tjEn)
+        let now = Date(timeIntervalSince1970: 10_000)
+        let englishReviewed = FlashcardProgress(entryId: 1, lang: "en", headword: "word",
+            preview: "fixture", masteryStage: 4, lastReviewedAt: now, recognitionReps: 2)
+        let uzbekSuspended = FlashcardProgress(entryId: 2, lang: "uz", headword: "so'z",
+            preview: "fixture", masteryStage: 4, lastReviewedAt: now, contextReps: 2, isSuspended: true)
+        let manual = FlashcardProgress(entryId: 3, lang: "en", headword: "known",
+            preview: "fixture", masteryStage: 4, lastReviewedAt: now, isKnownSkipped: true)
+        let noSkill = FlashcardProgress(entryId: 4, lang: "en", headword: "unverified",
+            preview: "fixture", repetitions: 3, masteryStage: 4, lastReviewedAt: now)
+        let ambiguous = FlashcardProgress(entryId: 5, lang: "en", headword: "duplicate",
+            preview: "fixture", masteryStage: 4, lastReviewedAt: now, recognitionReps: 2)
+        let evidence = YouPracticeEvidence.compute(
+            cards: [englishReviewed, uzbekSuspended, manual, noSkill, ambiguous, ambiguous], now: now)
+        let summary = try XCTUnwrap(WordGameEngine.computeSummary(
+            progress: [], logs: [], dailyGoal: 5, lexiconStats: .fallback,
+            placementLevel: .a2, placementBaselineWords: 450, now: now))
+        let receipt = ProgressSummaryReceipt(origin: origin, summary: summary,
+                                             vocabularyCount: 6, vocabularyEvidence: evidence)
+        XCTAssertGreaterThan(receipt.summary.estimatedKnownWords, 0)
+        XCTAssertEqual(receipt.vocabularyEvidence.markedKnown, 1)
+        XCTAssertEqual(receipt.vocabularyEvidence.reviewed, 2)
+        XCTAssertEqual(receipt.vocabularyEvidence.higherReviewStage, 1)
+        XCTAssertFalse(receipt.displayedBadges.contains { $0.id == "master_25" })
+        XCTAssertEqual(receipt.displayedBadges.map(\.id), summary.badges.filter { $0.id != "master_25" }.map(\.id))
     }
 }

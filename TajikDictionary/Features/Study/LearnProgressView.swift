@@ -6,6 +6,11 @@ struct ProgressSummaryReceipt {
     let origin: WordGameLaunchOrigin
     let summary: GamificationSummary
     let vocabularyCount: Int
+    let vocabularyEvidence: YouPracticeEvidence
+
+    // The legacy master_25 projection is not measured Tajik mastery. Do not
+    // expose this unsupported derived award; retained practice is unchanged.
+    var displayedBadges: [AchievementBadge] { summary.badges.filter { $0.id != "master_25" } }
 
     static func sameOwner(_ expected: WordGameMountedOwner, _ observed: WordGameMountedOwner) -> Bool {
         expected == observed && expected.profileID.utf8.elementsEqual(observed.profileID.utf8)
@@ -35,11 +40,13 @@ struct ProgressSummaryReceipt {
     static func capture(settings: SettingsStore, context: ModelContext,
                         mountedOrigin: SavedWordProfileOrigin?,
                         expectedMountedOwner: WordGameMountedOwner? = nil,
-                        summary: () -> GamificationSummary?, vocabularyCount: () -> Int) -> Self? {
+                        summary: () -> GamificationSummary?, vocabularyCount: () -> Int,
+                        vocabularyEvidence: () -> YouPracticeEvidence) -> Self? {
         guard let current = currentOrigin(settings: settings, context: context, mountedOrigin: mountedOrigin),
               expectedMountedOwner.map({ sameOwner($0, current.owner) }) ?? true,
               let admittedSummary = summary() else { return nil }
-        return .init(origin: current, summary: admittedSummary, vocabularyCount: vocabularyCount())
+        return .init(origin: current, summary: admittedSummary, vocabularyCount: vocabularyCount(),
+                     vocabularyEvidence: vocabularyEvidence())
     }
 
     @MainActor
@@ -49,7 +56,7 @@ struct ProgressSummaryReceipt {
     }
 }
 
-/// Everything about "how am I doing": recognition level, stats, vocabulary tiers and achievements.
+/// Everything about "how am I doing": recorded practice, vocabulary and achievements.
 /// Split out of the Learn screen so that screen stays focused on starting today's practice.
 struct LearnProgressView: View {
     let receipt: ProgressSummaryReceipt
@@ -66,6 +73,7 @@ struct LearnProgressView: View {
     // These values are only rendered after the exact original receipt is admitted.
     private var summary: GamificationSummary { (admittedReceipt ?? receipt).summary }
     private var vocabularyCount: Int { (admittedReceipt ?? receipt).vocabularyCount }
+    private var vocabularyEvidence: YouPracticeEvidence { (admittedReceipt ?? receipt).vocabularyEvidence }
 
     private var canDisplaySummary: Bool {
         guard let admittedReceipt, let mountedOwner,
@@ -84,7 +92,7 @@ struct LearnProgressView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         AppCard {
-                            textRecognitionHeroCard
+                            recordedPracticeHeroCard
                                 .padding(16)
                         }
 
@@ -140,7 +148,7 @@ struct LearnProgressView: View {
 
     private var achievementsGrid: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            ForEach(summary.badges) { badge in
+            ForEach((admittedReceipt ?? receipt).displayedBadges) { badge in
                 AppCard(cornerRadius: 16) {
                     HStack(spacing: 10) {
                         Image(systemName: badge.systemImage)
@@ -169,46 +177,15 @@ struct LearnProgressView: View {
         }
     }
 
-    private var textRecognitionHeroCard: some View {
+    private var recordedPracticeHeroCard: some View {
         let intent = renderedPlacementIntent
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 16) {
-                ZStack {
-                    Circle()
-                        .stroke(AppTheme.cardSubtle, lineWidth: 9)
-                    Circle()
-                        .trim(from: 0, to: min(1.0, summary.textRecognitionPercent / 100.0))
-                        .stroke(AppTheme.accent, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .animation(.easeOut(duration: 0.6), value: summary.textRecognitionPercent)
-                    VStack(spacing: 0) {
-                        Text(String(format: "%.0f%%", summary.textRecognitionPercent))
-                            .font(.title3.bold())
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                            .foregroundStyle(AppTheme.textPrimary)
-                        Text("Estimate")
-                            .font(.caption2.weight(.bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .foregroundStyle(AppTheme.accent)
-                    }
-                }
-                .frame(width: 82, height: 82)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(AppLanguage.localized( "Everyday Tajik recognized"))
-                        .font(.headline)
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Text("Vocabulary practice estimate")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.accent)
-                    Text("\(summary.estimatedKnownWords) / \(summary.totalLexiconCount) \(AppLanguage.localized( "words"))")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-                Spacer(minLength: 0)
-            }
+            Text(AppLanguage.localized("you_evidence_title"))
+                .font(.headline)
+                .foregroundStyle(AppTheme.textPrimary)
+            recordedCountRow(label: AppLanguage.localized("you_evidence_marked_known"), count: vocabularyEvidence.markedKnown)
+            recordedCountRow(label: AppLanguage.localized("you_evidence_reviewed"), count: vocabularyEvidence.reviewed)
+            recordedCountRow(label: AppLanguage.localized("you_evidence_high_review_stage"), count: vocabularyEvidence.higherReviewStage)
 
             if let intent {
                 Button {
@@ -246,8 +223,8 @@ struct LearnProgressView: View {
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 analyticsTile(
-                    value: "\(summary.estimatedKnownWords)",
-                    label: AppLanguage.localized("Estimated words known"),
+                    value: "\(summary.totalReviews)",
+                    label: AppLanguage.localized("reviews"),
                     icon: "text.book.closed.fill",
                     color: AppTheme.accent
                 )
@@ -265,7 +242,7 @@ struct LearnProgressView: View {
                 )
                 analyticsTile(
                     value: summary.totalReviews == 0 ? "—" : "\(summary.overallAccuracyPercent)%",
-                    label: "\(summary.totalReviews) \(AppLanguage.localized( "reviews"))",
+                    label: AppLanguage.localized("Accuracy"),
                     icon: "target",
                     color: AppTheme.accent
                 )
@@ -304,30 +281,6 @@ struct LearnProgressView: View {
                     .foregroundStyle(AppTheme.textPrimary)
             }
 
-            HStack(spacing: 10) {
-                vocabStat(count: summary.encounteredCount, label: AppLanguage.localized( "Seen"), color: .blue)
-                vocabStat(count: summary.learningCount, label: AppLanguage.localized( "Learning"), color: .orange)
-                vocabStat(count: summary.masteredCount, label: AppLanguage.localized( "Mastered"), color: AppTheme.accent)
-            }
-
-            ForEach(summary.tierBreakdown) { tier in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(tier.label)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(AppTheme.textPrimary)
-                        Spacer()
-                        Text("\(tier.knownCount) / \(tier.totalCount)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                    ProgressView(
-                        value: Double(tier.knownCount),
-                        total: Double(max(1, tier.totalCount))
-                    )
-                    .tint(AppTheme.accent)
-                }
-            }
         }
     }
 
@@ -386,19 +339,20 @@ struct LearnProgressView: View {
         .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private func vocabStat(count: Int, label: String, color: Color) -> some View {
-        VStack(spacing: 3) {
-            Text("\(count)")
-                .font(.title3.bold())
-                .foregroundStyle(color)
+    private func recordedCountRow(label: String, count: Int) -> some View {
+        HStack(alignment: .top, spacing: 12) {
             Text(label)
-                .font(.caption)
+                .font(.subheadline)
                 .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Text("\(count)")
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(AppTheme.textPrimary)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
+
 }
 
 /// A retained local vocabulary link still cannot open a successor learner's store.

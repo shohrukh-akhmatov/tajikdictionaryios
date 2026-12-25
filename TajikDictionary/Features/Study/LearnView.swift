@@ -525,10 +525,10 @@ private struct LearnContent: View {
                             learningOptions
                         } else {
                             landingProgressLink
-                            if renderedProgressReceipt != nil {
+                            if hasRenderableProgressSummary {
                                 InlineBannerAd(placement: .learnProgress, admitted: {
                                     !showLearningOptions && originIsCurrent &&
-                                        renderedProgressReceipt != nil && !gradedCompetingPresentation
+                                        hasRenderableProgressSummary && !gradedCompetingPresentation
                                 })
                             }
                         }
@@ -819,10 +819,16 @@ private struct LearnContent: View {
         )
     }
 
+    private var hasRenderableProgressSummary: Bool {
+        ProgressSummaryReceipt.currentOrigin(settings: settings, context: modelContext, mountedOrigin: origin) != nil &&
+            summary != nil
+    }
+
     private var renderedProgressReceipt: ProgressSummaryReceipt? {
         // LearnContent's fixed mounted origin is its view identity (LearnView.id(origin)).
         ProgressSummaryReceipt.capture(settings: settings, context: modelContext, mountedOrigin: origin,
-                                       summary: { summary }, vocabularyCount: { progress.count })
+                                       summary: { summary }, vocabularyCount: { progress.count },
+                                        vocabularyEvidence: { YouPracticeEvidence.compute(cards: progress) })
     }
 
     // A real activity count, not an inferred proficiency percentage.
@@ -1128,7 +1134,7 @@ private struct LearnContent: View {
         .buttonStyle(.adaptivePlain)
     }
 
-    /// One row summarizing progress; tapping opens stats, vocabulary tiers and achievements.
+    /// One row summarizing progress; tapping opens recorded practice and achievements.
     @ViewBuilder
     private var progressLinkCard: some View {
         if let receipt = renderedProgressReceipt {
