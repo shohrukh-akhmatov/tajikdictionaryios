@@ -1,4 +1,64 @@
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// A single decoded immutable JSON root. Concurrent misses share one decode;
+/// memory warnings invalidate its generation without waiting for file I/O.
+final class GrammarDecodedRootCache: @unchecked Sendable {
+    private final class Box: NSObject {
+        let root: [String: Any]
+        init(_ root: [String: Any]) { self.root = root }
+    }
+
+    private let loadLock = NSLock()
+    private let stateLock = NSLock()
+    private let cache = NSCache<NSString, Box>()
+    private let key = "course-root" as NSString
+    private var generation = UUID()
+
+    init() { cache.countLimit = 1 }
+
+    /// The read is synchronous, never retained, and only decodes immutable
+    /// JSONSerialization values. An evicted in-flight result serves its
+    /// existing caller but cannot repopulate the cache after a memory warning.
+    func load(read: () throws -> Data) throws -> [String: Any] {
+        loadLock.lock()
+        defer { loadLock.unlock() }
+
+        stateLock.lock()
+        if let cached = cache.object(forKey: key) {
+            stateLock.unlock()
+            return cached.root
+        }
+        let startedGeneration = generation
+        stateLock.unlock()
+
+        let data = try read()
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "GrammarRepository", code: 422,
+                          userInfo: [NSLocalizedDescriptionKey: "Invalid grammar_course.json root"])
+        }
+
+        stateLock.lock()
+        if generation == startedGeneration {
+            cache.setObject(Box(root), forKey: key, cost: data.count)
+        }
+        stateLock.unlock()
+        return root
+    }
+
+    func evict() {
+        // Do not acquire loadLock from a UIKit memory-warning callback.
+        stateLock.lock()
+        generation = UUID()
+        let retained = cache.object(forKey: key)
+        cache.removeObject(forKey: key)
+        stateLock.unlock()
+        // Release the potentially large decoded graph outside the state lock.
+        withExtendedLifetime(retained) {}
+    }
+}
 
 private final class GrammarUnitBox: NSObject {
     let unit: GrammarUnitDetail
@@ -15,13 +75,31 @@ final class GrammarRepository {
     private let courseURL: URL?
     private let lock = NSLock()
     private var cachedIndex: GrammarCourseIndex?
-    private var cachedRoot: [String: Any]?
+    private let rootCache = GrammarDecodedRootCache()
     private let unitCache = NSCache<NSString, GrammarUnitBox>()
     private let levelTestCache = NSCache<NSString, GrammarTestBox>()
+    private let memoryWarningCenter: NotificationCenter
+    private var memoryWarningObserver: NSObjectProtocol?
 
-    init(courseURL: URL? = Bundle.main.url(forResource: "grammar_course", withExtension: "json")) {
+    init(courseURL: URL? = Bundle.main.url(forResource: "grammar_course", withExtension: "json"),
+         memoryWarningCenter: NotificationCenter = .default) {
         self.courseURL = courseURL
+        self.memoryWarningCenter = memoryWarningCenter
         self.unitCache.countLimit = 8
+        #if canImport(UIKit)
+        let cache = rootCache
+        memoryWarningObserver = memoryWarningCenter.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
+        ) { [weak cache] _ in
+            cache?.evict()
+        }
+        #endif
+    }
+
+    deinit {
+        if let observer = memoryWarningObserver {
+            memoryWarningCenter.removeObserver(observer)
+        }
     }
 
     func loadIndex() throws -> GrammarCourseIndex {
@@ -94,25 +172,10 @@ final class GrammarRepository {
     }
 
     private func loadRootDictionary() throws -> [String: Any] {
-        lock.lock()
-        if let root = cachedRoot {
-            lock.unlock()
-            return root
-        }
-        lock.unlock()
-
         guard let url = courseURL else {
             throw NSError(domain: "GrammarRepository", code: 404, userInfo: [NSLocalizedDescriptionKey: "grammar_course.json not found"])
         }
-        let data = try Data(contentsOf: url)
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NSError(domain: "GrammarRepository", code: 422, userInfo: [NSLocalizedDescriptionKey: "Invalid grammar_course.json root"])
-        }
-
-        lock.lock()
-        cachedRoot = root
-        lock.unlock()
-        return root
+        return try rootCache.load { try Data(contentsOf: url, options: .mappedIfSafe) }
     }
 
     private static func parseLevelSummary(_ dict: [String: Any]) -> GrammarLevelSummary {
