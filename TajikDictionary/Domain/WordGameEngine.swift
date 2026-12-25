@@ -310,6 +310,14 @@ struct GameRoundItem: Identifiable, Hashable, Sendable {
     var clozePrompt: ClozePrompt? = nil
     var previewRu: String? = nil
     var isCollocation: Bool = false
+
+    /// Require the displayed target and two genuinely wrong, distinct choices
+    /// before any typing-to-selection conversion.
+    var hasUsableMultipleChoices: Bool {
+        guard clozePrompt != nil || !WordGameEngine.primaryTargetWord(card.preview).isEmpty else { return false }
+        return WordGameEngine.hasUsableMultipleChoices(choices, target: targetAnswer,
+            acceptedAnswers: [buildTarget] + acceptedAnswers + WordGameEngine.acceptedTargetAnswers(card.preview))
+    }
 }
 
 enum AnswerCheckResult: Equatable, Sendable {
@@ -923,7 +931,17 @@ enum WordGameEngine {
         progressById: [Int64: WordProgressSnapshot],
         studyMode: DictionaryMode = .tjEn
     ) -> [GameRoundItem] {
-        selected.map { card in
+        // Dictionary previews must target the same language as the question.
+        // Fallback strings have no per-row language tag, so admit them only
+        // from a nonempty, uniformly scoped originating pool.
+        let poolsByTarget = Dictionary(grouping: allPool.filter { studyMode.languages.contains($0.language) }) {
+            studyMode.translationTarget(for: $0.language)
+        }
+        func alternatives(for targetLanguage: Language?) -> (pool: [WordCardCandidate], fallback: [String]) {
+            guard let targetLanguage, let pool = poolsByTarget[targetLanguage] else { return ([], []) }
+            return (pool, pool.count == allPool.count ? fallbackDistractors : [])
+        }
+        return selected.map { card in
             let existing = progressById[card.entryId]
             let stage = existing?.masteryStage ?? 0
             let primary = primaryTargetWord(card.preview)
@@ -931,17 +949,22 @@ enum WordGameEngine {
             let cleanBuild = buildTargetWord(card.preview)
             let fallbackBuild = cleanBuild.isEmpty ? fallbackTarget : cleanBuild
             let fallbackAccepted = acceptedTargetAnswers(card.preview)
-
-            let choices = makeChoices(for: card, pool: allPool, fallbackDistractors: fallbackDistractors)
-            let tiles = makeTiles(for: fallbackBuild)
+            let targetLanguage = studyMode.languages.contains(card.language)
+                ? studyMode.translationTarget(for: card.language) : nil
 
             if let clozeData = clozePromptAndAnswers(for: card, studyMode: studyMode) {
                 let prompt = clozeData.prompt
+                // clozePromptAndAnswers selects the partner-language template,
+                // independent of the card's dictionary lookup direction.
+                let clozeAlternatives = alternatives(for: studyMode.partner)
                 return GameRoundItem(
                     card: card,
                     challengeKind: challengeKind(for: stage, headword: prompt.target),
-                    choices: choices,
-                    tiles: tiles,
+                    choices: makeChoices(for: card, pool: clozeAlternatives.pool,
+                                         fallbackDistractors: clozeAlternatives.fallback,
+                                         targetLanguage: studyMode.partner, clozeTarget: prompt.target,
+                                         clozeAcceptedAnswers: clozeData.acceptedAnswers),
+                    tiles: makeTiles(for: prompt.target),
                     clozeSentence: "\(prompt.prefix)____\(prompt.suffix)",
                     isNewWord: existing?.lastReviewedAt == nil,
                     targetAnswer: prompt.target,
@@ -954,6 +977,11 @@ enum WordGameEngine {
                 )
             }
 
+            let dictionaryAlternatives = alternatives(for: targetLanguage)
+            let choices = makeChoices(for: card, pool: dictionaryAlternatives.pool,
+                                      fallbackDistractors: dictionaryAlternatives.fallback,
+                                      targetLanguage: targetLanguage)
+            let tiles = makeTiles(for: fallbackBuild)
             let partnerCloze = makeClozeSentence(exampleTg: card.examplePartner, targetHeadword: fallbackBuild)
                 ?? makeClozeSentence(exampleTg: card.examplePartner, targetHeadword: fallbackTarget)
             let tgCloze = makeClozeSentence(exampleTg: card.exampleTg, targetHeadword: card.headword)
@@ -987,29 +1015,32 @@ enum WordGameEngine {
     static func makeChoices(
         for card: WordCardCandidate,
         pool: [WordCardCandidate],
-        fallbackDistractors: [String]
+        fallbackDistractors: [String],
+        targetLanguage: Language? = nil,
+        clozeTarget: String? = nil,
+        clozeAcceptedAnswers: [String] = []
     ) -> [String] {
         let primary = primaryTargetWord(card.preview)
-        let correctChoice = primary.isEmpty ? card.headword : primary
-        let targetIsLatin = TajikTransliterator.looksLatin(correctChoice)
-        var seenNormalized = Set<String>([correctChoice.lowercased()])
-        for syn in acceptedTargetAnswers(card.preview) {
-            seenNormalized.insert(syn.lowercased())
-        }
+        let correctChoice = clozeTarget ?? (primary.isEmpty ? card.headword : primary)
+        let excludedAnswers = clozeAcceptedAnswers + acceptedTargetAnswers(card.preview)
+        var seenNormalized = Set(([correctChoice] + excludedAnswers).map(choiceIdentity))
         var distractors: [String] = []
 
-        func matchesScript(_ candidate: String) -> Bool {
-            !targetIsLatin || TajikTransliterator.looksLatin(candidate)
+        func admitDistractor(_ candidate: String) -> Bool {
+            let key = choiceIdentity(candidate)
+            guard !key.isEmpty, !seenNormalized.contains(key),
+                  isMeaningfulDistractor(candidate, target: correctChoice, acceptedAnswers: excludedAnswers) else { return false }
+            return seenNormalized.insert(key).inserted
         }
 
         let samePos = pool
             .filter { $0.entryId != card.entryId && $0.pos == card.pos }
             .sorted { abs($0.frequency - card.frequency) < abs($1.frequency - card.frequency) }
         for item in samePos {
-            let choicePrimary = primaryTargetWord(item.preview)
-            let choice = choicePrimary.isEmpty ? item.headword : choicePrimary
-            let key = choice.lowercased()
-            if !choice.isEmpty && matchesScript(choice) && seenNormalized.insert(key).inserted {
+            let choice = primaryTargetWord(item.preview)
+            // A missing translation cannot mint a target-language distractor
+            // from the source headword.
+            if admitDistractor(choice) {
                 distractors.append(choice)
                 if distractors.count == 3 { break }
             }
@@ -1020,10 +1051,8 @@ enum WordGameEngine {
                 .filter { $0.entryId != card.entryId }
                 .shuffled()
             for item in anyPool {
-                let choicePrimary = primaryTargetWord(item.preview)
-                let choice = choicePrimary.isEmpty ? item.headword : choicePrimary
-                let key = choice.lowercased()
-                if !choice.isEmpty && matchesScript(choice) && seenNormalized.insert(key).inserted {
+                let choice = primaryTargetWord(item.preview)
+                if admitDistractor(choice) {
                     distractors.append(choice)
                     if distractors.count == 3 { break }
                 }
@@ -1034,8 +1063,7 @@ enum WordGameEngine {
             for word in fallbackDistractors.shuffled() {
                 let cleanPrimary = primaryTargetWord(word)
                 let clean = cleanPrimary.isEmpty ? word.trimmingCharacters(in: .whitespacesAndNewlines) : cleanPrimary
-                let key = clean.lowercased()
-                if !clean.isEmpty && matchesScript(clean) && seenNormalized.insert(key).inserted {
+                if admitDistractor(clean) {
                     distractors.append(clean)
                     if distractors.count == 3 { break }
                 }
@@ -1043,10 +1071,16 @@ enum WordGameEngine {
         }
 
         if distractors.count < 3 {
-            let builtIn = targetIsLatin ? fallbackEnDistractors : fallbackRuDistractors
+            // Alphabet alone cannot distinguish English/Uzbek or Russian/Tajik.
+            // Use the explicit target language; absent that proof, no built-ins.
+            let builtIn: [String]
+            switch targetLanguage {
+            case .some(.english): builtIn = fallbackEnDistractors
+            case .some(.russian): builtIn = fallbackRuDistractors
+            default: builtIn = []
+            }
             for word in builtIn {
-                let key = word.lowercased()
-                if seenNormalized.insert(key).inserted {
+                if admitDistractor(word) {
                     distractors.append(word)
                     if distractors.count == 3 { break }
                 }
@@ -1054,6 +1088,51 @@ enum WordGameEngine {
         }
 
         return ([correctChoice] + distractors).shuffled()
+    }
+
+    private enum ChoiceScript: Equatable { case latin, cyrillic }
+
+    private static func choiceIdentity(_ choice: String) -> String {
+        normalizeTypingExact(stripInfinitivePrefix(choice))
+    }
+
+    /// Reject nonletter-only, unsupported and mixed-script options; a false
+    /// result from a Latin-only detector is not evidence of Cyrillic text.
+    private static func choiceScript(_ text: String) -> ChoiceScript? {
+        var letters = ""
+        for scalar in normalizeTypingExact(text).unicodeScalars {
+            // Uzbek uses the modifier turned comma as an apostrophe.
+            if scalar.value == 0x02BB || CharacterSet.nonBaseCharacters.contains(scalar) { continue }
+            if CharacterSet.letters.contains(scalar) { letters.unicodeScalars.append(scalar) }
+        }
+        guard !letters.isEmpty else { return nil }
+        // ICU script properties, not a broad alphabet-block guess.
+        if letters.range(of: #"\A\p{Latin}+\z"#, options: .regularExpression) != nil { return .latin }
+        if letters.range(of: #"\A\p{Cyrillic}+\z"#, options: .regularExpression) != nil { return .cyrillic }
+        return nil
+    }
+
+    private static func isMeaningfulDistractor(_ candidate: String, target: String,
+                                                acceptedAnswers: [String]) -> Bool {
+        guard !choiceIdentity(candidate).isEmpty, let script = choiceScript(target),
+              choiceScript(candidate) == script,
+              normalizeTypingExact(candidate).contains(" ") == normalizeTypingExact(target).contains(" "),
+              checkTypedAnswer(input: candidate, target: target, acceptedAnswers: acceptedAnswers) == .wrong else {
+            return false
+        }
+        return true
+    }
+
+    static func hasUsableMultipleChoices(_ choices: [String], target: String,
+                                         acceptedAnswers: [String]) -> Bool {
+        guard (3...4).contains(choices.count), choiceScript(target) != nil,
+              choices.filter({ $0.caseInsensitiveCompare(target) == .orderedSame }).count == 1 else { return false }
+        let keys = choices.map(choiceIdentity)
+        guard keys.allSatisfy({ !$0.isEmpty }), Set(keys).count == keys.count else { return false }
+        return choices.allSatisfy { choice in
+            choice.caseInsensitiveCompare(target) == .orderedSame ||
+                isMeaningfulDistractor(choice, target: target, acceptedAnswers: acceptedAnswers)
+        }
     }
 
     static func makeTiles(for headword: String) -> [String] {

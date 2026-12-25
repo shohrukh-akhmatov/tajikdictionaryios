@@ -1248,9 +1248,10 @@ struct WordGameView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.textPrimary)
                         HStack(spacing: 12) {
-                            if item.challengeKind != .multipleChoice {
+                            if item.challengeKind != .multipleChoice && item.hasUsableMultipleChoices {
                                 Button(AppLanguage.localized("Multiple choice")) {
-                                    guard canUseRenderedRoundAction(renderedAuthority, item: item), !pendingMultipleChoice else { return }
+                                    guard canUseRenderedRoundAction(renderedAuthority, item: item), !pendingMultipleChoice,
+                                          item.hasUsableMultipleChoices else { return }
                                     if !queue.isEmpty {
                                         queue[0].challengeKind = .multipleChoice
                                         categoryHintExercise = UUID()
@@ -2430,7 +2431,7 @@ struct WordGameView: View {
             let items: [GameRoundItem] = setup.scope.owner.mount.kind == .child
                 ? rawItems.map { item in
                     var copy = item
-                    copy.challengeKind = .multipleChoice
+                    if copy.hasUsableMultipleChoices { copy.challengeKind = .multipleChoice }
                     return copy
                 }
                 : rawItems
