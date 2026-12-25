@@ -37774,6 +37774,93 @@
           }
         }
       }
+    },
+    "Please check a shorter passage.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Please check a shorter passage."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте более короткий отрывок."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лутфан, матни кӯтоҳтарро санҷед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iltimos, qisqaroq matnni tekshiring."
+          }
+        }
+      }
+    },
+    "Enter an English sentence to check.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an English sentence to check."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Введите английское предложение для проверки."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Барои санҷиш ҷумлаеро ба забони англисӣ ворид кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tekshirish uchun inglizcha gap kiriting."
+          }
+        }
+      }
+    },
+    "This passage has %lld sentences. Shorten it to fit today’s allowance. No checks were used.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This passage has %lld sentences. Shorten it to fit today’s allowance. No checks were used."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Количество предложений: %lld. Сократите текст до доступного сегодня лимита. Проверки не потрачены."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ин матн %lld ҷумла дорад. Онро кӯтоҳ кунед, то ба меъёри имрӯза мувофиқат кунад. Ягон санҷиш истифода нашуд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu matnda %lld ta gap bor. Bugungi limitga sig‘ishi uchun uni qisqartiring. Hech qanday tekshiruv sarflanmadi."
+          }
+        }
+      }
     }
   },
   "version" : "1.1"
