@@ -169,10 +169,34 @@ struct DiagnosticPayload {
     let listeningById: [String: DiagnosticListeningItem]
 }
 
+/// Local provenance from an admitted, completed audio play; not a server or
+/// cryptographic attestation. A missing/unknown stamp must never measure legacy answers.
+struct DiagnosticListeningEvidence: Hashable, Codable {
+    static let currentVersion = 1
+    let version: Int
+    let payloadFingerprint: String
+    let itemID: String
+    let audioFile: String
+
+    static func completed(payload: DiagnosticPayload, item: DiagnosticListeningItem) -> Self {
+        .init(version: currentVersion, payloadFingerprint: payload.fingerprint,
+              itemID: item.id, audioFile: item.audioFile)
+    }
+
+    func matches(payload: DiagnosticPayload, item: DiagnosticListeningItem) -> Bool {
+        version == Self.currentVersion &&
+            payloadFingerprint.utf8.elementsEqual(payload.fingerprint.utf8) &&
+            itemID.utf8.elementsEqual(item.id.utf8) &&
+            audioFile.utf8.elementsEqual(item.audioFile.utf8)
+    }
+}
+
 struct DiagnosticRecordedResponse: Hashable, Codable {
     let itemId: String
     var singleInput: String = ""
     var blankInputs: [String] = []
+    // Optional fields decode old saved drafts without changing their responses.
+    var listeningEvidence: DiagnosticListeningEvidence? = nil
 }
 
 struct PracticeEvidence: Codable, Equatable {
@@ -206,16 +230,29 @@ struct DiagnosticReport: Codable, Equatable {
     var vocabulary = PracticeEvidence()
     var listening = PracticeEvidence()
     var listeningSkipped = false
+    // Older aggregate reports retain their original counts, but do not imply
+    // that their audio was played. Keep provenance optional for JSON compatibility.
+    var listeningEvidenceVersion: Int? = nil
+    var unverifiedListeningOffers: Int? = nil
+
+    var hasUnverifiedListeningEvidence: Bool {
+        listening.offered > 0 &&
+            (listeningEvidenceVersion != DiagnosticListeningEvidence.currentVersion || unverifiedListeningOffers != 0)
+    }
 
     var localizedListeningGuidance: String {
         if listeningSkipped { return AppLanguage.localized("Not measured · skipped (\(listening.answered) answered)") }
         if listening.offered == 0 { return AppLanguage.localized("Not measured · not offered") }
+        if hasUnverifiedListeningEvidence {
+            return AppLanguage.localized("Not measured · previous audio evidence unavailable")
+        }
         return listening.localizedGuidance
     }
 
     var listeningGuidance: String {
         if listeningSkipped { return "Not measured · skipped (\(listening.answered) answered)" }
         if listening.offered == 0 { return "Not measured · not offered" }
+        if hasUnverifiedListeningEvidence { return "Not measured · previous audio evidence unavailable" }
         return listening.guidance
     }
 }
@@ -556,6 +593,8 @@ enum DiagnosticPlacementEngine {
                          responses: [DiagnosticRecordedResponse], skipListening: Bool) -> DiagnosticReport {
         var result = DiagnosticReport()
         result.listeningSkipped = skipListening
+        result.listeningEvidenceVersion = DiagnosticListeningEvidence.currentVersion
+        var unverifiedListeningOffers = 0
         var seen = Set<String>()
         for response in responses where seen.insert(response.itemId).inserted {
             let id = response.itemId
@@ -573,9 +612,17 @@ enum DiagnosticPlacementEngine {
             } else if let item = payload.vocabById[id] {
                 result.vocabulary.add(response.singleInput, accepted: item.accepted)
             } else if mode == .full, let item = payload.listeningById[id] {
-                result.listening.add(response.singleInput, accepted: item.accepted)
+                if response.listeningEvidence?.matches(payload: payload, item: item) == true {
+                    result.listening.add(response.singleInput, accepted: item.accepted)
+                } else {
+                    // Preserve the historical offered item/sequence, but never
+                    // count its unqualified input as an answered listening item.
+                    result.listening.add("", accepted: item.accepted)
+                    unverifiedListeningOffers += 1
+                }
             }
         }
+        result.unverifiedListeningOffers = unverifiedListeningOffers
         return result
     }
 
