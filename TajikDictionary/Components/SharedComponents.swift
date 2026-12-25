@@ -329,12 +329,13 @@ struct SpecialCharKeyboardBar: View {
                                 .foregroundStyle(AppTheme.textPrimary)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
-                                .frame(minWidth: 44, minHeight: 36)
+                                .frame(minWidth: 44, minHeight: 44)
                                 .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .stroke(AppTheme.border.opacity(0.7), lineWidth: 1)
                                 )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.adaptivePlain)
                     }
