@@ -1,5 +1,6 @@
 import SwiftData
 import SwiftUI
+import UIKit
 
 /// A saved row has no verified dictionary revision or sense identity. Carry only the
 /// stored display fields; never forward its numeric identifier to a live dictionary lookup.
@@ -190,16 +191,21 @@ struct SavedWordSnapshotSheet: View {
     }
 }
 
-private enum MyWordsFilter: String, CaseIterable, Identifiable {
-    case saved, learning, known, lookedUp
+enum MyWordsFilter: String, CaseIterable, Identifiable {
+    case saved, learning, known
     var id: String { rawValue }
     var title: String {
         switch self {
         case .saved: return AppLanguage.localized("Saved")
         case .learning: return AppLanguage.localized("Learning")
         case .known: return AppLanguage.localized("Known")
-        case .lookedUp: return AppLanguage.localized("Looked up")
         }
+    }
+
+    // Only the whole, unfiltered Saved deck uses the established saved-source
+    // admission route. Legacy Learning/Known lists are not qualified batches.
+    func permitsWholeSavedPractice(searchText: String, hasSavedRows: Bool) -> Bool {
+        self == .saved && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasSavedRows
     }
 }
 
@@ -224,18 +230,47 @@ private struct MyWordDisplayRow: Identifiable {
 
 struct MyWordsView: View {
     @Environment(\.savedWordProfileOrigin) private var origin
+    @Environment(\.modelContext) private var modelContext
+    @Environment(SettingsStore.self) private var settings
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
+    @State private var showHistory = false
+    @State private var historyOwner: WordGameMountedOwner?
     var body: some View {
+        let renderedOwner = WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: origin)
         NavigationStack {
             SavedWordsPane(embeddedInSearch: false)
                 .id(origin)
                 .navigationTitle(AppLanguage.localized("My Words"))
                 .navigationBarTitleDisplayMode(.inline)
-                .navigationDestination(for: Int64.self) { EntryDetailView(entryId: $0) }
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(AppLanguage.localized("History")) {
+                            guard visible, scenePhase == .active, UIApplication.shared.applicationState == .active,
+                                  let renderedOwner, renderedOwner == WordGameMountedOwner.capture(
+                                    settings: settings, context: modelContext, origin: origin) else { return }
+                            historyOwner = renderedOwner
+                            showHistory = true
+                        }
+                        .disabled(renderedOwner == nil)
+                    }
+                }
+                .sheet(isPresented: $showHistory, onDismiss: { historyOwner = nil }) {
+                    if let historyOwner, historyOwner == WordGameMountedOwner.capture(
+                        settings: settings, context: modelContext, origin: origin) {
+                        HistoryView()
+                    } else {
+                        Button(AppLanguage.localized("Close")) { showHistory = false }
+                    }
+                }
         }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
     }
 }
 
-/// Reusable Saved / Learning / Known / Looked-up pane embedded inside Dictionary -> Saved.
+/// Reusable Saved / Learning / Known pane embedded inside Dictionary -> Saved.
+/// Lookup history belongs exclusively to the verified HistoryPane.
 struct SavedWordsPane: View {
     var embeddedInSearch: Bool = true
     @Environment(\.modelContext) private var modelContext
@@ -243,7 +278,7 @@ struct SavedWordsPane: View {
     @Environment(SettingsStore.self) private var settings
     @Query(sort: \FavoriteItem.addedAt, order: .reverse) private var favorites: [FavoriteItem]
     @Query(sort: \FlashcardProgress.nextReviewAt) private var flashcards: [FlashcardProgress]
-    @Query(sort: \HistoryItem.viewedAt, order: .reverse) private var history: [HistoryItem]
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var filter: MyWordsFilter = .saved
     @State private var searchText = ""
@@ -294,22 +329,21 @@ struct SavedWordsPane: View {
                         vocabState: $0.vocabState
                     )
                 }
-        case .lookedUp:
-            base = history.map {
-                MyWordDisplayRow(
-                    id: $0.entryId,
-                    language: $0.language,
-                    headword: $0.headword,
-                    preview: $0.preview,
-                    badge: $0.lookupCount >= 2 ? "\($0.lookupCount)×" : nil,
-                    hasCard: false,
-                    isSuspended: false
-                )
-            }
         }
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.isEmpty { return base }
         return base.filter { $0.headword.lowercased().contains(q) || $0.preview.lowercased().contains(q) }
+    }
+
+    private func hasPossibleSavedSource(in mode: DictionaryMode) -> Bool {
+        let byID = Dictionary(grouping: favorites, by: \.entryId)
+        return byID.values.contains { matches in
+            guard matches.count == 1, let item = matches.first,
+                  item.modelContext === modelContext, !item.isDeleted, item.entryId > 0,
+                  let language = Language(rawValue: item.lang), mode.languages.contains(language) else { return false }
+            return !item.headword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                !item.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     private func exportCsvText(for rows: [MyWordDisplayRow]) -> String {
@@ -325,22 +359,28 @@ struct SavedWordsPane: View {
         let capturedContextID = ObjectIdentifier(modelContext)
         let renderedOrigin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: capturedOrigin)
         let renderedFilter = filter
+        let renderedMode = settings.mode
         // Project the current list once per render. Live action/admission checks
         // below intentionally re-read rows rather than trusting this snapshot.
-        let renderedRows = rows
-        let renderedStudyIDs = renderedRows.filter { !$0.isSuspended }.map(\.id)
+        let renderedRows = renderedOrigin != nil && savedPaneVisible ? rows : []
+        let savedStudyEligible = renderedFilter.permitsWholeSavedPractice(
+            searchText: searchText, hasSavedRows: !renderedRows.isEmpty && hasPossibleSavedSource(in: renderedMode)
+        )
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if !renderedStudyIDs.isEmpty {
+                if savedStudyEligible, let renderedOrigin {
                     Button {
-                        guard studyReceipt == nil, let renderedOrigin, !renderedStudyIDs.isEmpty,
-                              renderedOrigin.isCurrent(settings: settings, context: modelContext, origin: capturedOrigin),
+                        guard studyReceipt == nil, savedPresentation == nil, savedPaneVisible,
+                              scenePhase == .active, UIApplication.shared.applicationState == .active,
                               filter == renderedFilter,
-                              rows.filter({ !$0.isSuspended }).map(\.id) == renderedStudyIDs else { return }
-                        studyReceipt = renderedOrigin.receipt(source: renderedFilter == .saved ? .saved : .smartMix,
-                                                              priorityCardIds: renderedStudyIDs)
+                              filter.permitsWholeSavedPractice(searchText: searchText,
+                                  hasSavedRows: hasPossibleSavedSource(in: renderedMode)),
+                              let selected = renderedOrigin.selectingDictionaryMode(renderedMode, settings: settings,
+                                                                                   context: modelContext, origin: capturedOrigin)
+                        else { return }
+                        studyReceipt = selected.receipt(source: .saved)
                     } label: {
-                        Label(AppLanguage.localized("Study"), systemImage: "play.fill")
+                        Label(AppLanguage.localized("Practice"), systemImage: "play.fill")
                             .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
@@ -417,7 +457,8 @@ struct SavedWordsPane: View {
                                 }
                                 .buttonStyle(.plain)
                             } else {
-                                NavigationLink(value: row.id) { rowLabel(row) }
+                                // No legacy numeric ID is a live dictionary identity.
+                                rowLabel(row)
                             }
                         }
                         .swipeActions(edge: .trailing) {
