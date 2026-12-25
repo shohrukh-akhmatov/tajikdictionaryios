@@ -162,4 +162,32 @@ final class ListeningVisitFenceTests: XCTestCase {
         XCTAssertFalse(textDraft.matches(answer: "e\u{0301}", tileIndices: []))
         XCTAssertFalse(textDraft.matches(answer: "\u{00e9}", tileIndices: [0]))
     }
+
+    @MainActor
+    func testDictationDraftRejectsOversizedRawTextBeforeCopyingAndCanRecover() throws {
+        let objects = (0..<4).map { _ in NSObject() }
+        let owner = identity(objects: objects), visit = ListeningVisitFence()
+        let step = try XCTUnwrap(visit.begin(observed: owner, foreground: true))
+        let prompt = ListeningPromptEvidence(step: step, entryID: 7, language: .english,
+            prompt: Array("word".utf8), target: Array("word".utf8), answers: [])
+        let input = ListeningInputStamp(generation: UUID(), usesTiles: false, prompt: prompt)
+        let exactLimit = String(repeating: "é", count: 2_000)
+        let oversized = exactLimit + "x"
+        let bounded = try XCTUnwrap(ListeningQuizDraft.capture(input: input, answer: exactLimit, tileIndices: []))
+        XCTAssertEqual(bounded.answer.count, 4_000)
+        XCTAssertTrue(bounded.matches(answer: exactLimit, tileIndices: []))
+        XCTAssertNil(ListeningQuizDraft.capture(input: input, answer: oversized, tileIndices: []))
+        XCTAssertFalse(bounded.matches(answer: oversized, tileIndices: []))
+        let invalidDraft = ListeningQuizDraft(input: input, answer: [UInt8](repeating: 32, count: 4_001), tileIndices: [])
+        XCTAssertFalse(invalidDraft.matches(answer: String(repeating: " ", count: 4_001), tileIndices: []))
+        XCTAssertNotNil(ListeningQuizDraft.capture(input: input, answer: "word", tileIndices: []))
+    }
+
+    func testWordOnlyDictationAlwaysUsesTextWithoutChangingSentencePreference() {
+        XCTAssertFalse(ListeningQuizDraft.effectiveUsesTiles(preference: false, hasCloze: false))
+        XCTAssertFalse(ListeningQuizDraft.effectiveUsesTiles(preference: true, hasCloze: false))
+        XCTAssertFalse(ListeningQuizDraft.effectiveUsesTiles(preference: false, hasCloze: true))
+        XCTAssertTrue(ListeningQuizDraft.effectiveUsesTiles(preference: true, hasCloze: true))
+    }
+
 }

@@ -84,7 +84,7 @@ struct ListeningSessionView: View {
         NavigationStack {
             VStack(spacing: 20) {
                 let renderedStep = currentStep
-                Picker("Listening Mode", selection: Binding(
+                Picker(AppLanguage.localized("Listening Mode"), selection: Binding(
                     get: { selectedTab },
                     set: { next in
                         guard !isLoading, !loadFailed, !cards.isEmpty,
@@ -372,11 +372,15 @@ struct ListeningSessionView: View {
             WordGameEngine.clozePromptAndAnswers(for: card, studyMode: $0)
         }
         let renderedPrompt = promptEvidence(card: card, clozeData: clozeData, step: step)
+        // A word-only prompt has no sentence tiles. Keep the user's tile
+        // preference for subsequent cloze cards, but admit text for this one.
+        let usesTiles = ListeningQuizDraft.effectiveUsesTiles(preference: useWordTiles, hasCloze: clozeData != nil)
         let renderedInput = renderedPrompt.map {
-            ListeningInputStamp(generation: inputGeneration, usesTiles: useWordTiles, prompt: $0)
+            ListeningInputStamp(generation: inputGeneration, usesTiles: usesTiles, prompt: $0)
         }
-        let renderedDraft = renderedInput.map {
-            ListeningQuizDraft(input: $0, answer: Array(typedAnswer.utf8), tileIndices: selectedTileIndices)
+        let oversizedAnswer = !WordGameTypingAdmission.fits(typedAnswer)
+        let renderedDraft = renderedInput.flatMap {
+            ListeningQuizDraft.capture(input: $0, answer: typedAnswer, tileIndices: selectedTileIndices)
         }
 
         VStack(spacing: 20) {
@@ -430,7 +434,7 @@ struct ListeningSessionView: View {
                     }
 
                     if let prompt = clozeData?.0 {
-                        Picker("Dictation Mode", selection: Binding(
+                        Picker(AppLanguage.localized("Dictation Mode"), selection: Binding(
                             get: { useWordTiles },
                             set: { next in
                                 guard allowsInput(renderedInput), next != useWordTiles else { return }
@@ -440,13 +444,13 @@ struct ListeningSessionView: View {
                                 selectedTileIndices = []
                             }
                         )) {
-                            Text("Fill Blank").tag(false)
-                            Text("Word Tiles").tag(true)
+                            Text(AppLanguage.localized("Fill Blank")).tag(false)
+                            Text(AppLanguage.localized("Word Tiles")).tag(true)
                         }
                         .pickerStyle(.segmented)
 
                         VStack(spacing: 12) {
-                            if useWordTiles {
+                            if usesTiles {
                                 let tokens = prompt.fullSentence.split(whereSeparator: { $0.isWhitespace }).map(String.init)
                                 let sortedIndices = tokens.indices.sorted { tokens[$0].lowercased() < tokens[$1].lowercased() }
                                 Text(selectedTileIndices.compactMap { tokens.indices.contains($0) ? tokens[$0] : nil }.joined(separator: " "))
@@ -511,17 +515,55 @@ struct ListeningSessionView: View {
                             }
                         }
 
-                        DisclosureGroup("Why did it sound like that?", isExpanded: $showConnectedNote) {
-                            Text("Natural English links words smoothly (consonant-to-vowel linking and unstressed function words like 'a/to/the/of'). Replay at 0.75× to isolate '\(prompt.target)'.")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .padding(.top, 4)
+                        // This note includes the exact missing target; showing
+                        // it before submission gives away the spelling.
+                        if isSubmitted, step?.identity.origin.mode.partner == .english {
+                            DisclosureGroup(AppLanguage.localized("Why did it sound like that?"), isExpanded: $showConnectedNote) {
+                                Text(AppLanguage.localized("Natural English links words smoothly (consonant-to-vowel linking and unstressed function words like 'a/to/the/of'). Replay at 0.75× to isolate '\(prompt.target)'."))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                    .padding(.top, 4)
+                            }
+                            .font(.caption.weight(.semibold))
                         }
-                        .font(.caption.weight(.semibold))
                     } else {
-                        Text(card.preview)
-                            .font(.title2.weight(.semibold))
-                            .multilineTextAlignment(.center)
+                        // A translation may repeat a loanword or the exact
+                        // spelling. A word-only dictation gets no answer text
+                        // until the learner has checked or skipped.
+                        if isSubmitted {
+                            Text(card.preview)
+                                .font(.title2.weight(.semibold))
+                                .multilineTextAlignment(.center)
+                        }
+                        // The existing word-audio fallback grades the spoken
+                        // headword. Offer its missing input, even if the prior
+                        // sentence card used the tile preference.
+                        NoSuggestionsTextField(placeholder: AppLanguage.localized("Type answer…"), text: Binding(
+                            get: { typedAnswer },
+                            set: { value in
+                                guard allowsInput(renderedInput), renderedInput?.usesTiles == false else { return }
+                                typedAnswer = value
+                            }
+                        ), isEnabled: !isSubmitted, returnKeyType: .done,
+                           font: .preferredFont(forTextStyle: .title3),
+                           textAlignment: .center, dismissOnReturn: true, allowEmptyReturn: true)
+                            .id(renderedInput?.generation)
+                            .disabled(isSubmitted)
+                        SpecialCharKeyboardBar(targetLanguage: card.language) { tok in
+                            if allowsInput(renderedInput), renderedInput?.usesTiles == false { typedAnswer.append(tok) }
+                        }
+                    }
+
+                    if oversizedAnswer && !isSubmitted {
+                        Text(AppLanguage.localized("Please check a shorter passage."))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Button(AppLanguage.localized("Clear")) {
+                            guard allowsInput(renderedInput) else { return }
+                            typedAnswer = ""
+                            selectedTileIndices = []
+                        }
+                        .buttonStyle(.adaptiveBordered)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -545,8 +587,9 @@ struct ListeningSessionView: View {
                             .foregroundStyle(AppTheme.textSecondary)
                             .multilineTextAlignment(.center)
                     }
-                    if !isCorrect, let target = clozeData?.0.target {
-                        Text("\(AppLanguage.localized("Answer")): \(target)")
+                    if !isCorrect {
+                        let answer = usesTiles ? clozeData?.0.fullSentence : clozeData?.0.target
+                        Text("\(AppLanguage.localized("Answer")): \(answer ?? card.headword)")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
@@ -574,7 +617,7 @@ struct ListeningSessionView: View {
                 .tint(gradedLocally && isCorrect ? .green : AppTheme.accent)
             } else {
                 HStack(spacing: 12) {
-                    Button("Skip") {
+                    Button(AppLanguage.localized("Skip")) {
                         guard allowsInput(renderedInput) else { return }
                         inputGeneration = UUID()
                         stopCurrentAudio()
@@ -594,7 +637,9 @@ struct ListeningSessionView: View {
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
                     .tint(AppTheme.accent)
-                    .disabled(quizAudioCompletedProof == nil || quizAudioCompletedProof != promptEvidence(card: card, clozeData: clozeData, step: step) || typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(renderedDraft == nil || quizAudioCompletedProof == nil ||
+                              quizAudioCompletedProof != renderedPrompt ||
+                              typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
@@ -663,7 +708,8 @@ struct ListeningSessionView: View {
               settings.plusActive, !isSubmitted, let card = currentCard else { return false }
         let clozeData = WordGameEngine.clozePromptAndAnswers(for: card, studyMode: rendered.prompt.step.identity.origin.mode)
         guard let currentPrompt = promptEvidence(card: card, clozeData: clozeData, step: currentStep) else { return false }
-        return rendered.matches(generation: inputGeneration, usesTiles: useWordTiles, prompt: currentPrompt)
+        let usesTiles = ListeningQuizDraft.effectiveUsesTiles(preference: useWordTiles, hasCloze: clozeData != nil)
+        return rendered.matches(generation: inputGeneration, usesTiles: usesTiles, prompt: currentPrompt)
     }
 
     private func checkQuizAnswer(card: WordCardCandidate, clozeData: (ClozePrompt, [String])?,
@@ -832,8 +878,19 @@ struct ListeningQuizDraft: Equatable {
     let answer: [UInt8]
     let tileIndices: [Int]
 
+    static func effectiveUsesTiles(preference: Bool, hasCloze: Bool) -> Bool {
+        preference && hasCloze
+    }
+
+    static func capture(input: ListeningInputStamp, answer: String, tileIndices: [Int]) -> Self? {
+        guard WordGameTypingAdmission.fits(answer) else { return nil }
+        return .init(input: input, answer: Array(answer.utf8), tileIndices: tileIndices)
+    }
+
     func matches(answer: String, tileIndices: [Int]) -> Bool {
-        self.answer == Array(answer.utf8) && self.tileIndices == tileIndices
+        guard self.answer.count <= WordGameTypingAdmission.maximumUTF8Bytes,
+              WordGameTypingAdmission.fits(answer) else { return false }
+        return self.answer == Array(answer.utf8) && self.tileIndices == tileIndices
     }
 }
 
