@@ -28,6 +28,8 @@ struct ListeningSessionView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var visit = ListeningVisitFence()
+    @State private var recovery = ListeningRouteRecoveryFence()
+    @State private var applicationActive = false
     @State private var audio = ListeningOwnedAudio()
     @State private var selectedTab: ListeningModeTab
 
@@ -57,18 +59,20 @@ struct ListeningSessionView: View {
         guard let repository, let mountedOrigin,
               let origin = WordGameLaunchOrigin.capture(settings: settings, context: modelContext, origin: mountedOrigin),
               mountedOrigin.profileID.utf8.elementsEqual(origin.owner.profileID.utf8),
-              settings.activeProfileId.utf8.elementsEqual(origin.owner.profileID.utf8) else { return nil }
+              settings.activeProfileId.utf8.elementsEqual(origin.owner.profileID.utf8),
+              settings.admitsMountedProfileAuthority(origin.owner) else { return nil }
         return .init(origin: origin, repositoryID: ObjectIdentifier(repository))
     }
 
     private var foreground: Bool {
-        scenePhase == .active && UIApplication.shared.applicationState == .active
+        scenePhase == .active && applicationActive && UIApplication.shared.applicationState == .active
     }
 
     private var currentStep: ListeningVisitFence.Step? { visit.step }
 
     private func allows(_ step: ListeningVisitFence.Step?) -> Bool {
-        visit.allows(step, observed: observedIdentity, foreground: foreground)
+        recovery.admits(observedIdentity) &&
+            visit.allows(step, observed: observedIdentity, foreground: foreground)
     }
 
     private var currentCard: WordCardCandidate? {
@@ -83,7 +87,8 @@ struct ListeningSessionView: View {
                 Picker("Listening Mode", selection: Binding(
                     get: { selectedTab },
                     set: { next in
-                        guard !isLoading, allows(renderedStep), next != selectedTab else { return }
+                        guard !isLoading, !loadFailed, !cards.isEmpty,
+                              allows(renderedStep), next != selectedTab else { return }
                         stopCurrentAudio()
                         visit.advance()
                         selectedTab = next
@@ -95,15 +100,15 @@ struct ListeningSessionView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .disabled(isLoading || !allows(renderedStep))
+                .disabled(isLoading || loadFailed || cards.isEmpty || !allows(renderedStep))
 
                 if !allows(renderedStep) {
-                    ContentUnavailableView(AppLanguage.localized("Saved data unavailable"), systemImage: "headphones")
+                    unavailableListening(AppLanguage.localized("Saved data unavailable"))
                 } else if isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if loadFailed {
-                    ContentUnavailableView(AppLanguage.localized("Could not load this practice round"), systemImage: "headphones")
+                    unavailableListening(AppLanguage.localized("Could not load this practice round"))
                 } else if let card = currentCard {
                     if selectedTab == .fillInBlank {
                         if settings.plusActive {
@@ -115,7 +120,7 @@ struct ListeningSessionView: View {
                         manualListeningView(card: card)
                     }
                 } else {
-                    ContentUnavailableView(AppLanguage.localized("No words ready"), systemImage: "headphones")
+                    unavailableListening(AppLanguage.localized("No words ready"))
                 }
             }
             .padding(24)
@@ -132,9 +137,12 @@ struct ListeningSessionView: View {
             }
         }
         .onAppear {
-            guard visit.step == nil else { return }
+            applicationActive = UIApplication.shared.applicationState == .active
+            guard !recovery.hasMounted else { return }
+            guard recovery.mount(observedIdentity) else { isLoading = false; return }
             guard visit.begin(observed: observedIdentity, foreground: foreground) != nil else {
                 isLoading = false
+                recovery.markUnavailable(observedIdentity)
                 return
             }
             isLoading = true
@@ -152,18 +160,24 @@ struct ListeningSessionView: View {
                 loadFailed = true
             }
             isLoading = false
+            if loadFailed || cards.isEmpty { recovery.markUnavailable(observedIdentity) }
             // Loading or advancing a card never starts audio. Every clip
             // needs an explicit foreground tap in the currently mounted step.
             visit.advance()
         }
-        .onChange(of: observedIdentity) { _, _ in
-            if !allows(currentStep) { retireVisit() }
+        .onChange(of: observedIdentity) { _, owner in
+            guard recovery.hasMounted else { return }
+            if !recovery.observe(owner) { retireVisit() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { retireVisit() }
+            if phase != .active { retireVisit(recoverable: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            retireVisit()
+            applicationActive = false
+            retireVisit(recoverable: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            applicationActive = true
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in
             guard allows(currentStep), audioStatus == .playing || audioStatus == .preparing else { return }
@@ -179,13 +193,54 @@ struct ListeningSessionView: View {
         .onDisappear { retireVisit() }
     }
 
-    private func retireVisit() {
+    private func retireVisit(recoverable: Bool = false) {
+        if recoverable {
+            guard recovery.hasMounted else { return }
+            recovery.markUnavailable(observedIdentity)
+        } else {
+            recovery.close()
+        }
         guard visit.retire() else { return }
         stopCurrentAudio()
         cards = []
         isLoading = false
         currentIndex = 0
         resetQuiz()
+    }
+
+    private func unavailableListening(_ message: String) -> some View {
+        let renderedTicket = recovery.ticket
+        let renderedTab = selectedTab
+        return VStack(spacing: 12) {
+            ContentUnavailableView(message, systemImage: "headphones")
+            if let renderedTicket, foreground, recovery.admits(observedIdentity), !isLoading {
+                Button(AppLanguage.localized("Retry")) {
+                    reopenListening(ticket: renderedTicket, tab: renderedTab)
+                }
+                .buttonStyle(.adaptiveBorderedProminent)
+            }
+        }
+    }
+
+    private func reopenListening(ticket: UUID, tab: ListeningModeTab) {
+        guard !isLoading, selectedTab == tab,
+              recovery.consume(ticket, observed: observedIdentity, foreground: foreground) else { return }
+        // Retire the old instance; never allow it to bind again. Clear all
+        // local quiz/audio state before creating a new foreground visit.
+        _ = visit.retire()
+        stopCurrentAudio()
+        cards = []
+        currentIndex = 0
+        loadFailed = false
+        resetQuiz()
+        let fresh = ListeningVisitFence()
+        guard let observed = observedIdentity, recovery.admits(observed),
+              fresh.begin(observed: observed, foreground: foreground) != nil else {
+            recovery.close()
+            return
+        }
+        isLoading = true
+        visit = fresh
     }
 
     private func resetQuiz() {
@@ -649,6 +704,54 @@ struct ListeningVisitIdentity: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.repositoryID == rhs.repositoryID && lhs.origin == rhs.origin
             && lhs.origin.owner.profileID.utf8.elementsEqual(rhs.origin.owner.profileID.utf8)
+    }
+}
+
+/// One route owns any explicit recovery tickets. A true owner change/loss
+/// permanently closes the route, even if the original learner returns later.
+@MainActor
+@Observable
+final class ListeningRouteRecoveryFence {
+    private(set) var hasMounted = false
+    private(set) var ticket: UUID?
+    private var original: ListeningVisitIdentity?
+    private var closed = false
+
+    func mount(_ observed: ListeningVisitIdentity?) -> Bool {
+        guard !hasMounted, !closed else { return false }
+        hasMounted = true
+        guard let observed else { close(); return false }
+        original = observed
+        return true
+    }
+
+    func admits(_ observed: ListeningVisitIdentity?) -> Bool {
+        guard hasMounted, !closed, let original, let observed else { return false }
+        return original == observed
+    }
+
+    @discardableResult
+    func observe(_ observed: ListeningVisitIdentity?) -> Bool {
+        guard hasMounted else { return false }
+        guard admits(observed) else { close(); return false }
+        return true
+    }
+
+    func markUnavailable(_ observed: ListeningVisitIdentity?) {
+        guard observe(observed), ticket == nil else { return }
+        ticket = UUID()
+    }
+
+    func consume(_ candidate: UUID, observed: ListeningVisitIdentity?, foreground: Bool) -> Bool {
+        guard observe(observed), foreground, ticket == candidate else { return false }
+        ticket = nil
+        return true
+    }
+
+    func close() {
+        closed = true
+        ticket = nil
+        original = nil
     }
 }
 
