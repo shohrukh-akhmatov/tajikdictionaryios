@@ -417,7 +417,7 @@ private struct GrammarTopicLessonRoute: View {
                         AppCard {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(AppLanguage.localized("Guided Discovery")).font(.headline)
-                                if canAct(scope) {
+                                if lookupHandler(scope) != nil {
                                     Text(AppLanguage.localized("Tip: Tap a word below for an instant dictionary lookup."))
                                         .font(.caption)
                                         .foregroundStyle(AppTheme.accent)
