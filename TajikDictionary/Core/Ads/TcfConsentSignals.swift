@@ -8,6 +8,7 @@ struct TcfConsentSignals: Sendable, Equatable {
     var gdprApplies: Int?
     var purposeConsents: String?
     var additionalConsent: String?
+    var hasGppSignal: Bool = false
 
     /// Yandex's Google Additional Consent ID (not an IAB GVL vendor ID).
     static let yandexAdditionalConsentId = 1033
@@ -26,11 +27,29 @@ struct TcfConsentSignals: Sendable, Equatable {
         } else {
             gdpr = -1
         }
+        let hasGpp = Self.hasStoredSignal(defaults.object(forKey: "IABGPP_HDR_GppString")) ||
+            Self.hasStoredSignal(defaults.object(forKey: "IABGPP_GppSID"))
         return TcfConsentSignals(
             gdprApplies: gdpr,
             purposeConsents: defaults.object(forKey: "IABTCF_PurposeConsents") as? String,
-            additionalConsent: defaults.object(forKey: "IABTCF_AddtlConsent") as? String
+            additionalConsent: defaults.object(forKey: "IABTCF_AddtlConsent") as? String,
+            hasGppSignal: hasGpp
         )
+    }
+
+    private static func hasStoredSignal(_ raw: Any?) -> Bool {
+        guard let raw else { return false }
+        if let string = raw as? String {
+            return !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return true // Non-string stored under a GPP key is malformed: fail closed.
+    }
+
+    private func isUnrestrictedOutsideGdpr(
+        consentNotRequired: Bool,
+        privacyOptionsNotRequired: Bool
+    ) -> Bool {
+        consentNotRequired || (gdprApplies == 0 && privacyOptionsNotRequired && !hasGppSignal)
     }
 
     /// TCF purpose 1: store and/or access information on a device.
@@ -44,16 +63,32 @@ struct TcfConsentSignals: Sendable, Equatable {
     }
 
     /// Yandex may use personal data: storage, plus Yandex in Google's Additional Consent list when GDPR applies.
-    func allowsYandex(consentNotRequired: Bool) -> Bool {
+    func allowsYandex(
+        consentNotRequired: Bool,
+        privacyOptionsNotRequired: Bool = false
+    ) -> Bool {
         guard allowsStorage(consentNotRequired: consentNotRequired) else { return false }
-        guard gdprApplies == 1 else { return consentNotRequired }
+        guard gdprApplies == 1 else {
+            return isUnrestrictedOutsideGdpr(
+                consentNotRequired: consentNotRequired,
+                privacyOptionsNotRequired: privacyOptionsNotRequired
+            )
+        }
         return hasAdditionalConsent(for: Self.yandexAdditionalConsentId)
     }
 
     /// TCF purposes 3 and 4 require storage as well; otherwise keep personalization off.
-    func allowsPersonalization(consentNotRequired: Bool) -> Bool {
+    func allowsPersonalization(
+        consentNotRequired: Bool,
+        privacyOptionsNotRequired: Bool = false
+    ) -> Bool {
         guard allowsStorage(consentNotRequired: consentNotRequired) else { return false }
-        guard gdprApplies == 1 else { return consentNotRequired }
+        guard gdprApplies == 1 else {
+            return isUnrestrictedOutsideGdpr(
+                consentNotRequired: consentNotRequired,
+                privacyOptionsNotRequired: privacyOptionsNotRequired
+            )
+        }
         return hasConsent(for: 3) && hasConsent(for: 4)
     }
 

@@ -51,6 +51,10 @@ enum ConsentManager {
         ConsentInformation.shared.privacyOptionsRequirementStatus == .required
     }
 
+    static var isPrivacyOptionsNotRequired: Bool {
+        ConsentInformation.shared.privacyOptionsRequirementStatus == .notRequired
+    }
+
     enum PrivacyManagementResult: Equatable {
         case presented, notRequired, unavailable
     }

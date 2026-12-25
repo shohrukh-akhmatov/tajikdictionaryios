@@ -199,13 +199,60 @@ final class TcfConsentSignalsTests: XCTestCase {
         XCTAssertTrue(signals.allowsStorage(consentNotRequired: false))
         XCTAssertFalse(signals.allowsYandex(consentNotRequired: false))
         XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: false))
+        XCTAssertFalse(signals.allowsYandex(consentNotRequired: false, privacyOptionsNotRequired: false))
+        XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: false, privacyOptionsNotRequired: false))
+        XCTAssertTrue(signals.allowsYandex(consentNotRequired: false, privacyOptionsNotRequired: true))
+        XCTAssertTrue(signals.allowsPersonalization(consentNotRequired: false, privacyOptionsNotRequired: true))
+        XCTAssertTrue(AdsManager.mayRequestTrackingAuthorization(
+            signals: signals,
+            consentNotRequired: false,
+            privacyOptionsNotRequired: true
+        ))
+    }
+
+    func testOutsideGdprWithGppSignalFailsClosed() throws {
+        let suite = "TcfGppSignalTest-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(0, forKey: "IABTCF_gdprApplies")
+
+        for (key, value) in [
+            ("IABGPP_HDR_GppString", "DBABMA~CPXxRfA"),
+            ("IABGPP_HDR_GppString", 123),
+            ("IABGPP_GppSID", "7"),
+            ("IABGPP_GppSID", true),
+        ] as [(String, Any)] {
+            defaults.removeObject(forKey: "IABGPP_HDR_GppString")
+            defaults.removeObject(forKey: "IABGPP_GppSID")
+            defaults.set(value, forKey: key)
+            let signals = TcfConsentSignals.from(defaults)
+            XCTAssertTrue(signals.hasGppSignal)
+            XCTAssertFalse(signals.allowsYandex(consentNotRequired: false, privacyOptionsNotRequired: true))
+            XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: false, privacyOptionsNotRequired: true))
+            XCTAssertFalse(AdsManager.mayRequestTrackingAuthorization(
+                signals: signals,
+                consentNotRequired: false,
+                privacyOptionsNotRequired: true
+            ))
+        }
+
+        defaults.removeObject(forKey: "IABGPP_HDR_GppString")
+        defaults.removeObject(forKey: "IABGPP_GppSID")
+        defaults.set("   ", forKey: "IABGPP_HDR_GppString")
+        let blankGpp = TcfConsentSignals.from(defaults)
+        XCTAssertFalse(blankGpp.hasGppSignal)
+        XCTAssertTrue(blankGpp.allowsYandex(consentNotRequired: false, privacyOptionsNotRequired: true))
+        XCTAssertTrue(blankGpp.allowsPersonalization(consentNotRequired: false, privacyOptionsNotRequired: true))
     }
 
     func testUnknownGdprFollowsUmpStatus() {
         let signals = TcfConsentSignals(gdprApplies: nil, purposeConsents: nil, additionalConsent: nil)
         XCTAssertFalse(signals.allowsYandex(consentNotRequired: false))
+        XCTAssertFalse(signals.allowsYandex(consentNotRequired: false, privacyOptionsNotRequired: true))
+        XCTAssertFalse(signals.allowsStorage(consentNotRequired: false))
         XCTAssertTrue(signals.allowsYandex(consentNotRequired: true))
         XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: false))
+        XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: false, privacyOptionsNotRequired: true))
         XCTAssertTrue(signals.allowsPersonalization(consentNotRequired: true))
     }
 
@@ -616,6 +663,17 @@ final class BannerPlacementPolicyTests: XCTestCase {
         XCTAssertEqual(BannerMountWidth.measured(-1), 0)
         XCTAssertEqual(BannerMountWidth.measured(CGFloat(Int.max)), 0)
         XCTAssertEqual(BannerMountWidth.measured(300.9), 300)
+    }
+
+    func testBannerViewportProximityDefersBelowFoldAndAdmitsNonScrollViewOrNearFold() {
+        XCTAssertTrue(BannerViewportProximity.isNearViewport(minY: 5000, viewportHeight: nil))
+        XCTAssertTrue(BannerViewportProximity.isNearViewport(minY: 5000, viewportHeight: 0))
+        XCTAssertTrue(BannerViewportProximity.isNearViewport(minY: 5000, viewportHeight: .nan))
+        XCTAssertTrue(BannerViewportProximity.isNearViewport(minY: 300, viewportHeight: 800))
+        XCTAssertTrue(BannerViewportProximity.isNearViewport(minY: 960, viewportHeight: 800))
+        XCTAssertFalse(BannerViewportProximity.isNearViewport(minY: 961, viewportHeight: 800))
+        XCTAssertFalse(BannerViewportProximity.isNearViewport(minY: .nan, viewportHeight: 800))
+        XCTAssertFalse(BannerViewportProximity.isNearViewport(minY: .infinity, viewportHeight: 800))
     }
 
     func testInlineNativeLegRejectsOldWidthResetAndProviderCallbacks() {

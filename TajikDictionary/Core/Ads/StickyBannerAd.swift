@@ -54,11 +54,12 @@ struct InlineBannerAd: View {
     @State private var keyboardVisible = false
     @State private var visit: UUID?
     @State private var startupWidth: CGFloat = 0
+    @State private var reachedViewport = false
     @State private var lastStartupKey: InlineBannerStartupKey?
 
     @MainActor
     private var eligibleBrowse: Bool {
-        guard AdConfig.canLoadBanners, visit != nil, !keyboardVisible, scenePhase == .active,
+        guard AdConfig.canLoadBanners, visit != nil, reachedViewport, !keyboardVisible, scenePhase == .active,
               UIApplication.shared.applicationState == .active,
               scope?.allows(placement) == true, admitted(),
               let settings, !settings.activeProfile.isChild, !settings.adsRemovedEffective,
@@ -111,8 +112,21 @@ struct InlineBannerAd: View {
             }
         }
         .onAppear { if visit == nil { visit = UUID(); lastStartupKey = nil } }
-        .onDisappear { visit = nil; lastStartupKey = nil; startupWidth = 0 }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { startupWidth = $0 }
+        .onDisappear { visit = nil; lastStartupKey = nil; startupWidth = 0; reachedViewport = false }
+        .onGeometryChange(for: InlineBannerGeometry.self) { proxy in
+            let scrollBounds = proxy.bounds(of: .scrollView)
+            let minY = proxy.frame(in: .scrollView).minY
+            return InlineBannerGeometry(
+                width: proxy.size.width,
+                nearViewport: BannerViewportProximity.isNearViewport(
+                    minY: minY,
+                    viewportHeight: scrollBounds?.height
+                )
+            )
+        } action: { geometry in
+            startupWidth = geometry.width
+            if geometry.nearViewport { reachedViewport = true }
+        }
         .onChange(of: canStartFromLeaf) { _, eligible in
             if !eligible { lastStartupKey = nil }
         }
@@ -134,6 +148,21 @@ struct InlineBannerAd: View {
             keyboardVisible = false
         }
     }
+}
+
+struct BannerViewportProximity {
+    static let preloadMargin: CGFloat = 160
+
+    static func isNearViewport(minY: CGFloat, viewportHeight: CGFloat?) -> Bool {
+        guard let viewportHeight, viewportHeight.isFinite, viewportHeight > 0 else { return true }
+        guard minY.isFinite else { return false }
+        return minY <= viewportHeight + preloadMargin
+    }
+}
+
+private struct InlineBannerGeometry: Equatable {
+    let width: CGFloat
+    let nearViewport: Bool
 }
 
 private struct InlineBannerStartupKey: Hashable {

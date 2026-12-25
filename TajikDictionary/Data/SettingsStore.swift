@@ -2580,7 +2580,7 @@ final class SettingsStore {
         }
         let after = qualifiedStoreRegistrationObservation()
         guard before.rawProfiles == after.rawProfiles,
-              before.rawActiveID.map { Array($0.utf8) } == after.rawActiveID.map { Array($0.utf8) },
+              before.rawActiveID.map({ Array($0.utf8) }) == after.rawActiveID.map({ Array($0.utf8) }),
               activeID.utf8.elementsEqual(after.observedActiveID.utf8), before.activation == after.activation,
               entries.count == exportedProfiles.count else { throw CocoaError(.fileWriteUnknown) }
         return try FavoritesBackup.encodeProfiles(profiles: entries, activeProfileId: activeID)
