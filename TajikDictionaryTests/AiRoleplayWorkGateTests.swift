@@ -88,4 +88,24 @@ final class AiRoleplayWorkGateTests: XCTestCase {
         XCTAssertNil(gate.active)
         XCTAssertNil(gate.draining)
     }
+    func testOversizedInputKeepsDraftOutsideWorkerAndCannotBegin() throws {
+        XCTAssertTrue(AiExplainInputBudget.permits(String(repeating: "é", count: 2000)))
+        let oversized = String(repeating: "é", count: 2001)
+        XCTAssertFalse(AiExplainInputBudget.permits(oversized))
+        XCTAssertNil(AiExplainInputBudget.admittedBytes(oversized))
+        XCTAssertFalse(AiExplainInputBudget.exactAdmittedMatch(oversized, oversized))
+        XCTAssertTrue(AiExplainInputBudget.exactAdmittedMatch("word", "word"))
+        let original = snapshot()
+        let blocked = AiRoleplaySnapshot(access: original.access, visit: original.visit,
+            scenario: original.scenario, completedTurn: original.completedTurn,
+            draftRevision: UUID(), draftBytes: [], draftTooLarge: true)
+        var gate = AiRoleplayWorkGate()
+        XCTAssertNil(gate.begin(blocked))
+        XCTAssertNil(gate.draining)
+        let shortened = snapshot(revision: UUID(), draft: "short reply")
+        let work = try XCTUnwrap(gate.begin(shortened))
+        XCTAssertEqual(gate.finish(work, current: blocked, cancelled: false), .rejected)
+        XCTAssertNil(gate.draining)
+    }
+
 }

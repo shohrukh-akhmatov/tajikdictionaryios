@@ -61,6 +61,22 @@ struct AiRoleplayAccess: Equatable {
     let entitlementActivation: UUID
 }
 
+enum AiExplainInputBudget {
+    static let maximumBytes = 4_000
+
+    static func permits(_ text: String) -> Bool {
+        text.utf8.prefix(maximumBytes + 1).count <= maximumBytes
+    }
+
+    static func exactAdmittedMatch(_ lhs: String, _ rhs: String) -> Bool {
+        permits(lhs) && permits(rhs) && lhs.utf8.elementsEqual(rhs.utf8)
+    }
+
+    static func admittedBytes(_ text: String) -> [UInt8]? {
+        permits(text) ? Array(text.utf8) : nil
+    }
+}
+
 struct AiRoleplaySnapshot: Equatable {
     let access: AiRoleplayAccess
     let visit: UUID
@@ -68,6 +84,18 @@ struct AiRoleplaySnapshot: Equatable {
     let completedTurn: Int
     let draftRevision: UUID
     let draftBytes: [UInt8]
+    let draftTooLarge: Bool
+
+    init(access: AiRoleplayAccess, visit: UUID, scenario: String, completedTurn: Int,
+         draftRevision: UUID, draftBytes: [UInt8], draftTooLarge: Bool = false) {
+        self.access = access
+        self.visit = visit
+        self.scenario = scenario
+        self.completedTurn = completedTurn
+        self.draftRevision = draftRevision
+        self.draftBytes = draftBytes
+        self.draftTooLarge = draftTooLarge
+    }
 }
 
 struct AiRoleplayRequest: Equatable {
@@ -86,7 +114,8 @@ struct AiRoleplayWorkGate {
     private(set) var draining: UUID?
 
     mutating func begin(_ snapshot: AiRoleplaySnapshot) -> AiRoleplayRequest? {
-        guard active == nil, draining == nil else { return nil }
+        guard active == nil, draining == nil, !snapshot.draftTooLarge,
+              snapshot.draftBytes.count <= AiExplainInputBudget.maximumBytes else { return nil }
         let request = AiRoleplayRequest(snapshot: snapshot)
         active = request
         draining = request.id
@@ -185,7 +214,7 @@ struct AiExplainSheet: View {
             }
         }
         .task(id: detail.entry.id) {
-            await runQuery("explain")
+            runQuery("explain")
         }
         .onAppear {
             guard reportVisit == nil else { return }
@@ -239,7 +268,7 @@ struct AiExplainSheet: View {
                 response = nil
                 unavailableNotice = nil
                 if next == "explain" {
-                    Task { await runQuery("explain") }
+                    runQuery("explain")
                 } else if next == "roleplay" {
                     resumeRoleplay()
                 }
@@ -301,7 +330,11 @@ struct AiExplainSheet: View {
                         }
                     }
                     .buttonStyle(.adaptiveBorderedProminent)
-                    .disabled(roleplayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || roleplayWork.draining != nil)
+                    .disabled(rendered.draftTooLarge || roleplayInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || roleplayWork.draining != nil)
+                }
+                if rendered.draftTooLarge {
+                    Text(AppLanguage.localized("Please check a shorter passage."))
+                        .font(.caption).foregroundStyle(AppTheme.textSecondary)
                 }
             }
         } else if selectedAction == "roleplay" {
@@ -314,13 +347,26 @@ struct AiExplainSheet: View {
     private var inputSection: some View {
         if selectedAction == "compare" {
             HStack {
-                TextField("Compare \"\(detail.entry.headword)\" with...", text: $compareWith)
+                TextField("Compare \"\(detail.entry.headword)\" with...", text: Binding(
+                    get: { compareWith },
+                    set: { value in
+                        guard !AiExplainInputBudget.exactAdmittedMatch(compareWith, value) else { return }
+                        compareWith = value
+                        response = nil
+                        unavailableNotice = nil
+                    }
+                ))
                     .textFieldStyle(.roundedBorder)
                 Button("Go") {
-                    Task { await runQuery("compare") }
+                    runQuery("compare")
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
-                .disabled(compareWith.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
+                .disabled(!AiExplainInputBudget.permits(compareWith) ||
+                          compareWith.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
+            }
+            if !AiExplainInputBudget.permits(compareWith) {
+                Text(AppLanguage.localized("Please check a shorter passage."))
+                    .font(.caption).foregroundStyle(AppTheme.textSecondary)
             }
         } else if selectedAction == "correct" {
             SentenceCheckView(word: detail.entry.language == .english ? detail.entry.headword : nil)
@@ -389,8 +435,9 @@ struct AiExplainSheet: View {
         guard selectedAction == "roleplay", reportForeground,
               let access = roleplayAccess, access == currentRoleplayAccess,
               let visit = roleplayVisit else { return nil }
+        let admitted = AiExplainInputBudget.admittedBytes(roleplayInput)
         return .init(access: access, visit: visit, scenario: scenario, completedTurn: turnIndex,
-                     draftRevision: roleplayDraftRevision, draftBytes: Array(roleplayInput.utf8))
+                     draftRevision: roleplayDraftRevision, draftBytes: admitted ?? [], draftTooLarge: admitted == nil)
     }
 
     /// Repeated keystrokes from the same text field are valid before a
@@ -464,7 +511,7 @@ struct AiExplainSheet: View {
 
     private func editRoleplayDraft(_ value: String, rendered: AiRoleplaySnapshot) {
         guard roleplayControlsAreCurrent(rendered),
-              !roleplayInput.utf8.elementsEqual(value.utf8) else { return }
+              !AiExplainInputBudget.exactAdmittedMatch(roleplayInput, value) else { return }
         // Exact draft ABA is retired synchronously, not by a deferred observer.
         roleplayDraftRevision = UUID()
         cancelRoleplayRequest()
@@ -473,7 +520,9 @@ struct AiExplainSheet: View {
 
     private func sendRoleplayReply(_ rendered: AiRoleplaySnapshot) {
         guard currentRoleplaySnapshot == rendered,
-              !isLoading, rendered.completedTurn < Int.max else { return }
+              !isLoading, !rendered.draftTooLarge,
+              rendered.draftBytes.count <= AiExplainInputBudget.maximumBytes,
+              rendered.completedTurn < Int.max else { return }
         let submitted = String(decoding: rendered.draftBytes, as: UTF8.self)
         guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let request = roleplayWork.begin(rendered) else { return }
@@ -521,8 +570,12 @@ struct AiExplainSheet: View {
     }
 
     @MainActor
-    private func runQuery(_ action: String) async {
+    private func runQuery(_ action: String) {
         guard action == selectedAction, action == "explain" || action == "compare" else { return }
+        if action == "compare" {
+            guard AiExplainInputBudget.permits(compareWith),
+                  !compareWith.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        }
         unavailableNotice = nil
         let goal = learnerGoal
         if action == "explain" || action == "compare" {
