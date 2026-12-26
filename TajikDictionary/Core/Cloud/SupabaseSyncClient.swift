@@ -779,6 +779,34 @@ actor SupabaseSyncClient {
         var revision: Int = 0
         var lexiconVersion: String = ""
         var champWeek: String? = nil
+
+        var hasValidChessBanks: Bool {
+            guard timerPolicy == "chess_45s",
+                  (0...45_000).contains(p1BankMs), (0...45_000).contains(p2BankMs),
+                  ["waiting", "active", "finished", "voided"].contains(status),
+                  turnDeadlineEpoch.map({ $0.isFinite && $0 >= 0 && $0 <= 9_007_199_254_740.991 }) ?? true
+            else { return false }
+            if status == "waiting" { return p1BankMs == 45_000 && p2BankMs == 45_000 }
+            if status == "active" {
+                return p1BankMs > 0 && p2BankMs > 0 && currentTurnPlayer != nil &&
+                    (currentTurnPlayer == player1Id || currentTurnPlayer == player2Id) &&
+                    (turnDeadlineEpoch.map { $0.isFinite && $0 > 0 } ?? false)
+            }
+            return true
+        }
+
+        /// Display only. The server remains the authority for expiry; local
+        /// wall time cannot grow the active bank or change the inactive bank.
+        func chessRemainingMs(nowEpoch: TimeInterval) -> (p1: Int, p2: Int) {
+            guard hasValidChessBanks, status == "active", nowEpoch.isFinite,
+                  let deadline = turnDeadlineEpoch else { return (p1BankMs, p2BankMs) }
+            func residual(_ bank: Int) -> Int {
+                Int(min(Double(bank), max(0, ceil((deadline - nowEpoch) * 1000))))
+            }
+            if currentTurnPlayer == player1Id { return (residual(p1BankMs), p2BankMs) }
+            if currentTurnPlayer == player2Id { return (p1BankMs, residual(p2BankMs)) }
+            return (p1BankMs, p2BankMs)
+        }
     }
 
     struct RemoteDuelMove: Sendable, Identifiable {
@@ -840,8 +868,29 @@ actor SupabaseSyncClient {
         let id = rawId.isEmpty ? fallbackId : rawId
         guard !id.isEmpty else { return nil }
 
+        let policy = (o["tp"] as? String) ?? (o["timer_policy"] as? String) ?? "per_turn_45s"
+        let status = (o["st"] as? String) ?? (o["status"] as? String) ?? "waiting"
+        let chess = policy == "chess_45s"
+        func exactInteger(_ value: Any?, maximum: Int64) -> Int64? {
+            guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+            let raw = n.doubleValue
+            guard raw.isFinite, raw >= 0, raw <= Double(maximum),
+                  raw.rounded(.towardZero) == raw else { return nil }
+            return Int64(raw)
+        }
+        let chessP1 = chess ? exactInteger(o["b1"], maximum: 45_000) : nil
+        let chessP2 = chess ? exactInteger(o["b2"], maximum: 45_000) : nil
+        let chessDeadline = chess ? exactInteger(o["dl"], maximum: 9_007_199_254_740_991) : nil
+        if chess {
+            guard o["tp"] as? String == "chess_45s", chessP1 != nil, chessP2 != nil,
+                  o["dl"] == nil || chessDeadline != nil,
+                  status != "active" || (chessDeadline ?? 0) > 0 else { return nil }
+        }
+
         let deadlineEpoch: TimeInterval?
-        if let dlMs = (o["dl"] as? NSNumber)?.doubleValue, dlMs > 0 {
+        if chess {
+            deadlineEpoch = chessDeadline.flatMap { $0 > 0 ? Double($0) / 1000 : nil }
+        } else if let dlMs = (o["dl"] as? NSNumber)?.doubleValue, dlMs > 0 {
             deadlineEpoch = dlMs / 1000.0
         } else if let iso = o["turn_deadline_at"] as? String, !iso.isEmpty {
             let fmt = ISO8601DateFormatter()
@@ -856,22 +905,22 @@ actor SupabaseSyncClient {
             deadlineEpoch = nil
         }
 
-        return RemoteDuelMatch(
+        let match = RemoteDuelMatch(
             id: id,
             language: (o["l"] as? String) ?? (o["language"] as? String) ?? "en",
             mode: (o["mode"] as? String) ?? "ranked_classic",
-            timerPolicy: (o["tp"] as? String) ?? (o["timer_policy"] as? String) ?? "per_turn_45s",
+            timerPolicy: policy,
             matchFormat: (o["f"] as? String) ?? (o["match_format"] as? String) ?? "classic",
             topicFilter: (o["topic_filter"] as? String) ?? "",
             player1Id: (o["p1"] as? String) ?? (o["player1_id"] as? String) ?? "",
             player2Id: (o["p2"] as? String) ?? (o["player2_id"] as? String),
-            status: (o["st"] as? String) ?? (o["status"] as? String) ?? "waiting",
+            status: status,
             currentTurnPlayer: (o["turn"] as? String) ?? (o["current_turn_player"] as? String),
             requiredLetter: (o["req"] as? String) ?? (o["required_letter"] as? String) ?? "a",
             turnSeq: (o["seq"] as? Int) ?? (o["turn_seq"] as? Int) ?? 0,
             turnDeadlineEpoch: deadlineEpoch,
-            p1BankMs: (o["p1_bank_ms"] as? Int) ?? 180_000,
-            p2BankMs: (o["p2_bank_ms"] as? Int) ?? 180_000,
+            p1BankMs: chess ? Int(chessP1 ?? 0) : ((o["p1_bank_ms"] as? Int) ?? 180_000),
+            p2BankMs: chess ? Int(chessP2 ?? 0) : ((o["p2_bank_ms"] as? Int) ?? 180_000),
             p1Lives: (o["l1"] as? Int) ?? (o["p1_lives"] as? Int) ?? 3,
             p2Lives: (o["l2"] as? Int) ?? (o["p2_lives"] as? Int) ?? 3,
             minWordLength: (o["minL"] as? Int) ?? (o["min_word_length"] as? Int) ?? 2,
@@ -885,6 +934,7 @@ actor SupabaseSyncClient {
             lexiconVersion: (o["lv"] as? String) ?? (o["lexiconVersion"] as? String) ?? "",
             champWeek: o["champWeek"] as? String
         )
+        return !chess || match.hasValidChessBanks ? match : nil
     }
 
     nonisolated static func parseCompactLastMove(match: RemoteDuelMatch, last: [String: Any]?) -> RemoteDuelMove? {
@@ -953,7 +1003,7 @@ actor SupabaseSyncClient {
         secretToken: String,
         action: String,
         language: String = "en",
-        timerPolicy: String = "per_turn_45s",
+        timerPolicy: String = "chess_45s",
         matchFormat: String = "escalating",
         topicFilter: String = "",
         code: String? = nil,
@@ -1201,7 +1251,7 @@ actor SupabaseSyncClient {
         return (o["ok"] as? Bool) ?? false
     }
 
-    func duelRematchAccept(prevMatchId: String, language: String = "en", timerPolicy: String = "per_turn_45s") async -> RemoteDuelMatch? {
+    func duelRematchAccept(prevMatchId: String, language: String = "en", timerPolicy: String = "chess_45s") async -> RemoteDuelMatch? {
         guard permitsPrivateCallable(admission: nil) else { return nil }
         let fbBody: [String: Any] = ["matchId": prevMatchId, "language": language, "timerPolicy": timerPolicy]
         guard let data = await postFirebaseFunction(name: "duelRematchAccept", body: fbBody),
@@ -1490,7 +1540,7 @@ actor SupabaseSyncClient {
         secretToken: String,
         targetUid: String,
         language: String = "en",
-        timerPolicy: String = "per_turn_45s"
+        timerPolicy: String = "chess_45s"
     ) async -> Bool {
         guard permitsPrivateCallable(admission: nil) else { return false }
         let body: [String: Any] = [

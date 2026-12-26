@@ -18,7 +18,7 @@ final class RankedQueueWireTests: XCTestCase {
     }
 
     private func key(language: String = "en", topic: String = "", champ: Bool = false,
-                     timer: String = "per_turn_30s") -> RankedQueueKey {
+                     timer: String = "chess_45s") -> RankedQueueKey {
         .init(generation: UUID(), language: language, timerPolicy: timer,
               matchFormat: "classic", topicFilter: topic, championship: champ)
     }
@@ -64,11 +64,12 @@ final class RankedQueueWireTests: XCTestCase {
         XCTAssertEqual(Set(body.keys), ["action", "installId", "opId", "language", "timerPolicy", "matchFormat", "championship"])
         XCTAssertEqual(body["opId"] as? String, local.generation.uuidString.lowercased())
         XCTAssertEqual(body["matchFormat"] as? String, "classic")
-        XCTAssertEqual(body["timerPolicy"] as? String, "per_turn_30s")
+        XCTAssertEqual(body["timerPolicy"] as? String, "chess_45s")
         XCTAssertNil(body["ticketGeneration"])
         XCTAssertNil(RankedQueueWire.enqueue(key(language: "ru"), installID: "registered-install"))
         XCTAssertNil(RankedQueueWire.enqueue(key(topic: "unknown"), installID: "registered-install"))
         XCTAssertNil(RankedQueueWire.enqueue(key(champ: true), installID: "registered-install"))
+        XCTAssertNil(RankedQueueWire.enqueue(key(timer: "per_turn_30s"), installID: "registered-install"))
         XCTAssertNil(RankedQueueWire.enqueue(key(timer: "per_turn_45s"), installID: "registered-install"))
         XCTAssertNil(RankedQueueWire.enqueue(key(timer: "per_turn_60s"), installID: "registered-install"))
         XCTAssertNil(RankedQueueWire.enqueue(local, installID: "__internal__"))

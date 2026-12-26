@@ -41,8 +41,8 @@ enum RankedQueueWire {
     }
 
     static func validKey(_ key: RankedQueueKey) -> Bool {
-        // Current public start materialization is casual EN/30s only.
-        key.language == "en" && key.timerPolicy == "per_turn_30s" &&
+        // New public casual entries use the fixed per-player bank.
+        key.language == "en" && key.timerPolicy == "chess_45s" &&
             ["classic", "escalating", "three_lives"].contains(key.matchFormat) &&
             key.topicFilter.isEmpty && !key.championship
     }

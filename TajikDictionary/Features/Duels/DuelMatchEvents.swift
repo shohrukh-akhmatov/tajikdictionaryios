@@ -185,7 +185,8 @@ struct DuelObservedEventHistory {
                       let latest = event.latestMove,
                       DuelEventWire.optional(old.currentTurnPlayer, latest.playerId),
                       let rev = event.latestServerRevision, rev > prior.cursor, rev == event.cursor,
-                      initialRequiredLetter != nil
+                      initialRequiredLetter != nil,
+                      old.timerPolicy != "chess_45s" || validChessMoveClock(old, next)
                 else { held = true; return .rejected }
             }
         } else {
@@ -247,12 +248,13 @@ struct DuelObservedEventHistory {
               DuelEventWire.same(h.language, req.language), DuelEventWire.same(h.matchFormat, req.matchFormat),
               ["classic", "escalating", "three_lives"].contains(h.matchFormat),
               DuelEventWire.same(h.timerPolicy, req.timerPolicy),
-              ["per_turn_60s", "per_turn_45s", "per_turn_30s"].contains(h.timerPolicy),
+              ["per_turn_60s", "per_turn_45s", "per_turn_30s", "chess_45s"].contains(h.timerPolicy),
               DuelEventWire.same(h.topicFilter, req.topicFilter),
               ["waiting", "active", "finished", "voided"].contains(h.status),
               (0...512).contains(h.turnSeq), Int64(h.turnSeq) < e.cursor, (2...5).contains(h.minWordLength),
               letter(h.requiredLetter), (0...3).contains(h.p1Lives), (0...3).contains(h.p2Lives),
               h.p1BankMs >= 0, h.p2BankMs >= 0,
+              h.timerPolicy != "chess_45s" || h.hasValidChessBanks,
               h.turnDeadlineEpoch.map({ $0.isFinite && $0 >= 0 && $0 < Double(Int.max / 2) }) ?? true,
               h.currentTurnPlayer.map(participant) ?? true,
               h.winnerId.map(participant) ?? true else { return false }
@@ -273,6 +275,8 @@ struct DuelObservedEventHistory {
         default: return false
         }
         if h.turnSeq == 0 {
+            if h.timerPolicy == "chess_45s" && h.status == "active" &&
+                (h.p1BankMs != 45_000 || h.p2BankMs != 45_000) { return false }
             return e.latestMove == nil && e.latestServerGeneration == nil && e.latestServerRevision == nil &&
                 (h.status == "waiting" || h.status == "active" || e.cursor > 1)
         }
@@ -294,8 +298,25 @@ struct DuelObservedEventHistory {
                               _ next: SupabaseSyncClient.RemoteDuelMatch) -> Bool {
         guard DuelEventWire.same(old.requiredLetter, next.requiredLetter),
               old.minWordLength == next.minWordLength, old.p1Lives == next.p1Lives,
-              old.p2Lives == next.p2Lives, old.p1BankMs == next.p1BankMs, old.p2BankMs == next.p2BankMs
+              old.p2Lives == next.p2Lives
         else { return false }
+        if old.timerPolicy == "chess_45s", next.status != "active" {
+            guard old.turnDeadlineEpoch == next.turnDeadlineEpoch,
+                  DuelEventWire.optional(old.currentTurnPlayer, next.currentTurnPlayer),
+                  let active = old.currentTurnPlayer else { return false }
+            let isP1 = DuelEventWire.same(active, old.player1Id)
+            let oldBank = isP1 ? old.p1BankMs : old.p2BankMs
+            let newBank = isP1 ? next.p1BankMs : next.p2BankMs
+            guard (isP1 ? old.p2BankMs == next.p2BankMs : old.p1BankMs == next.p1BankMs),
+                  newBank <= oldBank else { return false }
+            if next.endReason == "timeout" {
+                return next.status == "finished" && newBank == 0 &&
+                    (isP1 ? DuelEventWire.optional(next.winnerId, old.player2Id) :
+                        next.winnerId.map { DuelEventWire.same($0, old.player1Id) } == true)
+            }
+            return true
+        }
+        guard old.p1BankMs == next.p1BankMs, old.p2BankMs == next.p2BankMs else { return false }
         if next.status == "active" {
             return DuelEventWire.optional(old.currentTurnPlayer, next.currentTurnPlayer) &&
                 old.turnDeadlineEpoch == next.turnDeadlineEpoch
@@ -304,6 +325,26 @@ struct DuelObservedEventHistory {
         // different value or alter the bank/lives/required letter.
         return (next.currentTurnPlayer == nil || DuelEventWire.optional(old.currentTurnPlayer, next.currentTurnPlayer)) &&
             (next.turnDeadlineEpoch == nil || old.turnDeadlineEpoch == next.turnDeadlineEpoch)
+    }
+
+    private func validChessMoveClock(_ old: SupabaseSyncClient.RemoteDuelMatch,
+                                     _ next: SupabaseSyncClient.RemoteDuelMatch) -> Bool {
+        guard let oldTurn = old.currentTurnPlayer, let newTurn = next.currentTurnPlayer,
+              !DuelEventWire.same(oldTurn, newTurn),
+              let oldDeadline = old.turnDeadlineEpoch, let newDeadline = next.turnDeadlineEpoch else { return false }
+        let isP1 = DuelEventWire.same(oldTurn, old.player1Id)
+        let priorBank = isP1 ? old.p1BankMs : old.p2BankMs
+        let chargedBank = isP1 ? next.p1BankMs : next.p2BankMs
+        let otherBank = isP1 ? old.p2BankMs : old.p1BankMs
+        guard chargedBank > 0, chargedBank <= priorBank,
+              otherBank == (isP1 ? next.p2BankMs : next.p1BankMs) else { return false }
+        // Both deadlines carry server integer milliseconds. The new deadline
+        // minus the next side's bank identifies the switch instant.
+        let oldMs = Int64((oldDeadline * 1000).rounded())
+        let newMs = Int64((newDeadline * 1000).rounded())
+        let switchedAt = newMs - Int64(otherBank)
+        return switchedAt >= oldMs - Int64(priorBank) &&
+            oldMs - switchedAt == Int64(chargedBank)
     }
 
     private func sameRoom(_ a: SupabaseSyncClient.RemoteDuelMatch, _ b: SupabaseSyncClient.RemoteDuelMatch) -> Bool {

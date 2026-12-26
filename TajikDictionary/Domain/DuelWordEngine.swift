@@ -564,7 +564,7 @@ final class DuelWordEngine: @unchecked Sendable {
 
     /// Resolves turn length in seconds for the given timer policy and format (default: 45s).
     static func turnDurationSeconds(forTimerPolicy policy: String, matchFormat: String = "classic", turnSeq: Int = 0) -> TimeInterval {
-        if policy == "untimed" { return 0 }
+        if policy == "untimed" || policy == "chess_45s" { return 0 }
         if matchFormat == "escalating" && turnSeq >= 24 { return 15 }
         if matchFormat == "escalating" && turnSeq >= 12 { return 20 }
         if matchFormat == "three_lives" { return 35 }

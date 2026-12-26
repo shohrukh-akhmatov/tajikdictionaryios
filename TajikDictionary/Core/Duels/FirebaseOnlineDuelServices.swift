@@ -69,14 +69,15 @@ final class FirebaseRankedQueueProvider: RankedQueueService {
     }
 
     func enqueue(_ key: RankedQueueKey, admits: @escaping @MainActor () -> Bool) async -> RankedQueueReply {
-        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider, admits(), !lastInstallId.isEmpty else { return .unconfirmed }
+        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider, admits(), !lastInstallId.isEmpty,
+              RankedQueueWire.validKey(key) else { return .unconfirmed }
         _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
         let body: [String: Any] = [
             "action": "enqueue",
             "installId": lastInstallId,
             "opId": key.generation.uuidString.lowercased(),
             "language": "en",
-            "timerPolicy": "per_turn_30s",
+            "timerPolicy": key.timerPolicy,
             "matchFormat": key.matchFormat,
             "championship": false,
         ]

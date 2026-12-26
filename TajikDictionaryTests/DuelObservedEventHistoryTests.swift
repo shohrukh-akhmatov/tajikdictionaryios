@@ -7,7 +7,8 @@ final class DuelObservedEventHistoryTests: XCTestCase {
     private typealias Move = SupabaseSyncClient.RemoteDuelMove
 
     private func binding(uid: String = "uidA", matchID: String = "match", resume: Int64? = nil,
-                         generation: String = "123e4567-e89b-42d3-a456-426614174000") -> DuelMatchEventBinding {
+                         generation: String = "123e4567-e89b-42d3-a456-426614174000",
+                         policy: String = "per_turn_45s") -> DuelMatchEventBinding {
         // Keep identifiers as synthetic values; no real account or native transport.
         let settings = NSObject(), context = NSObject(), container = NSObject()
         let owner = WordGameMountedOwner(settingsID: ObjectIdentifier(settings), profileID: "synthetic",
@@ -16,7 +17,7 @@ final class DuelObservedEventHistoryTests: XCTestCase {
         return DuelMatchEventBinding(id: UUID(), providerID: UUID(),
             request: DuelMatchEventRequest(launchID: UUID(), visitID: UUID(), foregroundGeneration: UUID(),
                 owner: owner, installID: "different-install-id", matchID: matchID, language: "en",
-                matchFormat: "classic", timerPolicy: "per_turn_45s", topicFilter: "", resumeAfterCursor: resume),
+                matchFormat: "classic", timerPolicy: policy, topicFilter: "", resumeAfterCursor: resume),
             participantUID: uid, serverGeneration: generation)
     }
 
@@ -24,12 +25,12 @@ final class DuelObservedEventHistoryTests: XCTestCase {
                         matchID: String = "match", letter: String = "a",
                         winner: String? = nil, reason: String? = nil, reaction: String? = nil,
                         turn: String? = nil, deadline: TimeInterval? = 100, lives: Int = 3,
-                        bank: Int = 0, minLength: Int = 2) -> Match {
-        Match(id: matchID, language: "en", mode: "ranked_classic", timerPolicy: "per_turn_45s",
+                        bank: Int = 0, minLength: Int = 2, bank2: Int = 0, policy: String = "per_turn_45s") -> Match {
+        Match(id: matchID, language: "en", mode: "ranked_classic", timerPolicy: policy,
             matchFormat: "classic", topicFilter: "", player1Id: "uidA", player2Id: p2, status: status,
             currentTurnPlayer: turn ?? (status == "active" ? (seq % 2 == 0 ? "uidA" : "uidB") : nil),
             requiredLetter: letter, turnSeq: seq,
-            turnDeadlineEpoch: deadline, p1BankMs: bank, p2BankMs: 0, p1Lives: lives, p2Lives: 3, minWordLength: minLength,
+            turnDeadlineEpoch: deadline, p1BankMs: bank, p2BankMs: bank2, p1Lives: lives, p2Lives: 3, minWordLength: minLength,
             winnerId: winner, endReason: reason, disputeReason: nil, p1Reaction: nil, p2Reaction: reaction)
     }
 
@@ -214,6 +215,47 @@ final class DuelObservedEventHistoryTests: XCTestCase {
             var core = DuelObservedEventHistory()
             XCTAssertEqual(core.consume(event(b, 1, header()), binding: b), .accepted)
             XCTAssertEqual(core.consume(event(b, 2, changed), binding: b), .rejected)
+        }
+    }
+
+    func testChessClockWireRequiresBothExactIntegerBanksAndDisplaysInactiveUnchanged() throws {
+        let base: [String: Any] = ["id":"room", "tp":"chess_45s", "st":"active",
+            "p1":"uidA", "p2":"uidB", "turn":"uidA", "dl":145_000, "b1":45_000, "b2":32_000]
+        let match = try XCTUnwrap(SupabaseSyncClient.parseMatchDict(base))
+        XCTAssertEqual(match.chessRemainingMs(nowEpoch: 110).p1, 35_000)
+        XCTAssertEqual(match.chessRemainingMs(nowEpoch: 110).p2, 32_000)
+        XCTAssertEqual(match.chessRemainingMs(nowEpoch: 146).p1, 0)
+        XCTAssertEqual(match.chessRemainingMs(nowEpoch: 0).p1, 45_000)
+        for (field, value) in [("b1", true as Any), ("b2", 45_001 as Any), ("b1", 1.5 as Any),
+                               ("b2", -1 as Any), ("dl", true as Any), ("dl", 0 as Any)] {
+            var invalid = base
+            invalid[field] = value
+            XCTAssertNil(SupabaseSyncClient.parseMatchDict(invalid), field)
+        }
+        var missing = base
+        missing.removeValue(forKey: "b2")
+        XCTAssertNil(SupabaseSyncClient.parseMatchDict(missing))
+        XCTAssertNotNil(SupabaseSyncClient.parseMatchDict(["id":"legacy", "tp":"per_turn_30s"]))
+    }
+
+    func testChessMoveCannotResetBankAndExactTerminalTimeoutIsAccepted() {
+        let b = binding(policy: "chess_45s")
+        let initial = header(deadline: 145, bank: 45_000, bank2: 45_000, policy: "chess_45s")
+        let switched = header(seq: 1, letter: "b", deadline: 155, bank: 35_000, bank2: 45_000, policy: "chess_45s")
+        var state = DuelObservedEventHistory()
+        XCTAssertEqual(state.consume(event(b, 40, initial), binding: b), .accepted)
+        XCTAssertEqual(state.consume(event(b, 41, switched, move()), binding: b), .accepted)
+        let terminal = header(seq: 1, status: "finished", letter: "b", winner: "uidA", reason: "timeout",
+                              turn: "uidB", deadline: 155, bank: 35_000, bank2: 0, policy: "chess_45s")
+        XCTAssertEqual(state.consume(event(b, 42, terminal, move(), moveRevision: 41), binding: b), .accepted)
+        XCTAssertTrue(state.isTerminal)
+        for forged in [
+            header(seq: 1, letter: "b", deadline: 155, bank: 45_000, bank2: 45_000, policy: "chess_45s"),
+            header(seq: 1, letter: "b", deadline: 155, bank: 35_000, bank2: 44_000, policy: "chess_45s")
+        ] {
+            var invalid = DuelObservedEventHistory()
+            XCTAssertEqual(invalid.consume(event(b, 40, initial), binding: b), .accepted)
+            XCTAssertEqual(invalid.consume(event(b, 41, forged, move()), binding: b), .rejected)
         }
     }
 

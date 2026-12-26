@@ -382,7 +382,7 @@ struct DuelsHubView: View {
     private let selectedLang = "en"
     private let selectedFormat = "classic"
     @State private var botDifficulty: BotDifficulty = .medium
-    @State private var selectedTimerPolicy = "per_turn_30s"
+    @State private var selectedTimerPolicy = "chess_45s"
      @State private var isPreparingOnline = false
     @State private var friendInvite: OnlineFriendInvite?
     @State private var joinCodeInput = ""
@@ -399,9 +399,7 @@ struct DuelsHubView: View {
     @State private var lastChampionFetch: ContinuousClock.Instant?
 
     private let turnLengthChoices: [(policy: String, label: String)] = [
-        ("per_turn_60s", "Usual · 60s"),
-        ("per_turn_45s", "Standard · 45s"),
-        ("per_turn_30s", "Blitz · 30s"),
+        ("chess_45s", "45 seconds per player"),
     ]
 
     init(onOpenYou: @escaping () -> Void = {}, pendingInviteCode: Binding<String> = .constant(""),
@@ -611,7 +609,7 @@ struct DuelsHubView: View {
             let ownerNow = rankedHubOwner() ?? renderedOwner
             let visitNow = rankedHubVisit ?? renderedVisit
             startRanked(renderedOwner: ownerNow, renderedVisit: visitNow,
-                        timer: "per_turn_30s", championship: false)
+                        timer: "chess_45s", championship: false)
         }
     }
 
@@ -620,7 +618,7 @@ struct DuelsHubView: View {
         let renderedVisit = rankedHubVisit
         return AppCard {
             VStack(alignment: .leading, spacing: 10) {
-                Text(AppLanguage.localized("Quick Match · EN · 30s / turn"))
+                Text(AppLanguage.localized("Quick Match · EN · 45s per player"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.textSecondary)
                 Button {
@@ -658,6 +656,9 @@ struct DuelsHubView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                Text(AppLanguage.localized("45 seconds per player"))
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
                 Button(action: { startPractice() }) {
                     Label(botDifficulty.practiceTitle, systemImage: "cpu")
                         .frame(maxWidth: .infinity, minHeight: 44)

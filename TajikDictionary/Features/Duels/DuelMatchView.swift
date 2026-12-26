@@ -20,6 +20,64 @@ struct LocalDuelTurnReceipt: Equatable {
     let turnSeq: Int
     let lives: Int
     let deadline: TimeInterval
+    var clockID: UUID? = nil
+}
+
+/// Monotonic, fixed total bank per side. Only a valid accepted move switches
+/// the active clock; checking an invalid input never resets either bank.
+struct LocalChessDuelClock {
+    enum Side: Equatable { case player, bot }
+    static let policy = "chess_45s"
+    static let initialBank: Duration = .seconds(45)
+    let id = UUID()
+    private(set) var active: Side? = .player
+    private(set) var loser: Side?
+    private var playerBank = LocalChessDuelClock.initialBank
+    private var botBank = LocalChessDuelClock.initialBank
+    private var began: ContinuousClock.Instant
+
+    init(now: ContinuousClock.Instant) { began = now }
+
+    func remaining(_ side: Side, now: ContinuousClock.Instant) -> Duration {
+        let bank = side == .player ? playerBank : botBank
+        guard active == side else { return bank }
+        return max(.zero, bank - max(.zero, began.duration(to: now)))
+    }
+
+    mutating func expire(now: ContinuousClock.Instant) -> Side? {
+        if let loser { return loser }
+        guard let active, now >= began, remaining(active, now: now) == .zero else { return nil }
+        setBank(.zero, for: active)
+        loser = active
+        self.active = nil
+        return active
+    }
+
+    mutating func accept(_ side: Side, now: ContinuousClock.Instant) -> Bool {
+        guard active == side, now >= began, expire(now: now) == nil else { return false }
+        setBank(remaining(side, now: now), for: side)
+        active = side == .player ? .bot : .player
+        began = now
+        return true
+    }
+
+    private mutating func setBank(_ bank: Duration, for side: Side) {
+        if side == .player { playerBank = bank } else { botBank = bank }
+    }
+
+    static func displaySeconds(_ value: Duration) -> Int {
+        let components = max(.zero, value).components
+        return Int(components.seconds) + (components.attoseconds > 0 ? 1 : 0)
+    }
+}
+
+struct LocalChessTaskReceipt: Equatable {
+    let launchID: UUID
+    let visit: UUID
+    let round: Int
+    let turnSeq: Int
+    let clockID: UUID
+    let side: LocalChessDuelClock.Side
 }
 
 /// Reuse the assessment raw-input budget before any trimming or dictionary
@@ -417,6 +475,9 @@ struct DuelMatchView: View {
     @State private var disputeBanner: String?
     @State private var quietPresentation = DuelQuietPresentation()
     @State private var botTurnDeadlineEpoch: TimeInterval = 0
+    @State private var chessClock: LocalChessDuelClock?
+    @State private var localClockVisit: UUID?
+    @State private var localClockOwner: WordGameMountedOwner?
     @State private var observedHistory = DuelObservedHistory()
     @State private var botRestartNonce = 0
     @State private var startedBotRound: Int?
@@ -534,11 +595,13 @@ struct DuelMatchView: View {
 
     var body: some View {
         let timerKey = localTimerKey
+        let chessTask = localChessReceipt
         let renderedGlossRequest = currentGlossRequest
         let renderedGlossCache = admittedGlossCache(for: renderedGlossRequest)
         return NavigationStack {
             VStack(spacing: 0) {
-                if config.isOnline && !currentOnlineObservation() {
+                if (config.isOnline && !currentOnlineObservation()) ||
+                    (usesChessClock && chessClock != nil && localClockOwner != currentEventOwner()) {
                     ContentUnavailableView(AppLanguage.localized("Match state could not be confirmed."), systemImage: "wifi.slash")
                     if let disputeBanner, eventOwner == currentEventOwner() {
                         Text(disputeBanner).font(.caption).foregroundStyle(AppTheme.error)
@@ -550,7 +613,8 @@ struct DuelMatchView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(AppLanguage.localized("Waiting for friend to join…"))
                                 .font(.subheadline.weight(.bold))
-                            Text("\(turnSec)s / turn")
+                            Text(timerPolicy == LocalChessDuelClock.policy
+                                 ? AppLanguage.localized("45 seconds per player") : "\(turnSec)s / turn")
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
@@ -632,7 +696,8 @@ struct DuelMatchView: View {
 
                 if config.isOnline && activeMatch?.status == "active" {
                     let oppDeadline = activeMatch?.turnDeadlineEpoch ?? 0
-                    let canClaimTimeout = !isMyTurn && oppDeadline > 0 && onlineTickNow > oppDeadline + 1.0
+                    let canClaimTimeout = !isMyTurn && oppDeadline > 0 &&
+                        (timerPolicy == LocalChessDuelClock.policy ? onlineTickNow >= oppDeadline : onlineTickNow > oppDeadline + 1.0)
                     HStack(spacing: 8) {
                         Button(AppLanguage.localized("Nice!")) { sendOnlineReaction("nice_word") }
                             .buttonStyle(.adaptiveBordered)
@@ -756,7 +821,8 @@ struct DuelMatchView: View {
                     won: matchWon,
                     endReason: matchEndedReason ?? "",
                     duelLanguage: duelLanguage,
-                    turnSeconds: Int(DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: 0)),
+                    turnSeconds: timerPolicy == LocalChessDuelClock.policy ? 45 : Int(DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: 0)),
+                    usesChessBank: timerPolicy == LocalChessDuelClock.policy,
                     moves: chainMoves,
                     glossCache: admittedGlossCache(for: currentGlossRequest),
                     practiceBot: config.isOnline ? nil : config.botDifficulty,
@@ -776,7 +842,13 @@ struct DuelMatchView: View {
                 }
             }
             .onAppear {
-                guard config.isOnline else { return }
+                if !config.isOnline {
+                    if localClockVisit == nil {
+                        localClockVisit = UUID()
+                        if chessClock == nil { localClockOwner = currentEventOwner() }
+                    }
+                    return
+                }
                 if !eventVisible { eventGeneration = UUID() }
                 eventVisible = true
                 if !eventOwnerLatched {
@@ -786,7 +858,10 @@ struct DuelMatchView: View {
                 }
             }
             .onDisappear {
-                guard config.isOnline else { return }
+                guard config.isOnline else {
+                    localClockVisit = nil
+                    return
+                }
                 eventVisible = false
                 retireEventPresentation(clearPrivate: false)
             }
@@ -814,7 +889,9 @@ struct DuelMatchView: View {
             }
             .task(id: isBotThinking ? turnSeq : nil) {
                 guard !config.isOnline, isBotThinking else { return }
-                await playBotTurn()
+                let expected = usesChessClock ? localChessReceipt : nil
+                if usesChessClock && expected == nil { return }
+                await playBotTurn(expectedChess: expected)
             }
             .task(id: eventGeneration) {
                 if config.isOnline { await observeOnlineEvents() }
@@ -822,6 +899,10 @@ struct DuelMatchView: View {
             .task(id: timerKey) {
                 guard let timerKey else { return }
                 await runTimerLoop(expected: timerKey)
+            }
+            .task(id: chessTask) {
+                guard let chessTask else { return }
+                await runChessTimer(expected: chessTask)
             }
         }
     }
@@ -854,7 +935,7 @@ struct DuelMatchView: View {
                     }
                 }
                 Spacer()
-                if deadline > 0 && !isEnded {
+                if timerPolicy != LocalChessDuelClock.policy, deadline > 0 && !isEnded {
                     DuelCountdownLabel(deadline: deadline)
                 }
                 Button(showGlosses ? AppLanguage.localized("Gloss: On") : AppLanguage.localized("Gloss: Off")) {
@@ -862,13 +943,52 @@ struct DuelMatchView: View {
                 }
                 .font(.caption2.weight(.semibold))
             }
-            if deadline > 0 && !isEnded {
+            if timerPolicy == LocalChessDuelClock.policy {
+                chessClocks
+            } else if deadline > 0 && !isEnded {
                 DuelCountdownBar(deadline: deadline, windowSec: windowSec)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(AppTheme.cardSubtle)
+    }
+
+    @ViewBuilder
+    private var chessClocks: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            if usesChessClock, let clock = chessClock {
+                let now = ContinuousClock.now
+                HStack {
+                    chessClockLabel(AppLanguage.localized("Your time (seconds)"),
+                        seconds: LocalChessDuelClock.displaySeconds(clock.remaining(.player, now: now)),
+                        active: clock.active == .player)
+                    chessClockLabel(AppLanguage.localized("Bot time (seconds)"),
+                        seconds: LocalChessDuelClock.displaySeconds(clock.remaining(.bot, now: now)),
+                        active: clock.active == .bot)
+                }
+            } else if config.isOnline, let match = activeMatch, let binding = eventBinding,
+                      currentOnlineObservation(), match.hasValidChessBanks {
+                let mineIsP1 = sameDuelWireString(match.player1Id, binding.participantUID)
+                let banks = match.chessRemainingMs(nowEpoch: Date().timeIntervalSince1970)
+                HStack {
+                    chessClockLabel(AppLanguage.localized("Your time (seconds)"),
+                        seconds: ((mineIsP1 ? banks.p1 : banks.p2) + 999) / 1000, active: isMyTurn && match.status == "active")
+                    chessClockLabel(AppLanguage.localized("Opponent time (seconds)"),
+                        seconds: ((mineIsP1 ? banks.p2 : banks.p1) + 999) / 1000, active: !isMyTurn && match.status == "active")
+                }
+            }
+        }
+    }
+
+    private func chessClockLabel(_ title: String, seconds: Int, active: Bool) -> some View {
+        VStack(spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(AppTheme.textSecondary)
+            Text(verbatim: String(seconds)).font(.title3.monospacedDigit().weight(.bold))
+                .foregroundStyle(active ? AppTheme.accent : AppTheme.textPrimary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 
     private func chainTile(_ move: BoardChainMove, glosses: [Int64: String]) -> some View {
@@ -918,6 +1038,7 @@ struct DuelMatchView: View {
         typedWord = ""
         turnSeq = 0
         botTurnDeadlineEpoch = 0
+        chessClock = nil
         chainMoves.removeAll()
         observedHistory.reset()
         matchEndedReason = nil
@@ -949,14 +1070,22 @@ struct DuelMatchView: View {
             isMyTurn = true
             let turnDuration = DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq)
             let now = Date().timeIntervalSince1970
-            botTurnDeadlineEpoch = turnDuration > 0 ? now + turnDuration : 0
+            if usesChessClock {
+                if localClockVisit == nil {
+                    localClockVisit = UUID()
+                    localClockOwner = currentEventOwner()
+                }
+                chessClock = LocalChessDuelClock(now: ContinuousClock.now)
+            } else {
+                botTurnDeadlineEpoch = turnDuration > 0 ? now + turnDuration : 0
+            }
         } else {
             matchEndedReason = "empty_topic"
             showPostMatchSheet = true
         }
     }
 
-    private func playBotTurn() async {
+    private func playBotTurn(expectedChess: LocalChessTaskReceipt?) async {
         let bot = OfflinePracticeBotEngine(engine: engine)
         while !Task.isCancelled && isBotThinking && matchEndedReason == nil {
             let plan = bot.planTurn(
@@ -966,7 +1095,14 @@ struct DuelMatchView: View {
             )
             do { try await Task.sleep(for: .seconds(plan.delay)) } catch { return }
             guard !Task.isCancelled, isBotThinking, matchEndedReason == nil else { return }
+            if usesChessClock {
+                guard let expectedChess, localChessReceipt == expectedChess,
+                      expectedChess.side == .bot, !adjudicateChessDeadline(expected: expectedChess) else { return }
+            }
             guard let reply = plan.word else {
+                // Under the fixed bank a missed or exhausted bot cannot reset
+                // the clock or claim a new turn. The timer will adjudicate zero.
+                if usesChessClock { return }
                 if matchFormat == "three_lives", !plan.exhausted {
                     oppLives -= 1
                     if oppLives > 0 {
@@ -988,6 +1124,9 @@ struct DuelMatchView: View {
                 lang: duelLanguage, preferred: reply.next, usedLemmaIds: usedLemmaIds.union([reply.id]),
                 minLength: nextMinimum, topicFilter: topicFilter
             ).0
+            if usesChessClock {
+                guard let expectedChess, acceptChessMove(expected: expectedChess, side: .bot) else { return }
+            }
             turnSeq = nextSeq
             minWordLength = nextMinimum
             chainMoves.append(BoardChainMove(
@@ -1000,17 +1139,60 @@ struct DuelMatchView: View {
             isMyTurn = true
             let duration = DuelWordEngine.turnDurationSeconds(forTimerPolicy: timerPolicy, matchFormat: matchFormat, turnSeq: turnSeq)
             let now = Date().timeIntervalSince1970
-            botTurnDeadlineEpoch = duration > 0 ? now + duration : 0
+            if !usesChessClock { botTurnDeadlineEpoch = duration > 0 ? now + duration : 0 }
+        }
+    }
+
+    private var usesChessClock: Bool { !config.isOnline && timerPolicy == LocalChessDuelClock.policy }
+
+    private var localChessReceipt: LocalChessTaskReceipt? {
+        guard usesChessClock, matchEndedReason == nil,
+              startedBotRound == botRestartNonce, let visit = localClockVisit,
+              localClockOwner == currentEventOwner(),
+              let clock = chessClock, let side = clock.active else { return nil }
+        return .init(launchID: config.id, visit: visit, round: botRestartNonce,
+                     turnSeq: turnSeq, clockID: clock.id, side: side)
+    }
+
+    @discardableResult
+    private func adjudicateChessDeadline(expected: LocalChessTaskReceipt) -> Bool {
+        guard localChessReceipt == expected, var clock = chessClock,
+              let loser = clock.expire(now: ContinuousClock.now) else { return false }
+        chessClock = clock
+        isBotThinking = false
+        isMyTurn = false
+        matchEndedReason = loser == .player ? "timeout" : "bot_timeout"
+        matchWon = loser == .bot
+        showPostMatchSheet = true
+        return true
+    }
+
+    private func acceptChessMove(expected: LocalChessTaskReceipt, side: LocalChessDuelClock.Side) -> Bool {
+        guard localChessReceipt == expected, expected.side == side,
+              var clock = chessClock else { return false }
+        guard clock.accept(side, now: ContinuousClock.now) else {
+            _ = adjudicateChessDeadline(expected: expected)
+            return false
+        }
+        chessClock = clock
+        return true
+    }
+
+    private func runChessTimer(expected: LocalChessTaskReceipt) async {
+        while !Task.isCancelled && localChessReceipt == expected {
+            if adjudicateChessDeadline(expected: expected) { return }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         }
     }
 
     private var localTurnReceipt: LocalDuelTurnReceipt {
         LocalDuelTurnReceipt(round: botRestartNonce, turnSeq: turnSeq,
-                             lives: myLives, deadline: botTurnDeadlineEpoch)
+                             lives: myLives, deadline: botTurnDeadlineEpoch, clockID: chessClock?.id)
     }
 
     private var localTimerKey: LocalDuelTimerKey? {
-        LocalDuelTimerKey.eligible(launchID: config.id, round: botRestartNonce,
+        guard !usesChessClock else { return nil }
+        return LocalDuelTimerKey.eligible(launchID: config.id, round: botRestartNonce,
             startedRound: startedBotRound, turnSeq: turnSeq, local: !config.isOnline,
             myTurn: isMyTurn, botThinking: isBotThinking, ongoing: matchEndedReason == nil,
             deadline: botTurnDeadlineEpoch,
@@ -1136,7 +1318,13 @@ struct DuelMatchView: View {
     private func submitMove(renderedTurn: LocalDuelTurnReceipt) {
         guard !config.isOnline, isMyTurn, !isBotThinking, !isSubmitting,
               matchEndedReason == nil, renderedTurn == localTurnReceipt else { return }
-        guard !adjudicateLocalDeadline(now: Date().timeIntervalSince1970) else { return }
+        let expectedChess = usesChessClock ? localChessReceipt : nil
+        if usesChessClock {
+            guard let expectedChess, expectedChess.side == .player,
+                  !adjudicateChessDeadline(expected: expectedChess) else { return }
+        } else {
+            guard !adjudicateLocalDeadline(now: Date().timeIntervalSince1970) else { return }
+        }
         // A stale Return/send callback cannot normalize or look up a huge paste.
         // Deadline adjudication above remains the ordinary timer policy.
         guard let raw = LocalDuelInputAdmission.submittedWord(typedWord, language: duelLanguage) else { return }
@@ -1154,6 +1342,7 @@ struct DuelMatchView: View {
             nextMinLength: nextMinimum
         ) {
         case .rejected(let reason, _, _):
+            if let expectedChess, adjudicateChessDeadline(expected: expectedChess) { return }
             if reason == .wrongStartLetter {
                 localError = AppLanguage.localized("Must start with '\(requiredLetter.uppercased())'.")
             } else if reason == .belowMinLength {
@@ -1162,6 +1351,9 @@ struct DuelMatchView: View {
                 localError = reason.message
             }
         case .accepted(let normWord, let displayWord, let lemmaEntryId, let nextLetter, _, _, _, _):
+            if usesChessClock {
+                guard let expectedChess, acceptChessMove(expected: expectedChess, side: .player) else { return }
+            }
             localError = nil
             typedWord = ""
 
@@ -1529,6 +1721,7 @@ private struct DuelPostMatchSheetView: View {
     let endReason: String
     let duelLanguage: String
     let turnSeconds: Int
+    let usesChessBank: Bool
     let moves: [BoardChainMove]
     let glossCache: [Int64: String]
     let practiceBot: BotDifficulty?
@@ -1550,7 +1743,11 @@ private struct DuelPostMatchSheetView: View {
                         }
                         Text(isVoided ? AppLanguage.localized("Match Voided") : (won == true ? AppLanguage.localized("Victory!") : (won == false ? AppLanguage.localized("Defeat") : (practiceBot == nil ? AppLanguage.localized("Match Ended") : (endReason == "peer_dispute" ? AppLanguage.localized("Match Voided (Dispute)") : AppLanguage.localized("Match Draw"))))))
                             .font(.title2.bold())
-                        if endReason == LocalBotNoReplyReason.exhausted.rawValue {
+                        if usesChessBank && endReason == "bot_timeout" {
+                            Text(AppLanguage.localized("Bot time ran out."))
+                        } else if usesChessBank && endReason == "timeout" && practiceBot != nil {
+                            Text(AppLanguage.localized("Your time ran out."))
+                        } else if endReason == LocalBotNoReplyReason.exhausted.rawValue {
                             Text("The bot couldn’t find another word.")
                         } else if practiceBot != nil && endReason == LocalBotNoReplyReason.missedTurn.rawValue {
                             Text("The practice bot missed its turn.")
