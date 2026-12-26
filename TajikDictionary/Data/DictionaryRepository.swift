@@ -223,8 +223,24 @@ actor DictionaryRepository {
         }
 
         let direct = try prefixSearch(key: key, languages: languages, mode: mode, limit: limit)
-        let phrasals = try phraseExactAndInflectedSearch(key: key, languages: languages, mode: mode, limit: limit)
+        let phrasals = try searchPhrasalHits(key: key, languages: languages, limit: limit)
+        // Exact expression hits are independent read-only results. Prefix-only
+        // expression suggestions do not interrupt the existing ordinary search.
+        if phrasals.contains(where: \.isExact) {
+            return SearchOutcome(query: rawQuery, results: direct, searchedLanguages: languages,
+                suggestedMode: nil, matchType: .direct, phraseHits: phrasals)
+        }
 
+        let ordinary = try ordinarySearch(rawQuery: rawQuery, key: key, languages: languages,
+            mode: mode, limit: limit, direct: direct)
+        guard !phrasals.isEmpty else { return ordinary }
+        return SearchOutcome(query: ordinary.query, results: ordinary.results,
+            searchedLanguages: ordinary.searchedLanguages, suggestedMode: ordinary.suggestedMode,
+            matchType: ordinary.matchType, phrases: ordinary.phrases, phraseHits: phrasals)
+    }
+
+    private func ordinarySearch(rawQuery: String, key: String, languages: Set<Language>,
+                                mode: DictionaryMode, limit: Int, direct: [SearchResult]) throws -> SearchOutcome {
         let hasExactDirect = direct.contains { TextNormalizer.searchKey($0.headword) == key }
         // A real "-ied" verb may coexist with an exact adjective (e.g.
         // tried/to try). Probe only the one credible, indexed English root;
@@ -235,7 +251,7 @@ actor DictionaryRepository {
             let verbs = try englishInflectedVerbMatches(root: root, mode: mode, limit: min(limit, 8))
             if !verbs.isEmpty {
                 let results = Self.mergeInflectedVerbResults(verbs: verbs, direct: direct,
-                    phrasals: phrasals, key: key, limit: limit)
+                    key: key, limit: limit)
                 let relatedPhrases = hasExactDirect
                     ? (try? phrasesContaining(token: key, languages: languages, mode: mode,
                                                excludingId: nil, limit: 8)) ?? []
@@ -249,31 +265,9 @@ actor DictionaryRepository {
                 ? []
                 : (try? phrasesContaining(token: key, languages: languages, mode: mode, excludingId: nil, limit: 8)) ?? []
 
-            var combined = phrasals
-            let phrasalIds = Set(phrasals.map { $0.id })
-            combined.append(contentsOf: direct.filter { !phrasalIds.contains($0.id) })
-
             return SearchOutcome(
-                query: rawQuery,
-                results: Array(combined.prefix(limit)),
-                searchedLanguages: languages,
-                suggestedMode: nil,
-                matchType: .direct,
-                phrases: relatedPhrases
-            )
-        } else if !phrasals.isEmpty {
-            var combined = phrasals
-            let phrasalIds = Set(phrasals.map { $0.id })
-            combined.append(contentsOf: direct.filter { !phrasalIds.contains($0.id) })
-
-            return SearchOutcome(
-                query: rawQuery,
-                results: Array(combined.prefix(limit)),
-                searchedLanguages: languages,
-                suggestedMode: nil,
-                matchType: .direct,
-                phrases: []
-            )
+                query: rawQuery, results: direct, searchedLanguages: languages,
+                suggestedMode: nil, matchType: .direct, phrases: relatedPhrases)
         }
 
         // Phase D4: multi-word all-tokens phrase match (any token order, izofat & stem tolerant)
@@ -364,41 +358,48 @@ actor DictionaryRepository {
 
     private static let englishPhraseStopwords: Set<String> = ["a", "an", "the", "of", "to"]
 
-    /// Phase D3.5 (Schema v5): Look up exact or prefix-matched multi-word idioms in `phrasal_expressions`
-    private func phraseExactAndInflectedSearch(
-        key: String,
-        languages: Set<Language>,
-        mode: DictionaryMode,
-        limit: Int
-    ) throws -> [SearchResult] {
-        guard key.contains(" "), languages.contains(.english) else { return [] }
-        let glossCol: String = switch mode.base {
-        case .russian: "p.gloss_ru"
-        case .uzbek: "p.gloss_uz"
-        default: "p.gloss_tg"
+    /// The expression ID is separate. The existing English link supplies
+    /// language membership only; its ID is never returned as phrase identity.
+    private func searchPhrasalHits(
+        key: String, languages: Set<Language>, limit: Int
+    ) throws -> [SearchPhraseHit] {
+        func controlFree(_ value: String) -> Bool {
+            value.unicodeScalars.allSatisfy { !($0.value < 32 || (127...159).contains($0.value)) }
         }
-
-        let phSQL = """
-        SELECT p.base_entry_id, p.phrase, p.pos,
-               COALESCE(NULLIF(p.def_en, ''), \(glossCol), '') AS preview
+        guard key.contains(" "), languages.contains(.english), limit > 0,
+              (3...256).contains(key.utf8.count), controlFree(key) else { return [] }
+        let cap = min(limit, 8)
+        let sql = """
+        SELECT p.id, p.phrase, p.def_en, p.search_key
         FROM phrasal_expressions p
-        WHERE p.search_key = ?
-           OR (length(?) >= 4 AND p.search_key LIKE ? || '%')
-        ORDER BY (p.search_key = ?) DESC, length(p.search_key) ASC
-        LIMIT \(limit)
+        JOIN entries e ON e.id = p.base_entry_id AND e.lang = 'en'
+        WHERE p.id > 0 AND p.base_entry_id > 0
+          AND p.search_key >= ? AND p.search_key < ? || char(65535)
+          AND (p.search_key = ? OR length(?) >= 4)
+          AND length(p.phrase) BETWEEN 3 AND 256
+          AND length(p.def_en) BETWEEN 1 AND 2048
+        ORDER BY (p.search_key = ?) DESC, length(p.search_key) ASC, p.search_key ASC, p.id ASC
+        LIMIT \(cap)
         """
-        let bindings: [SQLiteValue] = [.text(key), .text(key), .text(key), .text(key)]
+        let bindings: [SQLiteValue] = [.text(key), .text(key), .text(key), .text(key), .text(key)]
         do {
-            return try db.query(phSQL, bindings: bindings) { row in
-                SearchResult(
-                    id: row.int64(0),
-                    language: .english,
-                    headword: row.string(1),
-                    pos: row.stringOrNil(2).flatMap(PartOfSpeech.init(rawValue:)),
-                    preview: row.stringOrNil(3) ?? ""
-                )
+            let hits: [SearchPhraseHit?] = try db.query(sql, bindings: bindings) { row in
+                guard let phraseID = row.exactInt64(0), phraseID > 0,
+                      let phrase = row.exactText(1), (3...256).contains(phrase.utf8.count),
+                      controlFree(phrase), let definition = row.exactText(2),
+                      (1...2048).contains(definition.utf8.count), controlFree(definition),
+                      !definition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let phraseKey = row.exactText(3), phraseKey == TextNormalizer.searchKey(phrase),
+                      phraseKey.contains(" "),
+                      phraseKey == key || (key.utf8.count >= 4 && phraseKey.hasPrefix(key))
+                else { return nil }
+                return SearchPhraseHit(phraseId: phraseID, phrase: phrase,
+                    definitionEn: definition, isExact: phraseKey == key)
             }
+            var seen: Set<Int64> = []
+            return hits.compactMap { $0 }.filter { seen.insert($0.phraseId).inserted }
         } catch {
+            // Old packages without schema v5 still support ordinary lookup.
             return []
         }
     }
@@ -533,7 +534,7 @@ actor DictionaryRepository {
     /// first validated verb and one exact English adjective cannot crowd each
     /// other out; all remaining rows retain bounded deterministic order.
     nonisolated static func mergeInflectedVerbResults(
-        verbs: [SearchResult], direct: [SearchResult], phrasals: [SearchResult],
+        verbs: [SearchResult], direct: [SearchResult],
         key: String, limit: Int
     ) -> [SearchResult] {
         guard limit > 0, let first = verbs.first else { return [] }
@@ -549,7 +550,6 @@ actor DictionaryRepository {
         if let preferred { append(preferred) }
         surface.forEach(append)
         verbs.dropFirst().forEach(append)
-        phrasals.forEach(append)
         direct.forEach(append)
         return result
     }

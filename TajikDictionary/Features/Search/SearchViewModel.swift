@@ -63,6 +63,19 @@ struct CompletedSearchFrame {
     let outcome: SearchOutcome
 }
 
+/// A read-only phrase disclosure belongs to an exact search/frame/visit.
+/// Neither the expression ID nor the optional base witness can navigate.
+struct SearchPhraseSelection: Equatable {
+    let visit: UUID
+    let receipt: SearchFrameReceipt
+    let hit: SearchPhraseHit
+
+    func admits(frame: CompletedSearchFrame?, currentVisit: UUID) -> Bool {
+        guard currentVisit == visit, let frame, frame.receipt == receipt else { return false }
+        return frame.outcome.phraseHits.contains(hit)
+    }
+}
+
 @MainActor
 @Observable
 final class SearchViewModel {
@@ -70,6 +83,11 @@ final class SearchViewModel {
     private(set) var request: SearchFrameReceipt?
     private(set) var completedFrame: CompletedSearchFrame?
     private(set) var failedReceipt: SearchFrameReceipt?
+
+    func isRepository(_ current: DictionaryRepository?) -> Bool {
+        guard let current else { return false }
+        return repository === current
+    }
 
     func currentFrame(query: String, mode: DictionaryMode, modeActivation: UUID) -> CompletedSearchFrame? {
         guard let frame = completedFrame, frame.receipt == request,

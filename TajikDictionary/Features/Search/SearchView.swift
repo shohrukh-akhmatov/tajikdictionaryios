@@ -70,6 +70,8 @@ struct SearchView: View {
     @State private var navigationPath = NavigationPath()
     @State private var supportPayload: SupportEmailPayload?
     @State private var selectedPosFilter: PartOfSpeech? = nil
+    @State private var phraseVisit = UUID()
+    @State private var phraseSelection: SearchPhraseSelection?
     @State private var activeSegment: DictionarySegment = .explore
     @State private var picturedWordReveal: PicturedWordReveal?
     @State private var photoOCRReceipt: PhotoOCRRouteReceipt?
@@ -147,6 +149,12 @@ struct SearchView: View {
 
     @MainActor
     private func retireVoiceRoute() {}
+
+    @MainActor
+    private func retirePhraseDisclosure() {
+        phraseSelection = nil
+        phraseVisit = UUID()
+    }
 
     @MainActor
     private func editQuery(_ next: String) {
@@ -310,9 +318,11 @@ struct SearchView: View {
             }
         }
         .onAppear {
+            retirePhraseDisclosure()
             if photoOCRMount == nil { photoOCRMount = UUID() }
         }
         .onDisappear {
+            retirePhraseDisclosure()
             if renderedOCRMount == photoOCRMount {
                 photoOCRReceipt = nil
                 photoOCRMount = nil
@@ -320,8 +330,20 @@ struct SearchView: View {
             picturedWordReveal = nil
             SpeechSpeaker.shared.stop()
         }
+        .onChange(of: repository.map { ObjectIdentifier($0) }) { _, _ in
+            retirePhraseDisclosure()
+            searchTask?.cancel()
+            guard let repository else { viewModel = nil; return }
+            if viewModel?.isRepository(repository) != true {
+                let next = SearchViewModel(repository: repository)
+                viewModel = next
+                triggerSearch(query, mode: settings.mode)
+                Task { await next.refreshWordOfTheDay(mode: settings.mode) }
+            }
+        }
         .onChange(of: renderedOCROrigin) { _, _ in
             retireVoiceRoute()
+            retirePhraseDisclosure()
             if let receipt = photoOCRReceipt, !receipt.matches(observedOrigin: PhotoOCRRouteOrigin.capture(
                 settings: settings, context: modelContext, mountedOrigin: savedWordOrigin, repository: repository
             ), activeReceipt: photoOCRReceipt, currentMount: photoOCRMount) {
@@ -344,15 +366,20 @@ struct SearchView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             retireVoiceRoute()
+            retirePhraseDisclosure()
         }
         .onChange(of: scenePhase) { _, phase in
+            retirePhraseDisclosure()
             if phase != .active { retireVoiceRoute() }
         }
         .onChange(of: navigationPath.isEmpty) { _, empty in
+            retirePhraseDisclosure()
             if !empty { retireVoiceRoute() }
         }
-        .onChange(of: activeSegment) { _, _ in retireVoiceRoute() }
-        .onChange(of: settings.appLanguage) { _, _ in retireVoiceRoute() }
+        .onChange(of: activeSegment) { _, _ in retireVoiceRoute(); retirePhraseDisclosure() }
+        .onChange(of: settings.appLanguage) { _, _ in retireVoiceRoute(); retirePhraseDisclosure() }
+        .onChange(of: supportPayload != nil) { _, _ in retirePhraseDisclosure() }
+        .onChange(of: photoOCRReceipt != nil) { _, _ in retirePhraseDisclosure() }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             Task { await viewModel?.refreshWordOfTheDay(mode: settings.mode) }
         }
@@ -366,10 +393,12 @@ struct SearchView: View {
             picturedWordReveal = nil
         }
         .onChange(of: settings.immersionMode) { _, mode in
+            retirePhraseDisclosure()
             picturedWordReveal = nil
             if mode == .immersion { SpeechSpeaker.shared.stop() }
         }
         .onChange(of: savedWordOrigin) { _, _ in
+            retirePhraseDisclosure()
             picturedWordReveal = nil
             SpeechSpeaker.shared.stop()
         }
@@ -406,7 +435,8 @@ struct SearchView: View {
     private var contentView: some View {
         let admissible = SearchFrameReceipt.permitsQuery(query)
         let trimmed = admissible ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        let frame = admissible ? viewModel?.currentFrame(query: query, mode: settings.mode, modeActivation: settings.dictionaryModeActivation) : nil
+        let frame = admissible && viewModel?.isRepository(repository) == true
+            ? viewModel?.currentFrame(query: query, mode: settings.mode, modeActivation: settings.dictionaryModeActivation) : nil
         if !admissible {
             ContentUnavailableView(AppLanguage.localized("Please check a shorter passage."),
                                    systemImage: "magnifyingglass")
@@ -458,7 +488,7 @@ struct SearchView: View {
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
             }
-        } else if let frame, frame.outcome.results.isEmpty {
+        } else if let frame, frame.outcome.results.isEmpty && frame.outcome.phraseHits.isEmpty {
             ContentUnavailableView {
                 Label(AppLanguage.localized( "No Results for \"\(trimmed)\""), systemImage: "magnifyingglass")
             } description: {
@@ -509,16 +539,21 @@ struct SearchView: View {
                     }
 
                     let allowedPos: [PartOfSpeech] = [.noun, .verb, .adjective, .adverb, .phrase]
-                    let presentPos = allowedPos.filter { pos in outcome.results.contains { $0.pos == pos } }
-                    let filteredResults = (selectedPosFilter != nil && presentPos.contains(selectedPosFilter!))
-                        ? outcome.results.filter { $0.pos == selectedPosFilter }
-                        : outcome.results
+                    let presentPos = allowedPos.filter { pos in
+                        outcome.results.contains { $0.pos == pos } ||
+                            (pos == .phrase && !outcome.phraseHits.isEmpty)
+                    }
+                    let currentFilter = selectedPosFilter.flatMap { presentPos.contains($0) ? $0 : nil }
+                    let filteredResults = currentFilter.map { pos in outcome.results.filter { $0.pos == pos } }
+                        ?? outcome.results
+                    let showPhraseHits = currentFilter == nil || currentFilter == .phrase
 
                     if presentPos.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 Button {
                                     guard admitsSearchFrame(frame.receipt) else { return }
+                                    if selectedPosFilter != nil { retirePhraseDisclosure() }
                                     selectedPosFilter = nil
                                 } label: {
                                     Text(AppLanguage.localized("All"))
@@ -537,7 +572,8 @@ struct SearchView: View {
                                     let isSelected = selectedPosFilter == pos
                                     Button {
                                         guard admitsSearchFrame(frame.receipt) else { return }
-                                        selectedPosFilter = isSelected ? nil : pos
+                                        retirePhraseDisclosure()
+                                        selectedPosFilter = selectedPosFilter == pos ? nil : pos
                                     } label: {
                                         Text(pos.label)
                                             .font(.caption.weight(.semibold))
@@ -556,6 +592,10 @@ struct SearchView: View {
                         }
                     }
 
+                    if showPhraseHits && !outcome.phraseHits.isEmpty {
+                        phraseHitsSection(frame)
+                    }
+                    if !filteredResults.isEmpty {
                     AppCard {
                         ForEach(Array(filteredResults.enumerated()), id: \.element.id) { idx, row in
                             Button {
@@ -585,6 +625,8 @@ struct SearchView: View {
                                     .padding(.horizontal, 16)
                             }
                         }
+                    }
+
                     }
 
                     if !outcome.phrases.isEmpty {
@@ -625,7 +667,8 @@ struct SearchView: View {
                     }
 
                     InlineBannerAd(placement: .searchResults, admitted: {
-                        admitsSearchFrame(frame.receipt) && frame.outcome.suggestedMode == nil && !frame.outcome.results.isEmpty
+                        admitsSearchFrame(frame.receipt) && frame.outcome.suggestedMode == nil &&
+                            (!frame.outcome.results.isEmpty || !frame.outcome.phraseHits.isEmpty)
                     })
                 }
                 .padding(16)
@@ -650,9 +693,55 @@ struct SearchView: View {
         }
     }
 
+    @ViewBuilder
+    private func phraseHitsSection(_ frame: CompletedSearchFrame) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(title: AppLanguage.localized("Phrases with “\(query)”"))
+            AppCard {
+                ForEach(Array(frame.outcome.phraseHits.enumerated()), id: \.element.phraseId) { index, hit in
+                    let action = SearchPhraseSelection(visit: phraseVisit, receipt: frame.receipt, hit: hit)
+                    let expanded = phraseSelection == action && admitsSearchFrame(frame.receipt)
+                    VStack(alignment: .leading, spacing: 8) {
+                            Button {
+                                guard admitsSearchFrame(frame.receipt),
+                                      action.admits(frame: viewModel?.currentFrame(query: query, mode: settings.mode,
+                                          modeActivation: settings.dictionaryModeActivation), currentVisit: phraseVisit)
+                                else { return }
+                                phraseSelection = phraseSelection == action ? nil : action
+                            } label: {
+                                HStack {
+                                    Text(hit.phrase)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Spacer(minLength: 8)
+                                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if expanded {
+                                Text(hit.definitionEn)
+                                    .font(.body)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                            }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    if index < frame.outcome.phraseHits.count - 1 {
+                        Divider().padding(.horizontal, 16)
+                    }
+                }
+            }
+        }
+    }
+
     private func admitsSearchFrame(_ receipt: SearchFrameReceipt) -> Bool {
         scenePhase == .active && navigationPath.isEmpty && supportPayload == nil &&
-            photoOCRReceipt == nil &&
+            photoOCRReceipt == nil && viewModel?.isRepository(repository) == true &&
             viewModel?.admits(receipt, query: query, mode: settings.mode,
                               modeActivation: settings.dictionaryModeActivation) == true
     }
@@ -859,6 +948,7 @@ struct SearchView: View {
 
     private func triggerSearch(_ text: String, mode: DictionaryMode) {
         searchTask?.cancel()
+        retirePhraseDisclosure()
         guard let vm = viewModel else { return }
         let receipt = vm.beginSearch(query: text, mode: mode, modeActivation: settings.dictionaryModeActivation)
         guard SearchFrameReceipt.permitsQuery(text),
