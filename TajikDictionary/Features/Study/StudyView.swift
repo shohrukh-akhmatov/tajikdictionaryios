@@ -118,9 +118,11 @@ struct StudyReviewToken: Equatable {
     let generation: UUID
     let index: Int
     let card: StudyCard
+    var actionRevision: UUID? = nil
 
-    func matches(visit: UUID?, generation: UUID, index: Int, card: StudyCard?) -> Bool {
-        self.visit == visit && self.generation == generation && self.index == index && self.card == card
+    func matches(visit: UUID?, generation: UUID, index: Int, card: StudyCard?, actionRevision: UUID? = nil) -> Bool {
+        self.visit == visit && self.generation == generation && self.index == index &&
+            self.card == card && self.actionRevision == actionRevision
     }
 }
 
@@ -134,10 +136,11 @@ struct StudyClassicRecoveryScope: Equatable {
 }
 
 struct StudyClassicRecoveryReceipt: Equatable {
-    enum Failure: Equatable { case notAttempted, unconfirmed }
+    enum Failure: Equatable { case beforeGrade, notAttempted, unconfirmed }
     let scope: StudyClassicRecoveryScope
     let token: StudyReviewToken
     let failure: Failure
+    var skipsAttemptedCard: Bool { failure != .beforeGrade }
 }
 
 struct StudyClassicRecoveryState {
@@ -169,7 +172,7 @@ struct StudyClassicRecoveryState {
 
     mutating func offer(_ receipt: StudyClassicRecoveryReceipt, current: StudyClassicRecoveryScope?,
                          token: StudyReviewToken?) -> Bool {
-        guard allowsRecording, receipt.scope == current, receipt.token == token,
+        guard allowsRecording, receipt.skipsAttemptedCard, receipt.scope == current, receipt.token == token,
               receipt.token.visit == receipt.scope.visit, receipt.token.generation == receipt.scope.generation else { return false }
         phase = .offered(receipt)
         return true
@@ -178,6 +181,26 @@ struct StudyClassicRecoveryState {
     mutating func accept(_ receipt: StudyClassicRecoveryReceipt, current: StudyClassicRecoveryScope?,
                           token: StudyReviewToken?) -> Bool {
         guard offered == receipt, receipt.scope == current, receipt.token == token else { return false }
+        phase = .practiceOnly(receipt.scope)
+        return true
+    }
+
+    /// A tap on an earlier rendered card may observe newly unavailable
+    /// write permission before SwiftUI refreshes the visible recovery panel.
+    mutating func offerBeforeGrade(_ receipt: StudyClassicRecoveryReceipt, current: StudyClassicRecoveryScope?,
+                                    token: StudyReviewToken?) -> Bool {
+        guard allowsRecording, !receipt.skipsAttemptedCard, receipt.scope == current, receipt.token == token,
+              receipt.token.visit == receipt.scope.visit, receipt.token.generation == receipt.scope.generation else { return false }
+        phase = .offered(receipt)
+        return true
+    }
+
+    /// Exact pre-rating write unavailability is an independent opt-in:
+    /// there is no prior grade to skip, credit or retry.
+    mutating func acceptBeforeGrade(_ receipt: StudyClassicRecoveryReceipt, current: StudyClassicRecoveryScope?,
+                                     token: StudyReviewToken?) -> Bool {
+        guard allowsRecording, !receipt.skipsAttemptedCard, receipt.scope == current, receipt.token == token,
+              receipt.token.visit == receipt.scope.visit, receipt.token.generation == receipt.scope.generation else { return false }
         phase = .practiceOnly(receipt.scope)
         return true
     }
@@ -480,6 +503,7 @@ struct StudyView: View {
     @State private var visible = false
     @State private var visit: UUID?
     @State private var generation = UUID()
+    @State private var actionRevision = UUID()
     @State private var loadedOrigin: WordGameLaunchOrigin?
     @State private var loadedRepository: ObjectIdentifier?
     @State private var loading = true
@@ -554,8 +578,9 @@ struct StudyView: View {
 
             if let receipt = recovery.offered {
                 ContentUnavailableView {
-                    Label(AppLanguage.localized(receipt.failure == .unconfirmed
-                        ? "Could not confirm saved practice" : "Could not save this practice"), systemImage: "exclamationmark.circle")
+                    Label(AppLanguage.localized(receipt.failure == .beforeGrade
+                        ? "Practice only — progress not saved" : (receipt.failure == .unconfirmed
+                        ? "Could not confirm saved practice" : "Could not save this practice")), systemImage: "exclamationmark.circle")
                 } description: {
                     Text(AppLanguage.localized("Earlier confirmed progress is kept. No further progress or rewards are recorded."))
                 } actions: {
@@ -563,6 +588,15 @@ struct StudyView: View {
                         Button(AppLanguage.localized("Continue without saving")) { acceptRecovery(receipt) }
                             .buttonStyle(.adaptiveBorderedProminent)
                     }
+                }
+            } else if let receipt = beforeGradeRecoveryReceipt {
+                ContentUnavailableView {
+                    Label(AppLanguage.localized("Practice only — progress not saved"), systemImage: "exclamationmark.circle")
+                } description: {
+                    Text(AppLanguage.localized("Earlier confirmed progress is kept. No further progress or rewards are recorded."))
+                } actions: {
+                    Button(AppLanguage.localized("Continue without saving")) { acceptBeforeGradeRecovery(receipt) }
+                        .buttonStyle(.adaptiveBorderedProminent)
                 }
             } else if (!recovery.allowsRecording || writeUnconfirmed) && !localRecoveryCurrent {
                 ContentUnavailableView(AppLanguage.localized("Close this screen and try again."),
@@ -592,7 +626,6 @@ struct StudyView: View {
                         VStack(spacing: 4) {
                             Text(AppLanguage.localized("Practice only — progress not saved"))
                             Text(AppLanguage.localized("Earlier confirmed progress is kept. No further progress or rewards are recorded."))
-                            Text(AppLanguage.localized("You reviewed \(reviewedCount) cards."))
                         }
                     } else {
                         Text(AppLanguage.localized("You reviewed \(reviewedCount) cards."))
@@ -614,7 +647,7 @@ struct StudyView: View {
             } else {
                 let card = cards[currentIndex].card
                 let token = StudyReviewToken(visit: visit ?? UUID(), generation: generation,
-                                             index: currentIndex, card: card)
+                                             index: currentIndex, card: card, actionRevision: actionRevision)
                 if localRecoveryCurrent {
                     Text(AppLanguage.localized("Practice only — progress not saved"))
                         .font(.caption.weight(.semibold))
@@ -675,7 +708,10 @@ struct StudyView: View {
                 .rotationEffect(.degrees(Double(dragOffset) / 25), anchor: .bottom)
                 .id("\(token.generation)-\(token.index)")
                 .onTapGesture {
-                    guard current(token), pendingGrade == nil else { return }
+                    guard current(token), pendingGrade == nil else {
+                        offerBeforeGradeFromStaleAction(token)
+                        return
+                    }
                     flipped.toggle()
                 }
                 // Works on every card, the last one included: swiping it opens "Session complete".
@@ -686,7 +722,10 @@ struct StudyView: View {
                             dragOffset = value.translation.width
                         }
                         .onEnded { value in
-                            guard current(token), pendingGrade == nil else { return }
+                            guard current(token), pendingGrade == nil else {
+                                offerBeforeGradeFromStaleAction(token)
+                                return
+                            }
                             let width = value.predictedEndTranslation.width
                             if abs(width) > swipeThreshold {
                                 swipe(token, right: width > 0)
@@ -706,7 +745,10 @@ struct StudyView: View {
 
                 if !flipped {
                     Button {
-                        guard current(token), pendingGrade == nil else { return }
+                        guard current(token), pendingGrade == nil else {
+                            offerBeforeGradeFromStaleAction(token)
+                            return
+                        }
                         flipped = true
                     } label: {
                         Text(AppLanguage.localized( "Show Answer"))
@@ -826,7 +868,10 @@ struct StudyView: View {
 
     /// A swipe owns this exact rendered card before any animation delay.
     private func swipe(_ token: StudyReviewToken, right: Bool) {
-        guard current(token), pendingGrade == nil else { return }
+        guard current(token), pendingGrade == nil else {
+            offerBeforeGradeFromStaleAction(token)
+            return
+        }
         pendingGrade = token
         isFlyingOut = true
         withAnimation(.easeIn(duration: 0.2)) { dragOffset = right ? 700 : -700 }
@@ -839,7 +884,10 @@ struct StudyView: View {
     }
 
     private func startGrade(_ token: StudyReviewToken, _ rating: ReviewRating) {
-        guard current(token), pendingGrade == nil else { return }
+        guard current(token), pendingGrade == nil else {
+            offerBeforeGradeFromStaleAction(token)
+            return
+        }
         pendingGrade = token
         Task { @MainActor in await grade(token, rating) }
     }
@@ -885,11 +933,35 @@ struct StudyView: View {
 
     private var currentRenderedToken: StudyReviewToken? {
         guard let visit, cards.indices.contains(currentIndex) else { return nil }
-        return .init(visit: visit, generation: generation, index: currentIndex, card: cards[currentIndex].card)
+        return .init(visit: visit, generation: generation, index: currentIndex,
+                     card: cards[currentIndex].card, actionRevision: actionRevision)
     }
 
     private var localRecoveryCurrent: Bool {
         recovery.admitsPracticeOnly(current: currentRecoveryScope())
+    }
+
+    private var beforeGradeRecoveryReceipt: StudyClassicRecoveryReceipt? {
+        guard recovery.allowsRecording, !writeUnconfirmed, !loading, !unavailable,
+              pendingGrade == nil, modelContext.hasChanges, let scope = currentRecoveryScope(),
+              let token = currentRenderedToken else { return nil }
+        return .init(scope: scope, token: token, failure: .beforeGrade)
+    }
+
+    private func offerBeforeGradeFromStaleAction(_ token: StudyReviewToken) {
+        guard let receipt = beforeGradeRecoveryReceipt, receipt.token == token else { return }
+        _ = recovery.offerBeforeGrade(receipt, current: currentRecoveryScope(), token: currentRenderedToken)
+        dragOffset = 0
+    }
+
+    private func acceptBeforeGradeRecovery(_ receipt: StudyClassicRecoveryReceipt) {
+        guard beforeGradeRecoveryReceipt == receipt,
+              recovery.acceptBeforeGrade(receipt, current: currentRecoveryScope(), token: currentRenderedToken) else { return }
+        // Preserve the ungraded current card, its revealed state and every
+        // previously acknowledged count. Retire pre-consent input callbacks.
+        actionRevision = UUID()
+        isFlyingOut = false
+        dragOffset = 0
     }
 
     private func current(_ token: StudyReviewToken) -> Bool {
@@ -913,9 +985,17 @@ struct StudyView: View {
     private func acceptRecovery(_ receipt: StudyClassicRecoveryReceipt) {
         guard pendingGrade == nil,
               recovery.accept(receipt, current: currentRecoveryScope(), token: currentRenderedToken) else { return }
-        // The failed/uncertain card was already graded by the learner. Skip it,
-        // never attempt its write again and never count it as saved progress.
-        advanceCard(credited: false)
+        if receipt.skipsAttemptedCard {
+            // The failed/uncertain card was already graded by the learner.
+            // Never attempt its write again or count it as saved progress.
+            advanceCard(credited: false)
+        } else {
+            // No grade was dispatched on the prior rendered card. Retire
+            // pre-consent callbacks without moving to a different card.
+            actionRevision = UUID()
+            isFlyingOut = false
+            dragOffset = 0
+        }
     }
 
     private func advanceCard(credited: Bool) {
@@ -993,6 +1073,7 @@ struct StudyView: View {
     private func beginReload() {
         recovery.retire()
         generation = UUID()
+        actionRevision = UUID()
         loadedOrigin = nil
         loadedRepository = nil
         cards = []

@@ -27,7 +27,9 @@ final class StudyClassicRecoveryTests: XCTestCase {
             var state = StudyClassicRecoveryState()
             let mounted = scope(), failed = token()
             let receipt = StudyClassicRecoveryReceipt(scope: mounted, token: failed, failure: failure)
+            XCTAssertTrue(receipt.skipsAttemptedCard)
             XCTAssertTrue(state.allowsRecording)
+            XCTAssertFalse(state.acceptBeforeGrade(receipt, current: mounted, token: failed))
             XCTAssertFalse(state.admitsPracticeOnly(current: mounted))
             XCTAssertTrue(state.offer(receipt, current: mounted, token: failed))
             XCTAssertFalse(state.allowsRecording)
@@ -76,4 +78,36 @@ final class StudyClassicRecoveryTests: XCTestCase {
         XCTAssertFalse(state.admitsPracticeOnly(current: mounted))
         XCTAssertFalse(state.offer(receipt, current: mounted, token: failed))
     }
+    func testDirtyContextBeforeRatingPreservesUngradedCardAndStillNeedsExplicitOptIn() {
+        let mounted = scope(), ungraded = token(index: 2)
+        let receipt = StudyClassicRecoveryReceipt(scope: mounted, token: ungraded, failure: .beforeGrade)
+        XCTAssertFalse(receipt.skipsAttemptedCard)
+        var direct = StudyClassicRecoveryState()
+        XCTAssertFalse(direct.offer(receipt, current: mounted, token: ungraded), "Before-grade is not a failed rating")
+        XCTAssertFalse(direct.acceptBeforeGrade(receipt, current: scope(visit: UUID()), token: ungraded))
+        XCTAssertFalse(direct.acceptBeforeGrade(receipt, current: mounted, token: token(index: 3)))
+        XCTAssertTrue(direct.acceptBeforeGrade(receipt, current: mounted, token: ungraded))
+        XCTAssertTrue(direct.admitsPracticeOnly(current: mounted))
+        XCTAssertFalse(direct.allowsRecording)
+        XCTAssertFalse(direct.acceptBeforeGrade(receipt, current: mounted, token: ungraded))
+        let reRendered = StudyReviewToken(visit: visit, generation: generation, index: 2,
+                                         card: card, actionRevision: UUID())
+        XCTAssertNotEqual(ungraded, reRendered, "Pre-consent input cannot target the same card after opt-in")
+        XCTAssertFalse(ungraded.matches(visit: visit, generation: generation, index: 2, card: card,
+                                        actionRevision: reRendered.actionRevision))
+
+        // A stale-looking action may discover the dirty context before the
+        // view refreshes, but only exposes the explicit opt-in; no grade yet.
+        var offered = StudyClassicRecoveryState()
+        XCTAssertTrue(offered.offerBeforeGrade(receipt, current: mounted, token: ungraded))
+        XCTAssertFalse(offered.allowsRecording)
+        XCTAssertFalse(offered.admitsPracticeOnly(current: mounted))
+        XCTAssertEqual(offered.offered, receipt)
+        XCTAssertFalse(offered.accept(receipt, current: scope(mode: .uzEn), token: ungraded))
+        XCTAssertTrue(offered.accept(receipt, current: mounted, token: ungraded))
+        XCTAssertTrue(offered.admitsPracticeOnly(current: mounted))
+        XCTAssertFalse(offered.allowsRecording)
+        XCTAssertFalse(offered.accept(receipt, current: mounted, token: ungraded))
+    }
+
 }
