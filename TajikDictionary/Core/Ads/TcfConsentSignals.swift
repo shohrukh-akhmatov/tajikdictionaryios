@@ -47,9 +47,14 @@ struct TcfConsentSignals: Sendable, Equatable {
 
     private func isUnrestrictedOutsideGdpr(
         consentNotRequired: Bool,
-        privacyOptionsNotRequired: Bool
+        privacyOptionsNotRequired: Bool,
+        privacyOptionsRequired: Bool
     ) -> Bool {
-        consentNotRequired || (gdprApplies == 0 && privacyOptionsNotRequired && !hasGppSignal)
+        // UMP consent status and privacy-options status answer different
+        // questions. An unresolved GPP signal or known privacy-options
+        // requirement must not be overridden by consentStatus.notRequired.
+        guard !hasGppSignal, !privacyOptionsRequired else { return false }
+        return consentNotRequired || (gdprApplies == 0 && privacyOptionsNotRequired)
     }
 
     /// TCF purpose 1: store and/or access information on a device.
@@ -65,13 +70,15 @@ struct TcfConsentSignals: Sendable, Equatable {
     /// Yandex may use personal data: storage, plus Yandex in Google's Additional Consent list when GDPR applies.
     func allowsYandex(
         consentNotRequired: Bool,
-        privacyOptionsNotRequired: Bool = false
+        privacyOptionsNotRequired: Bool = false,
+        privacyOptionsRequired: Bool = false
     ) -> Bool {
         guard allowsStorage(consentNotRequired: consentNotRequired) else { return false }
         guard gdprApplies == 1 else {
             return isUnrestrictedOutsideGdpr(
                 consentNotRequired: consentNotRequired,
-                privacyOptionsNotRequired: privacyOptionsNotRequired
+                privacyOptionsNotRequired: privacyOptionsNotRequired,
+                privacyOptionsRequired: privacyOptionsRequired
             )
         }
         return hasAdditionalConsent(for: Self.yandexAdditionalConsentId)
@@ -80,13 +87,15 @@ struct TcfConsentSignals: Sendable, Equatable {
     /// TCF purposes 3 and 4 require storage as well; otherwise keep personalization off.
     func allowsPersonalization(
         consentNotRequired: Bool,
-        privacyOptionsNotRequired: Bool = false
+        privacyOptionsNotRequired: Bool = false,
+        privacyOptionsRequired: Bool = false
     ) -> Bool {
         guard allowsStorage(consentNotRequired: consentNotRequired) else { return false }
         guard gdprApplies == 1 else {
             return isUnrestrictedOutsideGdpr(
                 consentNotRequired: consentNotRequired,
-                privacyOptionsNotRequired: privacyOptionsNotRequired
+                privacyOptionsNotRequired: privacyOptionsNotRequired,
+                privacyOptionsRequired: privacyOptionsRequired
             )
         }
         return hasConsent(for: 3) && hasConsent(for: 4)
