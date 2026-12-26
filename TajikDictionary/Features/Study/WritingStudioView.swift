@@ -588,6 +588,7 @@ struct WritingStudioView: View {
         let boundedDraft = WritingStudioFeedbackAdmission.fitsDraftLimit(userText) ? userText : nil
         let renderedTimer = timer
         let editorAnchorID = "writing-editor-anchor"
+        let renderedPromptScope = useDueWords ? "due:" + topic.rawValue : "prompt:" + activePrompt.id
         return NavigationStack {
             ScrollViewReader { proxy in
             ScrollView {
@@ -791,9 +792,12 @@ struct WritingStudioView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .scrollAnchorOnKeyboard(proxy: proxy, id: editorAnchorID,
-                scope: (renderedVisit?.uuidString ?? "") + ":" + (useDueWords ? topic.rawValue : activePrompt.id),
+                scope: (renderedVisit?.uuidString ?? "") + ":" + renderedPromptScope,
                 isActive: editorFocused, focusTrigger: editorFocused ? "focused" : nil,
-                stillCurrent: { ownsVisit(renderedVisit) && editorFocused })
+                stillCurrent: {
+                    ownsVisit(renderedVisit) && editorFocused &&
+                        (useDueWords ? "due:" + topic.rawValue : "prompt:" + activePrompt.id) == renderedPromptScope
+                })
             }
             .background(AppTheme.background)
             .navigationTitle("Writing Studio")

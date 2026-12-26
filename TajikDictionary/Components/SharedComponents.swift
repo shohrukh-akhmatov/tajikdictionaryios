@@ -364,6 +364,9 @@ private struct KeyboardAnchorScroll<ID: Hashable>: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
                 retire()
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                retire()
+            }
     }
 
     private func retire() {

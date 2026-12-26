@@ -6,6 +6,22 @@ enum DiagnosticMode: String, Codable {
     case full = "FULL"
 }
 
+/// Self-estimate changes the first probe only; never contributes to scored evidence.
+enum DiagnosticAnchor: String, Codable, CaseIterable, Hashable {
+    case starter, basics, intermediate, advanced
+    var startBand: Int {
+        switch self { case .starter: return 0; case .basics: return 1; case .intermediate: return 3; case .advanced: return 4 }
+    }
+    var title: String {
+        switch self {
+        case .starter: return AppLanguage.localized("Just starting")
+        case .basics: return AppLanguage.localized("Basics (A1–A2)")
+        case .intermediate: return AppLanguage.localized("Intermediate (B1–B2)")
+        case .advanced: return AppLanguage.localized("Advanced / IELTS 7+ (B2–C1)")
+        }
+    }
+}
+
 extension DictionaryMode {
     var supportsEnglishPractice: Bool { partner == .english }
 }
@@ -261,6 +277,8 @@ struct PracticeDraft: Codable {
     let fingerprint: String
     let mode: DiagnosticMode
     var responses: [DiagnosticRecordedResponse]
+    // Missing in legacy drafts: retain their original unanchored probe order.
+    var anchor: DiagnosticAnchor? = nil
 }
 
 struct PracticeState: Codable {
@@ -671,6 +689,7 @@ enum DiagnosticPlacementEngine {
     final class AdaptiveStepper {
         private let payload: DiagnosticPayload
         let mode: DiagnosticMode
+        private let anchor: DiagnosticAnchor?
         private var answeredIds = Set<String>()
         private var responses: [DiagnosticRecordedResponse] = []
         private let grammarIrt = GrammarIrtEstimator()
@@ -678,15 +697,16 @@ enum DiagnosticPlacementEngine {
         private(set) var listeningSkipped = false
         var totalTargetItems: Int { mode == .quick ? 9 : 23 }
 
-        init(payload: DiagnosticPayload, mode: DiagnosticMode) {
+        init(payload: DiagnosticPayload, mode: DiagnosticMode, anchor: DiagnosticAnchor? = .basics) {
             self.payload = payload
             self.mode = mode
+            self.anchor = anchor
         }
 
         convenience init?(payload: DiagnosticPayload, draft: PracticeDraft) {
             guard payload.fingerprint == draft.fingerprint,
                   DiagnosticPlacementInputBudget.admits(draft) else { return nil }
-            self.init(payload: payload, mode: draft.mode)
+            self.init(payload: payload, mode: draft.mode, anchor: draft.anchor)
             for response in draft.responses {
                 guard let item = nextItem(), item.id == response.itemId else { return nil }
                 let previousCount = responses.count
@@ -696,7 +716,7 @@ enum DiagnosticPlacementEngine {
         }
 
         var draft: PracticeDraft {
-            PracticeDraft(fingerprint: payload.fingerprint, mode: mode, responses: responses)
+            PracticeDraft(fingerprint: payload.fingerprint, mode: mode, responses: responses, anchor: anchor)
         }
 
         func skipListening() {
@@ -719,6 +739,9 @@ enum DiagnosticPlacementEngine {
                 pool = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
             }
             let available = pool.filter { !answeredIds.contains($0.id) }
+            if step == 0, let anchor {
+                return available.min { abs($0.band - anchor.startBand) < abs($1.band - anchor.startBand) }
+            }
             if step < (mode == .quick ? 4 : 12) {
                 return available.max { grammarIrt.fisherInformation(band: $0.band) < grammarIrt.fisherInformation(band: $1.band) }
             }

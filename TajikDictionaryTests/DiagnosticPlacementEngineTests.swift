@@ -38,4 +38,34 @@ final class DiagnosticPlacementEngineTests: XCTestCase {
         XCTAssertEqual(report.listening.answered, 0)
         XCTAssertFalse(report.listening.measured)
     }
+    func testSelfAnchorSelectsNearestFirstProbeForQuickAndFullWithoutEvidence() throws {
+        let payload = try loadPayload()
+        for mode in [DiagnosticMode.quick, .full] {
+            for anchor in DiagnosticAnchor.allCases {
+                let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: mode, anchor: anchor)
+                let first = try XCTUnwrap(stepper.nextItem())
+                let available = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
+                XCTAssertEqual(abs(first.band - anchor.startBand),
+                    available.map { abs($0.band - anchor.startBand) }.min())
+                XCTAssertTrue(stepper.recordedResponses().isEmpty)
+                stepper.submitResponse(item: first, response: .init(itemId: first.id))
+                let saved = try JSONDecoder().decode(PracticeDraft.self, from: JSONEncoder().encode(stepper.draft))
+                XCTAssertEqual(saved.anchor, anchor)
+                let resumed = try XCTUnwrap(DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, draft: saved))
+                XCTAssertEqual(resumed.nextItem()?.id, stepper.nextItem()?.id)
+            }
+        }
+    }
+
+    func testLegacyDraftWithoutAnchorRetainsOriginalProbeOrdering() throws {
+        let payload = try loadPayload()
+        let legacy = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: .quick, anchor: nil)
+        let first = try XCTUnwrap(legacy.nextItem())
+        legacy.submitResponse(item: first, response: .init(itemId: first.id))
+        let saved = try JSONDecoder().decode(PracticeDraft.self, from: JSONEncoder().encode(legacy.draft))
+        XCTAssertNil(saved.anchor)
+        let resumed = try XCTUnwrap(DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, draft: saved))
+        XCTAssertEqual(resumed.nextItem()?.id, legacy.nextItem()?.id)
+    }
+
 }

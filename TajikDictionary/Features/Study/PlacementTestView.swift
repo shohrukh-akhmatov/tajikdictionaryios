@@ -91,6 +91,7 @@ struct PlacementTestView: View {
     @State private var reportAttemptID: UUID?
     @State private var finishNeedsRetry = false
     @State private var isLauncher = true
+    @State private var selectedAnchor: DiagnosticAnchor = .basics
 
     // Interaction state
     @State private var dualInputs: [String] = ["", "", "", "", ""]
@@ -262,6 +263,7 @@ struct PlacementTestView: View {
 
     private func launcherView(owner: SettingsStore.PracticeCheckOrigin) -> some View {
         let receipt = itemReceipt
+        let renderedAnchor = selectedAnchor
         let saved = settings.currentPracticeCheckState(owningContext: modelContext, mountedOrigin: savedWordOrigin, origin: owner)
         let heldOversizedDraft = saved?.draft.map { !DiagnosticPlacementInputBudget.admits($0) } ?? false
         return ScrollView {
@@ -302,9 +304,15 @@ struct PlacementTestView: View {
                         .buttonStyle(.adaptiveBordered)
                     }
                     if !heldOversizedDraft {
+                        Picker(AppLanguage.localized("Estimate your starting point"), selection: $selectedAnchor) {
+                            ForEach(DiagnosticAnchor.allCases, id: \.self) { anchor in
+                                Text(anchor.title).tag(anchor)
+                            }
+                        }
+                        .pickerStyle(.menu)
                         Button {
-                            guard launcherIsCurrent(owner, receipt: receipt) else { return }
-                            startTest(mode: .quick, owner: owner)
+                            guard launcherIsCurrent(owner, receipt: receipt), selectedAnchor == renderedAnchor else { return }
+                            startTest(mode: .quick, anchor: renderedAnchor, owner: owner)
                         } label: {
                             Text(AppLanguage.localized("Quick Check (~90s)"))
                                 .frame(maxWidth: .infinity)
@@ -313,8 +321,8 @@ struct PlacementTestView: View {
                         .controlSize(.large)
 
                         Button {
-                            guard launcherIsCurrent(owner, receipt: receipt) else { return }
-                            startTest(mode: .full, owner: owner)
+                            guard launcherIsCurrent(owner, receipt: receipt), selectedAnchor == renderedAnchor else { return }
+                            startTest(mode: .full, anchor: renderedAnchor, owner: owner)
                         } label: {
                             Text("Full practice check (includes listening)")
                                 .frame(maxWidth: .infinity)
@@ -337,12 +345,12 @@ struct PlacementTestView: View {
         }
     }
 
-    private func startTest(mode: DiagnosticMode, owner: SettingsStore.PracticeCheckOrigin) {
+    private func startTest(mode: DiagnosticMode, anchor: DiagnosticAnchor, owner: SettingsStore.PracticeCheckOrigin) {
         guard ownerIsCurrent(owner), let p = payload,
               let saved = settings.currentPracticeCheckState(owningContext: modelContext,
                   mountedOrigin: savedWordOrigin, origin: owner),
               saved.draft.map({ DiagnosticPlacementInputBudget.admits($0) }) ?? true else { return }
-        beginTest(.init(payload: p, mode: mode), owner: owner, persistInitialDraft: true)
+        beginTest(.init(payload: p, mode: mode, anchor: anchor), owner: owner, persistInitialDraft: true)
     }
 
     private func beginTest(_ newStepper: DiagnosticPlacementEngine.AdaptiveStepper,
@@ -487,7 +495,7 @@ struct PlacementTestView: View {
         .scrollDismissesKeyboard(.interactively)
         .scrollAnchorOnKeyboard(proxy: proxy, id: inputAnchorID, scope: origin.item.uuidString,
             isActive: checkedOutcome == nil, focusTrigger: answerFocused ? String(focusedBlank) : nil,
-            stillCurrent: { ownsAction(origin) && answerFocused && checkedOutcome == nil })
+            stillCurrent: { owns(origin) && answerFocused && checkedOutcome == nil })
         }
     }
 
