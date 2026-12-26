@@ -442,4 +442,49 @@ final class FirebaseAuthAdmissionTests: XCTestCase {
         XCTAssertEqual(match?.lexiconVersion, "lex-v2")
         XCTAssertEqual(match?.champWeek, "2026-W52")
     }
+
+    func testDeletionRequestAcknowledgementIsNeverCompletion() throws {
+        let op = "12345678-1234-4123-8123-123456789abc"
+        func decode(_ body: [String: Any]) throws -> SupabaseSyncClient.AccountDeletionPendingReceipt? {
+            try SupabaseSyncClient.AccountDeletionPendingReceipt.decode(
+                JSONSerialization.data(withJSONObject: body), expectedOperation: op)
+        }
+        let requested: [String: Any] = ["requestAccepted": true, "deletionCompleted": false,
+            "operationId": op, "status": "requested", "replayed": false]
+        XCTAssertEqual(try decode(requested)?.operationID, op)
+        XCTAssertEqual(try decode(requested)?.replayed, false)
+        var replay = requested; replay["replayed"] = true
+        XCTAssertEqual(try decode(replay)?.replayed, true)
+        for (key, value) in [("requestAccepted", 1 as Any), ("deletionCompleted", true as Any),
+            ("deletionCompleted", 0 as Any), ("status", "completed" as Any),
+            ("operationId", "98765432-1234-4123-8123-123456789abc" as Any),
+            ("replayed", 1 as Any)] {
+            var invalid = requested; invalid[key] = value
+            XCTAssertNil(try decode(invalid))
+        }
+        XCTAssertNil(try decode(["requestAccepted": true]))
+        var extra = requested; extra["uid"] = "foreign"
+        XCTAssertNil(try decode(extra))
+    }
+
+    func testStoredDeletionBindingAndPendingOperationSurviveSecureRecordEncoding() throws {
+        let epoch = "12345678-1234-4123-8123-123456789abc", operation = "98765432-1234-4123-8123-123456789abc"
+        let legacy = try JSONDecoder().decode(StoredFirebaseAccount.self,
+            from: Data(#"{"uid":"test-uid","refreshToken":"test-refresh","ownerEpoch":"12345678-1234-4123-8123-123456789abc"}"#.utf8))
+        XCTAssertNil(legacy.registeredInstallID)
+        XCTAssertFalse(legacy.permitsDeletion(existingInstallID: "install-1"))
+        var account = StoredFirebaseAccount(uid: "test-uid", refreshToken: "test-refresh", ownerEpoch: epoch, alias: nil,
+            pendingDeletionOperationID: operation, registeredInstallID: "install-1")
+        XCTAssertTrue(account.permitsDeletion(existingInstallID: "install-1"))
+        XCTAssertFalse(account.permitsDeletion(existingInstallID: "install-2"))
+        let decoded = try JSONDecoder().decode(StoredFirebaseAccount.self, from: JSONEncoder().encode(account))
+        XCTAssertEqual(decoded, account)
+        XCTAssertEqual(decoded.pendingDeletionOperationID, operation)
+        account.ownerEpoch = nil
+        XCTAssertFalse(account.permitsDeletion(existingInstallID: "install-1"))
+        account.ownerEpoch = epoch
+        account.pendingDeletionOperationID = "invalid"
+        XCTAssertFalse(account.permitsDeletion(existingInstallID: "install-1"))
+    }
+
 }

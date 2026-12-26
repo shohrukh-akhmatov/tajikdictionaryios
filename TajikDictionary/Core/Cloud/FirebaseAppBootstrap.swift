@@ -113,9 +113,16 @@ private final class SessionGenerationBox: @unchecked Sendable {
         }
     }
 
-    func clearIfMatches(profileId: String) {
+    func withCurrent<T>(profileId: String, generation expected: UUID, _ body: () -> T) -> T? {
         lock.withLock {
-            if self.profileId == profileId {
+            guard self.profileId == profileId, generation == expected else { return nil }
+            return body()
+        }
+    }
+
+    func clearIfMatches(profileId: String, generation expected: UUID? = nil) {
+        lock.withLock {
+            if self.profileId == profileId && (expected == nil || expected == generation) {
                 self.profileId = nil
                 self.generation = UUID()
             }
@@ -128,6 +135,21 @@ struct StoredFirebaseAccount: Codable, Sendable, Equatable {
     var refreshToken: String
     var ownerEpoch: String?
     var alias: String?
+    // A durable request reservation, not a deletion completion. Optional for
+    // compatibility with previously stored secure accounts.
+    var pendingDeletionOperationID: String? = nil
+    // Persisted only from an exact registration reply; older accounts without
+    // this witness cannot acquire a deletion request by guessing a new install.
+    var registeredInstallID: String? = nil
+
+    func permitsDeletion(existingInstallID: String) -> Bool {
+        guard let ownerEpoch, DuelEventWire.canonicalGeneration(ownerEpoch),
+              let registeredInstallID, DuelEventWire.same(registeredInstallID, existingInstallID),
+              RankedQueueWire.validInstallID(existingInstallID),
+              FirebaseCallableAdmission.validUID(uid),
+              FirebaseCallableAdmission.validRefreshToken(refreshToken) else { return false }
+        return pendingDeletionOperationID.map(DuelEventWire.canonicalGeneration) ?? true
+    }
 }
 
 /// Keychain persistence for the explicit adult Firebase anonymous credential.
@@ -160,7 +182,10 @@ enum FirebaseKeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: accountKey(for: profileId),
         ]
-        SecItemDelete(baseQuery as CFDictionary)
+        // Never delete a usable credential before its replacement is durable.
+        let update = SecItemUpdate(baseQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if update == errSecSuccess { return true }
+        guard update == errSecItemNotFound else { return false }
         var addQuery = baseQuery
         addQuery[kSecValueData as String] = data
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -204,8 +229,14 @@ final class FirebaseOnlineIdentityManager {
         FirebaseKeychainStore.load(profileId: profileId) != nil
     }
 
+    func hasPendingDeletion(profileId: String) -> Bool {
+        FirebaseKeychainStore.load(profileId: profileId)?.pendingDeletionOperationID != nil
+    }
+
     func currentUID(profileId: String) -> String? {
-        FirebaseKeychainStore.load(profileId: profileId)?.uid
+        guard let account = FirebaseKeychainStore.load(profileId: profileId),
+              account.pendingDeletionOperationID == nil else { return nil }
+        return account.uid
     }
 
     func currentAlias(profileId: String) -> String? {
@@ -222,13 +253,19 @@ final class FirebaseOnlineIdentityManager {
             ),
             refreshToken: account.refreshToken,
             isCurrent: {
-                box.matches(profileId: profileId, generation: generation)
+                guard box.matches(profileId: profileId, generation: generation),
+                      let stored = FirebaseKeychainStore.load(profileId: profileId) else { return false }
+                return stored.uid == account.uid && stored.ownerEpoch == account.ownerEpoch &&
+                    stored.pendingDeletionOperationID == nil
             },
             persistRefreshToken: { nextRefresh in
-                guard var stored = FirebaseKeychainStore.load(profileId: profileId),
-                      stored.uid == account.uid else { return false }
-                stored.refreshToken = nextRefresh
-                return FirebaseKeychainStore.save(stored, profileId: profileId)
+                box.withCurrent(profileId: profileId, generation: generation) {
+                    guard var stored = FirebaseKeychainStore.load(profileId: profileId),
+                          stored.uid == account.uid, stored.ownerEpoch == account.ownerEpoch,
+                          stored.pendingDeletionOperationID == nil else { return false }
+                    stored.refreshToken = nextRefresh
+                    return FirebaseKeychainStore.save(stored, profileId: profileId)
+                } == true
             },
             ownerEpoch: account.ownerEpoch,
             appCheckToken: {
@@ -248,6 +285,11 @@ final class FirebaseOnlineIdentityManager {
         let installId = settings.installId
         guard !installId.isEmpty else {
             lastError = "Device identifier unavailable."
+            return nil
+        }
+
+        guard !hasPendingDeletion(profileId: profileId) else {
+            lastError = AppLanguage.localized("Online account deletion is pending.")
             return nil
         }
 
@@ -280,7 +322,7 @@ final class FirebaseOnlineIdentityManager {
             stored = created
         }
 
-        guard var account = stored else { return nil }
+        guard var account = stored, account.pendingDeletionOperationID == nil else { return nil }
         let gen = generationBox.activate(profileId: profileId)
 
         let initialAdmission = makeAdmission(profileId: profileId, account: account, generation: gen)
@@ -293,13 +335,20 @@ final class FirebaseOnlineIdentityManager {
                 appLang: appLang,
                 isChild: false
             )
-            guard reg.ok, let epoch = reg.ownerEpoch, !epoch.isEmpty else {
+            guard reg.ok, let epoch = reg.ownerEpoch, DuelEventWire.canonicalGeneration(epoch),
+                  let uid = reg.uid, DuelEventWire.same(uid, account.uid),
+                  let registeredInstall = reg.installID, DuelEventWire.same(registeredInstall, installId) else {
                 lastError = "Could not register online duel profile."
                 return nil
             }
+            guard generationBox.matches(profileId: profileId, generation: gen),
+                  let latest = FirebaseKeychainStore.load(profileId: profileId),
+                  latest.uid == account.uid, latest.pendingDeletionOperationID == nil else { return nil }
+            account = latest
             account.ownerEpoch = epoch
             account.alias = reg.alias
-            FirebaseKeychainStore.save(account, profileId: profileId)
+            account.registeredInstallID = registeredInstall
+            guard FirebaseKeychainStore.save(account, profileId: profileId) else { return nil }
             let updatedAdmission = makeAdmission(profileId: profileId, account: account, generation: gen)
             await SupabaseSyncClient.shared.mountSession(updatedAdmission)
             return updatedAdmission
@@ -308,27 +357,68 @@ final class FirebaseOnlineIdentityManager {
         return initialAdmission
     }
 
-    func deleteOnlineAccount(settings: SettingsStore) async -> Bool {
+    enum DeletionOutcome { case requested, unconfirmed, unavailable }
+
+    /// Explicit registered-owner request only. Provisional account deletion is
+    /// a separate unavailable contract. Never create/register an account to
+    /// delete it, mount broad gameplay access, or discard credentials on ACK.
+    func deleteOnlineAccount(settings: SettingsStore) async -> DeletionOutcome {
         lastError = nil
-        let profile = settings.activeProfile
-        let profileId = profile.id
-        guard !profile.isChild else { return false }
-        guard FirebaseKeychainStore.load(profileId: profileId) != nil else {
-            setConfirmedAdultConsent(profileId: profileId, confirmed: false)
-            return true
+        let profileId = settings.activeProfile.id
+        guard let installId = settings.existingInstallIDForDeletion else { return .unavailable }
+        let activation = settings.savedWordActivation
+        let session = settings.practiceSessionID
+        func stillCurrent() -> Bool {
+            !Task.isCancelled && settings.activeProfile.id.utf8.elementsEqual(profileId.utf8) &&
+                settings.existingInstallIDForDeletion.map { DuelEventWire.same($0, installId) } == true &&
+                settings.savedWordActivation == activation && settings.practiceSessionID == session
         }
-        guard await ensureReadyForOnline(settings: settings, appLang: settings.appLanguage.rawValue) != nil else {
-            return false
+        guard stillCurrent(), var stored = FirebaseKeychainStore.load(profileId: profileId),
+              stored.permitsDeletion(existingInstallID: installId),
+              let epoch = stored.ownerEpoch else { return .unavailable }
+        let operation = stored.pendingDeletionOperationID ?? UUID().uuidString.lowercased()
+        guard DuelEventWire.canonicalGeneration(operation) else { return .unavailable }
+        // Revoke earlier gameplay generation before persisting the reservation.
+        // A retry always uses the same exact operation, even after process restart.
+        let generation = generationBox.activate(profileId: profileId)
+        defer { generationBox.clearIfMatches(profileId: profileId, generation: generation) }
+        stored.pendingDeletionOperationID = operation
+        guard FirebaseKeychainStore.save(stored, profileId: profileId),
+              FirebaseKeychainStore.load(profileId: profileId) == stored else { return .unavailable }
+        setConfirmedAdultConsent(profileId: profileId, confirmed: false)
+        let box = generationBox
+        let originalUID = stored.uid
+        let currentCredential: @Sendable () -> Bool = {
+            guard box.matches(profileId: profileId, generation: generation),
+                  let current = FirebaseKeychainStore.load(profileId: profileId) else { return false }
+            return current.uid == originalUID && current.ownerEpoch == epoch &&
+                current.registeredInstallID == installId && current.pendingDeletionOperationID == operation
         }
-        let ok = await SupabaseSyncClient.shared.requestAccountDeletion(installId: settings.installId)
-        if ok {
-            FirebaseKeychainStore.delete(profileId: profileId)
-            setConfirmedAdultConsent(profileId: profileId, confirmed: false)
-            generationBox.clearIfMatches(profileId: profileId)
-            await SupabaseSyncClient.shared.unmountSession()
-            return true
-        }
-        lastError = "Could not delete online account right now. Please try again."
-        return false
+        // Do not use ensureReadyForOnline: no new account, registration or
+        // global mounted session can be granted by a deletion request.
+        _ = await SupabaseSyncClient.shared.fetchRemoteConfigCached()
+        guard stillCurrent(), currentCredential(),
+              await FirebaseAppCheckTokenBox.shared.refreshToken() != nil,
+              stillCurrent(), currentCredential() else { return .unconfirmed }
+        let admission = FirebaseCallableAdmission(
+            binding: .init(projectID: FirebaseProjectConfig.approvedProjectID, uid: originalUID, generation: generation),
+            refreshToken: stored.refreshToken, isCurrent: currentCredential,
+            persistRefreshToken: { next in
+                box.withCurrent(profileId: profileId, generation: generation) {
+                    guard var exact = FirebaseKeychainStore.load(profileId: profileId),
+                          exact.uid == originalUID, exact.ownerEpoch == epoch,
+                          exact.registeredInstallID == installId, exact.pendingDeletionOperationID == operation else { return false }
+                    exact.refreshToken = next
+                    return FirebaseKeychainStore.save(exact, profileId: profileId)
+                } == true
+            }, ownerEpoch: epoch,
+            appCheckToken: { FirebaseAppCheckTokenBox.shared.currentToken() })
+        let receipt = await SupabaseSyncClient.shared.requestExactAccountDeletion(
+            installId: installId, operationId: operation, admission: admission)
+        guard stillCurrent(), currentCredential(), receipt?.operationID == operation else { return .unconfirmed }
+        // Current backend can acknowledge a durable pending request only.
+        // Keep the credential and operation ID for explicit recovery; no local
+        // learning data or credential is erased by this response.
+        return .requested
     }
 }

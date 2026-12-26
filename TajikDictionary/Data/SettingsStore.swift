@@ -152,6 +152,12 @@ final class SettingsStore {
 
     // MARK: - ZABONOMUZ v2 Settings & Zero-Willpower State
 
+    /// Read only for exact registered deletion binding; no UUID or setting is created.
+    var existingInstallIDForDeletion: String? {
+        guard let existing = defaults.string(forKey: Keys.installId), !existing.isEmpty else { return nil }
+        return existing
+    }
+
     var installId: String {
         if let existing = defaults.string(forKey: Keys.installId), !existing.isEmpty {
             return existing

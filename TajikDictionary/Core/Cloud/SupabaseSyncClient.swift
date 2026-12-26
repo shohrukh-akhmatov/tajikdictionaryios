@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Dispatch
+import CoreFoundation
 
 struct StudyBuddyStatus: Sendable {
     var buddyCode: String
@@ -1507,6 +1508,8 @@ actor SupabaseSyncClient {
         let ok: Bool
         let ownerEpoch: String?
         let alias: String?
+        var uid: String? = nil
+        var installID: String? = nil
     }
 
     func registerUserAccountWithDetails(installId: String, appLang: String = "en", isChild: Bool = false) async -> RegistrationResult {
@@ -1528,28 +1531,50 @@ actor SupabaseSyncClient {
             adm.ownerEpoch = epoch
             mountedAdmission = adm
         }
-        return RegistrationResult(ok: ok, ownerEpoch: epoch, alias: alias)
+        return RegistrationResult(ok: ok, ownerEpoch: epoch, alias: alias,
+            uid: obj["uid"] as? String, installID: obj["installId"] as? String)
     }
 
     func registerUserAccount(installId: String, appLang: String = "en", isChild: Bool = false) async -> Bool {
         await registerUserAccountWithDetails(installId: installId, appLang: appLang, isChild: isChild).ok
     }
 
+    struct AccountDeletionPendingReceipt: Equatable, Sendable {
+        let operationID: String
+        let replayed: Bool
+        static func decode(_ data: Data, expectedOperation: String) -> Self? {
+            guard DuelEventWire.canonicalGeneration(expectedOperation), (1...2048).contains(data.count),
+                  let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  Set(value.keys) == ["requestAccepted", "deletionCompleted", "operationId", "status", "replayed"],
+                  let accepted = value["requestAccepted"] as? NSNumber, CFGetTypeID(accepted) == CFBooleanGetTypeID(),
+                  accepted.boolValue,
+                  let completed = value["deletionCompleted"] as? NSNumber, CFGetTypeID(completed) == CFBooleanGetTypeID(),
+                  !completed.boolValue, value["status"] as? String == "requested",
+                  let operation = value["operationId"] as? String, DuelEventWire.same(operation, expectedOperation),
+                  let replayed = value["replayed"] as? NSNumber, CFGetTypeID(replayed) == CFBooleanGetTypeID()
+            else { return nil }
+            return Self(operationID: operation, replayed: replayed.boolValue)
+        }
+    }
+
+    // Legacy Bool cannot distinguish a requested deletion from completion.
+    // Held instead of silently issuing an unscoped delete or claiming success.
     func requestAccountDeletion(installId: String, operationId: String = UUID().uuidString.lowercased()) async -> Bool {
-        guard permitsPrivateCallable(admission: mountedAdmission),
-              let epoch = mountedAdmission?.ownerEpoch, !epoch.isEmpty else { return false }
+        false
+    }
+
+    func requestExactAccountDeletion(installId: String, operationId: String,
+                                     admission: FirebaseCallableAdmission) async -> AccountDeletionPendingReceipt? {
+        guard permitsPrivateCallable(admission: admission),
+              let epoch = admission.ownerEpoch, DuelEventWire.canonicalGeneration(epoch),
+              RankedQueueWire.validInstallID(installId), DuelEventWire.canonicalGeneration(operationId) else { return nil }
         let body: [String: Any] = [
-            "installId": installId,
-            "platform": "ios",
-            "operationId": operationId,
-            "expectedOwnerEpoch": epoch,
-            "confirmAccountDeletion": true,
+            "installId": installId, "platform": "ios", "operationId": operationId,
+            "expectedOwnerEpoch": epoch, "confirmAccountDeletion": true,
         ]
-        guard let data = await postFirebaseFunction(name: "requestAccountDeletion", body: body),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              (obj["requestAccepted"] as? Bool) == true else { return false }
-        unmountSession()
-        return true
+        guard let data = await postFirebaseFunction(name: "requestAccountDeletion", body: body, admission: admission),
+              !Task.isCancelled, admission.isAdmitted else { return nil }
+        return AccountDeletionPendingReceipt.decode(data, expectedOperation: operationId)
     }
 
     func duelPrivateChallenge(operation: String, ownerReceipt: String, command: [String: Any]) async -> [String: Any]? {

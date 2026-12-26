@@ -1,6 +1,151 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Online account deletion is pending." : {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Online account deletion is pending."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удаление онлайн-аккаунта ожидается."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нест кардани ҳисоби онлайн дар интизор аст."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onlayn hisobni oʻchirish kutilmoqda."
+          }
+        }
+      }
+    },
+    "Online account deletion requested. Your account is not yet deleted." : {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Online account deletion requested. Your account is not yet deleted."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запрос на удаление онлайн-аккаунта отправлен. Аккаунт ещё не удалён."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дархости нест кардани ҳисоби онлайн фиристода шуд. Ҳисоб ҳанӯз нест нашудааст."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onlayn hisobni oʻchirish soʻrovi yuborildi. Hisob hali oʻchirilmagan."
+          }
+        }
+      }
+    },
+    "Deletion request could not be confirmed. Retry the same request." : {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deletion request could not be confirmed. Retry the same request."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить запрос на удаление. Повторите тот же запрос."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тасдиқи дархости несткунӣ имконнопазир шуд. Ҳамон дархостро такрор кунед."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oʻchirish soʻrovini tasdiqlab boʻlmadi. Shu soʻrovni qayta yuboring."
+          }
+        }
+      }
+    },
+    "This requests deletion of your online account. Local dictionary data stays on this device." : {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This requests deletion of your online account. Local dictionary data stays on this device."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Будет отправлен запрос на удаление онлайн-аккаунта. Локальные данные словаря останутся на устройстве."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дархости нест кардани ҳисоби онлайн фиристода мешавад. Маълумоти маҳаллии луғат дар дастгоҳ мемонад."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onlayn hisobni oʻchirish soʻrovi yuboriladi. Mahalliy lugʻat maʼlumotlari qurilmada qoladi."
+          }
+        }
+      }
+    },
+    "Could not delete online account." : {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not delete online account."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось запросить удаление онлайн-аккаунта."
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дархости нест кардани ҳисоби онлайн имконнопазир шуд."
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onlayn hisobni oʻchirishni soʻrab boʻlmadi."
+          }
+        }
+      }
+    },
     "" : {
 
     },
