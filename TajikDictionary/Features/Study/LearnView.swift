@@ -880,7 +880,9 @@ private struct LearnContent: View {
                                 .id("sentence-check-anchor")
                         }
                         .scrollDismissesKeyboard(.interactively)
-                        .scrollAnchorOnKeyboard(proxy: proxy, id: "sentence-check-anchor", isActive: true)
+                        .scrollAnchorOnKeyboard(proxy: proxy, id: "sentence-check-anchor",
+                            scope: "sentence-check", isActive: showSentenceCheck,
+                            stillCurrent: { showSentenceCheck })
                     }
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {

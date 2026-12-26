@@ -46,6 +46,7 @@ struct ListeningSessionView: View {
 
     // Quiz mode state
     @State private var inputGeneration = UUID()
+    @State private var keyboardFocusPulse: UUID?
     @State private var typedAnswer = ""
     @State private var isSubmitted = false
     @State private var isCorrect = false
@@ -496,10 +497,8 @@ struct ListeningSessionView: View {
                                        font: .preferredFont(forTextStyle: .title3),
                                        textAlignment: .center, dismissOnReturn: true, allowEmptyReturn: true,
                                        onEditingBegan: {
-                                           DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                                               withAnimation(.easeOut(duration: 0.22)) {
-                                                   proxy.scrollTo(quizAnchorID, anchor: .bottom)
-                                               }
+                                           if allows(step), inputGeneration == renderedInput?.generation, !isSubmitted {
+                                               keyboardFocusPulse = UUID()
                                            }
                                        })
                                         .id(renderedInput?.generation)
@@ -557,10 +556,8 @@ struct ListeningSessionView: View {
                            font: .preferredFont(forTextStyle: .title3),
                            textAlignment: .center, dismissOnReturn: true, allowEmptyReturn: true,
                            onEditingBegan: {
-                               DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                                   withAnimation(.easeOut(duration: 0.22)) {
-                                       proxy.scrollTo(quizAnchorID, anchor: .bottom)
-                                   }
+                               if allows(step), inputGeneration == renderedInput?.generation, !isSubmitted {
+                                   keyboardFocusPulse = UUID()
                                }
                            })
                             .id(renderedInput?.generation)
@@ -663,7 +660,13 @@ struct ListeningSessionView: View {
         .padding(.bottom, 16)
         }
         .scrollDismissesKeyboard(.interactively)
-        .scrollAnchorOnKeyboard(proxy: proxy, id: quizAnchorID, isActive: !usesTiles && !isSubmitted)
+        .scrollAnchorOnKeyboard(proxy: proxy, id: quizAnchorID,
+            scope: renderedInput?.generation.uuidString ?? "",
+            isActive: !usesTiles && !isSubmitted, focusTrigger: keyboardFocusPulse?.uuidString,
+            stillCurrent: {
+                renderedInput?.usesTiles == false && inputGeneration == renderedInput?.generation &&
+                    allows(step) && selectedTab == .fillInBlank && !isSubmitted
+            })
         }
 
     }

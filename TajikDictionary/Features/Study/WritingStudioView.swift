@@ -790,15 +790,10 @@ struct WritingStudioView: View {
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
-            .scrollAnchorOnKeyboard(proxy: proxy, id: editorAnchorID, isActive: editorFocused)
-            .onChange(of: editorFocused) { _, focused in
-                guard focused else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        proxy.scrollTo(editorAnchorID, anchor: .bottom)
-                    }
-                }
-            }
+            .scrollAnchorOnKeyboard(proxy: proxy, id: editorAnchorID,
+                scope: (renderedVisit?.uuidString ?? "") + ":" + (useDueWords ? topic.rawValue : activePrompt.id),
+                isActive: editorFocused, focusTrigger: editorFocused ? "focused" : nil,
+                stillCurrent: { ownsVisit(renderedVisit) && editorFocused })
             }
             .background(AppTheme.background)
             .navigationTitle("Writing Studio")

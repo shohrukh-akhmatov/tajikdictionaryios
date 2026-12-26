@@ -485,23 +485,9 @@ struct PlacementTestView: View {
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
-        .scrollAnchorOnKeyboard(proxy: proxy, id: inputAnchorID, isActive: checkedOutcome == nil)
-        .onChange(of: answerFocused) { _, focused in
-            guard focused, checkedOutcome == nil else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    proxy.scrollTo(inputAnchorID, anchor: .bottom)
-                }
-            }
-        }
-        .onChange(of: focusedBlank) { _, _ in
-            guard answerFocused, checkedOutcome == nil else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    proxy.scrollTo(inputAnchorID, anchor: .bottom)
-                }
-            }
-        }
+        .scrollAnchorOnKeyboard(proxy: proxy, id: inputAnchorID, scope: origin.item.uuidString,
+            isActive: checkedOutcome == nil, focusTrigger: answerFocused ? String(focusedBlank) : nil,
+            stillCurrent: { ownsAction(origin) && answerFocused && checkedOutcome == nil })
         }
     }
 

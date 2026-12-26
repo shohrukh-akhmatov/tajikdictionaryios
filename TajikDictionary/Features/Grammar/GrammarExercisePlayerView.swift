@@ -859,15 +859,14 @@ struct GrammarExercisePlayerView: View {
             .padding(16)
         }
         .scrollDismissesKeyboard(.interactively)
-        .scrollAnchorOnKeyboard(proxy: proxy, id: inputAnchorID, isActive: hasTypingInput && lastGrade == nil)
-        .onChange(of: focusedBlankIndex) { _, focused in
-            guard focused != nil, hasTypingInput, lastGrade == nil else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    proxy.scrollTo(inputAnchorID, anchor: .bottom)
-                }
-            }
-        }
+        .scrollAnchorOnKeyboard(proxy: proxy, id: inputAnchorID,
+            scope: renderedVisit.uuidString + ":" + String(renderedIndex),
+            isActive: hasTypingInput && lastGrade == nil,
+            focusTrigger: focusedBlankIndex.map { String($0) },
+            stillCurrent: {
+                hasTypingInput && lastGrade == nil &&
+                    questionCurrent(session, visit: renderedVisit, index: renderedIndex)
+            })
         }
     }
 

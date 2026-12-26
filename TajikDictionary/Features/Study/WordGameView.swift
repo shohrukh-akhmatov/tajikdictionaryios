@@ -1067,6 +1067,7 @@ struct WordGameView: View {
     @State private var roundSessionId: String = UUID().uuidString
     /// Lingvist-style inline answer field focus.
     @State private var answerFocused = false
+    @State private var localKeyboardFocusPulse: UUID?
 
     // Round metrics
     @State private var roundRewardID: UUID? = nil
@@ -1436,15 +1437,12 @@ struct WordGameView: View {
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
-        .scrollAnchorOnKeyboard(proxy: proxy, id: typingAnchorID, isActive: typingActive)
-        .onChange(of: answerFocused) { _, focused in
-            guard focused, typingActive else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                withAnimation(.easeOut(duration: 0.22)) {
-                    proxy.scrollTo(typingAnchorID, anchor: .bottom)
-                }
-            }
-        }
+        .scrollAnchorOnKeyboard(proxy: proxy, id: typingAnchorID,
+            scope: String(roundGeneration) + ":" + String(describing: item.id),
+            isActive: typingActive, focusTrigger: answerFocused ? "focused" : nil,
+            stillCurrent: {
+                canUseRenderedRoundAction(renderedAuthority, item: item) && answerFocused && !cardPhase.isFinished
+            })
         }
     }
 
@@ -3160,10 +3158,8 @@ struct WordGameView: View {
                                 }), isEnabled: localPracticeRouteCurrent && localPractice?.step == step,
                                 returnKeyType: .done, capitalization: .sentences, dismissOnReturn: true,
                                 allowEmptyReturn: true, onEditingBegan: {
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                                        withAnimation(.easeOut(duration: 0.22)) {
-                                            proxy.scrollTo(localTypingAnchorID, anchor: .bottom)
-                                        }
+                                    if localPracticeRouteCurrent, localPractice?.step == step, localPractice?.feedback == nil {
+                                        localKeyboardFocusPulse = UUID()
                                     }
                                 })
                                 .id(step)
@@ -3215,7 +3211,12 @@ struct WordGameView: View {
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
-        .scrollAnchorOnKeyboard(proxy: proxy, id: localTypingAnchorID, isActive: practice.current != nil && practice.feedback == nil)
+        .scrollAnchorOnKeyboard(proxy: proxy, id: localTypingAnchorID, scope: practice.step?.uuidString ?? "",
+            isActive: practice.current != nil && practice.feedback == nil, focusTrigger: localKeyboardFocusPulse?.uuidString,
+            stillCurrent: {
+                practice.step != nil && localPracticeRouteCurrent &&
+                    localPractice?.step == practice.step && localPractice?.feedback == nil
+            })
         }
     }
 

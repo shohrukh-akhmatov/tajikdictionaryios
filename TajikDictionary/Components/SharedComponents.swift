@@ -293,32 +293,94 @@ extension View {
             .scrollDismissesKeyboard(.immediately)
     }
 
+    @MainActor
     func scrollAnchorOnKeyboard<ID: Hashable>(
         proxy: ScrollViewProxy,
         id: ID,
+        scope: String,
         isActive: Bool,
-        anchor: UnitPoint = .bottom
+        focusTrigger: String? = nil,
+        anchor: UnitPoint = .bottom,
+        stillCurrent: @escaping @MainActor () -> Bool
     ) -> some View {
-        self
+        modifier(KeyboardAnchorScroll(proxy: proxy, id: id, scope: scope, isActive: isActive,
+            focusTrigger: focusTrigger, anchor: anchor, stillCurrent: stillCurrent))
+    }
+}
+
+/// A delayed visual effect belongs to one mounted view and the newest
+/// request only. Retiring either must make even a late callback harmless.
+struct KeyboardScrollGeneration {
+    struct Ticket: Equatable {
+        let visit: UUID
+        let request: UUID
+    }
+    private var visit: UUID?
+    private var latest: Ticket?
+    mutating func mount() {
+        visit = UUID(); latest = nil
+    }
+    mutating func issue() -> Ticket? {
+        guard let visit else { return nil }
+        let ticket = Ticket(visit: visit, request: UUID())
+        latest = ticket
+        return ticket
+    }
+    func owns(_ ticket: Ticket) -> Bool { visit == ticket.visit && latest == ticket }
+    mutating func invalidate() { latest = nil }
+    mutating func unmount() { visit = nil; latest = nil }
+}
+
+@MainActor
+private struct KeyboardAnchorScroll<ID: Hashable>: ViewModifier {
+    let proxy: ScrollViewProxy
+    let id: ID
+    let scope: String
+    let isActive: Bool
+    let focusTrigger: String?
+    let anchor: UnitPoint
+    let stillCurrent: @MainActor () -> Bool
+    @State private var gate = KeyboardScrollGeneration()
+    @State private var delayed: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { gate.mount() }
+            .onDisappear { retire(); gate.unmount() }
+            .onChange(of: scope) { _, _ in retire() }
+            .onChange(of: isActive) { _, active in if !active { retire() } }
+            .onChange(of: focusTrigger) { _, focused in
+                retire()
+                if focused != nil { schedule() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                guard isActive else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        proxy.scrollTo(id, anchor: anchor)
-                    }
-                }
+                schedule()
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-                guard isActive,
-                      let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
-                      frame.height > 0,
-                      frame.minY < UIScreen.main.bounds.height else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        proxy.scrollTo(id, anchor: anchor)
-                    }
-                }
+                guard let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+                      frame.height > 0, frame.minY < UIScreen.main.bounds.height else { retire(); return }
+                schedule()
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                retire()
+            }
+    }
+
+    private func retire() {
+        gate.invalidate()
+        delayed?.cancel()
+        delayed = nil
+    }
+
+    private func schedule() {
+        retire() // coalesce keyboard show/frame and focus changes
+        guard isActive, stillCurrent(), let ticket = gate.issue() else { return }
+        delayed = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            guard !Task.isCancelled, gate.owns(ticket), stillCurrent() else { return }
+            withAnimation(.easeOut(duration: 0.22)) { proxy.scrollTo(id, anchor: anchor) }
+            delayed = nil
+        }
     }
 }
 

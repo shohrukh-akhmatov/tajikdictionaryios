@@ -16,6 +16,7 @@ struct ListeningQuizView: View {
     var onComplete: ((Bool) -> Void)? = nil
 
     @State private var answer = ""
+    @State private var keyboardFocusPulse: UUID?
     @State private var isSubmitted = false
     @State private var isCorrect = false
     @State private var showConnectedSpeech = false
@@ -111,11 +112,7 @@ struct ListeningQuizView: View {
                                            isEnabled: !isSubmitted, returnKeyType: .done,
                                            dismissOnReturn: true, allowEmptyReturn: true,
                                            onEditingBegan: {
-                                               DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                                                   withAnimation(.easeOut(duration: 0.22)) {
-                                                       proxy.scrollTo(quizAnchorID, anchor: .bottom)
-                                                   }
-                                               }
+                                               if !useWordTiles && !isSubmitted { keyboardFocusPulse = UUID() }
                                            })
                         .id(item.id)
                         .frame(maxWidth: 140)
@@ -202,7 +199,9 @@ struct ListeningQuizView: View {
         .padding()
         }
         .scrollDismissesKeyboard(.interactively)
-        .scrollAnchorOnKeyboard(proxy: proxy, id: quizAnchorID, isActive: !useWordTiles && !isSubmitted)
+        .scrollAnchorOnKeyboard(proxy: proxy, id: quizAnchorID, scope: item.id,
+            isActive: !useWordTiles && !isSubmitted, focusTrigger: keyboardFocusPulse?.uuidString,
+            stillCurrent: { !useWordTiles && !isSubmitted })
         }
         .onDisappear {
             audioPlayer.stop()
