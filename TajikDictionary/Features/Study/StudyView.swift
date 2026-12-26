@@ -124,6 +124,71 @@ struct StudyReviewToken: Equatable {
     }
 }
 
+/// Local-only continuation is a one-way decision for this exact mounted
+/// round. No storage retry, recovered grade or success is inferred.
+struct StudyClassicRecoveryScope: Equatable {
+    let origin: WordGameLaunchOrigin
+    let repositoryID: ObjectIdentifier
+    let visit: UUID
+    let generation: UUID
+}
+
+struct StudyClassicRecoveryReceipt: Equatable {
+    enum Failure: Equatable { case notAttempted, unconfirmed }
+    let scope: StudyClassicRecoveryScope
+    let token: StudyReviewToken
+    let failure: Failure
+}
+
+struct StudyClassicRecoveryState {
+    private enum Phase {
+        case recording
+        case offered(StudyClassicRecoveryReceipt)
+        case practiceOnly(StudyClassicRecoveryScope)
+        case retired
+    }
+    private var phase = Phase.recording
+
+    var allowsRecording: Bool {
+        if case .recording = phase { return true }
+        return false
+    }
+    var isPracticeOnly: Bool {
+        if case .practiceOnly = phase { return true }
+        return false
+    }
+    var offered: StudyClassicRecoveryReceipt? {
+        if case .offered(let receipt) = phase { return receipt }
+        return nil
+    }
+
+    func admitsPracticeOnly(current: StudyClassicRecoveryScope?) -> Bool {
+        if case .practiceOnly(let scope) = phase { return scope == current }
+        return false
+    }
+
+    mutating func offer(_ receipt: StudyClassicRecoveryReceipt, current: StudyClassicRecoveryScope?,
+                         token: StudyReviewToken?) -> Bool {
+        guard allowsRecording, receipt.scope == current, receipt.token == token,
+              receipt.token.visit == receipt.scope.visit, receipt.token.generation == receipt.scope.generation else { return false }
+        phase = .offered(receipt)
+        return true
+    }
+
+    mutating func accept(_ receipt: StudyClassicRecoveryReceipt, current: StudyClassicRecoveryScope?,
+                          token: StudyReviewToken?) -> Bool {
+        guard offered == receipt, receipt.scope == current, receipt.token == token else { return false }
+        phase = .practiceOnly(receipt.scope)
+        return true
+    }
+
+    mutating func retire() {
+        if !allowsRecording { phase = .retired }
+    }
+
+    mutating func block() { phase = .retired }
+}
+
 private struct StudyDayEvidence: Equatable {
     let key: String
     let numbers: [Int]
@@ -398,6 +463,7 @@ struct StudyView: View {
 
     @Environment(\.savedWordProfileOrigin) private var mountedOrigin
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dismiss) private var dismiss
 
     @State private var selectedDeck: StudyDeck
     @State private var topicRevision = UUID()
@@ -419,6 +485,7 @@ struct StudyView: View {
     @State private var loading = true
     @State private var unavailable = false
     @State private var writeUnconfirmed = false
+    @State private var recovery = StudyClassicRecoveryState()
     @State private var pendingGrade: StudyReviewToken?
 
     /// Horizontal distance after which releasing the card counts as a swipe.
@@ -485,12 +552,24 @@ struct StudyView: View {
             }
             .padding(.top, 8)
 
-            if writeUnconfirmed {
-                ContentUnavailableView(AppLanguage.localized("Could not confirm saved practice. Close and reopen the round."),
+            if let receipt = recovery.offered {
+                ContentUnavailableView {
+                    Label(AppLanguage.localized(receipt.failure == .unconfirmed
+                        ? "Could not confirm saved practice" : "Could not save this practice"), systemImage: "exclamationmark.circle")
+                } description: {
+                    Text(AppLanguage.localized("Earlier confirmed progress is kept. No further progress or rewards are recorded."))
+                } actions: {
+                    if receipt.scope == currentRecoveryScope(), receipt.token == currentRenderedToken {
+                        Button(AppLanguage.localized("Continue without saving")) { acceptRecovery(receipt) }
+                            .buttonStyle(.adaptiveBorderedProminent)
+                    }
+                }
+            } else if (!recovery.allowsRecording || writeUnconfirmed) && !localRecoveryCurrent {
+                ContentUnavailableView(AppLanguage.localized("Close this screen and try again."),
                                        systemImage: "exclamationmark.circle")
             } else if loading && acceptingCurrentMount() != nil {
                 ProgressView()
-            } else if unavailable || !loadedCurrent() {
+            } else if unavailable || (!localRecoveryCurrent && !loadedCurrent()) {
                 ContentUnavailableView {
                     Label(AppLanguage.localized("Could not load this practice round"), systemImage: "exclamationmark.circle")
                 } actions: {
@@ -509,17 +588,38 @@ struct StudyView: View {
                 ContentUnavailableView {
                     Label(AppLanguage.localized( "Session complete!"), systemImage: "checkmark.circle.fill")
                 } description: {
-                    Text(AppLanguage.localized("You reviewed \(reviewedCount) cards."))
-                } actions: {
-                    Button(AppLanguage.localized( "Study Again")) {
-                        requestReload(renderedGeneration, renderedVisit)
+                    if localRecoveryCurrent {
+                        VStack(spacing: 4) {
+                            Text(AppLanguage.localized("Practice only — progress not saved"))
+                            Text(AppLanguage.localized("Earlier confirmed progress is kept. No further progress or rewards are recorded."))
+                            Text(AppLanguage.localized("You reviewed \(reviewedCount) cards."))
+                        }
+                    } else {
+                        Text(AppLanguage.localized("You reviewed \(reviewedCount) cards."))
                     }
-                    .buttonStyle(.adaptiveBorderedProminent)
+                } actions: {
+                    if localRecoveryCurrent {
+                        Button(AppLanguage.localized("Done")) {
+                            guard localRecoveryCurrent else { return }
+                            dismiss()
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                    } else {
+                        Button(AppLanguage.localized( "Study Again")) {
+                            requestReload(renderedGeneration, renderedVisit)
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                    }
                 }
             } else {
                 let card = cards[currentIndex].card
                 let token = StudyReviewToken(visit: visit ?? UUID(), generation: generation,
                                              index: currentIndex, card: card)
+                if localRecoveryCurrent {
+                    Text(AppLanguage.localized("Practice only — progress not saved"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
                 ProgressView(value: Double(currentIndex), total: Double(cards.count))
                     .padding(.horizontal)
 
@@ -733,7 +833,7 @@ struct StudyView: View {
         Task { @MainActor in
             do { try await Task.sleep(for: .milliseconds(200)) }
             catch { return }
-            guard !Task.isCancelled, current(token), pendingGrade == token else { return }
+            guard !Task.isCancelled, pendingGrade == token else { return }
             await grade(token, right ? .good : .again)
         }
     }
@@ -754,11 +854,12 @@ struct StudyView: View {
                 .background(active ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.12), in: Capsule())
         }
         .buttonStyle(.adaptivePlain)
+        .disabled(!recovery.allowsRecording || writeUnconfirmed)
     }
 
     private func acceptingCurrentMount() -> WordGameLaunchOrigin? {
         guard visible, visit != nil, scenePhase == .active, UIApplication.shared.applicationState == .active,
-              !writeUnconfirmed, !modelContext.hasChanges, let originalOwner,
+              recovery.allowsRecording, !writeUnconfirmed, !modelContext.hasChanges, let originalOwner,
               let observed = StudyClassicMountAdmission.capture(settings: settings, context: modelContext, origin: mountedOrigin),
               observed.owner == originalOwner,
               observed.owner.profileID.utf8.elementsEqual(originalOwner.profileID.utf8) else { return nil }
@@ -771,9 +872,60 @@ struct StudyView: View {
         return acceptingCurrentMount() == origin
     }
 
+    private func currentRecoveryScope() -> StudyClassicRecoveryScope? {
+        guard visible, let visit, scenePhase == .active, UIApplication.shared.applicationState == .active,
+              let originalOwner, let loadedOrigin, let repository, let loadedRepository,
+              ObjectIdentifier(repository) == loadedRepository,
+              let observed = StudyClassicMountAdmission.capture(settings: settings, context: modelContext, origin: mountedOrigin),
+              observed == loadedOrigin, observed.owner == originalOwner,
+              observed.owner.profileID.utf8.elementsEqual(originalOwner.profileID.utf8) else { return nil }
+        // Display-only recovery never asks the shared context to save or roll back.
+        return .init(origin: observed, repositoryID: loadedRepository, visit: visit, generation: generation)
+    }
+
+    private var currentRenderedToken: StudyReviewToken? {
+        guard let visit, cards.indices.contains(currentIndex) else { return nil }
+        return .init(visit: visit, generation: generation, index: currentIndex, card: cards[currentIndex].card)
+    }
+
+    private var localRecoveryCurrent: Bool {
+        recovery.admitsPracticeOnly(current: currentRecoveryScope())
+    }
+
     private func current(_ token: StudyReviewToken) -> Bool {
-        !unavailable && !loading && loadedCurrent() && cards.indices.contains(currentIndex) &&
-            token.matches(visit: visit, generation: generation, index: currentIndex, card: cards[currentIndex].card)
+        !unavailable && !loading && (localRecoveryCurrent || loadedCurrent()) && currentRenderedToken == token
+    }
+
+    private func offerRecovery(_ token: StudyReviewToken, failure: StudyClassicRecoveryReceipt.Failure) {
+        guard pendingGrade == token else { return }
+        if let scope = currentRecoveryScope() {
+            let receipt = StudyClassicRecoveryReceipt(scope: scope, token: token, failure: failure)
+            if !recovery.offer(receipt, current: scope, token: currentRenderedToken) { recovery.block() }
+        } else {
+            recovery.block()
+        }
+        if failure == .unconfirmed { writeUnconfirmed = true }
+        pendingGrade = nil
+        isFlyingOut = false
+        dragOffset = 0
+    }
+
+    private func acceptRecovery(_ receipt: StudyClassicRecoveryReceipt) {
+        guard pendingGrade == nil,
+              recovery.accept(receipt, current: currentRecoveryScope(), token: currentRenderedToken) else { return }
+        // The failed/uncertain card was already graded by the learner. Skip it,
+        // never attempt its write again and never count it as saved progress.
+        advanceCard(credited: false)
+    }
+
+    private func advanceCard(credited: Bool) {
+        pendingGrade = nil
+        if credited { reviewedCount += 1 }
+        currentIndex += 1
+        flipped = false
+        isFlyingOut = false
+        dragOffset = 0
+        cardPresentedAt = .now
     }
 
     private func currentTopicResult() -> StudyClassicTopicResult? {
@@ -839,6 +991,7 @@ struct StudyView: View {
 
     /// Retire every old card/action before any asynchronous replacement.
     private func beginReload() {
+        recovery.retire()
         generation = UUID()
         loadedOrigin = nil
         loadedRepository = nil
@@ -955,8 +1108,21 @@ struct StudyView: View {
     }
 
     private func grade(_ token: StudyReviewToken, _ rating: ReviewRating) async {
-        guard !Task.isCancelled, current(token), pendingGrade == token,
-              let repository, let origin = loadedOrigin else { return }
+        guard !Task.isCancelled, pendingGrade == token else { return }
+        guard current(token) else {
+            // A dirty shared context can retire write permission without
+            // retiring the exact mounted display; only offer no-write recovery.
+            if recovery.allowsRecording, currentRecoveryScope() != nil, currentRenderedToken == token {
+                offerRecovery(token, failure: .notAttempted)
+            }
+            return
+        }
+        if localRecoveryCurrent {
+            // Display-only rating: no dictionary proof, writer, XP or log update.
+            advanceCard(credited: false)
+            return
+        }
+        guard recovery.allowsRecording, let repository, let origin = loadedOrigin else { return }
         let item = cards[token.index]
         let card = item.card
         let container = modelContext.container
@@ -970,53 +1136,44 @@ struct StudyView: View {
             previewTarget: origin.mode.translationTarget(for: card.language),
             displayedLang: card.language.rawValue, displayedHeadword: card.headword,
             displayedPreview: card.preview)
-        guard !Task.isCancelled, current(token), pendingGrade == token else { return }
+        guard !Task.isCancelled, pendingGrade == token else { return }
+        guard current(token) else {
+            if recovery.allowsRecording, currentRecoveryScope() != nil, currentRenderedToken == token {
+                offerRecovery(token, failure: .notAttempted)
+            }
+            return
+        }
         guard let proof, proof.identity.entryID == card.entryId, proof.mode == origin.mode,
               proof.lang.utf8.elementsEqual(card.language.rawValue.utf8),
               proof.headword.utf8.elementsEqual(card.headword.utf8),
               proof.preview.utf8.elementsEqual(card.preview.utf8) else {
-            pendingGrade = nil
-            isFlyingOut = false
-            dragOffset = 0
-            unavailable = true
+            offerRecovery(token, failure: .notAttempted)
             return
         }
         func authorize() -> Bool {
-            !Task.isCancelled && pendingGrade == token && current(token) &&
+            !Task.isCancelled && recovery.allowsRecording && pendingGrade == token && current(token) &&
                 ObjectIdentifier(modelContext.container) == ObjectIdentifier(container)
         }
         do {
             try StudyClassicOwnedWriter.commit(item, proof: proof, rating: rating, responseMs: responseMs,
                 now: now, container: container, authorize: authorize)
         } catch WordGameOwnedWriteError.saveUnconfirmed {
-            if pendingGrade == token {
-                writeUnconfirmed = true
-                pendingGrade = nil
-                isFlyingOut = false
-                dragOffset = 0
-            }
+            offerRecovery(token, failure: .unconfirmed)
             return
         } catch {
-            if pendingGrade == token {
-                unavailable = true
-                pendingGrade = nil
-                isFlyingOut = false
-                dragOffset = 0
-            }
+            offerRecovery(token, failure: .notAttempted)
             return
         }
         guard authorize() else {
             // A durable commit may have succeeded but presentation is stale.
             // Never replay or advance a replacement visit.
-            if pendingGrade == token { writeUnconfirmed = true; pendingGrade = nil }
+            if pendingGrade == token {
+                writeUnconfirmed = true
+                recovery.block()
+                pendingGrade = nil
+            }
             return
         }
-        pendingGrade = nil
-        reviewedCount += 1
-        currentIndex += 1
-        flipped = false
-        isFlyingOut = false
-        dragOffset = 0
-        cardPresentedAt = .now
+        advanceCard(credited: true)
     }
 }
