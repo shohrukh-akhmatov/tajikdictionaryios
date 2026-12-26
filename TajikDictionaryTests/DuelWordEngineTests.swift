@@ -700,4 +700,17 @@ extension DuelWordEngineTests {
             requiredLetter: "a", usedLemmaIds: [], minLength: 2))
     }
 
+    func testHeldWordV2RejectsLocalOnlyNegativeLemma() throws {
+        let fixture: [String: Any] = [
+            "lexicon_version": "fixture",
+            "words": ["en": [[-1, "apple", "a", "e", 10, "n"] as [Any]]]
+        ]
+        let engine = try DuelWordEngine(data: JSONSerialization.data(withJSONObject: fixture))
+        XCTAssertNil(DuelWordV2Wire.request(engine: engine,
+            negotiatedProtocol: DuelWordV2Wire.protocolName, language: "en", lexiconVersion: "fixture",
+            matchId: "match", generation: "b1412f25-938d-4a59-8b85-9472c73acabc",
+            expectedTurnSeq: 0, opId: "operation", originalCommittedInput: "apple",
+            requiredLetter: "a", usedLemmaIds: [], minLength: 2))
+    }
+
 }

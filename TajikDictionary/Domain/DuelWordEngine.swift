@@ -102,11 +102,11 @@ enum DuelWordV2Wire {
               originalCommittedInput.utf8.allSatisfy({
                   (65...90).contains(Int($0)) || (97...122).contains(Int($0))
               }),
-              case .accepted(let norm, _, _, _, _, _, _, _) = engine.validateLocalMove(
+              case .accepted(let norm, _, let lemma, _, _, _, _, _) = engine.validateLocalMove(
                 lang: language, rawInput: originalCommittedInput, requiredLetter: requiredLetter,
                 usedLemmaIds: usedLemmaIds, minLength: minLength, topicFilter: topicFilter,
                 nextMinLength: nextMinLength),
-              isCanonicalWord(norm)
+              lemma > 0, isCanonicalWord(norm)
         else { return nil }
         return [
             "matchId": matchId, "generation": generation,
