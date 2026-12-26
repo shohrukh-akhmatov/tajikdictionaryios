@@ -65,6 +65,84 @@ enum DuelValidationResult: Sendable {
     case rejected(reason: DuelRejectReason, expectedLetter: String, minLength: Int)
 }
 
+/// Candidate word-wire adapter. Production admission is deliberately not mounted.
+/// The verified room must explicitly negotiate en-word-v2 before this contract
+/// is used. It carries only the approved canonical spelling, never drafts or IDs.
+enum DuelWordV2Wire {
+    static let protocolName = "en-word-v2"
+    static let maximumWordBytes = 64
+
+    static func isCanonicalWord(_ word: String) -> Bool {
+        (2...maximumWordBytes).contains(word.utf8.count) &&
+            word.utf8.allSatisfy { (97...122).contains(Int($0)) }
+    }
+
+    private static func admitted(engine: DuelWordEngine, protocolName: String,
+                                 language: String, lexiconVersion: String) -> Bool {
+        protocolName == Self.protocolName && language == "en" &&
+            !lexiconVersion.isEmpty && lexiconVersion == engine.lexiconVersion &&
+            engine.supportsLanguage("en") && engine.wordV2PackageUnambiguous
+    }
+
+    /// Call only with current authenticated room/turn evidence. This helper
+    /// intentionally has no transport, fallback, account or network side effect.
+    static func request(engine: DuelWordEngine, negotiatedProtocol: String,
+                        language: String, lexiconVersion: String,
+                        matchId: String, generation: String, expectedTurnSeq: Int, opId: String,
+                        originalCommittedInput: String, requiredLetter: String,
+                        usedLemmaIds: Set<Int64>, minLength: Int, topicFilter: String = "",
+                        nextMinLength: Int? = nil) -> [String: Any]? {
+        guard admitted(engine: engine, protocolName: negotiatedProtocol,
+                       language: language, lexiconVersion: lexiconVersion),
+              !matchId.isEmpty, matchId.utf8.count <= 128,
+              let uuid = UUID(uuidString: generation), uuid.uuidString.lowercased() == generation,
+              (0...512).contains(expectedTurnSeq),
+              !opId.isEmpty, opId.utf8.count <= 128,
+              (2...maximumWordBytes).contains(originalCommittedInput.utf8.count),
+              originalCommittedInput.utf8.allSatisfy({
+                  (65...90).contains(Int($0)) || (97...122).contains(Int($0))
+              }),
+              case .accepted(let norm, _, _, _, _, _, _, _) = engine.validateLocalMove(
+                lang: language, rawInput: originalCommittedInput, requiredLetter: requiredLetter,
+                usedLemmaIds: usedLemmaIds, minLength: minLength, topicFilter: topicFilter,
+                nextMinLength: nextMinLength),
+              isCanonicalWord(norm)
+        else { return nil }
+        return [
+            "matchId": matchId, "generation": generation,
+            "expectedTurnSeq": expectedTurnSeq, "opId": opId,
+            "lexiconVersion": lexiconVersion, "wordProtocol": Self.protocolName, "word": norm
+        ]
+    }
+
+    /// A projected word is never display-ready: check exact protocol, membership,
+    /// sequence's previous chain rules, and independently recover local lemma ID.
+    /// The caller owns authenticated event/room sequencing and revocation proof.
+    static func verifyProjection(engine: DuelWordEngine, negotiatedProtocol: String,
+                                 language: String, lexiconVersion: String,
+                                 payload: [String: Any], requiredLetter: String,
+                                 claimedNextLetter: String, usedLemmaIds: Set<Int64>,
+                                 minLength: Int, topicFilter: String = "",
+                                 nextMinLength: Int? = nil) -> DuelValidationResult? {
+        guard admitted(engine: engine, protocolName: negotiatedProtocol,
+                       language: language, lexiconVersion: lexiconVersion),
+              payload["wordProtocol"] as? String == Self.protocolName,
+              ["formId", "lemmaEntryId", "submittedText", "displayWord", "f", "i", "wordId"].allSatisfy({ payload[$0] == nil }),
+              let word = payload["word"] as? String, isCanonicalWord(word),
+              claimedNextLetter.utf8.count == 1,
+              claimedNextLetter.utf8.allSatisfy({ (97...122).contains(Int($0)) })
+        else { return nil }
+        let result = engine.validateLocalMove(
+            lang: language, rawInput: word, requiredLetter: requiredLetter,
+            usedLemmaIds: usedLemmaIds, minLength: minLength, topicFilter: topicFilter,
+            nextMinLength: nextMinLength)
+        guard case .accepted(let norm, _, let lemma, let next, _, _, _, _) = result,
+              norm.utf8.elementsEqual(word.utf8), lemma > 0,
+              next.utf8.elementsEqual(claimedNextLetter.utf8) else { return nil }
+        return result
+    }
+}
+
 enum PeerVerifyResult: Sendable {
     case valid
     case invalid(reason: String)
@@ -209,6 +287,7 @@ enum DuelChessClockPolicy: String {
 final class DuelWordEngine: @unchecked Sendable {
     let lexiconVersion: String
     let ruleVersion: String
+    let wordV2PackageUnambiguous: Bool
     private let wordsByLang: [String: [String: DuelLexiconEntry]]
     private let byStartLetter: [String: [String: [DuelLexiconEntry]]]
     private let inflectionsByLang: [String: [String: DuelInflectionTarget]]
@@ -235,6 +314,7 @@ final class DuelWordEngine: @unchecked Sendable {
         self.lexiconVersion = root["lexicon_version"] as? String ?? ""
         self.ruleVersion = root["rule_version"] as? String ?? ""
 
+        var wordV2PackageUnambiguous = true
         var wByLang: [String: [String: DuelLexiconEntry]] = [:]
         var sByLang: [String: [String: [DuelLexiconEntry]]] = [:]
         var idByLang: [String: [Int64: DuelLexiconEntry]] = [:]
@@ -271,6 +351,7 @@ final class DuelWordEngine: @unchecked Sendable {
                     examTag: exam,
                     display: disp.isEmpty ? norm : disp
                 )
+                if lang == "en", wordMap[norm] != nil { wordV2PackageUnambiguous = false }
                 wordMap[norm] = entry
                 idMap[id] = entry
                 startMap[start, default: []].append(entry)
@@ -297,6 +378,9 @@ final class DuelWordEngine: @unchecked Sendable {
                 let lemmaId = idNum.int64Value
                 let fid = "\(lang):i:\(lemmaId):\(idx)"
                 let target = DuelInflectionTarget(form: form, lemmaEntryId: lemmaId, next: nxt, formId: fid)
+                if lang == "en", map[form] != nil || wByLang[lang]?[form] != nil {
+                    wordV2PackageUnambiguous = false
+                }
                 map[form] = target
                 byFormId[fid] = target
             }
@@ -304,6 +388,7 @@ final class DuelWordEngine: @unchecked Sendable {
             infByIdAll[lang] = byFormId
         }
 
+        self.wordV2PackageUnambiguous = wordV2PackageUnambiguous
         self.wordsByLang = wByLang
         self.byStartLetter = sByLang
         self.inflectionsByLang = infMapAll

@@ -608,3 +608,96 @@ final class LocalChessDuelClockTests: XCTestCase {
         XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "per_turn_30s", matchFormat: "three_lives"), 35)
     }
 }
+
+extension DuelWordEngineTests {
+    func testHeldWordV2RequestUsesOnlyCanonicalWord() throws {
+        let engine = try loadEngine()
+        func request(_ input: String, protocolName: String = DuelWordV2Wire.protocolName,
+                     version: String? = nil, used: Set<Int64> = []) -> [String: Any]? {
+            DuelWordV2Wire.request(engine: engine, negotiatedProtocol: protocolName,
+                language: "en", lexiconVersion: version ?? engine.lexiconVersion,
+                matchId: "test-match", generation: "b1412f25-938d-4a59-8b85-9472c73acabc",
+                expectedTurnSeq: 0, opId: "operation", originalCommittedInput: input,
+                requiredLetter: "a", usedLemmaIds: used, minLength: 2)
+        }
+        let body = try XCTUnwrap(request("Apple"))
+        XCTAssertEqual(Set(body.keys), Set(["matchId", "generation", "expectedTurnSeq", "opId",
+                                            "lexiconVersion", "wordProtocol", "word"]))
+        XCTAssertEqual(body["word"] as? String, "apple")
+        for input in [" Apple", "Apple ", "apple\n", "аpple", "apple0", String(repeating: "a", count: 65), "notawordxyz"] {
+            XCTAssertNil(request(input))
+        }
+        XCTAssertNil(request("apple", protocolName: "legacy"))
+        XCTAssertNil(request("apple", version: "wrong-version"))
+        guard case .accepted(_, _, let apple, _, _, _, _, _) = engine.validateLocalMove(
+            lang: "en", rawInput: "apple", requiredLetter: "a", usedLemmaIds: []) else {
+            return XCTFail("Expected approved apple")
+        }
+        XCTAssertNil(request("Apple", used: [apple]))
+    }
+
+    func testHeldWordV2ProjectionResolvesOnlyApprovedWordsAndCanonicalDuplicateIdentity() throws {
+        let engine = try loadEngine()
+        func projection(_ payload: [String: Any], used: Set<Int64> = [],
+                        next: String = "s") -> DuelValidationResult? {
+            DuelWordV2Wire.verifyProjection(engine: engine, negotiatedProtocol: DuelWordV2Wire.protocolName,
+                language: "en", lexiconVersion: engine.lexiconVersion,
+                payload: payload, requiredLetter: "b", claimedNextLetter: next,
+                usedLemmaIds: used, minLength: 2)
+        }
+        let payload: [String: Any] = ["wordProtocol": DuelWordV2Wire.protocolName, "word": "books"]
+        guard case .accepted(let norm, _, let lemma, _, _, _, _, _)? = projection(payload) else {
+            return XCTFail("Expected approved books")
+        }
+        XCTAssertEqual(norm, "books")
+        guard case .accepted(_, _, let base, _, _, _, _, _) = engine.validateLocalMove(
+            lang: "en", rawInput: "book", requiredLetter: "b", usedLemmaIds: []) else {
+            return XCTFail("Expected approved book")
+        }
+        XCTAssertEqual(lemma, base)
+        XCTAssertNil(projection(payload, used: [base]))
+        XCTAssertNil(projection(payload, next: "z"))
+        for word in ["Books", "books ", "bоoks", "b00ks", "badunknownwordxyz"] {
+            XCTAssertNil(projection(["wordProtocol": DuelWordV2Wire.protocolName, "word": word]))
+        }
+        XCTAssertNil(projection(["word": "books"]))
+        for key in ["formId", "lemmaEntryId", "submittedText", "displayWord", "f", "i", "wordId"] {
+            var mixed = payload
+            mixed[key] = NSNull()
+            XCTAssertNil(projection(mixed))
+        }
+    }
+
+    func testLegacyDecoderRejectsExplicitWordProtocolInsteadOfDowngrading() {
+        XCTAssertNotNil(SupabaseSyncClient.parseMatchDict(["id": "legacy", "l": "en"]))
+        for value in [DuelWordV2Wire.protocolName, "unknown", NSNull()] as [Any] {
+            XCTAssertNil(SupabaseSyncClient.parseMatchDict(["id": "legacy", "l": "en", "wp": value]))
+            XCTAssertNil(SupabaseSyncClient.parseMatchDict(["id": "legacy", "l": "en", "wordProtocol": value]))
+        }
+        let legacy = SupabaseSyncClient.parseMatchDict(["id": "legacy", "l": "en", "p1": "a"])!
+        let old: [String: Any] = ["s": 1, "i": 17, "p": 1, "f": "en:w:17", "n": "e"]
+        XCTAssertNotNil(SupabaseSyncClient.parseCompactLastMove(match: legacy, last: old))
+        for key in ["wordProtocol", "word", "wp"] {
+            var mixed = old
+            mixed[key] = NSNull()
+            XCTAssertNil(SupabaseSyncClient.parseCompactLastMove(match: legacy, last: mixed))
+        }
+    }
+    func testHeldWordV2RejectsAmbiguousPackageWithoutChangingLegacyEngine() throws {
+        let duplicated: [String: Any] = [
+            "lexicon_version": "fixture",
+            "words": ["en": [
+                [1, "apple", "a", "e", 10, "n"] as [Any],
+                [2, "apple", "a", "e", 10, "n"] as [Any]
+            ]]
+        ]
+        let engine = try DuelWordEngine(data: JSONSerialization.data(withJSONObject: duplicated))
+        XCTAssertFalse(engine.wordV2PackageUnambiguous)
+        XCTAssertNil(DuelWordV2Wire.request(engine: engine,
+            negotiatedProtocol: DuelWordV2Wire.protocolName, language: "en", lexiconVersion: "fixture",
+            matchId: "match", generation: "b1412f25-938d-4a59-8b85-9472c73acabc",
+            expectedTurnSeq: 0, opId: "operation", originalCommittedInput: "apple",
+            requiredLetter: "a", usedLemmaIds: [], minLength: 2))
+    }
+
+}

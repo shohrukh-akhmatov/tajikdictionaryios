@@ -876,7 +876,9 @@ actor SupabaseSyncClient {
     }
 
     nonisolated static func parseMatchDict(_ o: [String: Any]?, fallbackId: String = "") -> RemoteDuelMatch? {
-        guard let o else { return nil }
+        // Do not silently downgrade explicitly versioned rooms to the legacy ID wire.
+        // Word V2 admission/projector remains unmounted until verified negotiation.
+        guard let o, o["wp"] == nil, o["wordProtocol"] == nil else { return nil }
         let rawId = (o["id"] as? String) ?? (o["matchId"] as? String) ?? fallbackId
         let id = rawId.isEmpty ? fallbackId : rawId
         guard !id.isEmpty else { return nil }
@@ -952,7 +954,8 @@ actor SupabaseSyncClient {
     }
 
     nonisolated static func parseCompactLastMove(match: RemoteDuelMatch, last: [String: Any]?) -> RemoteDuelMove? {
-        guard let last, let seq = (last["s"] as? NSNumber)?.intValue, seq > 0 else { return nil }
+        guard let last, last["wordProtocol"] == nil, last["word"] == nil, last["wp"] == nil,
+              let seq = (last["s"] as? NSNumber)?.intValue, seq > 0 else { return nil }
         let lemmaId = (last["i"] as? NSNumber)?.int64Value
         let pSlot = (last["p"] as? NSNumber)?.intValue ?? 1
         let moverId = pSlot == 1 ? match.player1Id : (match.player2Id ?? "")
