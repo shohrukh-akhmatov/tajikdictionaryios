@@ -894,6 +894,10 @@ struct SettingsView: View {
         }
     }
 
+    @State private var showDeleteOnlineAccountConfirm = false
+    @State private var isDeletingOnlineAccount = false
+    @State private var onlineAccountMessage: String?
+
     var body: some View {
         @Bindable var settings = settings
         let renderedExternalScope = externalScope
@@ -968,7 +972,51 @@ struct SettingsView: View {
 
                 backupSection(renderedBackupScope)
 
+                if !settings.activeProfile.isChild {
+                    Section(AppLanguage.localized("Online Account")) {
+                        let hasAccount = FirebaseOnlineIdentityManager.shared.hasStoredOnlineAccount(profileId: settings.activeProfile.id)
+                        HStack {
+                            Text(AppLanguage.localized("Online Duels"))
+                            Spacer()
+                            Text(hasAccount ? AppLanguage.localized("Connected") : AppLanguage.localized("Not connected"))
+                                .foregroundStyle(.secondary)
+                        }
+                        if hasAccount {
+                            Button(role: .destructive) {
+                                showDeleteOnlineAccountConfirm = true
+                            } label: {
+                                if isDeletingOnlineAccount {
+                                    ProgressView()
+                                } else {
+                                    Label(AppLanguage.localized("Delete Online Account"), systemImage: "trash")
+                                }
+                            }
+                            .disabled(isDeletingOnlineAccount)
+                        }
+                        if let onlineAccountMessage {
+                            Text(onlineAccountMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
                 aboutSection(renderedExternalScope)
+            }
+            .alert(AppLanguage.localized("Delete Online Account?"), isPresented: $showDeleteOnlineAccountConfirm) {
+                Button(AppLanguage.localized("Cancel"), role: .cancel) {}
+                Button(AppLanguage.localized("Delete"), role: .destructive) {
+                    isDeletingOnlineAccount = true
+                    Task { @MainActor in
+                        defer { isDeletingOnlineAccount = false }
+                        let ok = await FirebaseOnlineIdentityManager.shared.deleteOnlineAccount(settings: settings)
+                        onlineAccountMessage = ok
+                            ? AppLanguage.localized("Online account deleted.")
+                            : (FirebaseOnlineIdentityManager.shared.lastError ?? AppLanguage.localized("Could not delete online account."))
+                    }
+                }
+            } message: {
+                Text(AppLanguage.localized("This deletes your anonymous online duel account and match pointers. Local dictionary data stays on this device."))
             }
             .navigationTitle(AppLanguage.localized( "Settings"))
             .scrollContentBackground(.hidden)

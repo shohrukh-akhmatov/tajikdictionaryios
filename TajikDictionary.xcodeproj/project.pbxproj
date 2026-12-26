@@ -24,6 +24,7 @@
 		7D0A00000000000000000515 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000525 /* FirebaseCore */; };
 		7D0A00000000000000000516 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = 7D0A00000000000000000526 /* FirebaseMessaging */; };
 		82F80C292519FA42292433CC /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8BA57F51C9EF1B7D432A920D /* SwiftUI.framework */; };
+		884051042CBA12DF8D7069CF /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = DCC0B08180B7ADD9AC6723CE /* FirebaseAppCheck */; };
 		A50390000000000000002000 /* normalization_vectors.json in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001000 /* normalization_vectors.json */; };
 		A50390000000000000002001 /* search_golden.json in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001001 /* search_golden.json */; };
 		A50390000000000000002002 /* duel_letter_vectors.json in Resources */ = {isa = PBXBuildFile; fileRef = A50390000000000000001002 /* duel_letter_vectors.json */; };
@@ -117,6 +118,7 @@
 				7D0A00000000000000000514 /* HarperBridge in Frameworks */,
 				7D0A00000000000000000515 /* FirebaseCore in Frameworks */,
 				7D0A00000000000000000516 /* FirebaseMessaging in Frameworks */,
+				884051042CBA12DF8D7069CF /* FirebaseAppCheck in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -256,6 +258,7 @@
 				7D0A00000000000000000524 /* HarperBridge */,
 				7D0A00000000000000000525 /* FirebaseCore */,
 				7D0A00000000000000000526 /* FirebaseMessaging */,
+				DCC0B08180B7ADD9AC6723CE /* FirebaseAppCheck */,
 			);
 			productName = TajikDictionary;
 			productReference = 7D0A00000000000000000011 /* TajikDictionary.app */;
@@ -809,7 +812,6 @@
 		};
 		7D0A00000000000000000524 /* HarperBridge */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 7D0A00000000000000000504 /* XCLocalSwiftPackageReference "Packages/HarperBridge" */;
 			productName = HarperBridge;
 		};
 		7D0A00000000000000000525 /* FirebaseCore */ = {
@@ -821,6 +823,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 7D0A00000000000000000505 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseMessaging;
+		};
+		DCC0B08180B7ADD9AC6723CE /* FirebaseAppCheck */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7D0A00000000000000000505 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAppCheck;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

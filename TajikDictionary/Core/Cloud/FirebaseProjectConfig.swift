@@ -344,8 +344,36 @@ actor FirebaseAuthSession {
         return FirebaseRefreshResponse(uid: uid, idToken: token, refreshToken: nextRefresh, expiresIn: expiresIn)
     }
 
-    // A caller-supplied config is not an approved current learner/installation grant.
+    /// Explicit adult-initiated anonymous sign-up via Identity Toolkit REST API.
+    /// Never called passively on app launch.
     static func signUpAnonymousExplicit(config: FirebaseProjectConfig? = .bundled) async -> FirebaseRefreshResponse? {
-        nil
+        guard let config, config.matchesApprovedProject,
+              var parts = URLComponents(string: "https://identitytoolkit.googleapis.com/v1/accounts:signUp") else {
+            return nil
+        }
+        parts.queryItems = [URLQueryItem(name: "key", value: config.apiKey)]
+        guard let url = parts.url,
+              let body = try? JSONSerialization.data(withJSONObject: ["returnSecureToken": true]) else {
+            return nil
+        }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(config.bundleId, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+        guard let data = await FirebaseHTTPTransport.data(for: request),
+              let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let uid = response["localId"] as? String,
+              let token = response["idToken"] as? String,
+              let refresh = response["refreshToken"] as? String,
+              let seconds = response["expiresIn"] as? String,
+              let expiresIn = Double(seconds),
+              FirebaseCallableAdmission.validUID(uid),
+              FirebaseCallableAdmission.validRefreshToken(refresh),
+              validIDToken(token),
+              expiresIn.isFinite, expiresIn > 300, expiresIn <= 7200 else {
+            return nil
+        }
+        return FirebaseRefreshResponse(uid: uid, idToken: token, refreshToken: refresh, expiresIn: expiresIn)
     }
 }

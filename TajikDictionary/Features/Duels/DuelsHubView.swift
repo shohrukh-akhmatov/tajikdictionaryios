@@ -382,7 +382,13 @@ struct DuelsHubView: View {
     private let selectedLang = "en"
     private let selectedFormat = "classic"
     @State private var botDifficulty: BotDifficulty = .medium
-    @State private var selectedTimerPolicy = "per_turn_45s"
+    @State private var selectedTimerPolicy = "per_turn_30s"
+    @State private var showAdultConsentAlert = false
+    @State private var pendingOnlineAction: (() -> Void)?
+    @State private var isPreparingOnline = false
+    @State private var friendInvite: OnlineFriendInvite?
+    @State private var joinCodeInput = ""
+    @State private var isFriendBusy = false
 
     @State private var activeDuelConfig: DuelLaunchConfig?
     @State private var statusMessage: String?
@@ -522,26 +528,60 @@ struct DuelsHubView: View {
                 }
             }
             .task(id: activeDuelConfig == nil ? pendingInviteCode : "") {
-                guard activeDuelConfig == nil, !settings.activeProfile.isChild else { return }
-                let code = pendingInviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !code.isEmpty {
-                    // Legacy ingress is parse-only; no automatic remote join.
-                    // Canonical private calls use the separate section above.
-                    if pendingInviteCode.trimmingCharacters(in: .whitespacesAndNewlines) == code {
-                        pendingInviteCode = ""
-                        statusMessage = AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!")
-                    }
-                }
+                handlePendingLegacyInvite()
             }
+            .modifier(DuelsHubAlertsModifier(
+                statusMessage: $statusMessage,
+                showAdultConsentAlert: $showAdultConsentAlert,
+                profileId: settings.activeProfile.id,
+                onConfirmConsent: {
+                    let action = pendingOnlineAction
+                    pendingOnlineAction = nil
+                    action?()
+                },
+                onCancelConsent: {
+                    pendingOnlineAction = nil
+                }
+            ))
+        }
+    }
+
+    @MainActor
+    private func handlePendingLegacyInvite() {
+        guard activeDuelConfig == nil, !settings.activeProfile.isChild else { return }
+        let code = pendingInviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else { return }
+        pendingInviteCode = ""
+        joinCodeInput = code
+    }
+
+    private struct DuelsHubAlertsModifier: ViewModifier {
+    @Binding var statusMessage: String?
+    @Binding var showAdultConsentAlert: Bool
+    let profileId: String
+    let onConfirmConsent: () -> Void
+    let onCancelConsent: () -> Void
+
+    func body(content: Content) -> some View {
+        content
             .alert("Duels", isPresented: Binding(get: { statusMessage != nil }, set: { if !$0 { statusMessage = nil } })) {
                 Button("OK", role: .cancel) { statusMessage = nil }
             } message: {
                 Text(statusMessage ?? "")
             }
-        }
+            .alert(AppLanguage.localized("Online Duels (18+)"), isPresented: $showAdultConsentAlert) {
+                Button(AppLanguage.localized("Cancel"), role: .cancel, action: onCancelConsent)
+                Button(AppLanguage.localized("I'm 18+, continue")) {
+                    FirebaseOnlineIdentityManager.shared.setConfirmedAdultConsent(profileId: profileId, confirmed: true)
+                    onConfirmConsent()
+                }
+            } message: {
+                Text(AppLanguage.localized("Confirm you are 18 or older to join online duels using a privacy-first anonymous account. You can delete it anytime in Settings."))
+            }
     }
+}
 
-    /// A compact timing selector inside the action card preserves the approved
+/// A compact timing selector inside the action card preserves the approved
     /// choices without a separate explanatory panel.
     private var duelLengthMenu: some View {
         Picker(AppLanguage.localized("Duel Length"), selection: $selectedTimerPolicy) {
@@ -572,23 +612,59 @@ struct DuelsHubView: View {
         isIdleLobby && didLoadChampions && !isLoadingChampions
     }
 
+    @MainActor
+    private func runAfterAdultConsent(_ action: @escaping () -> Void) {
+        if FirebaseOnlineIdentityManager.shared.hasConfirmedAdultConsent(profileId: settings.activeProfile.id) {
+            action()
+        } else {
+            pendingOnlineAction = action
+            showAdultConsentAlert = true
+        }
+    }
+
+    @MainActor
+    private func prepareOnlineAndStartRanked(renderedOwner: WordGameLaunchOrigin?, renderedVisit: UUID?) {
+        guard !isPreparingOnline else { return }
+        isPreparingOnline = true
+        Task { @MainActor in
+            defer { isPreparingOnline = false }
+            guard await FirebaseOnlineIdentityManager.shared.ensureReadyForOnline(
+                settings: settings, appLang: settings.appLanguage.rawValue
+            ) != nil else {
+                statusMessage = FirebaseOnlineIdentityManager.shared.lastError
+                    ?? AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!")
+                return
+            }
+            FirebaseRankedQueueProvider.shared.setInstallId(settings.installId)
+            let ownerNow = rankedHubOwner() ?? renderedOwner
+            let visitNow = rankedHubVisit ?? renderedVisit
+            startRanked(renderedOwner: ownerNow, renderedVisit: visitNow,
+                        timer: "per_turn_30s", championship: false)
+        }
+    }
+
     private var callForChallengeCard: some View {
         let renderedOwner = rankedHubOwner()
         let renderedVisit = rankedHubVisit
-        let renderedTimer = selectedTimerPolicy
         return AppCard {
             VStack(alignment: .leading, spacing: 10) {
-                duelLengthMenu
+                Text(AppLanguage.localized("Quick Match · EN · 30s / turn"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.textSecondary)
                 Button {
-                    guard selectedTimerPolicy == renderedTimer else { return }
-                    startRanked(renderedOwner: renderedOwner, renderedVisit: renderedVisit,
-                                timer: renderedTimer, championship: false)
+                    runAfterAdultConsent {
+                        prepareOnlineAndStartRanked(renderedOwner: renderedOwner, renderedVisit: renderedVisit)
+                    }
                 } label: {
-                    Label(AppLanguage.localized("Call for Challenge"), systemImage: "magnifyingglass")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    if isPreparingOnline {
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+                    } else {
+                        Label(AppLanguage.localized("Call for Challenge"), systemImage: "magnifyingglass")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
-                .disabled(renderedOwner == nil || renderedVisit == nil || activeDuelConfig != nil ||
+                .disabled(isPreparingOnline || renderedOwner == nil || renderedVisit == nil || activeDuelConfig != nil ||
                           !DuelHubOnlineAvailability.permitsRankedSearch(
                             hasQueueService: rankedQueueService != nil, championship: false))
                 if rankedQueueService == nil {
@@ -678,17 +754,130 @@ struct DuelsHubView: View {
     private var friendChallengeCard: some View {
         AppCard {
             VStack(alignment: .leading, spacing: 10) {
-                Button {} label: {
-                    Label(AppLanguage.localized("Challenge a Friend"), systemImage: "link")
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                if let invite = friendInvite {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(AppLanguage.localized("Share this code with your friend:"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Text(invite.code)
+                            .font(.title2.monospaced().weight(.bold))
+                            .tracking(4)
+                        HStack(spacing: 8) {
+                            ShareLink(item: "Join my Jahon duel with code: \(invite.code)") {
+                                Label(AppLanguage.localized("Share"), systemImage: "square.and.arrow.up")
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                            }
+                            .buttonStyle(.adaptiveBorderedProminent)
+                            Button(AppLanguage.localized("Cancel")) {
+                                let code = invite.code
+                                friendInvite = nil
+                                Task { await FirebaseRankedQueueProvider.shared.cancelFriendInvite(code: code) }
+                            }
+                            .buttonStyle(.adaptiveBordered)
+                        }
+                    }
+                    .task(id: invite.code) {
+                        while !Task.isCancelled && friendInvite?.code == invite.code {
+                            try? await Task.sleep(for: .milliseconds(1500))
+                            guard !Task.isCancelled && friendInvite?.code == invite.code else { break }
+                            let res = await FirebaseRankedQueueProvider.shared.pollFriendInvite(code: invite.code)
+                            if res.status == "matched", let match = res.match, let owner = rankedHubOwner() {
+                                friendInvite = nil
+                                rotatePrivateCallVisit()
+                                activeDuelConfig = DuelLaunchConfig(
+                                    isOnline: true, language: match.language,
+                                    matchFormat: match.matchFormat, timerPolicy: match.timerPolicy,
+                                    topicFilter: match.topicFilter, initialMatch: match,
+                                    launchingOwner: owner.owner
+                                )
+                                break
+                            } else if res.status == "expired" || res.status == "cancelled" {
+                                friendInvite = nil
+                                break
+                            }
+                        }
+                    }
+                } else {
+                    Button {
+                        runAfterAdultConsent { createFriendDuel() }
+                    } label: {
+                        Label(AppLanguage.localized("Challenge a Friend"), systemImage: "link")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.adaptiveBordered)
+                    .disabled(isFriendBusy || activeDuelConfig != nil)
+
+                    HStack(spacing: 8) {
+                        TextField(AppLanguage.localized("6-letter code"), text: $joinCodeInput)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 40)
+                            .background(AppTheme.cardSubtle, in: RoundedRectangle(cornerRadius: 10))
+                        Button(AppLanguage.localized("Join")) {
+                            runAfterAdultConsent { joinFriendDuel() }
+                        }
+                        .buttonStyle(.adaptiveBorderedProminent)
+                        .disabled(isFriendBusy || joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).count < 6 || activeDuelConfig != nil)
+                    }
                 }
-                .buttonStyle(.adaptiveBordered)
-                .disabled(true)
-                Text(AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!"))
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
             }
             .padding(16)
+        }
+    }
+
+    @MainActor
+    private func createFriendDuel() {
+        guard !isFriendBusy else { return }
+        isFriendBusy = true
+        Task { @MainActor in
+            defer { isFriendBusy = false }
+            guard await FirebaseOnlineIdentityManager.shared.ensureReadyForOnline(
+                settings: settings, appLang: settings.appLanguage.rawValue
+            ) != nil else {
+                statusMessage = FirebaseOnlineIdentityManager.shared.lastError
+                    ?? AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!")
+                return
+            }
+            if let invite = await FirebaseRankedQueueProvider.shared.createFriendInvite(
+                installId: settings.installId, format: selectedFormat
+            ) {
+                friendInvite = invite
+            } else {
+                statusMessage = AppLanguage.localized("Could not create invite code right now.")
+            }
+        }
+    }
+
+    @MainActor
+    private func joinFriendDuel() {
+        let code = joinCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard code.count >= 6, !isFriendBusy else { return }
+        isFriendBusy = true
+        Task { @MainActor in
+            defer { isFriendBusy = false }
+            guard await FirebaseOnlineIdentityManager.shared.ensureReadyForOnline(
+                settings: settings, appLang: settings.appLanguage.rawValue
+            ) != nil else {
+                statusMessage = FirebaseOnlineIdentityManager.shared.lastError
+                    ?? AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!")
+                return
+            }
+            let result = await FirebaseRankedQueueProvider.shared.joinFriendInvite(
+                installId: settings.installId, code: code
+            )
+            if let match = result.match, let owner = rankedHubOwner() {
+                joinCodeInput = ""
+                rotatePrivateCallVisit()
+                activeDuelConfig = DuelLaunchConfig(
+                    isOnline: true, language: match.language,
+                    matchFormat: match.matchFormat, timerPolicy: match.timerPolicy,
+                    topicFilter: match.topicFilter, initialMatch: match,
+                    launchingOwner: owner.owner
+                )
+            } else {
+                statusMessage = result.error ?? AppLanguage.localized("Could not join invite right now.")
+            }
         }
     }
 
@@ -878,6 +1067,8 @@ private struct LiveDuelSearchView: View {
     @State private var mountActive = false
     @State private var launchRetired = false
     @State private var searchStarted = false
+    @State private var activeReservation: OnlineReservationState?
+    @State private var readyBusy = false
 
     private var unavailable: String {
         AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!")
@@ -896,14 +1087,40 @@ private struct LiveDuelSearchView: View {
             } else {
                 Spacer()
                 VStack(spacing: 18) {
-                    if let searchEnded {
+                    if let res = activeReservation {
+                        Text(AppLanguage.localized("Opponent found!"))
+                            .font(.title3.weight(.bold))
+                        Text(res.opponentAlias)
+                            .font(.headline)
+                            .foregroundStyle(AppTheme.accent)
+                        if res.yourReady {
+                            ProgressView()
+                            Text(AppLanguage.localized("Waiting for opponent to tap Ready…"))
+                                .font(.subheadline)
+                                .foregroundStyle(AppTheme.textSecondary)
+                        } else {
+                            HStack(spacing: 12) {
+                                Button(AppLanguage.localized("Ready")) {
+                                    tapReservationReady()
+                                }
+                                .buttonStyle(.adaptiveBorderedProminent)
+                                .disabled(readyBusy)
+
+                                Button(AppLanguage.localized("Decline")) {
+                                    tapReservationDecline()
+                                }
+                                .buttonStyle(.adaptiveBordered)
+                                .disabled(readyBusy)
+                            }
+                        }
+                    } else if let searchEnded {
                         Text(searchEnded).font(.headline)
                     } else {
                         ProgressView()
                         Text("We are looking for opponent.")
                             .font(.headline)
                     }
-                    if offerPractice && launchCurrent() {
+                    if offerPractice && activeReservation == nil && launchCurrent() {
                         Text(AppLanguage.localized("You can still play an offline round with a bot."))
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
@@ -912,7 +1129,9 @@ private struct LiveDuelSearchView: View {
                         }
                         .buttonStyle(.adaptiveBorderedProminent)
                     }
-                    Button("Cancel", action: leave).buttonStyle(.adaptiveBordered)
+                    if activeReservation == nil {
+                        Button("Cancel", action: leave).buttonStyle(.adaptiveBordered)
+                    }
                 }
                 .multilineTextAlignment(.center)
                 .padding(24)
@@ -1191,6 +1410,9 @@ private struct LiveDuelSearchView: View {
                 break searchLoop
             case .waiting(let echoed):
                 guard rankedQueueLeases.waiting(key, echoed: echoed, now: now) else { break searchLoop }
+                if let fb = service as? FirebaseRankedQueueProvider {
+                    activeReservation = fb.reservation(for: key)
+                }
             case .unconfirmed:
                 break searchLoop
             }
@@ -1206,6 +1428,45 @@ private struct LiveDuelSearchView: View {
             offerPractice = true
             _ = await sendReservedCancel(key, owner: owner)
             finishLocal(key)
+        }
+    }
+
+    @MainActor
+    private func tapReservationReady() {
+        guard !readyBusy, let key = queueKey, let owner = queueOwner,
+              let fb = service as? FirebaseRankedQueueProvider else { return }
+        readyBusy = true
+        let visit = mountEpoch
+        Task { @MainActor in
+            defer { readyBusy = false }
+            let reply = await fb.sendReady(key)
+            activeReservation = fb.reservation(for: key)
+            if case .matched(let echoed, let match) = reply,
+               rankedQueueLeases.matched(key, echoed: echoed, now: ContinuousClock.now) {
+                activeReservation = nil
+                finishLocal(key)
+                join(match, original: owner, visit: visit)
+            } else if case .cleared = reply {
+                activeReservation = nil
+                finishLocal(key)
+                searchEnded = AppLanguage.localized("Opponent declined.")
+                offerPractice = launchCurrent()
+            }
+        }
+    }
+
+    @MainActor
+    private func tapReservationDecline() {
+        guard !readyBusy, let key = queueKey,
+              let fb = service as? FirebaseRankedQueueProvider else { return }
+        readyBusy = true
+        Task { @MainActor in
+            defer { readyBusy = false }
+            _ = await fb.sendDecline(key)
+            activeReservation = nil
+            finishLocal(key)
+            leaving = true
+            close(false)
         }
     }
 

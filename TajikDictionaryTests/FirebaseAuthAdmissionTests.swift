@@ -359,10 +359,6 @@ final class FirebaseAuthAdmissionTests: XCTestCase {
         // No remote config fetch or real credential. Every public call below
         // has no mounted auth receipt and is denied at the method boundary.
         let client = SupabaseSyncClient()
-        let owner = OwnerState()
-        await client.mountSession(admission(owner))
-        let refusedSignup = await FirebaseAuthSession.signUpAnonymousExplicit(config: config())
-        XCTAssertNil(refusedSignup)
         let before = await client.privateTransportStateCountForTesting()
         XCTAssertEqual(before, 0)
         let registered = await client.duelRegisterToken(installId: "fixture-peer", secretToken: "fixture-token")

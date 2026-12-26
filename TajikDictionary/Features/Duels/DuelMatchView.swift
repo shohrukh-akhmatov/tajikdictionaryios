@@ -423,6 +423,9 @@ struct DuelMatchView: View {
     @State private var selectedEntryId: Int64?
     @State private var eventOwner: WordGameMountedOwner?
     @State private var eventOwnerLatched = false
+    @State private var onlineTickNow: TimeInterval = Date().timeIntervalSince1970
+    @State private var showResignConfirm = false
+    @State private var onlineReactionSentSeq = -1
     @State private var eventVisitID = UUID()
     @State private var eventGeneration = UUID()
     @State private var attemptedEventGeneration: UUID?
@@ -627,15 +630,40 @@ struct DuelMatchView: View {
                         .background(AppTheme.error)
                 }
 
-                // Observing a verified room is not authorization to send a command.
                 if config.isOnline && activeMatch?.status == "active" {
-                    Text(AppLanguage.localized("Start confirmed. Live turns are unavailable."))
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                        .padding(8)
+                    let oppDeadline = activeMatch?.turnDeadlineEpoch ?? 0
+                    let canClaimTimeout = !isMyTurn && oppDeadline > 0 && onlineTickNow > oppDeadline + 1.0
+                    HStack(spacing: 8) {
+                        Button(AppLanguage.localized("Nice!")) { sendOnlineReaction("nice_word") }
+                            .buttonStyle(.adaptiveBordered)
+                            .disabled(onlineReactionSentSeq == turnSeq)
+                        Button(AppLanguage.localized("GG")) { sendOnlineReaction("good_game") }
+                            .buttonStyle(.adaptiveBordered)
+                            .disabled(onlineReactionSentSeq == turnSeq)
+                        Button("🤔") { sendOnlineReaction("thinking") }
+                            .buttonStyle(.adaptiveBordered)
+                            .disabled(onlineReactionSentSeq == turnSeq)
+                        Spacer()
+                        if canClaimTimeout {
+                            Button(AppLanguage.localized("Claim Timeout")) { finishOnlineMatch(action: "claim_timeout") }
+                                .buttonStyle(.adaptiveBorderedProminent)
+                        }
+                        Button(AppLanguage.localized("Resign"), role: .destructive) { showResignConfirm = true }
+                            .buttonStyle(.adaptiveBordered)
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(AppTheme.cardSubtle)
+                    .task(id: "\(activeMatch?.id ?? ""):\(turnSeq)") {
+                        while !Task.isCancelled && activeMatch?.status == "active" {
+                            onlineTickNow = Date().timeIntervalSince1970
+                            try? await Task.sleep(for: .seconds(1))
+                        }
+                    }
                 }
 
-                if !config.isOnline {
+                if !config.isOnline || (activeMatch?.status == "active" && eventAvailable) {
                 let renderedTurn = localTurnReceipt
                 VStack(spacing: 8) {
                     if !LocalDuelInputAdmission.fits(typedWord) {
@@ -660,12 +688,18 @@ struct DuelMatchView: View {
                             text: $typedWord,
                             asciiOnly: duelLanguage == "en",
                             isEnabled: isMyTurn && !isBotThinking && !isSubmitting && matchEndedReason == nil,
-                            onSubmit: { submitMove(renderedTurn: renderedTurn) }
+                            onSubmit: {
+                                if config.isOnline { submitOnlineMove() }
+                                else { submitMove(renderedTurn: renderedTurn) }
+                            }
                         )
                         .frame(minHeight: 36)
                         .onChange(of: typedWord) { _, _ in localError = nil }
 
-                        Button { submitMove(renderedTurn: renderedTurn) } label: {
+                        Button {
+                            if config.isOnline { submitOnlineMove() }
+                            else { submitMove(renderedTurn: renderedTurn) }
+                        } label: {
                             Image(systemName: "paperplane.fill")
                                 .font(.headline)
                                 .foregroundStyle(AppTheme.accent)
@@ -699,6 +733,12 @@ struct DuelMatchView: View {
                         }
                     }
                 }
+            }
+            .alert(AppLanguage.localized("Resign Duel?"), isPresented: $showResignConfirm) {
+                Button(AppLanguage.localized("Cancel"), role: .cancel) {}
+                Button(AppLanguage.localized("Resign"), role: .destructive) { finishOnlineMatch(action: "resign") }
+            } message: {
+                Text(AppLanguage.localized("You will forfeit this match."))
             }
             .navigationDestination(item: $selectedEntryId) { EntryDetailView(entryId: $0) }
             .sheet(isPresented: $showUsedWordsSheet) {
@@ -1003,6 +1043,93 @@ struct DuelMatchView: View {
             matchWon = false
             showPostMatchSheet = true
             return true
+        }
+    }
+
+    private func submitOnlineMove() {
+        guard config.isOnline, isMyTurn, !isSubmitting, matchEndedReason == nil,
+              let match = activeMatch, let binding = eventBinding else { return }
+        guard let raw = LocalDuelInputAdmission.submittedWord(typedWord, language: duelLanguage) else { return }
+        let newSeq = turnSeq + 1
+        let nextMinimum = DuelWordEngine.minimumWordLengthAfterAcceptedEvents(
+            matchFormat: matchFormat, completedEvents: newSeq, currentMinLength: minWordLength)
+        switch engine.validateLocalMove(
+            lang: duelLanguage,
+            rawInput: raw,
+            requiredLetter: requiredLetter,
+            usedLemmaIds: usedLemmaIds,
+            minLength: minWordLength,
+            topicFilter: topicFilter,
+            nextMinLength: nextMinimum
+        ) {
+        case .rejected(let reason, _, _):
+            if reason == .wrongStartLetter {
+                localError = AppLanguage.localized("Must start with '\(requiredLetter.uppercased())'.")
+            } else if reason == .belowMinLength {
+                localError = AppLanguage.localized("Escalation active: word needs at least \(minWordLength) letters.")
+            } else {
+                localError = reason.message
+            }
+        case .accepted(let normWord, let displayWord, let lemmaEntryId, let nextLetter, _, _, _, let isInflected):
+            localError = nil
+            let savedWord = typedWord
+            typedWord = ""
+            isSubmitting = true
+            let formId = engine.opaqueFormId(
+                lang: duelLanguage, normWord: normWord,
+                lemmaEntryId: lemmaEntryId, isInflectedForm: isInflected
+            )
+            let expectedSeq = turnSeq
+            let actorUID = binding.participantUID
+            let matchId = match.id
+            let lexVersion = engine.lexiconVersion
+            let opId = UUID().uuidString.lowercased()
+            Task { @MainActor in
+                defer { isSubmitting = false }
+                _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
+                let res = await SupabaseSyncClient.shared.duelSubmitMove(
+                    matchId: matchId, playerId: actorUID, secretToken: "",
+                    expectedTurnSeq: expectedSeq, submittedText: raw,
+                    normWord: normWord, displayWord: displayWord,
+                    lemmaEntryId: lemmaEntryId, nextLetter: nextLetter,
+                    idempotencyKey: opId, language: duelLanguage,
+                    formId: formId, generation: matchId, lexiconVersion: lexVersion
+                )
+                if res.outcome != "ACCEPTED" {
+                    typedWord = savedWord
+                    localError = res.outcome
+                }
+            }
+        }
+    }
+
+    private func finishOnlineMatch(action: String) {
+        guard config.isOnline, let match = activeMatch, let binding = eventBinding else { return }
+        let matchId = match.id
+        let actorUID = binding.participantUID
+        let seq = turnSeq
+        Task { @MainActor in
+            _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
+            _ = await SupabaseSyncClient.shared.duelFinishOrClaim(
+                matchId: matchId, actorId: actorUID, secretToken: "",
+                action: action, generation: matchId, expectedTurnSeq: seq,
+                opId: UUID().uuidString.lowercased()
+            )
+        }
+    }
+
+    private func sendOnlineReaction(_ reaction: String) {
+        guard config.isOnline, let match = activeMatch, let binding = eventBinding,
+              let rev = eventHistory.cursor else { return }
+        onlineReactionSentSeq = turnSeq
+        let matchId = match.id
+        let actorUID = binding.participantUID
+        Task { @MainActor in
+            _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
+            _ = await SupabaseSyncClient.shared.duelSendReaction(
+                matchId: matchId, actorId: actorUID, secretToken: "",
+                reaction: reaction, generation: matchId, expectedRevision: Int(rev)
+            )
         }
     }
 

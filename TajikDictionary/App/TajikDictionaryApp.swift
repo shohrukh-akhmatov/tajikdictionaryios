@@ -364,7 +364,12 @@ struct RootView: View {
                 .tag(AppTab.read)
 
             if !settings.activeProfile.isChild {
-                DuelsHubView(onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true }, pendingInviteCode: $pendingDuelInviteCode)
+                DuelsHubView(
+                    onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true },
+                    pendingInviteCode: $pendingDuelInviteCode,
+                    rankedQueueService: FirebaseRankedQueueProvider.shared
+                )
+                    .environment(\.duelMatchEventProvider, FirebaseDuelMatchEventProviderFactory.make())
                     .environment(\.privateCallIngressHandoff, privateCallHandoffContext)
                     .id(settings.activeProfileId)
                     .environment(\.inlineAdScope, inlineScope(for: .duels))
@@ -1682,7 +1687,9 @@ private final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        FirebaseAppBootstrap.configureIfNeeded()
         PushNotificationManager.shared.configure()
+        Task { _ = await SupabaseSyncClient.shared.fetchRemoteConfigCached() }
         return true
     }
 

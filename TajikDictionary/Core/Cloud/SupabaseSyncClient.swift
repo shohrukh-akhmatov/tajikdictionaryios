@@ -198,10 +198,16 @@ actor SupabaseSyncClient {
     private var cachedSyncRevision: Int = 0
     private var cachedSyncContentHash: String = ""
 
-    // No production provider yet binds this receipt to a current learner and installation.
-    // A caller cannot promote a self-created receipt into a global session.
     func mountSession(_ admission: FirebaseCallableAdmission) {
-        unmountSession()
+        guard admission.isAdmitted else {
+            unmountSession()
+            return
+        }
+        mountedAdmission = admission
+    }
+
+    func activeMountedUID() -> String? {
+        mountedAdmission?.isAdmitted == true ? mountedAdmission?.binding.uid : nil
     }
 
     func unmountSession() {
@@ -955,7 +961,7 @@ actor SupabaseSyncClient {
         ticketGeneration: String? = nil,
         reservationId: String? = nil
     ) async -> DuelMatchmakeResult {
-        guard permitsPrivateCallable(admission: nil) else { return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE") }
+        guard permitsPrivateCallable(admission: mountedAdmission) else { return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE") }
         if isFirebaseFunctionsActive {
             var fbBody: [String: Any] = [
                 "action": action,
@@ -1028,7 +1034,7 @@ actor SupabaseSyncClient {
         generation: String? = nil,
         lexiconVersion: String = "2026.12.14"
     ) async -> DuelSubmitResult {
-        guard permitsPrivateCallable(admission: nil) else { return DuelSubmitResult(outcome: "SERVICE_UNAVAILABLE", move: nil, match: nil) }
+        guard permitsPrivateCallable(admission: mountedAdmission) else { return DuelSubmitResult(outcome: "SERVICE_UNAVAILABLE", move: nil, match: nil) }
         if isFirebaseFunctionsActive {
             // §30.18.2 ID-only wire: send opaque formId + lemmaEntryId + opId; never send raw word text!
             let wireFormId = (formId?.isEmpty == false) ? formId! : "\(language):w:\(lemmaEntryId)"
@@ -1126,7 +1132,7 @@ actor SupabaseSyncClient {
         expectedTurnSeq: Int = 0,
         opId: String = UUID().uuidString
     ) async -> RemoteDuelMatch? {
-        guard permitsPrivateCallable(admission: nil) else { return nil }
+        guard permitsPrivateCallable(admission: mountedAdmission) else { return nil }
         if isFirebaseFunctionsActive {
             let fbBody: [String: Any] = [
                 "matchId": matchId,
@@ -1163,7 +1169,7 @@ actor SupabaseSyncClient {
         generation: String? = nil,
         expectedRevision: Int = 1
     ) async -> Bool {
-        guard permitsPrivateCallable(admission: nil) else { return false }
+        guard permitsPrivateCallable(admission: mountedAdmission) else { return false }
         if isFirebaseFunctionsActive {
             let fbBody: [String: Any] = [
                 "matchId": matchId,
@@ -1322,12 +1328,17 @@ actor SupabaseSyncClient {
     }
 
     func duelFetchActiveMatchesResult(installId: String, secretToken: String) async -> [RemoteDuelMatch]? {
-        guard permitsPrivateCallable(admission: nil) else { return nil }
+        guard permitsPrivateCallable(admission: mountedAdmission) else { return nil }
         if isFirebaseFunctionsActive {
             guard let data = await postFirebaseFunction(name: "duelGetActiveMatches", body: [:]),
                   let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let arr = o["matches"] as? [[String: Any]] else { return nil }
-            return arr.compactMap { parseMatch($0) }
+            return arr.compactMap { item in
+                if let header = item["header"] as? [String: Any] {
+                    return parseMatch(header, fallbackId: (item["matchId"] as? String) ?? "")
+                }
+                return parseMatch(item)
+            }
         }
         guard isLegacySupabaseActive else { return nil }
         guard await ensureDuelTokenRegistered(installId: installId, secretToken: secretToken) else {
@@ -1344,8 +1355,49 @@ actor SupabaseSyncClient {
         await duelFetchActiveMatchesResult(installId: installId, secretToken: secretToken) ?? []
     }
 
+    func duelFetchMatchStateEnvelope(matchId: String) async -> (match: RemoteDuelMatch?, lastMove: RemoteDuelMove?, serverGeneration: String?, serverRevision: Int64?, latestRevision: Int64?) {
+        guard permitsPrivateCallable(admission: mountedAdmission), isFirebaseFunctionsActive,
+              let data = await postFirebaseFunction(name: "duelFetchMatchState", body: ["matchId": matchId]),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (o["status"] as? String) == "confirmed",
+              let rawHeader = o["match"] as? [String: Any],
+              let match = parseMatch(rawHeader, fallbackId: matchId) else {
+            return (nil, nil, nil, nil, nil)
+        }
+        let gen = (rawHeader["g"] as? String) ?? matchId
+        let rev = (rawHeader["r"] as? NSNumber)?.int64Value
+        let rawLast = o["last"] as? [String: Any]
+        let lastRev = (rawLast?["r"] as? NSNumber)?.int64Value
+        let move = Self.parseCompactLastMove(match: match, last: rawLast)
+        if let move {
+            var cache = matchMoveCache[matchId] ?? [:]
+            cache[move.turnSeq] = move
+            matchMoveCache[matchId] = cache
+        }
+        return (match, move, gen, rev, lastRev)
+    }
+
+    func duelRawMatchmakeData(bodyJSON: Data) async -> Data? {
+        guard permitsPrivateCallable(admission: mountedAdmission),
+              let body = (try? JSONSerialization.jsonObject(with: bodyJSON)) as? [String: Any],
+              let data = await postFirebaseFunction(name: "duelMatchmake", body: body) else {
+            return nil
+        }
+        return data
+    }
+
+    func duelBlockOrReport(action: String, targetUid: String, matchId: String? = nil, reason: String? = nil) async -> Bool {
+        guard permitsPrivateCallable(admission: mountedAdmission) else { return false }
+        var body: [String: Any] = ["action": action, "targetUid": targetUid]
+        if let matchId { body["matchId"] = matchId }
+        if let reason { body["reason"] = reason }
+        guard let data = await postFirebaseFunction(name: "duelBlockOrReport", body: body),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return (obj["ok"] as? Bool) ?? false
+    }
+
     func duelFetchMatchAndMoves(matchId: String) async -> (RemoteDuelMatch?, [RemoteDuelMove]) {
-        guard permitsPrivateCallable(admission: nil) else { return (nil, []) }
+        guard permitsPrivateCallable(admission: mountedAdmission) else { return (nil, []) }
         if isFirebaseFunctionsActive {
             guard let data = await postFirebaseFunction(name: "duelFetchMatchState", body: ["matchId": matchId]),
                   let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -1451,25 +1503,40 @@ actor SupabaseSyncClient {
         return (obj["ok"] as? Bool) ?? false
     }
 
-    func registerUserAccount(installId: String, appLang: String = "en", isChild: Bool = false) async -> Bool {
-        guard permitsPrivateCallable(admission: nil) else { return false }
+    struct RegistrationResult: Sendable {
+        let ok: Bool
+        let ownerEpoch: String?
+        let alias: String?
+    }
+
+    func registerUserAccountWithDetails(installId: String, appLang: String = "en", isChild: Bool = false) async -> RegistrationResult {
+        guard permitsPrivateCallable(admission: mountedAdmission) else { return RegistrationResult(ok: false, ownerEpoch: nil, alias: nil) }
         let body: [String: Any] = [
             "installId": installId,
             "platform": "ios",
             "appLang": appLang,
             "isChild": isChild,
         ]
-        guard let data = await postFirebaseFunction(name: "registerUserAccount", body: body),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        if let epoch = obj["ownerEpoch"] as? String, !epoch.isEmpty, var adm = mountedAdmission {
+        guard let data = await postFirebaseFunction(name: "registerUserAccount", body: body, requireOwnerEpoch: false),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return RegistrationResult(ok: false, ownerEpoch: nil, alias: nil)
+        }
+        let ok = (obj["ok"] as? Bool) ?? false
+        let epoch = (obj["ownerEpoch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let alias = (obj["alias"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if ok, let epoch, var adm = mountedAdmission {
             adm.ownerEpoch = epoch
             mountedAdmission = adm
         }
-        return (obj["ok"] as? Bool) ?? false
+        return RegistrationResult(ok: ok, ownerEpoch: epoch, alias: alias)
     }
 
-    func requestAccountDeletion(installId: String, operationId: String = UUID().uuidString) async -> Bool {
-        guard permitsPrivateCallable(admission: nil),
+    func registerUserAccount(installId: String, appLang: String = "en", isChild: Bool = false) async -> Bool {
+        await registerUserAccountWithDetails(installId: installId, appLang: appLang, isChild: isChild).ok
+    }
+
+    func requestAccountDeletion(installId: String, operationId: String = UUID().uuidString.lowercased()) async -> Bool {
+        guard permitsPrivateCallable(admission: mountedAdmission),
               let epoch = mountedAdmission?.ownerEpoch, !epoch.isEmpty else { return false }
         let body: [String: Any] = [
             "installId": installId,
@@ -1536,11 +1603,12 @@ actor SupabaseSyncClient {
     }
 
     private func postFirebaseFunction(name: String, body: [String: Any],
-                                      admission: FirebaseCallableAdmission? = nil) async -> Data? {
+                                      admission: FirebaseCallableAdmission? = nil,
+                                      requireOwnerEpoch: Bool = true) async -> Data? {
         let now = Date().timeIntervalSince1970
         guard now >= callableCooldownUntil else { return nil }
-        guard !Task.isCancelled, let admission,
-              let epoch = admission.ownerEpoch, !epoch.isEmpty,
+        guard !Task.isCancelled, let admission = admission ?? mountedAdmission,
+              (!requireOwnerEpoch || !(admission.ownerEpoch ?? "").isEmpty),
               let appCheck = admission.appCheckToken?(), !appCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               permitsPrivateCallable(admission: admission),
               let url = FirebaseProjectConfig.approvedCallableURL(base: cachedConfig.functionsBaseUrl, name: name),
