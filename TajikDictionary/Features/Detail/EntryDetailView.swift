@@ -1,6 +1,16 @@
 import SwiftData
 import SwiftUI
 
+/// Related-entry previews come from the selected-pair query. Do not show
+/// translated text in an unrevealed immersion/bridge view or invent a fallback.
+enum EntryDetailRelatedPreview {
+    static func text(_ value: String, translationsVisible: Bool) -> String? {
+        guard translationsVisible else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
 private struct ExplainSentenceTarget: Identifiable {
     let id = UUID()
     let text: String
@@ -727,6 +737,12 @@ struct EntryDetailView: View {
     private func detailScrollView(_ detail: EntryDetail) -> some View {
         let renderedBannerReceipt = exampleNoticeOrigin
         let preferred = settings.mode.translationTarget(for: detail.entry.language)
+        let relatedTranslationsVisible = revealedL1 || settings.immersionMode == .support
+        let hasRelatedTranslations = detail.synonyms.prefix(8).contains {
+            EntryDetailRelatedPreview.text($0.preview, translationsVisible: true) != nil
+        } || detail.relatedWords.prefix(8).contains {
+            EntryDetailRelatedPreview.text($0.preview, translationsVisible: true) != nil
+        }
         let excludedLanguage: Language? = switch detail.entry.language {
         case .tajik: .uzbek
         case .uzbek: .tajik
@@ -907,7 +923,7 @@ struct EntryDetailView: View {
                     }
                 }
 
-                // Schema v5 Learner Senses (graded EN definition + L1 gloss + aligned example)
+                // Schema v5 Learner Senses: keep distinct English definitions, not unverified sense-specific glosses/examples.
                 if let learnerDetail, !learnerDetail.senses.isEmpty {
                     SectionHeader(title: AppLanguage.localized("Learner Senses"))
                     AppCard {
@@ -932,34 +948,10 @@ struct EntryDetailView: View {
                                         .font(.body.weight(.medium))
                                         .foregroundStyle(AppTheme.textPrimary)
                                 }
-                                if revealedL1 || settings.immersionMode == .support {
-                                    let gloss = sense.glosses[settings.mode.base.rawValue]?.gloss
-                                        ?? sense.glosses[preferred.rawValue]?.gloss
-                                        ?? sense.glosses.values.first?.gloss
-                                    if let gloss, !gloss.isEmpty {
-                                        Text(gloss)
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(AppTheme.accent)
-                                    }
-                                }
-                                if let ex = sense.examples.first?.enText, !ex.isEmpty {
-                                    HStack(spacing: 8) {
-                                        Text("\"\(ex)\"")
-                                            .font(.subheadline.italic())
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        if SpeechSpeaker.shared.canSpeak(.english) {
-                                            Button {
-                                                SpeechSpeaker.shared.speak(ex, language: .english, rate: settings.avSpeechRate)
-                                            } label: {
-                                                Image(systemName: "speaker.wave.2.fill")
-                                                    .font(.caption)
-                                                    .foregroundStyle(AppTheme.accent)
-                                            }
-                                            .buttonStyle(.adaptivePlain)
-                                        }
-                                    }
-                                }
+                                // The source generator can attach a base-word gloss and
+                                // a generic corpus/template example to every sense.
+                                // The runtime records lack per-sense alignment provenance.
+                                // Keep general translations and examples in their own sections.
                             }
                             .padding(14)
 
@@ -1211,24 +1203,34 @@ struct EntryDetailView: View {
                     }
                 }
 
-                // Synonyms
+                // These entries share translations, not necessarily the same sense.
                 if !detail.synonyms.isEmpty {
-                    SectionHeader(title: AppLanguage.localized( "Synonyms"))
+                    SectionHeader(title: AppLanguage.localized("Words with shared translations"))
                     FlowLayout(spacing: 8) {
-                        ForEach(detail.synonyms) { item in
-                            relatedChip(item)
+                        ForEach(detail.synonyms.prefix(8)) { item in
+                            relatedChip(item, target: preferred, translationsVisible: relatedTranslationsVisible)
                         }
                     }
                 }
 
-                // Related words
+                // Prefix-matched dictionary entries may have no semantic relationship.
                 if !detail.relatedWords.isEmpty {
-                    SectionHeader(title: AppLanguage.localized( "Related words"))
+                    SectionHeader(title: AppLanguage.localized("Similar spellings"))
                     FlowLayout(spacing: 8) {
-                        ForEach(detail.relatedWords) { item in
-                            relatedChip(item)
+                        ForEach(detail.relatedWords.prefix(8)) { item in
+                            relatedChip(item, target: preferred, translationsVisible: relatedTranslationsVisible)
                         }
                     }
+                }
+                if languageGroups.isEmpty && hasRelatedTranslations && !relatedTranslationsVisible {
+                    Button {
+                        revealedL1 = true
+                    } label: {
+                        Label(AppLanguage.localized("Tap to reveal L1"), systemImage: "eye")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.adaptiveBordered)
                 }
 
                 // Schema v5 Lexical Enrichment (when available)
@@ -1283,7 +1285,8 @@ struct EntryDetailView: View {
                     }
 
                     if !learnerDetail.wordFamily.isEmpty {
-                        SectionHeader(title: AppLanguage.localized("Word Family"))
+                        // The source family builder uses heuristic spelling variants.
+                        SectionHeader(title: AppLanguage.localized("Possible word family"))
                         FlowLayout(spacing: 8) {
                             ForEach(learnerDetail.wordFamily) { link in
                                 if let targetId = link.entryId, targetId != detail.entry.id {
@@ -1393,20 +1396,34 @@ struct EntryDetailView: View {
         }
     }
 
-    private func relatedChip(_ item: SearchResult) -> some View {
+    private func relatedChip(_ item: SearchResult, target: Language, translationsVisible: Bool) -> some View {
         NavigationLink(value: item.id) {
-            HStack(spacing: 6) {
-                Text(item.headword)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(AppTheme.textPrimary)
-                if let pos = item.pos {
-                    Text(pos.label)
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textSecondary)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(item.headword)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    if let pos = item.pos {
+                        Text(pos.label)
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+                if let preview = EntryDetailRelatedPreview.text(item.preview, translationsVisible: translationsVisible) {
+                    HStack(alignment: .top, spacing: 6) {
+                        LanguageTag(language: target)
+                        Text(preview)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .lineLimit(2)
+                    }
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            .frame(minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
             .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
