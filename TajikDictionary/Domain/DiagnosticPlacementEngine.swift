@@ -730,6 +730,15 @@ enum DiagnosticPlacementEngine {
     // Adapt difficulty within a fixed section budget. Convergence in one
     // skill must never remove another skill from the session.
     final class AdaptiveStepper {
+        /// A same-size draft can still be unreplayable (bank change, unknown
+        /// routing version, missing proof or wrong item order). A new attempt
+        /// must not replace its stored bytes merely because its input fits.
+        static func permitsFreshStart(replacing stored: PracticeDraft?, payload: DiagnosticPayload?) -> Bool {
+            guard let payload else { return false }
+            guard let stored else { return true }
+            return AdaptiveStepper(payload: payload, draft: stored) != nil
+        }
+
         private let payload: DiagnosticPayload
         let mode: DiagnosticMode
         private let anchor: DiagnosticAnchor?

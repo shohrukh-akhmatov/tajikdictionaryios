@@ -265,7 +265,8 @@ struct PlacementTestView: View {
         let receipt = itemReceipt
         let renderedAnchor = selectedAnchor
         let saved = settings.currentPracticeCheckState(owningContext: modelContext, mountedOrigin: savedWordOrigin, origin: owner)
-        let heldOversizedDraft = saved?.draft.map { !DiagnosticPlacementInputBudget.admits($0) } ?? false
+        let heldUnavailableDraft = saved?.draft != nil &&
+            !DiagnosticPlacementEngine.AdaptiveStepper.permitsFreshStart(replacing: saved?.draft, payload: payload)
         return ScrollView {
             VStack(spacing: 24) {
                 Text("English practice check")
@@ -279,12 +280,10 @@ struct PlacementTestView: View {
                         Text(AppLanguage.localized("Could not save this practice"))
                             .foregroundStyle(.secondary)
                     }
-                    if heldOversizedDraft {
+                    if heldUnavailableDraft {
                         Text(AppLanguage.localized("Saved data unavailable"))
                             .foregroundStyle(.secondary)
-                    } else if let draft = saved?.draft,
-                       let p = payload,
-                       DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: draft) != nil {
+                    } else if saved?.draft != nil, let p = payload {
                         Button("Resume practice check") {
                             guard launcherIsCurrent(owner, receipt: receipt),
                                   let draft = settings.currentPracticeCheckState(owningContext: modelContext, mountedOrigin: savedWordOrigin, origin: owner)?.draft,
@@ -303,7 +302,7 @@ struct PlacementTestView: View {
                         }
                         .buttonStyle(.adaptiveBordered)
                     }
-                    if !heldOversizedDraft {
+                    if !heldUnavailableDraft {
                         Picker(AppLanguage.localized("Estimate your starting point"), selection: $selectedAnchor) {
                             ForEach(DiagnosticAnchor.allCases, id: \.self) { anchor in
                                 Text(anchor.title).tag(anchor)
@@ -349,7 +348,7 @@ struct PlacementTestView: View {
         guard ownerIsCurrent(owner), let p = payload,
               let saved = settings.currentPracticeCheckState(owningContext: modelContext,
                   mountedOrigin: savedWordOrigin, origin: owner),
-              saved.draft.map({ DiagnosticPlacementInputBudget.admits($0) }) ?? true else { return }
+              DiagnosticPlacementEngine.AdaptiveStepper.permitsFreshStart(replacing: saved.draft, payload: p) else { return }
         // Existing resumed drafts keep their own routing version. Only a
         // fresh Full session opts into progressive listening.
         beginTest(.init(payload: p, mode: mode, anchor: anchor,

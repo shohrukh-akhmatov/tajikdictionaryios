@@ -206,6 +206,38 @@ final class ProgressivePlacementListeningTests: XCTestCase {
         tampered.responses[22].listeningEvidence = nil
         // Original 3rd audio was C1 only because both B2 answers qualified.
         XCTAssertNil(Stepper(payload: p, draft: tampered))
+        XCTAssertFalse(Stepper.permitsFreshStart(replacing: tampered, payload: p))
         XCTAssertNotNil(Stepper(payload: p, draft: stepper.draft))
+        XCTAssertTrue(Stepper.permitsFreshStart(replacing: stepper.draft, payload: p))
+    }
+
+    func testFreshStartCannotOverwriteUnreplayableSameSizedDraft() throws {
+        let p = try DiagnosticLoader.loadBundled()
+        XCTAssertTrue(Stepper.permitsFreshStart(replacing: nil, payload: p))
+        XCTAssertFalse(Stepper.permitsFreshStart(replacing: nil, payload: nil))
+        for version in [nil, 1, 2, 3, 4] as [Int?] {
+            let s = Stepper(payload: p, mode: .full, anchor: .advanced, routingVersion: version)
+            let first = try XCTUnwrap(s.nextItem())
+            s.submitResponse(item: first, response: .init(itemId: first.id))
+            let valid = s.draft
+            XCTAssertTrue(Stepper.permitsFreshStart(replacing: valid, payload: p))
+            XCTAssertFalse(Stepper.permitsFreshStart(replacing: valid, payload: nil))
+            var wrongItem = valid
+            wrongItem.responses[0] = .init(itemId: "unrecognized-item")
+            XCTAssertTrue(DiagnosticPlacementInputBudget.admits(wrongItem))
+            XCTAssertFalse(Stepper.permitsFreshStart(replacing: wrongItem, payload: p))
+            // The admission checks are read-only. The invalid response and
+            // original draft remain intact for later exact recovery.
+            XCTAssertEqual(wrongItem.responses[0].itemId, "unrecognized-item")
+            XCTAssertEqual(valid.responses, s.recordedResponses())
+        }
+        let wrongBank = PracticeDraft(fingerprint: "retired-bank", mode: .full,
+            responses: [], anchor: .advanced, routingVersion: 4)
+        XCTAssertTrue(DiagnosticPlacementInputBudget.admits(wrongBank))
+        XCTAssertFalse(Stepper.permitsFreshStart(replacing: wrongBank, payload: p))
+        var unknown = PracticeDraft(fingerprint: p.fingerprint, mode: .full,
+            responses: [], anchor: .advanced, routingVersion: 4)
+        unknown.routingVersion = 99
+        XCTAssertFalse(Stepper.permitsFreshStart(replacing: unknown, payload: p))
     }
 }
