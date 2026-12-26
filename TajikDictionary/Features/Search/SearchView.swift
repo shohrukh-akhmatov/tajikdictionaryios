@@ -182,12 +182,21 @@ struct SearchView: View {
     }
 
     var body: some View {
-        @Bindable var settings = settings
         let renderedOCROrigin = PhotoOCRRouteOrigin.capture(
             settings: settings, context: modelContext, mountedOrigin: savedWordOrigin, repository: repository
         )
         let renderedOCRMount = photoOCRMount
-        NavigationStack(path: $navigationPath) {
+        let navigation = searchNavigation(renderedOCROrigin: renderedOCROrigin, renderedOCRMount: renderedOCRMount)
+        let mounted = observeMountAndRoutes(navigation, renderedOCROrigin: renderedOCROrigin, renderedOCRMount: renderedOCRMount)
+        let foreground = observeForegroundAndDisclosure(mounted)
+        return observeLearningAndSheets(foreground)
+    }
+
+    // Keep independent type-checking boundaries for the large SwiftUI view.
+    // Modifier order and every mounted receipt/visit check remain unchanged.
+    private func searchNavigation(renderedOCROrigin: PhotoOCRRouteOrigin?, renderedOCRMount: UUID?) -> some View {
+        @Bindable var settings = settings
+        return NavigationStack(path: $navigationPath) {
             VStack(spacing: 0) {
                 VStack(spacing: 10) {
                     HStack(spacing: 10) {
@@ -304,6 +313,12 @@ struct SearchView: View {
                 HistoryVerifiedEntryView(destination: $0)
             }
         }
+    }
+
+    private func observeMountAndRoutes<Content: View>(
+        _ content: Content, renderedOCROrigin: PhotoOCRRouteOrigin?, renderedOCRMount: UUID?
+    ) -> some View {
+        content
         .task {
             if viewModel == nil, let repository {
                 let vm = SearchViewModel(repository: repository)
@@ -364,6 +379,10 @@ struct SearchView: View {
             requestedSegment = nil
             reconcileRecentHistoryRoute()
         }
+    }
+
+    private func observeForegroundAndDisclosure<Content: View>(_ content: Content) -> some View {
+        content
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             retireVoiceRoute()
             retirePhraseDisclosure()
@@ -380,6 +399,10 @@ struct SearchView: View {
         .onChange(of: settings.appLanguage) { _, _ in retireVoiceRoute(); retirePhraseDisclosure() }
         .onChange(of: supportPayload != nil) { _, _ in retirePhraseDisclosure() }
         .onChange(of: photoOCRReceipt != nil) { _, _ in retirePhraseDisclosure() }
+    }
+
+    private func observeLearningAndSheets<Content: View>(_ content: Content) -> some View {
+        content
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             Task { await viewModel?.refreshWordOfTheDay(mode: settings.mode) }
         }
