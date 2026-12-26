@@ -10,7 +10,7 @@ final class DuelNicknameEngineTests: XCTestCase {
     func testBundledBytesMatchCanonicalFixtureAndEveryPairIsUnique() throws {
         let url = try PortableXCTestResources.app("duel_nickname_words.v1", ext: "json")
         let data = try Data(contentsOf: url)
-        XCTAssertEqual(DuelNicknameEngine.gitBlobSHA1(data), "147416ab9b11d9ac4df22d766c1e96d8ae7634e7")
+        XCTAssertEqual(DuelNicknameEngine.gitBlobSHA1(data), "198c85e753bfab8b9abe44396fc2a42a6fd8ecc1")
         let bank = try engine()
         var names = Set<String>()
         for index in 0..<10_000 {
@@ -18,10 +18,15 @@ final class DuelNicknameEngineTests: XCTestCase {
             XCTAssertEqual(value.pairIndex, index)
             XCTAssertTrue(names.insert(value.text).inserted)
             XCTAssertEqual(bank.validateGenerated(value.text), value)
+            XCTAssertEqual(DuelNicknameEngine.canonicalKey(value.text), value.text.lowercased(),
+                           "Canonical generated words must not collide with reserved custom tokens")
             XCTAssertNil(value.suffix)
         }
         XCTAssertEqual(names.count, 10_000)
         XCTAssertEqual(bank.compose(pairIndex: 0)?.text, "Amber Alpaca")
+        XCTAssertEqual(bank.compose(pairIndex: 2)?.text, "Amber Acorn")
+        XCTAssertNil(bank.validateGenerated("Amber Apple"))
+        XCTAssertEqual(DuelNicknameEngine.classifyCustom("Amber Apple"), .invalid)
         XCTAssertEqual(bank.compose(pairIndex: 9999)?.text, "Witty Mountain")
         var changed = data
         changed.append(32)
@@ -69,17 +74,20 @@ final class DuelNicknameEngineTests: XCTestCase {
         }
         XCTAssertNil(DuelNicknameEngine.replacementPair(excluding: -1, draw: 0))
         XCTAssertNil(DuelNicknameEngine.replacementPair(excluding: 0, draw: 9999))
-        XCTAssertNil(bank.regenerate(excluding: "Unknown Name"))
+        for prior in ["Unknown Name", "@invalid", ""] {
+            let generated = try XCTUnwrap(bank.regenerate(excluding: prior))
+            XCTAssertEqual(bank.validateGenerated(generated.text), generated)
+        }
         let random = try XCTUnwrap(bank.generate(includingSuffix: true))
         XCTAssertNotNil(random.suffix)
         XCTAssertEqual(bank.validateGenerated(random.text), random)
     }
 
     func testCustomSyntaxNeverConfersPublicApproval() {
-        for value in ["A", "Shoh", "Clever Fox", "Alice1234", "A1234B1234", "Amber Alpaca0000", "abcdefghijkl"] {
+        for value in ["Ab A", "Shoh", "Clever Fox", "Alice1234", "A1234B1234", "Amber Alpaca0000", "abcdefghijkl"] {
             XCTAssertEqual(DuelNicknameEngine.classifyCustom(value), .reviewRequired, value)
         }
-        for value in ["", " ", " Alice", "Alice ", "Alice  Fox", "A B C", "123Alice", "abcdefghijklM",
+        for value in ["", " ", "A", "A Fox", " Alice", "Alice ", "Alice  Fox", "A B C", "123Alice", "abcdefghijklM",
                       "A12345", "Alice12345", "1234567890", "@Alice", "Alice@example", "www.example",
                       "Alice-Fox", "Alice_Fox", "+1234", "Аlice", "Alice\nFox", "Alice\tFox",
                       "Alice\u{200B}Fox", String(repeating: "x", count: 10_000)] {

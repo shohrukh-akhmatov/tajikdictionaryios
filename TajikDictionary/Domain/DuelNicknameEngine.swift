@@ -4,7 +4,7 @@ import Foundation
 /// Offline nickname choices for the Duel UI only. A generated or custom
 /// preference is not an identity, account, moderation approval or server grant.
 struct DuelNicknameEngine {
-    static let fixtureBlobSHA1 = "147416ab9b11d9ac4df22d766c1e96d8ae7634e7"
+    static let fixtureBlobSHA1 = "198c85e753bfab8b9abe44396fc2a42a6fd8ecc1"
     static let pairCount = 10_000
     private static let width = 100
     private static let maximumBytes = 4096
@@ -130,8 +130,10 @@ struct DuelNicknameEngine {
 
     func regenerate<R: RandomNumberGenerator>(excluding previous: String, includingSuffix: Bool = false,
                                               using rng: inout R) -> Generated? {
-        guard let prior = validateGenerated(previous),
-              let index = Self.replacementPair(excluding: prior.pairIndex,
+        guard let prior = validateGenerated(previous) else {
+            return generate(includingSuffix: includingSuffix, using: &rng)
+        }
+        guard let index = Self.replacementPair(excluding: prior.pairIndex,
                   draw: Int.random(in: 0..<(Self.pairCount - 1), using: &rng)) else { return nil }
         let suffix = includingSuffix ? Int.random(in: 0...9999, using: &rng) : nil
         return compose(pairIndex: index, suffix: suffix)
@@ -153,8 +155,9 @@ struct DuelNicknameEngine {
         guard raw.utf8.prefix(26).count <= 25 else { return .invalid }
         let words = raw.utf8.split(separator: 32, omittingEmptySubsequences: false)
         guard (1...2).contains(words.count) else { return .invalid }
-        for word in words {
-            guard (1...12).contains(word.count), let first = word.first, isLetter(first) else { return .invalid }
+        for (index, word) in words.enumerated() {
+            let minimum = index == 0 ? 2 : 1
+            guard (minimum...12).contains(word.count), let first = word.first, isLetter(first) else { return .invalid }
             var digitRun = 0
             for byte in word {
                 guard isLetter(byte) || isDigit(byte) else { return .invalid }
