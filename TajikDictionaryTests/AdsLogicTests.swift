@@ -227,6 +227,14 @@ final class TcfConsentSignalsTests: XCTestCase {
             defaults.set(value, forKey: key)
             let signals = TcfConsentSignals.from(defaults)
             XCTAssertTrue(signals.hasGppSignal)
+            // UMP consentStatus.notRequired is not permission to ignore a
+            // present/malformed GPP signal, including outside GDPR.
+            XCTAssertTrue(signals.allowsStorage(consentNotRequired: true))
+            XCTAssertFalse(signals.allowsYandex(consentNotRequired: true, privacyOptionsNotRequired: true))
+            XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: true, privacyOptionsNotRequired: true))
+            XCTAssertFalse(AdsManager.mayRequestTrackingAuthorization(
+                signals: signals, consentNotRequired: true, privacyOptionsNotRequired: true
+            ))
             XCTAssertFalse(signals.allowsYandex(consentNotRequired: false, privacyOptionsNotRequired: true))
             XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: false, privacyOptionsNotRequired: true))
             XCTAssertFalse(AdsManager.mayRequestTrackingAuthorization(
@@ -243,6 +251,29 @@ final class TcfConsentSignalsTests: XCTestCase {
         XCTAssertFalse(blankGpp.hasGppSignal)
         XCTAssertTrue(blankGpp.allowsYandex(consentNotRequired: false, privacyOptionsNotRequired: true))
         XCTAssertTrue(blankGpp.allowsPersonalization(consentNotRequired: false, privacyOptionsNotRequired: true))
+    }
+
+    func testKnownRequiredPrivacyOptionsCannotBeOverriddenByUmpNotRequired() {
+        for gdpr in [Int?.none, 0] {
+            let signals = TcfConsentSignals(gdprApplies: gdpr, purposeConsents: nil, additionalConsent: nil)
+            // Keep the ordinary Google request path; only unrestricted use is denied.
+            XCTAssertTrue(signals.allowsStorage(consentNotRequired: true))
+            XCTAssertFalse(signals.allowsYandex(consentNotRequired: true, privacyOptionsRequired: true))
+            XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: true, privacyOptionsRequired: true))
+            XCTAssertFalse(AdsManager.mayRequestTrackingAuthorization(
+                signals: signals, consentNotRequired: true, privacyOptionsRequired: true
+            ))
+            XCTAssertTrue(signals.allowsYandex(consentNotRequired: true, privacyOptionsNotRequired: true))
+            XCTAssertTrue(signals.allowsPersonalization(consentNotRequired: true, privacyOptionsNotRequired: true))
+        }
+    }
+
+    func testUnknownGdprWithGppDoesNotBecomeUnrestricted() {
+        let signals = TcfConsentSignals(gdprApplies: nil, purposeConsents: nil, additionalConsent: nil, hasGppSignal: true)
+        XCTAssertTrue(signals.allowsStorage(consentNotRequired: true))
+        XCTAssertFalse(signals.allowsYandex(consentNotRequired: true))
+        XCTAssertFalse(signals.allowsPersonalization(consentNotRequired: true))
+        XCTAssertFalse(AdsManager.mayRequestTrackingAuthorization(signals: signals, consentNotRequired: true))
     }
 
     func testUnknownGdprFollowsUmpStatus() {

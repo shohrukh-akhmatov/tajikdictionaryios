@@ -137,7 +137,8 @@ final class AdsManager {
             return yandexInit.acknowledged && TcfConsentSignals.from()
                 .allowsYandex(
                     consentNotRequired: ConsentManager.isConsentNotRequired,
-                    privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired
+                    privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired,
+                    privacyOptionsRequired: ConsentManager.isPrivacyOptionsRequired
                 )
         case .google: return googleInit.acknowledged
         case .exhausted: return false
@@ -182,6 +183,7 @@ final class AdsManager {
         let notRequired: Bool
         let obtained: Bool
         let privacyOptionsNotRequired: Bool
+        let privacyOptionsRequired: Bool
         var limited: Bool { !notRequired && signals.allowsGoogleLimited(consentObtained: obtained, tcString: tcString) }
         var allowed: Bool { signals.allowsStorage(consentNotRequired: notRequired) || limited }
     }
@@ -194,7 +196,8 @@ final class AdsManager {
         return ConsentSnapshot(signals: TcfConsentSignals.from(),
             tcString: UserDefaults.standard.object(forKey: "IABTCF_TCString") as? String,
             notRequired: notRequired, obtained: obtained,
-            privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired)
+            privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired,
+            privacyOptionsRequired: ConsentManager.isPrivacyOptionsRequired)
     }
 
     @MainActor
@@ -390,7 +393,8 @@ final class AdsManager {
         let yandexAllowedNow = TcfConsentSignals.from()
             .allowsYandex(
                 consentNotRequired: ConsentManager.isConsentNotRequired,
-                privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired
+                privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired,
+                privacyOptionsRequired: ConsentManager.isPrivacyOptionsRequired
             )
         guard googleInit.acknowledged || (yandexInit.acknowledged && yandexAllowedNow) else {
             startupStatus = .sdkUnavailable
@@ -407,11 +411,13 @@ final class AdsManager {
     nonisolated static func mayRequestTrackingAuthorization(
         signals: TcfConsentSignals,
         consentNotRequired: Bool,
-        privacyOptionsNotRequired: Bool = false
+        privacyOptionsNotRequired: Bool = false,
+        privacyOptionsRequired: Bool = false
     ) -> Bool {
         signals.allowsPersonalization(
             consentNotRequired: consentNotRequired,
-            privacyOptionsNotRequired: privacyOptionsNotRequired
+            privacyOptionsNotRequired: privacyOptionsNotRequired,
+            privacyOptionsRequired: privacyOptionsRequired
         )
     }
 
@@ -422,7 +428,8 @@ final class AdsManager {
               Self.mayRequestTrackingAuthorization(
                   signals: TcfConsentSignals.from(),
                   consentNotRequired: ConsentManager.isConsentNotRequired,
-                  privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired
+                  privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired,
+                  privacyOptionsRequired: ConsentManager.isPrivacyOptionsRequired
               ),
               UIApplication.shared.applicationState == .active else { return }
         do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
@@ -438,13 +445,16 @@ final class AdsManager {
         let signals = TcfConsentSignals.from()
         let notRequired = ConsentManager.isConsentNotRequired
         let privacyOptionsNotRequired = ConsentManager.isPrivacyOptionsNotRequired
+        let privacyOptionsRequired = ConsentManager.isPrivacyOptionsRequired
         let allowsPersonalization = signals.allowsPersonalization(
             consentNotRequired: notRequired,
-            privacyOptionsNotRequired: privacyOptionsNotRequired
+            privacyOptionsNotRequired: privacyOptionsNotRequired,
+            privacyOptionsRequired: privacyOptionsRequired
         )
         let allowsYandex = signals.allowsYandex(
             consentNotRequired: notRequired,
-            privacyOptionsNotRequired: privacyOptionsNotRequired
+            privacyOptionsNotRequired: privacyOptionsNotRequired,
+            privacyOptionsRequired: privacyOptionsRequired
         )
         yandexConsent.apply(allowsYandex && allowsPersonalization) { YandexAds.setUserConsent($0) }
     }
@@ -464,7 +474,8 @@ final class AdsManager {
         let existingRestriction = (UserDefaults.standard.object(forKey: "gad_has_consent_for_cookies") as? NSNumber)?.intValue == 0
         if snapshot.limited || existingRestriction || !snapshot.signals.allowsPersonalization(
             consentNotRequired: snapshot.notRequired,
-            privacyOptionsNotRequired: snapshot.privacyOptionsNotRequired
+            privacyOptionsNotRequired: snapshot.privacyOptionsNotRequired,
+            privacyOptionsRequired: snapshot.privacyOptionsRequired
         ) {
             MobileAds.shared.requestConfiguration.publisherPrivacyPersonalizationState = .disabled
         }
@@ -482,7 +493,8 @@ final class AdsManager {
         _ = await awaitSdkLeg(yandexInit, proof: proof, leaf: leaf, timeout: Self.sdkInitTimeout, providerAllowed: {
             TcfConsentSignals.from().allowsYandex(
                 consentNotRequired: ConsentManager.isConsentNotRequired,
-                privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired
+                privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired,
+                privacyOptionsRequired: ConsentManager.isPrivacyOptionsRequired
             )
         }, operation: {
             let callback = ResumeOnce()
