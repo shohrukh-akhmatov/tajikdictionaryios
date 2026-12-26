@@ -282,7 +282,7 @@ struct PracticeDraft: Codable {
     // Missing means the historical adaptive order, including anchor-only
     // first-probe drafts. New directional routing is explicitly versioned.
     var routingVersion: Int? = nil
-    // Only a validated v3 Quick prefix can be credited in a Full draft.
+    // Only a validated v3 Quick prefix can be credited in a v3/v4 Full draft.
     var quickPrefixCount: Int? = nil
 }
 
@@ -349,7 +349,11 @@ enum DiagnosticPlacementInputBudget {
     }
 
     static func admits(_ draft: PracticeDraft) -> Bool {
-        let maxResponses = draft.mode == .quick ? 9 : (draft.routingVersion == 3 ? 28 : 23)
+        // Progressive listening is a new Full-only routing version. Quick
+        // drafts keep their exact original nine-item v3 sequence.
+        guard draft.routingVersion != 4 || draft.mode == .full else { return false }
+        let sectioned = draft.routingVersion == 3 || draft.routingVersion == 4
+        let maxResponses = draft.mode == .quick ? 9 : (sectioned ? 28 : 23)
         return draft.responses.count <= maxResponses && draft.responses.allSatisfy { admits($0) }
     }
 }
@@ -694,13 +698,17 @@ enum DiagnosticPlacementEngine {
     /// offer breaks the streak without reducing the current ability target.
     private struct DirectionalBand {
         var target: Int
+        private let minimumBand: Int
         private var previousCorrect: Bool?
         private var streak = 0
-        init(_ anchor: Int) { target = min(6, max(0, anchor)) }
+        init(_ anchor: Int, minimumBand: Int = 0) {
+            self.minimumBand = minimumBand
+            target = min(6, max(minimumBand, anchor))
+        }
 
         mutating func observe(actualBand: Int, answered: Int, correct: Int, allowRebase: Bool = true) {
             guard answered > 0 else { previousCorrect = nil; streak = 0; return }
-            let actual = min(6, max(0, actualBand))
+            let actual = min(6, max(minimumBand, actualBand))
             if target != actual {
                 previousCorrect = nil; streak = 0
                 // A dual-cloze offer is selected by grammar, not vocabulary.
@@ -713,7 +721,7 @@ enum DiagnosticPlacementEngine {
             streak = previousCorrect == passed ? streak + 1 : 1
             previousCorrect = passed
             if streak >= 2 {
-                target = min(6, max(0, target + (passed ? 1 : -1)))
+                target = min(6, max(minimumBand, target + (passed ? 1 : -1)))
                 previousCorrect = nil; streak = 0
             }
         }
@@ -729,19 +737,25 @@ enum DiagnosticPlacementEngine {
         private let quickPrefixCount: Int?
         private var grammarRoute: DirectionalBand
         private var vocabularyRoute: DirectionalBand
+        // Lazily seeded from the actual grammar trajectory at the audio boundary.
+        // This is selection state, not a scored listening level or proficiency.
+        private var listeningRoute: DirectionalBand?
         private var answeredIds = Set<String>()
         private var responses: [DiagnosticRecordedResponse] = []
         private let grammarIrt = GrammarIrtEstimator()
         private let vocabBayes = VocabBayesianEstimator()
         private(set) var listeningSkipped = false
-        private var isDirectional: Bool { routingVersion == 2 || routingVersion == 3 }
+        private var usesSectionedBudget: Bool { routingVersion == 3 || routingVersion == 4 }
+        private var usesProgressiveListening: Bool { routingVersion == 4 && mode == .full }
+        private var isDirectional: Bool { routingVersion == 2 || usesSectionedBudget }
         private var vocabularyStart: Int { mode == .quick ? 4 : 12 }
-        private var listeningStart: Int { routingVersion == 3 ? 22 : 20 }
-        var totalTargetItems: Int { mode == .quick ? 9 : (routingVersion == 3 ? 28 : 23) }
+        private var listeningStart: Int { usesSectionedBudget ? 22 : 20 }
+        var totalTargetItems: Int { mode == .quick ? 9 : (usesSectionedBudget ? 28 : 23) }
 
-        // A missing pool item is not evidence of completion in v3.
+        // A missing pool item is not evidence of completion in v3/v4.
         func canFinish(skipListening: Bool) -> Bool {
-            guard routingVersion == 3 else { return skipListening || nextItem() == nil }
+            guard routingVersion != 4 || mode == .full else { return false }
+            guard usesSectionedBudget else { return skipListening || nextItem() == nil }
             if skipListening {
                 return mode == .full && responses.count >= listeningStart &&
                     responses.count < totalTargetItems &&
@@ -769,9 +783,10 @@ enum DiagnosticPlacementEngine {
         convenience init?(payload: DiagnosticPayload, draft: PracticeDraft) {
             guard payload.fingerprint == draft.fingerprint,
                   DiagnosticPlacementInputBudget.admits(draft),
-                  draft.routingVersion == nil || draft.routingVersion == 1 || draft.routingVersion == 2 || draft.routingVersion == 3 else { return nil }
+                  draft.routingVersion == nil || draft.routingVersion == 1 || draft.routingVersion == 2 ||
+                  draft.routingVersion == 3 || draft.routingVersion == 4 else { return nil }
             if let prefix = draft.quickPrefixCount {
-                guard draft.mode == .full, draft.routingVersion == 3, prefix == 9,
+                guard draft.mode == .full, draft.routingVersion == 3 || draft.routingVersion == 4, prefix == 9,
                       draft.responses.count >= prefix else { return nil }
                 let quickDraft = PracticeDraft(fingerprint: draft.fingerprint, mode: .quick,
                     responses: Array(draft.responses.prefix(prefix)), anchor: draft.anchor, routingVersion: 3)
@@ -805,8 +820,11 @@ enum DiagnosticPlacementEngine {
             guard canContinueQuick,
                   DiagnosticPlacementEngine.evaluate(payload: payload, mode: .quick,
                       responses: responses, skipListening: false) == report else { return nil }
+            // The verified Quick prefix and remaining grammar/vocabulary
+            // order remain identical; newly created Full uses progressive audio.
+            // Already persisted v3 Full drafts continue their historical order.
             let fullDraft = PracticeDraft(fingerprint: payload.fingerprint, mode: .full,
-                responses: responses, anchor: anchor, routingVersion: 3, quickPrefixCount: responses.count)
+                responses: responses, anchor: anchor, routingVersion: 4, quickPrefixCount: responses.count)
             return AdaptiveStepper(payload: payload, draft: fullDraft)
         }
 
@@ -829,7 +847,8 @@ enum DiagnosticPlacementEngine {
 
         func nextItem() -> DiagnosticItemKind? {
             let step = responses.count
-            guard step < totalTargetItems, !listeningSkipped else { return nil }
+            guard step < totalTargetItems, !listeningSkipped,
+                  routingVersion != 4 || mode == .full else { return nil }
             let grammarOrdinal = grammarOrdinal(at: step)
             let pool: [DiagnosticItemKind]
             if step >= listeningStart {
@@ -842,6 +861,14 @@ enum DiagnosticPlacementEngine {
                 pool = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
             }
             let available = pool.filter { !answeredIds.contains($0.id) }
+            if usesProgressiveListening, step >= listeningStart {
+                // Only A1–C2 audio exists. Choose the nearest unused band and
+                // retain canonical bank order for ties. Selection adds no score.
+                let target = listeningRoute?.target ?? min(6, max(1, grammarRoute.target))
+                return available.filter { (1...6).contains($0.band) }.min {
+                    abs($0.band - target) < abs($1.band - target)
+                }
+            }
             if isDirectional, step < listeningStart {
                 if let grammarOrdinal {
                     // Preserve the planned grammar type first, then use another
@@ -867,32 +894,44 @@ enum DiagnosticPlacementEngine {
 
         func submitResponse(item: DiagnosticItemKind, response: DiagnosticRecordedResponse) {
             guard DiagnosticPlacementInputBudget.admits(response),
-                  item.id == response.itemId, nextItem()?.id == item.id else { return }
+                  item.id == response.itemId, let expected = nextItem(), expected.id == item.id else { return }
+            // V4 uses the actual selected bank item for routing even if a
+            // caller supplied another object with the same identifier.
+            let routedItem = usesProgressiveListening ? expected : item
             answeredIds.insert(item.id)
             responses.append(response)
             let observation = DiagnosticPlacementEngine.evaluate(payload: payload, mode: mode,
                                                                responses: [response], skipListening: false)
             if isDirectional {
-                switch item {
+                switch routedItem {
                 case .dualCloze:
-                    grammarRoute.observe(actualBand: item.band, answered: observation.grammar.answered,
+                    grammarRoute.observe(actualBand: routedItem.band, answered: observation.grammar.answered,
                                          correct: observation.grammar.correct)
-                    vocabularyRoute.observe(actualBand: item.band, answered: observation.vocabulary.answered,
+                    vocabularyRoute.observe(actualBand: routedItem.band, answered: observation.vocabulary.answered,
                                             correct: observation.vocabulary.correct, allowRebase: false)
                 case .morphology:
-                    grammarRoute.observe(actualBand: item.band, answered: observation.grammar.answered,
+                    grammarRoute.observe(actualBand: routedItem.band, answered: observation.grammar.answered,
                                          correct: observation.grammar.correct)
                 case .vocabProbe:
-                    vocabularyRoute.observe(actualBand: item.band, answered: observation.vocabulary.answered,
+                    vocabularyRoute.observe(actualBand: routedItem.band, answered: observation.vocabulary.answered,
                                             correct: observation.vocabulary.correct)
-                case .listening: break
+                case .listening:
+                    if usesProgressiveListening {
+                        var route = listeningRoute ?? DirectionalBand(grammarRoute.target, minimumBand: 1)
+                        // evaluate() admits only the exact bank/item/audio
+                        // completion stamp. Blank or unverified input breaks a
+                        // streak without changing the route or adding evidence.
+                        route.observe(actualBand: routedItem.band, answered: observation.listening.answered,
+                                      correct: observation.listening.correct)
+                        listeningRoute = route
+                    }
                 }
             }
             if observation.grammar.answered > 0 {
-                grammarIrt.update(band: item.band, correct: observation.grammar.correct == 1)
+                grammarIrt.update(band: routedItem.band, correct: observation.grammar.correct == 1)
             }
             if observation.vocabulary.answered > 0 {
-                vocabBayes.update(band: item.band, correct: observation.vocabulary.correct == 1)
+                vocabBayes.update(band: routedItem.band, correct: observation.vocabulary.correct == 1)
             }
         }
     }

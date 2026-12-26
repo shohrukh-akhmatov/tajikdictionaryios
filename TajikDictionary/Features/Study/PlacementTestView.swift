@@ -350,7 +350,10 @@ struct PlacementTestView: View {
               let saved = settings.currentPracticeCheckState(owningContext: modelContext,
                   mountedOrigin: savedWordOrigin, origin: owner),
               saved.draft.map({ DiagnosticPlacementInputBudget.admits($0) }) ?? true else { return }
-        beginTest(.init(payload: p, mode: mode, anchor: anchor), owner: owner, persistInitialDraft: true)
+        // Existing resumed drafts keep their own routing version. Only a
+        // fresh Full session opts into progressive listening.
+        beginTest(.init(payload: p, mode: mode, anchor: anchor,
+                        routingVersion: mode == .full ? 4 : 3), owner: owner, persistInitialDraft: true)
     }
 
     private func beginTest(_ newStepper: DiagnosticPlacementEngine.AdaptiveStepper,
