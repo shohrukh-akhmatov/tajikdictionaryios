@@ -696,7 +696,6 @@ struct SearchView: View {
                     let action = SearchPhraseSelection(visit: phraseVisit, receipt: frame.receipt, hit: hit)
                     let expanded = phraseSelection == action && admitsSearchFrame(frame.receipt)
                     VStack(alignment: .leading, spacing: 8) {
-                        if let definition = hit.definitionEn {
                             Button {
                                 guard admitsSearchFrame(frame.receipt),
                                       action.admits(frame: viewModel?.currentFrame(query: query, mode: settings.mode,
@@ -718,15 +717,10 @@ struct SearchView: View {
                             }
                             .buttonStyle(.plain)
                             if expanded {
-                                Text(definition)
+                                Text(hit.definitionEn)
                                     .font(.body)
                                     .foregroundStyle(AppTheme.textPrimary)
                             }
-                        } else {
-                            Text(hit.phrase)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(AppTheme.textPrimary)
-                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)

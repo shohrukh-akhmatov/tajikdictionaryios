@@ -12,9 +12,8 @@ struct SearchResult: Identifiable, Hashable, Sendable {
 /// phraseId belongs to phrasal_expressions.id, a separate SQLite namespace.
 struct SearchPhraseHit: Identifiable, Hashable, Sendable {
     let phraseId: Int64
-    let baseEntryId: Int64?
     let phrase: String
-    let definitionEn: String?
+    let definitionEn: String
     let isExact: Bool
 
     var id: Int64 { phraseId }

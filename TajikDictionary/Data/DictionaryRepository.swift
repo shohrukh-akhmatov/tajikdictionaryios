@@ -224,13 +224,23 @@ actor DictionaryRepository {
 
         let direct = try prefixSearch(key: key, languages: languages, mode: mode, limit: limit)
         let phrasals = try searchPhrasalHits(key: key, languages: languages, limit: limit)
-        // Expression IDs are never represented as ordinary entries. A valid
-        // phrase-only result must not fall back to unrelated word IDs.
-        if !phrasals.isEmpty {
+        // Exact expression hits are independent read-only results. Prefix-only
+        // expression suggestions do not interrupt the existing ordinary search.
+        if phrasals.contains(where: \.isExact) {
             return SearchOutcome(query: rawQuery, results: direct, searchedLanguages: languages,
                 suggestedMode: nil, matchType: .direct, phraseHits: phrasals)
         }
 
+        let ordinary = try ordinarySearch(rawQuery: rawQuery, key: key, languages: languages,
+            mode: mode, limit: limit, direct: direct)
+        guard !phrasals.isEmpty else { return ordinary }
+        return SearchOutcome(query: ordinary.query, results: ordinary.results,
+            searchedLanguages: ordinary.searchedLanguages, suggestedMode: ordinary.suggestedMode,
+            matchType: ordinary.matchType, phrases: ordinary.phrases, phraseHits: phrasals)
+    }
+
+    private func ordinarySearch(rawQuery: String, key: String, languages: Set<Language>,
+                                mode: DictionaryMode, limit: Int, direct: [SearchResult]) throws -> SearchOutcome {
         let hasExactDirect = direct.contains { TextNormalizer.searchKey($0.headword) == key }
         // A real "-ied" verb may coexist with an exact adjective (e.g.
         // tried/to try). Probe only the one credible, indexed English root;
@@ -348,48 +358,43 @@ actor DictionaryRepository {
 
     private static let englishPhraseStopwords: Set<String> = ["a", "an", "the", "of", "to"]
 
-    /// The indexed expression table has its own identity. Never alias its
-    /// phrase ID (or its optional base relation) to a navigable ordinary entry.
+    /// The expression ID is separate. The existing English link supplies
+    /// language membership only; its ID is never returned as phrase identity.
     private func searchPhrasalHits(
         key: String, languages: Set<Language>, limit: Int
     ) throws -> [SearchPhraseHit] {
-        guard key.contains(" "), languages.contains(.english), limit > 0 else { return [] }
+        func controlFree(_ value: String) -> Bool {
+            value.unicodeScalars.allSatisfy { !($0.value < 32 || (127...159).contains($0.value)) }
+        }
+        guard key.contains(" "), languages.contains(.english), limit > 0,
+              (3...256).contains(key.utf8.count), controlFree(key) else { return [] }
         let cap = min(limit, 8)
         let sql = """
-        SELECT p.id, p.base_entry_id, p.phrase, p.search_key, p.def_en,
-               e.id, e.lang, e.headword, e.search_key, e.pos
+        SELECT p.id, p.phrase, p.def_en, p.search_key
         FROM phrasal_expressions p
-        LEFT JOIN entries e ON e.id = p.base_entry_id
-        WHERE p.search_key >= ? AND p.search_key < ? || char(65535)
+        JOIN entries e ON e.id = p.base_entry_id AND e.lang = 'en'
+        WHERE p.id > 0 AND p.base_entry_id > 0
+          AND p.search_key >= ? AND p.search_key < ? || char(65535)
           AND (p.search_key = ? OR length(?) >= 4)
-        ORDER BY (p.search_key = ?) DESC, p.search_key ASC, p.id ASC
+          AND length(p.phrase) BETWEEN 3 AND 256
+          AND length(p.def_en) BETWEEN 1 AND 2048
+        ORDER BY (p.search_key = ?) DESC, length(p.search_key) ASC, p.search_key ASC, p.id ASC
         LIMIT \(cap)
         """
         let bindings: [SQLiteValue] = [.text(key), .text(key), .text(key), .text(key), .text(key)]
         do {
             let hits: [SearchPhraseHit?] = try db.query(sql, bindings: bindings) { row in
                 guard let phraseID = row.exactInt64(0), phraseID > 0,
-                      let phrase = row.exactText(2), (1...256).contains(phrase.utf8.count),
+                      let phrase = row.exactText(1), (3...256).contains(phrase.utf8.count),
+                      controlFree(phrase), let definition = row.exactText(2),
+                      (1...2048).contains(definition.utf8.count), controlFree(definition),
+                      !definition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       let phraseKey = row.exactText(3), phraseKey == TextNormalizer.searchKey(phrase),
-                      phraseKey.contains(" "), phraseKey.hasPrefix(key)
+                      phraseKey.contains(" "),
+                      phraseKey == key || (key.utf8.count >= 4 && phraseKey.hasPrefix(key))
                 else { return nil }
-                let definition = row.exactText(4).flatMap {
-                    (1...4_000).contains($0.utf8.count) &&
-                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? $0 : nil
-                }
-                // Current exact base witness is informational only. Old numeric
-                // attachments with missing/foreign/reused rows cannot be honored.
-                var baseID: Int64? = nil
-                if let candidate = row.exactInt64(1), candidate > 0,
-                   candidate == row.exactInt64(5), row.exactText(6) == "en",
-                   let base = row.exactText(7), let baseKey = row.exactText(8),
-                   row.exactText(9) == "v", let first = phraseKey.split(separator: " ").first,
-                   baseKey == String(first),
-                   base.lowercased() == baseKey || base.lowercased() == "to " + baseKey {
-                    baseID = candidate
-                }
-                return SearchPhraseHit(phraseId: phraseID, baseEntryId: baseID,
-                    phrase: phrase, definitionEn: definition, isExact: phraseKey == key)
+                return SearchPhraseHit(phraseId: phraseID, phrase: phrase,
+                    definitionEn: definition, isExact: phraseKey == key)
             }
             var seen: Set<Int64> = []
             return hits.compactMap { $0 }.filter { seen.insert($0.phraseId).inserted }
