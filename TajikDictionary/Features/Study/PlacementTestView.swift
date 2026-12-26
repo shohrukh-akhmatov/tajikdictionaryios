@@ -401,13 +401,18 @@ struct PlacementTestView: View {
             }
         } else {
             currentItem = nil
+            guard stepper.canFinish(skipListening: listeningSkipped) else {
+                // Keep the persisted draft; an incomplete question pool is not a result.
+                loadFailed = true
+                return
+            }
             finishTest(owner: owner, attempt: attempt)
         }
     }
 
     private func finishTest(owner: SettingsStore.PracticeCheckOrigin, attempt: UUID) {
         guard ownsAction(owner: owner, attempt: attempt), report == nil,
-              let p = payload, let s = stepper, listeningSkipped || s.nextItem() == nil,
+              let p = payload, let s = stepper, s.canFinish(skipListening: listeningSkipped),
               DiagnosticPlacementInputBudget.admits(s.draft) else { return }
         let result = DiagnosticPlacementEngine.evaluate(
             payload: p,
@@ -680,7 +685,10 @@ struct PlacementTestView: View {
         // Listening is last in the full diagnostic. Preserve the established
         // non-measured outcome without adding an incorrect response or touching
         // earlier grammar/vocabulary results.
-        guard ownsAction(origin), listeningScope(data, origin: origin) != nil else { return }
+        guard ownsAction(origin), listeningScope(data, origin: origin) != nil,
+              let stepper else { return }
+        stepper.skipListening()
+        guard stepper.listeningSkipped else { return }
         retireListeningEvidence()
         listeningSkipped = true
         finishTest(owner: origin.owner, attempt: origin.attempt)

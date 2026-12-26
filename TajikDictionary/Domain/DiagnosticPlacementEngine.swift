@@ -347,7 +347,7 @@ enum DiagnosticPlacementInputBudget {
     }
 
     static func admits(_ draft: PracticeDraft) -> Bool {
-        let maxResponses = draft.mode == .quick ? 9 : 23
+        let maxResponses = draft.mode == .quick ? 9 : (draft.routingVersion == 3 ? 28 : 23)
         return draft.responses.count <= maxResponses && draft.responses.allSatisfy { admits($0) }
     }
 }
@@ -731,10 +731,24 @@ enum DiagnosticPlacementEngine {
         private let grammarIrt = GrammarIrtEstimator()
         private let vocabBayes = VocabBayesianEstimator()
         private(set) var listeningSkipped = false
-        var totalTargetItems: Int { mode == .quick ? 9 : 23 }
+        private var isDirectional: Bool { routingVersion == 2 || routingVersion == 3 }
+        private var vocabularyStart: Int { mode == .quick ? 4 : 12 }
+        private var listeningStart: Int { routingVersion == 3 ? 22 : 20 }
+        var totalTargetItems: Int { mode == .quick ? 9 : (routingVersion == 3 ? 28 : 23) }
+
+        // A missing pool item is not evidence of completion in v3.
+        func canFinish(skipListening: Bool) -> Bool {
+            guard routingVersion == 3 else { return skipListening || nextItem() == nil }
+            if skipListening {
+                return mode == .full && responses.count >= listeningStart &&
+                    responses.count < totalTargetItems &&
+                    listeningSkipped
+            }
+            return responses.count == totalTargetItems
+        }
 
         init(payload: DiagnosticPayload, mode: DiagnosticMode, anchor: DiagnosticAnchor? = .basics,
-             routingVersion: Int? = 2) {
+             routingVersion: Int? = 3) {
             self.payload = payload
             self.mode = mode
             self.anchor = anchor
@@ -746,7 +760,7 @@ enum DiagnosticPlacementEngine {
         convenience init?(payload: DiagnosticPayload, draft: PracticeDraft) {
             guard payload.fingerprint == draft.fingerprint,
                   DiagnosticPlacementInputBudget.admits(draft),
-                  draft.routingVersion == nil || draft.routingVersion == 1 || draft.routingVersion == 2 else { return nil }
+                  draft.routingVersion == nil || draft.routingVersion == 1 || draft.routingVersion == 2 || draft.routingVersion == 3 else { return nil }
             self.init(payload: payload, mode: draft.mode, anchor: draft.anchor, routingVersion: draft.routingVersion)
             for response in draft.responses {
                 guard let item = nextItem(), item.id == response.itemId else { return nil }
@@ -771,9 +785,9 @@ enum DiagnosticPlacementEngine {
             let step = responses.count
             guard step < totalTargetItems, !listeningSkipped else { return nil }
             let pool: [DiagnosticItemKind]
-            if step >= 20 {
+            if step >= listeningStart {
                 pool = payload.listeningItems.map(DiagnosticItemKind.listening)
-            } else if step >= (mode == .quick ? 4 : 12) {
+            } else if step >= vocabularyStart {
                 pool = payload.examVocabProbes.map(DiagnosticItemKind.vocabProbe)
             } else if step % 3 == 2 {
                 pool = payload.morphologyItems.map(DiagnosticItemKind.morphology)
@@ -781,8 +795,8 @@ enum DiagnosticPlacementEngine {
                 pool = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
             }
             let available = pool.filter { !answeredIds.contains($0.id) }
-            if routingVersion == 2, step < 20 {
-                if step < (mode == .quick ? 4 : 12) {
+            if isDirectional, step < listeningStart {
+                if step < vocabularyStart {
                     // Preserve the planned grammar type first, then use another
                     // unused grammar item at the same band rather than force
                     // a band change just because the preferred type is sparse.
@@ -797,10 +811,10 @@ enum DiagnosticPlacementEngine {
             if step == 0, let anchor {
                 return available.min { abs($0.band - anchor.startBand) < abs($1.band - anchor.startBand) }
             }
-            if step < (mode == .quick ? 4 : 12) {
+            if step < vocabularyStart {
                 return available.max { grammarIrt.fisherInformation(band: $0.band) < grammarIrt.fisherInformation(band: $1.band) }
             }
-            let target = step >= 20 ? 3.0 : vocabBayes.expectedBand()
+            let target = step >= listeningStart ? 3.0 : vocabBayes.expectedBand()
             return available.min { abs(Double($0.band) - target) < abs(Double($1.band) - target) }
         }
 
@@ -811,7 +825,7 @@ enum DiagnosticPlacementEngine {
             responses.append(response)
             let observation = DiagnosticPlacementEngine.evaluate(payload: payload, mode: mode,
                                                                responses: [response], skipListening: false)
-            if routingVersion == 2 {
+            if isDirectional {
                 switch item {
                 case .dualCloze:
                     grammarRoute.observe(actualBand: item.band, answered: observation.grammar.answered,

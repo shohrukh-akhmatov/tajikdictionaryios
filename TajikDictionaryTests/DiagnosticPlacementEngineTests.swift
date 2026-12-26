@@ -24,13 +24,17 @@ final class DiagnosticPlacementEngineTests: XCTestCase {
 
     func testFullCheckOffersThreeDistinctListeningItemsEvenWithBlankAnswers() throws {
         let payload = try loadPayload()
-        let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: .full)
+        let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: .full, routingVersion: 2)
         var listening = Set<String>()
         while let item = stepper.nextItem() {
             if case .listening = item { listening.insert(item.id) }
             stepper.submitResponse(item: item, response: .init(itemId: item.id))
         }
         XCTAssertEqual(listening.count, 3)
+        XCTAssertEqual(stepper.recordedResponses().count, 23)
+        let restored = try XCTUnwrap(DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, draft: stepper.draft))
+        XCTAssertEqual(restored.recordedResponses(), stepper.recordedResponses())
+        XCTAssertEqual(restored.totalTargetItems, 23)
         let report = DiagnosticPlacementEngine.evaluate(
             payload: payload, mode: .full, responses: stepper.recordedResponses(), skipListening: false
         )
@@ -97,7 +101,7 @@ final class DiagnosticPlacementEngineTests: XCTestCase {
                 let third = try XCTUnwrap(stepper.nextItem())
                 XCTAssertEqual(third.band, passes ? 5 : 3)
                 let draft = try JSONDecoder().decode(PracticeDraft.self, from: JSONEncoder().encode(stepper.draft))
-                XCTAssertEqual(draft.routingVersion, 2)
+                XCTAssertEqual(draft.routingVersion, 3)
                 XCTAssertEqual(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: draft)?.nextItem()?.id, third.id)
             }
         }
@@ -152,6 +156,88 @@ final class DiagnosticPlacementEngineTests: XCTestCase {
         XCTAssertEqual(firstVocab.band, 5, "Two correct B2 vocab answers independently raise target")
         let resumed = try XCTUnwrap(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: stepper.draft))
         XCTAssertEqual(resumed.nextItem()?.id, firstVocab.id)
+    }
+
+    func testVersion3AllBlankAndMixedOffersMeetQuotasWithoutInventedEvidence() throws {
+        let p = try loadPayload()
+        for mode in [DiagnosticMode.quick, .full] {
+            for anchor in DiagnosticAnchor.allCases {
+                for allBlank in [true, false] {
+                    let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: mode, anchor: anchor)
+                    var grammar = 0, vocab = 0, listening = 0
+                    var ids = Set<String>()
+                    XCTAssertFalse(stepper.canFinish(skipListening: false))
+                    XCTAssertFalse(stepper.canFinish(skipListening: true))
+                    while let item = stepper.nextItem() {
+                        XCTAssertTrue(ids.insert(item.id).inserted)
+                        let index = ids.count
+                        var answer = allBlank || index.isMultiple(of: 3) ? DiagnosticRecordedResponse(itemId: item.id) :
+                            response(item, correct: index.isMultiple(of: 2))
+                        switch item {
+                        case .dualCloze, .morphology: grammar += 1
+                        case .vocabProbe: vocab += 1
+                        case .listening(let x):
+                            listening += 1
+                            if !allBlank && index.isMultiple(of: 2) {
+                                answer.singleInput = x.accepted.first ?? ""
+                                answer.listeningEvidence = .completed(payload: p, item: x)
+                            }
+                        }
+                        stepper.submitResponse(item: item, response: answer)
+                        XCTAssertEqual(stepper.recordedResponses().count, index)
+                    }
+                    XCTAssertEqual(grammar, mode == .quick ? 4 : 12)
+                    XCTAssertEqual(vocab, mode == .quick ? 5 : 10)
+                    XCTAssertEqual(listening, mode == .quick ? 0 : 6)
+                    XCTAssertEqual(ids.count, mode == .quick ? 9 : 28)
+                    XCTAssertTrue(stepper.canFinish(skipListening: false))
+                    let report = DiagnosticPlacementEngine.evaluate(payload: p, mode: mode,
+                        responses: stepper.recordedResponses(), skipListening: false)
+                    if allBlank {
+                        XCTAssertEqual(report.grammar.answered + report.vocabulary.answered + report.listening.answered, 0)
+                        XCTAssertEqual(report.grammar.correct + report.vocabulary.correct + report.listening.correct, 0)
+                    }
+                    let draft = try JSONDecoder().decode(PracticeDraft.self, from: JSONEncoder().encode(stepper.draft))
+                    XCTAssertEqual(draft.routingVersion, 3)
+                    let resumed = try XCTUnwrap(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: draft))
+                    XCTAssertTrue(resumed.canFinish(skipListening: false))
+                    XCTAssertEqual(resumed.recordedResponses(), stepper.recordedResponses())
+                }
+            }
+        }
+    }
+
+    func testVersion3MissingPoolCannotCompleteOrInferSkip() throws {
+        let p = try loadPayload()
+        let reduced = DiagnosticPayload(fingerprint: p.fingerprint, schemaVersion: p.schemaVersion,
+            grammarFields: p.grammarFields, dualClozeItems: p.dualClozeItems, morphologyItems: p.morphologyItems,
+            examVocabProbes: p.examVocabProbes, listeningItems: [],
+            dualById: p.dualById, morphById: p.morphById, vocabById: p.vocabById, listeningById: [:])
+        let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: reduced, mode: .full)
+        while let item = stepper.nextItem() {
+            stepper.submitResponse(item: item, response: .init(itemId: item.id))
+        }
+        XCTAssertEqual(stepper.recordedResponses().count, 22)
+        stepper.skipListening()
+        XCTAssertFalse(stepper.canFinish(skipListening: true))
+        XCTAssertFalse(stepper.canFinish(skipListening: false))
+    }
+
+    func testVersion3ExplicitSkipOnlyAfterFullVocabularyQuota() throws {
+        let p = try loadPayload()
+        let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: .full)
+        stepper.skipListening()
+        XCTAssertFalse(stepper.canFinish(skipListening: true))
+        for index in 0..<22 {
+            let item = try XCTUnwrap(stepper.nextItem())
+            stepper.submitResponse(item: item, response: .init(itemId: item.id))
+            XCTAssertFalse(stepper.canFinish(skipListening: false), "Premature finish after \(index + 1)")
+        }
+        guard case .listening? = stepper.nextItem() else { return XCTFail("Listening must follow 22 offers") }
+        XCTAssertFalse(stepper.canFinish(skipListening: true), "Skip flag alone is not an explicit skip")
+        stepper.skipListening()
+        XCTAssertTrue(stepper.canFinish(skipListening: true))
+        XCTAssertNil(stepper.nextItem())
     }
 
     func testPreviousFirstProbeAnchorDraftKeepsHistoricalSequence() throws {
