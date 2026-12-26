@@ -899,10 +899,28 @@ struct SettingsView: View {
     @State private var onlineAccountMessage: String?
     @State private var deletionConfirmProfileID: String?
     @State private var deletionConfirmActivation: UUID?
+    @State private var deletionConfirmScope: AccountDeletionScope?
+    @State private var deletionRoutePermit = AccountDeletionPermit(active: false)
+    @State private var deletionRouteVisible = false
+    @State private var deletionRouteWitness: AccountDeletionPermit.Witness?
+
+    private func retireDeletionVisit() {
+        deletionRoutePermit.retire(active: false)
+        deletionRouteWitness = nil
+        deletionConfirmScope = nil
+        deletionConfirmProfileID = nil
+        deletionConfirmActivation = nil
+        showDeleteOnlineAccountConfirm = false
+        onlineAccountMessage = nil
+    }
 
     var body: some View {
         @Bindable var settings = settings
         let renderedExternalScope = externalScope
+        let renderedDeletionProfile = settings.activeProfile.id
+        let renderedDeletionActivation = settings.savedWordActivation
+        let renderedDeletionOwner = settings.deletionOwnerWitness()
+        let renderedDeletionVisit = deletionRouteWitness
         let renderedBackupScope = backupScope
         let renderedReminderScope = reminderScope
         let renderedPlacement = settings.capturePracticeCheckLaunchReceipt(owningContext: modelContext, mountedOrigin: wordGameOrigin)
@@ -987,8 +1005,13 @@ struct SettingsView: View {
                         }
                         if hasAccount {
                             Button(role: .destructive) {
-                                deletionConfirmProfileID = settings.activeProfile.id
-                                deletionConfirmActivation = settings.savedWordActivation
+                                guard let owner = renderedDeletionOwner, let visit = renderedDeletionVisit,
+                                      settings.ownsDeletionOwner(owner), visit.isCurrent,
+                                      settings.activeProfile.id.utf8.elementsEqual(renderedDeletionProfile.utf8),
+                                      settings.savedWordActivation == renderedDeletionActivation else { return }
+                                deletionConfirmScope = AccountDeletionScope(owner: owner, visit: visit)
+                                deletionConfirmProfileID = renderedDeletionProfile
+                                deletionConfirmActivation = renderedDeletionActivation
                                 showDeleteOnlineAccountConfirm = true
                             } label: {
                                 if isDeletingOnlineAccount {
@@ -1010,11 +1033,17 @@ struct SettingsView: View {
                 aboutSection(renderedExternalScope)
             }
             .alert(AppLanguage.localized("Delete Online Account?"), isPresented: $showDeleteOnlineAccountConfirm) {
-                Button(AppLanguage.localized("Cancel"), role: .cancel) {}
+                Button(AppLanguage.localized("Cancel"), role: .cancel) {
+                    deletionConfirmScope = nil
+                    deletionConfirmProfileID = nil
+                    deletionConfirmActivation = nil
+                }
                 Button(AppLanguage.localized("Delete"), role: .destructive) {
-                    guard let profileID = deletionConfirmProfileID, let activation = deletionConfirmActivation,
+                    guard let scope = deletionConfirmScope, scope.isCurrent,
+                          let profileID = deletionConfirmProfileID, let activation = deletionConfirmActivation,
                           settings.activeProfile.id.utf8.elementsEqual(profileID.utf8),
                           activation == settings.savedWordActivation else { return }
+                    deletionConfirmScope = nil
                     deletionConfirmProfileID = nil
                     deletionConfirmActivation = nil
                     isDeletingOnlineAccount = true
@@ -1022,10 +1051,10 @@ struct SettingsView: View {
                         defer { isDeletingOnlineAccount = false }
                         // The original confirmed profile/activation values are
                         // captured before this Task can start on a later turn.
-                        guard settings.activeProfile.id.utf8.elementsEqual(profileID.utf8),
+                        guard scope.isCurrent, settings.activeProfile.id.utf8.elementsEqual(profileID.utf8),
                               settings.savedWordActivation == activation else { return }
-                        let outcome = await FirebaseOnlineIdentityManager.shared.deleteOnlineAccount(settings: settings)
-                        guard settings.activeProfile.id.utf8.elementsEqual(profileID.utf8),
+                        let outcome = await FirebaseOnlineIdentityManager.shared.deleteOnlineAccount(settings: settings, scope: scope)
+                        guard scope.isCurrent, settings.activeProfile.id.utf8.elementsEqual(profileID.utf8),
                               settings.savedWordActivation == activation else { return }
                         switch outcome {
                         case .requested: onlineAccountMessage = AppLanguage.localized("Online account deletion requested. Your account is not yet deleted.")
@@ -1044,6 +1073,9 @@ struct SettingsView: View {
                 info = try? await repository?.info()
             }
             .onAppear {
+                deletionRouteVisible = true
+                deletionRoutePermit.retire(active: UIApplication.shared.applicationState == .active)
+                deletionRouteWitness = deletionRoutePermit.capture()
                 if !externalOwnerCaptured {
                     externalOwnerCaptured = true
                     externalMountedOwner = currentExternalOwner
@@ -1096,6 +1128,7 @@ struct SettingsView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 // The process notification covers an inactive -> active cycle
                 // that a coalesced scene observation might otherwise miss.
+                retireDeletionVisit()
                 retirePendingClassicStudy()
                 retirePurchasePresentation()
                 retireReminderForThisVisit(showRetry: true)
@@ -1104,7 +1137,15 @@ struct SettingsView: View {
                 // away-and-back must retire the original validation authority.
                 if backupGate.processing?.kind == .export { retireBackupPicker() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                if deletionRouteVisible {
+                    deletionRoutePermit.retire()
+                    deletionRouteWitness = deletionRoutePermit.capture()
+                }
+            }
             .onDisappear {
+                deletionRouteVisible = false
+                retireDeletionVisit()
                 classicVisit = nil
                 if classicLaunch == nil { classicRevision = UUID() }
                 retireExternalActions()

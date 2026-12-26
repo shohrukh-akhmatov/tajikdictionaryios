@@ -68,6 +68,11 @@ enum ImmersionMode: String, CaseIterable, Identifiable {
 @Observable
 final class SettingsStore {
     private let defaults: UserDefaults
+    private let deletionOwnerPermit = AccountDeletionPermit()
+
+    func deletionOwnerWitness() -> AccountDeletionPermit.Witness? { deletionOwnerPermit.capture() }
+
+    func ownsDeletionOwner(_ witness: AccountDeletionPermit.Witness) -> Bool { deletionOwnerPermit.owns(witness) }
     // Legacy admission belongs to the original marker-absent launch, never
     // a later explicit marker that disappeared. Explicit writes retire it.
     private var onboardingLegacyDiscoveryAllowed: Bool
@@ -162,6 +167,7 @@ final class SettingsStore {
         if let existing = defaults.string(forKey: Keys.installId), !existing.isEmpty {
             return existing
         }
+        deletionOwnerPermit.retire()
         let fresh = UUID().uuidString
         defaults.set(fresh, forKey: Keys.installId)
         if defaults.double(forKey: Keys.installTimestampEpoch) == 0 {
@@ -1126,6 +1132,7 @@ final class SettingsStore {
     private var profileEditorRevision = UUID()
 
     var profiles: [LearnerProfile] {
+        willSet { deletionOwnerPermit.retire() }
         didSet {
             // Every registry mutation retires a mounted profile editor, even an
             // inactive learner's role ABA or an identical restore.
@@ -1147,9 +1154,12 @@ final class SettingsStore {
         }
     }
 
-    private(set) var savedWordActivation = UUID()
+    private(set) var savedWordActivation = UUID() {
+        willSet { deletionOwnerPermit.retire() }
+    }
 
     var activeProfileId: String {
+        willSet { if !newValue.utf8.elementsEqual(activeProfileId.utf8) { deletionOwnerPermit.retire() } }
         didSet {
             if !activeProfileId.utf8.elementsEqual(oldValue.utf8) { invalidateSavedWordRoutes() }
             defaults.set(activeProfileId, forKey: Keys.activeProfileId)
@@ -1262,6 +1272,7 @@ final class SettingsStore {
     private(set) var dictionaryModeActivation = UUID()
 
     var mode: DictionaryMode {
+        willSet { if newValue != mode { deletionOwnerPermit.retire() } }
         didSet {
             if mode != oldValue { dictionaryModeActivation = UUID() }
             defaults.set(mode.rawValue, forKey: Keys.mode)
@@ -1277,6 +1288,7 @@ final class SettingsStore {
 
     /// Per-profile language the learning game pairs with Tajik (Russian or English). Independent of the dictionary mode.
     var studyMode: DictionaryMode {
+        willSet { if newValue != studyMode { deletionOwnerPermit.retire() } }
         didSet {
             guard !isReloadingProfileSettings else { return }
             defaults.set(studyMode.rawValue, forKey: Keys.studyMode(for: activeProfile.id))
@@ -1316,7 +1328,9 @@ final class SettingsStore {
     var placementBaselineWords: Int { 0 }
     var hasCompletedPlacement: Bool { practiceState.report != nil }
     private(set) var practiceState = PracticeState()
-    private(set) var practiceSessionID = UUID()
+    private(set) var practiceSessionID = UUID() {
+        willSet { deletionOwnerPermit.retire() }
+    }
     // In-memory invalidation only; never persisted or used as a learner identity.
     private(set) var grammarEvidenceRevision = UUID()
 

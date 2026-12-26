@@ -1639,7 +1639,8 @@ actor SupabaseSyncClient {
 
     func requestExactAccountDeletion(installId: String, operationId: String,
                                      admission: FirebaseCallableAdmission) async -> AccountDeletionPendingReceipt? {
-        guard permitsPrivateCallable(admission: admission),
+        guard FirebaseOnlinePilotRuntime.hasAtomicDeletionDispatch,
+              permitsPrivateCallable(admission: admission),
               let epoch = admission.ownerEpoch, DuelEventWire.canonicalGeneration(epoch),
               RankedQueueWire.validInstallID(installId), DuelEventWire.canonicalGeneration(operationId) else { return nil }
         let body: [String: Any] = [

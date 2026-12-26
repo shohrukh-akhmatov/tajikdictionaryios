@@ -106,6 +106,65 @@ final class FirebaseAppCheckTokenBox: @unchecked Sendable {
     }
 }
 
+/// Process-local owner/visit authority. The same lock serializes retirement
+/// and admitted credential mutations; a replacement never resurrects a ticket.
+final class AccountDeletionPermit: @unchecked Sendable {
+    struct Witness: Sendable {
+        fileprivate let permit: AccountDeletionPermit
+        fileprivate let generation: UUID
+
+        func withCurrent<T>(_ body: () -> T) -> T? {
+            permit.withCurrent(generation, body)
+        }
+
+        var isCurrent: Bool { withCurrent { true } == true }
+    }
+
+    private let lock = NSLock()
+    private var generation = UUID()
+    private var active: Bool
+
+    init(active: Bool = true) { self.active = active }
+
+    func capture() -> Witness? {
+        lock.withLock {
+            guard active else { return nil }
+            return Witness(permit: self, generation: generation)
+        }
+    }
+
+    func owns(_ witness: Witness) -> Bool {
+        witness.permit === self && witness.isCurrent
+    }
+
+    func retire(active: Bool = true) {
+        lock.withLock {
+            generation = UUID()
+            self.active = active
+        }
+    }
+
+    private func withCurrent<T>(_ expected: UUID, _ body: () -> T) -> T? {
+        lock.withLock {
+            guard active, generation == expected else { return nil }
+            return body()
+        }
+    }
+}
+
+struct AccountDeletionScope: Sendable {
+    let owner: AccountDeletionPermit.Witness
+    let visit: AccountDeletionPermit.Witness
+
+    // Fixed owner → visit lock order. A route or owner transition cannot
+    // interleave with a credential write admitted by the exact witness.
+    func withCurrent<T>(_ body: () -> T) -> T? {
+        owner.withCurrent { visit.withCurrent(body) } ?? nil
+    }
+
+    var isCurrent: Bool { withCurrent { true } == true }
+}
+
 private final class SessionGenerationBox: @unchecked Sendable {
     private let lock = NSLock()
     private var profileId: String?
@@ -221,6 +280,12 @@ enum FirebaseKeychainStore {
 /// nor successful SDK initialization can toggle this gate.
 enum FirebaseOnlinePilotRuntime {
     static var hasVerifiedProvider: Bool { false }
+
+    // FirebaseHTTPTransport currently checks an admission Bool and then
+    // suspends into URLSession.data(for:). Until task creation/resume is
+    // serialized with exact owner/visit/session/config admission, deletion
+    // cannot safely cross that launch boundary. Never enable from local state.
+    static var hasAtomicDeletionDispatch: Bool { false }
 }
 
 /// Coordinates explicit adult consent, Anonymous Auth, App Check token refresh,
@@ -393,14 +458,17 @@ final class FirebaseOnlineIdentityManager {
     /// Explicit registered-owner request only. Provisional account deletion is
     /// a separate unavailable contract. Never create/register an account to
     /// delete it, mount broad gameplay access, or discard credentials on ACK.
-    func deleteOnlineAccount(settings: SettingsStore) async -> DeletionOutcome {
+    func deleteOnlineAccount(settings: SettingsStore, scope: AccountDeletionScope) async -> DeletionOutcome {
         lastError = nil
+        guard FirebaseOnlinePilotRuntime.hasAtomicDeletionDispatch,
+              settings.ownsDeletionOwner(scope.owner), scope.isCurrent else { return .unavailable }
         let profileId = settings.activeProfile.id
         guard let installId = settings.existingInstallIDForDeletion else { return .unavailable }
         let activation = settings.savedWordActivation
         let session = settings.practiceSessionID
         func stillCurrent() -> Bool {
-            !Task.isCancelled && settings.activeProfile.id.utf8.elementsEqual(profileId.utf8) &&
+            !Task.isCancelled && scope.isCurrent && settings.ownsDeletionOwner(scope.owner) &&
+                settings.activeProfile.id.utf8.elementsEqual(profileId.utf8) &&
                 settings.existingInstallIDForDeletion.map { DuelEventWire.same($0, installId) } == true &&
                 settings.savedWordActivation == activation && settings.practiceSessionID == session
         }
@@ -420,10 +488,13 @@ final class FirebaseOnlineIdentityManager {
         let box = generationBox
         let originalUID = stored.uid
         let currentCredential: @Sendable () -> Bool = {
-            guard box.matches(profileId: profileId, generation: generation),
-                  let current = FirebaseKeychainStore.load(profileId: profileId) else { return false }
-            return current.uid == originalUID && current.ownerEpoch == epoch &&
-                current.registeredInstallID == installId && current.pendingDeletionOperationID == operation
+            scope.withCurrent {
+                box.withCurrent(profileId: profileId, generation: generation) {
+                    guard let current = FirebaseKeychainStore.load(profileId: profileId) else { return false }
+                    return current.uid == originalUID && current.ownerEpoch == epoch &&
+                        current.registeredInstallID == installId && current.pendingDeletionOperationID == operation
+                } == true
+            } == true
         }
         // Do not use ensureReadyForOnline: no new account, registration or
         // global mounted session can be granted by a deletion request.
@@ -435,12 +506,14 @@ final class FirebaseOnlineIdentityManager {
             binding: .init(projectID: FirebaseProjectConfig.approvedProjectID, uid: originalUID, generation: generation),
             refreshToken: stored.refreshToken, isCurrent: currentCredential,
             persistRefreshToken: { next in
-                box.withCurrent(profileId: profileId, generation: generation) {
-                    guard var exact = FirebaseKeychainStore.load(profileId: profileId),
-                          exact.uid == originalUID, exact.ownerEpoch == epoch,
-                          exact.registeredInstallID == installId, exact.pendingDeletionOperationID == operation else { return false }
-                    exact.refreshToken = next
-                    return FirebaseKeychainStore.save(exact, profileId: profileId)
+                scope.withCurrent {
+                    box.withCurrent(profileId: profileId, generation: generation) {
+                        guard var exact = FirebaseKeychainStore.load(profileId: profileId),
+                              exact.uid == originalUID, exact.ownerEpoch == epoch,
+                              exact.registeredInstallID == installId, exact.pendingDeletionOperationID == operation else { return false }
+                        exact.refreshToken = next
+                        return FirebaseKeychainStore.save(exact, profileId: profileId)
+                    } == true
                 } == true
             }, ownerEpoch: epoch,
             appCheckToken: { FirebaseAppCheckTokenBox.shared.currentToken() })

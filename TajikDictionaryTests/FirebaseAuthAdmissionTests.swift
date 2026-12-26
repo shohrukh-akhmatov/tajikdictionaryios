@@ -473,6 +473,106 @@ final class FirebaseAuthAdmissionTests: XCTestCase {
         XCTAssertNil(try decode(extra))
     }
 
+    @MainActor
+    func testDeletionOwnerWitnessRetiresForProfileAndModeABA() throws {
+        let suite = "DeletionOwnerWitness-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        let originalProfile = settings.activeProfileId
+        let owner = try XCTUnwrap(settings.deletionOwnerWitness())
+        XCTAssertTrue(settings.ownsDeletionOwner(owner))
+        settings.activeProfileId = "fixture-other"
+        settings.activeProfileId = originalProfile
+        XCTAssertFalse(owner.isCurrent)
+        XCTAssertFalse(settings.ownsDeletionOwner(owner))
+
+        let beforeMode = try XCTUnwrap(settings.deletionOwnerWitness())
+        let originalMode = settings.studyMode
+        let otherMode = try XCTUnwrap(DictionaryMode.allCases.first { $0 != originalMode })
+        settings.studyMode = otherMode
+        settings.studyMode = originalMode
+        XCTAssertFalse(beforeMode.isCurrent)
+
+        let beforeRestore = try XCTUnwrap(settings.deletionOwnerWitness())
+        settings.invalidateSavedWordRoutes()
+        XCTAssertFalse(beforeRestore.isCurrent)
+        let fresh = try XCTUnwrap(settings.deletionOwnerWitness())
+        XCTAssertTrue(fresh.isCurrent)
+        XCTAssertFalse(AccountDeletionPermit().owns(fresh))
+    }
+
+    // Simulate a deferred refresh callback: the actual production write wraps
+    // this same locked scope. After owner or view ABA, body must not execute.
+    func testDeletionScopeRejectsDeferredRefreshAfterOwnerOrVisitABA() throws {
+        let owner = AccountDeletionPermit()
+        let visit = AccountDeletionPermit(active: false)
+        XCTAssertNil(visit.capture())
+        visit.retire()
+        let original = AccountDeletionScope(owner: try XCTUnwrap(owner.capture()),
+                                            visit: try XCTUnwrap(visit.capture()))
+        var writes = 0
+        XCTAssertEqual(original.withCurrent { writes += 1; return true }, true)
+        owner.retire()
+        owner.retire()
+        XCTAssertFalse(original.isCurrent)
+        XCTAssertNil(original.withCurrent { writes += 1; return true })
+        XCTAssertEqual(writes, 1)
+        let next = AccountDeletionScope(owner: try XCTUnwrap(owner.capture()),
+                                        visit: try XCTUnwrap(visit.capture()))
+        visit.retire(active: false)
+        XCTAssertNil(visit.capture())
+        visit.retire()
+        XCTAssertFalse(next.isCurrent)
+        XCTAssertNil(next.withCurrent { writes += 1; return true })
+        XCTAssertEqual(writes, 1)
+        let replacement = AccountDeletionScope(owner: try XCTUnwrap(owner.capture()),
+                                               visit: try XCTUnwrap(visit.capture()))
+        XCTAssertEqual(replacement.withCurrent { writes += 1; return true }, true)
+        XCTAssertEqual(writes, 2)
+    }
+
+    func testDeletionOwnerOrVisitABADuringDeferredAuthRefreshCannotPersistOrReturnToken() async throws {
+        for retireOwner in [true, false] {
+            let harness = RefreshHarness(blocked: true)
+            let session = FirebaseAuthSession(refresh: { _, _ in await harness.request() }, clock: { 1000 })
+            let owner = AccountDeletionPermit(), visit = AccountDeletionPermit()
+            let scope = AccountDeletionScope(owner: try XCTUnwrap(owner.capture()), visit: try XCTUnwrap(visit.capture()))
+            let persisted = OwnerState()
+            let grant = FirebaseCallableAdmission(
+                binding: .init(projectID: FirebaseProjectConfig.approvedProjectID, uid: "known_uid", generation: UUID()),
+                refreshToken: "synthetic-refresh", isCurrent: { scope.isCurrent },
+                persistRefreshToken: { value in scope.withCurrent { persisted.persist(value) } == true })
+            let cfg = config()
+            let pending = Task { await session.validSession(config: cfg, admission: grant) }
+            await harness.waitForStart()
+            let retired = retireOwner ? owner : visit
+            retired.retire(active: false)
+            retired.retire()
+            await harness.complete(response(refresh: "synthetic-rotated"))
+            let result = await pending.value
+            XCTAssertNil(result)
+            XCTAssertEqual(persisted.writes(), [])
+            XCTAssertFalse(grant.isAdmitted)
+            XCTAssertFalse(grant.persistRefreshToken("late"))
+            XCTAssertEqual(persisted.writes(), [])
+        }
+    }
+
+    @MainActor
+    func testDeletionTransportRemainsHeldBeforeAnyCredentialAdmission() async {
+        XCTAssertFalse(FirebaseOnlinePilotRuntime.hasAtomicDeletionDispatch)
+        let admission = FirebaseCallableAdmission(
+            binding: .init(projectID: FirebaseProjectConfig.approvedProjectID, uid: "fixture-uid", generation: UUID()),
+            refreshToken: "fixture-refresh", isCurrent: { XCTFail("Held deletion must not begin credential admission"); return true },
+            persistRefreshToken: { _ in XCTFail("Held deletion must not refresh"); return false },
+            ownerEpoch: "12345678-1234-4123-8123-123456789abc",
+            appCheckToken: { XCTFail("Held deletion must not ask for App Check"); return nil })
+        let receipt = await SupabaseSyncClient.shared.requestExactAccountDeletion(installId: "fixture-install",
+            operationId: "98765432-1234-4123-8123-123456789abc", admission: admission)
+        XCTAssertNil(receipt)
+    }
+
     func testStoredDeletionBindingAndPendingOperationSurviveSecureRecordEncoding() throws {
         let epoch = "12345678-1234-4123-8123-123456789abc", operation = "98765432-1234-4123-8123-123456789abc"
         let legacy = try JSONDecoder().decode(StoredFirebaseAccount.self,
