@@ -44,7 +44,8 @@ final class DiagnosticPlacementEngineTests: XCTestCase {
             for anchor in DiagnosticAnchor.allCases {
                 let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: mode, anchor: anchor)
                 let first = try XCTUnwrap(stepper.nextItem())
-                let available = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
+                let available = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze) +
+                    payload.morphologyItems.map(DiagnosticItemKind.morphology)
                 XCTAssertEqual(abs(first.band - anchor.startBand),
                     available.map { abs($0.band - anchor.startBand) }.min())
                 XCTAssertTrue(stepper.recordedResponses().isEmpty)
@@ -59,13 +60,75 @@ final class DiagnosticPlacementEngineTests: XCTestCase {
 
     func testLegacyDraftWithoutAnchorRetainsOriginalProbeOrdering() throws {
         let payload = try loadPayload()
-        let legacy = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: .quick, anchor: nil)
+        let legacy = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: .quick, anchor: nil, routingVersion: nil)
         let first = try XCTUnwrap(legacy.nextItem())
         legacy.submitResponse(item: first, response: .init(itemId: first.id))
         let saved = try JSONDecoder().decode(PracticeDraft.self, from: JSONEncoder().encode(legacy.draft))
         XCTAssertNil(saved.anchor)
         let resumed = try XCTUnwrap(DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, draft: saved))
         XCTAssertEqual(resumed.nextItem()?.id, legacy.nextItem()?.id)
+    }
+
+    private func response(_ item: DiagnosticItemKind, correct: Bool) -> DiagnosticRecordedResponse {
+        switch item {
+        case .dualCloze(let x):
+            return .init(itemId: x.id, blankInputs: x.blanks.map { blank in
+                blank.role == "grammar" && !correct ? "definitely-wrong-grammar" : (blank.accepted.first ?? "")
+            })
+        case .morphology(let x):
+            return .init(itemId: x.id, singleInput: correct ? (x.accepted.first ?? "") : "definitely-wrong-grammar")
+        case .vocabProbe(let x):
+            return .init(itemId: x.id, singleInput: correct ? (x.accepted.first ?? "") : "definitely-wrong-vocabulary")
+        case .listening: return .init(itemId: item.id)
+        }
+    }
+
+    func testAdvancedDirectionalGrammarConfirmsOneSlipAndMovesOnlyAfterTwo() throws {
+        let p = try loadPayload()
+        for mode in [DiagnosticMode.quick, .full] {
+            for passes in [false, true] {
+                let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: mode, anchor: .advanced)
+                let first = try XCTUnwrap(stepper.nextItem())
+                XCTAssertEqual(first.band, 4)
+                stepper.submitResponse(item: first, response: response(first, correct: passes))
+                let second = try XCTUnwrap(stepper.nextItem())
+                XCTAssertEqual(second.band, 4, "One real result must confirm at B2")
+                stepper.submitResponse(item: second, response: response(second, correct: passes))
+                let third = try XCTUnwrap(stepper.nextItem())
+                XCTAssertEqual(third.band, passes ? 5 : 3)
+                let draft = try JSONDecoder().decode(PracticeDraft.self, from: JSONEncoder().encode(stepper.draft))
+                XCTAssertEqual(draft.routingVersion, 2)
+                XCTAssertEqual(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: draft)?.nextItem()?.id, third.id)
+            }
+        }
+    }
+
+    func testDedicatedVocabularyStartsAtOwnAnchorAndBlankHoldsBand() throws {
+        let p = try loadPayload()
+        let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: .quick, anchor: .advanced)
+        for _ in 0..<4 {
+            let item = try XCTUnwrap(stepper.nextItem())
+            stepper.submitResponse(item: item, response: response(item, correct: false))
+        }
+        let firstVocab = try XCTUnwrap(stepper.nextItem())
+        guard case .vocabProbe = firstVocab else { return XCTFail("Vocabulary section not reached") }
+        XCTAssertEqual(firstVocab.band, 4)
+        stepper.submitResponse(item: firstVocab, response: .init(itemId: firstVocab.id))
+        XCTAssertEqual(stepper.nextItem()?.band, 4)
+        var unknown = stepper.draft
+        unknown.routingVersion = 99
+        XCTAssertNil(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: unknown))
+    }
+
+    func testPreviousFirstProbeAnchorDraftKeepsHistoricalSequence() throws {
+        let p = try loadPayload()
+        let legacy = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: .quick, anchor: .advanced, routingVersion: nil)
+        let first = try XCTUnwrap(legacy.nextItem())
+        legacy.submitResponse(item: first, response: response(first, correct: false))
+        let saved = try JSONDecoder().decode(PracticeDraft.self, from: JSONEncoder().encode(legacy.draft))
+        XCTAssertNil(saved.routingVersion)
+        XCTAssertEqual(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: saved)?.nextItem()?.id,
+                       legacy.nextItem()?.id)
     }
 
 }

@@ -279,6 +279,9 @@ struct PracticeDraft: Codable {
     var responses: [DiagnosticRecordedResponse]
     // Missing in legacy drafts: retain their original unanchored probe order.
     var anchor: DiagnosticAnchor? = nil
+    // Missing means the historical adaptive order, including anchor-only
+    // first-probe drafts. New directional routing is explicitly versioned.
+    var routingVersion: Int? = nil
 }
 
 struct PracticeState: Codable {
@@ -684,12 +687,42 @@ enum DiagnosticPlacementEngine {
         return result
     }
 
+    /// Adaptive selection only; never add or infer scored evidence. Two
+    /// consecutive real same-direction responses move one band; an unanswered
+    /// offer breaks the streak without reducing the current ability target.
+    private struct DirectionalBand {
+        var target: Int
+        private var previousCorrect: Bool?
+        private var streak = 0
+        init(_ anchor: Int) { target = min(6, max(0, anchor)) }
+
+        mutating func observe(actualBand: Int, answered: Int, correct: Int) {
+            let actual = min(6, max(0, actualBand))
+            if target != actual {
+                // No item remained at the target band. Confirm the actual
+                // offered band instead of carrying a streak across a fallback.
+                target = actual; previousCorrect = nil; streak = 0
+            }
+            guard answered > 0 else { previousCorrect = nil; streak = 0; return }
+            let passed = correct == answered
+            streak = previousCorrect == passed ? streak + 1 : 1
+            previousCorrect = passed
+            if streak >= 2 {
+                target = min(6, max(0, target + (passed ? 1 : -1)))
+                previousCorrect = nil; streak = 0
+            }
+        }
+    }
+
     // Adapt difficulty within a fixed section budget. Convergence in one
     // skill must never remove another skill from the session.
     final class AdaptiveStepper {
         private let payload: DiagnosticPayload
         let mode: DiagnosticMode
         private let anchor: DiagnosticAnchor?
+        private let routingVersion: Int?
+        private var grammarRoute: DirectionalBand
+        private var vocabularyRoute: DirectionalBand
         private var answeredIds = Set<String>()
         private var responses: [DiagnosticRecordedResponse] = []
         private let grammarIrt = GrammarIrtEstimator()
@@ -697,16 +730,21 @@ enum DiagnosticPlacementEngine {
         private(set) var listeningSkipped = false
         var totalTargetItems: Int { mode == .quick ? 9 : 23 }
 
-        init(payload: DiagnosticPayload, mode: DiagnosticMode, anchor: DiagnosticAnchor? = .basics) {
+        init(payload: DiagnosticPayload, mode: DiagnosticMode, anchor: DiagnosticAnchor? = .basics,
+             routingVersion: Int? = 2) {
             self.payload = payload
             self.mode = mode
             self.anchor = anchor
+            self.routingVersion = routingVersion
+            grammarRoute = DirectionalBand((anchor ?? .basics).startBand)
+            vocabularyRoute = DirectionalBand((anchor ?? .basics).startBand)
         }
 
         convenience init?(payload: DiagnosticPayload, draft: PracticeDraft) {
             guard payload.fingerprint == draft.fingerprint,
-                  DiagnosticPlacementInputBudget.admits(draft) else { return nil }
-            self.init(payload: payload, mode: draft.mode, anchor: draft.anchor)
+                  DiagnosticPlacementInputBudget.admits(draft),
+                  draft.routingVersion == nil || draft.routingVersion == 1 || draft.routingVersion == 2 else { return nil }
+            self.init(payload: payload, mode: draft.mode, anchor: draft.anchor, routingVersion: draft.routingVersion)
             for response in draft.responses {
                 guard let item = nextItem(), item.id == response.itemId else { return nil }
                 let previousCount = responses.count
@@ -716,7 +754,8 @@ enum DiagnosticPlacementEngine {
         }
 
         var draft: PracticeDraft {
-            PracticeDraft(fingerprint: payload.fingerprint, mode: mode, responses: responses, anchor: anchor)
+            PracticeDraft(fingerprint: payload.fingerprint, mode: mode, responses: responses, anchor: anchor,
+                          routingVersion: routingVersion)
         }
 
         func skipListening() {
@@ -739,6 +778,19 @@ enum DiagnosticPlacementEngine {
                 pool = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
             }
             let available = pool.filter { !answeredIds.contains($0.id) }
+            if routingVersion == 2, step < 20 {
+                if step < (mode == .quick ? 4 : 12) {
+                    // Preserve the planned grammar type first, then use another
+                    // unused grammar item at the same band rather than force
+                    // a band change just because the preferred type is sparse.
+                    let alternate = step % 3 == 2
+                        ? payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
+                        : payload.morphologyItems.map(DiagnosticItemKind.morphology)
+                    let combined = available + alternate.filter { !answeredIds.contains($0.id) }
+                    return combined.min { abs($0.band - grammarRoute.target) < abs($1.band - grammarRoute.target) }
+                }
+                return available.min { abs($0.band - vocabularyRoute.target) < abs($1.band - vocabularyRoute.target) }
+            }
             if step == 0, let anchor {
                 return available.min { abs($0.band - anchor.startBand) < abs($1.band - anchor.startBand) }
             }
@@ -756,6 +808,17 @@ enum DiagnosticPlacementEngine {
             responses.append(response)
             let observation = DiagnosticPlacementEngine.evaluate(payload: payload, mode: mode,
                                                                responses: [response], skipListening: false)
+            if routingVersion == 2 {
+                switch item {
+                case .dualCloze, .morphology:
+                    grammarRoute.observe(actualBand: item.band, answered: observation.grammar.answered,
+                                         correct: observation.grammar.correct)
+                case .vocabProbe:
+                    vocabularyRoute.observe(actualBand: item.band, answered: observation.vocabulary.answered,
+                                            correct: observation.vocabulary.correct)
+                case .listening: break
+                }
+            }
             if observation.grammar.answered > 0 {
                 grammarIrt.update(band: item.band, correct: observation.grammar.correct == 1)
             }
