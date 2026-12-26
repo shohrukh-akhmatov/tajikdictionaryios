@@ -539,16 +539,21 @@ struct SearchView: View {
                     }
 
                     let allowedPos: [PartOfSpeech] = [.noun, .verb, .adjective, .adverb, .phrase]
-                    let presentPos = allowedPos.filter { pos in outcome.results.contains { $0.pos == pos } }
-                    let filteredResults = (selectedPosFilter != nil && presentPos.contains(selectedPosFilter!))
-                        ? outcome.results.filter { $0.pos == selectedPosFilter }
-                        : outcome.results
+                    let presentPos = allowedPos.filter { pos in
+                        outcome.results.contains { $0.pos == pos } ||
+                            (pos == .phrase && !outcome.phraseHits.isEmpty)
+                    }
+                    let currentFilter = selectedPosFilter.flatMap { presentPos.contains($0) ? $0 : nil }
+                    let filteredResults = currentFilter.map { pos in outcome.results.filter { $0.pos == pos } }
+                        ?? outcome.results
+                    let showPhraseHits = currentFilter == nil || currentFilter == .phrase
 
                     if presentPos.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 Button {
                                     guard admitsSearchFrame(frame.receipt) else { return }
+                                    if selectedPosFilter != nil { retirePhraseDisclosure() }
                                     selectedPosFilter = nil
                                 } label: {
                                     Text(AppLanguage.localized("All"))
@@ -567,7 +572,8 @@ struct SearchView: View {
                                     let isSelected = selectedPosFilter == pos
                                     Button {
                                         guard admitsSearchFrame(frame.receipt) else { return }
-                                        selectedPosFilter = isSelected ? nil : pos
+                                        retirePhraseDisclosure()
+                                        selectedPosFilter = selectedPosFilter == pos ? nil : pos
                                     } label: {
                                         Text(pos.label)
                                             .font(.caption.weight(.semibold))
@@ -586,7 +592,7 @@ struct SearchView: View {
                         }
                     }
 
-                    if !outcome.phraseHits.isEmpty {
+                    if showPhraseHits && !outcome.phraseHits.isEmpty {
                         phraseHitsSection(frame)
                     }
                     if !filteredResults.isEmpty {
