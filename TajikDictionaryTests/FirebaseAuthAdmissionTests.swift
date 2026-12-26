@@ -3,6 +3,12 @@ import XCTest
 @testable import TajikDictionary
 
 final class FirebaseAuthAdmissionTests: XCTestCase {
+    // Host-app configuration check; never initializes Firebase or requests a token.
+    func testAppCheckPeriodicRefreshRemainsDisabled() {
+        XCTAssertFalse(FirebaseAppBootstrap.tokenAutoRefreshEnabled)
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "FirebaseAppCheckTokenAutoRefreshEnabled") as? Bool, false)
+    }
+
     func testStaticConfigBodyBudgetAndExactResponse() {
         let url = URL(string: SupabaseSyncClient.firebaseRemoteConfigURL)!
         XCTAssertTrue(RemoteConfigBodyBudget.admits(statusCode: 200, responseURL: url, expectedLength: -1))

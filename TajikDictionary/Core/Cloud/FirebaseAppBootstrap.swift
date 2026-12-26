@@ -14,11 +14,11 @@ private final class JahonAppCheckProviderFactory: NSObject, AppCheckProviderFact
 }
 #endif
 
-/// Configures FirebaseCore + AppCheck at app launch without performing any
-/// account creation or network call until an adult learner explicitly starts
-/// an online feature.
+/// Configures FirebaseCore + AppCheck only when an explicit token request
+/// is admitted. Periodic App Check token refresh stays disabled.
 enum FirebaseAppBootstrap {
     private static let lock = NSLock()
+    static let tokenAutoRefreshEnabled = false
     nonisolated(unsafe) private static var configured = false
 
     static func configureIfNeeded() {
@@ -32,6 +32,9 @@ enum FirebaseAppBootstrap {
                 #endif
                 FirebaseApp.configure()
             }
+            // The plist is the first-run default; force the same choice for
+            // upgrades with a persisted SDK setting before requesting a token.
+            AppCheck.appCheck().isTokenAutoRefreshEnabled = tokenAutoRefreshEnabled
             configured = true
         }
     }
