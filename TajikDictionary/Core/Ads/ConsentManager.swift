@@ -1,3 +1,4 @@
+import AppTrackingTransparency
 import OSLog
 @preconcurrency import UserMessagingPlatform
 import UIKit
@@ -7,6 +8,35 @@ import UIKit
 @MainActor
 enum ConsentManager {
     private static let logger = Logger(subsystem: "tj.tajikdictionary", category: "Consent")
+
+    // UMP can return .required for its optional IDFA explainer even when
+    // regional privacy options aren't required. Ask iOS first only when
+    // we have an explicit non-GDPR signal and no competing privacy signal.
+    nonisolated static func prefersNativeTrackingPrompt(
+        consentRequired: Bool, privacyOptionsNotRequired: Bool, signals: TcfConsentSignals
+    ) -> Bool {
+        consentRequired && privacyOptionsNotRequired && signals.gdprApplies == 0 && !signals.hasGppSignal
+    }
+
+    private static var prefersNativePrompt: Bool {
+        prefersNativeTrackingPrompt(
+            consentRequired: ConsentInformation.shared.consentStatus == .required,
+            privacyOptionsNotRequired: isPrivacyOptionsNotRequired,
+            signals: TcfConsentSignals.from()
+        )
+    }
+
+    static func requestTrackingIfNeeded(while eligible: @MainActor () -> Bool) async {
+        func canAsk() -> Bool {
+            !Task.isCancelled && UIApplication.shared.applicationState == .active &&
+                ATTrackingManager.trackingAuthorizationStatus == .notDetermined && eligible()
+        }
+        guard canAsk() else { return }
+        do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+        guard canAsk() else { return }
+        _ = await ATTrackingManager.requestTrackingAuthorization()
+    }
+
     /// Refreshes consent info and shows the consent form if the user must answer it.
     /// Returns a fresh successful result only. Cached consent after an error is not a proof.
     static func gatherConsent(stillCurrent: @MainActor () -> Bool = { false },
@@ -24,6 +54,21 @@ enum ConsentManager {
         do {
             try await ConsentInformation.shared.requestConsentInfoUpdate(with: parameters)
             guard stillCurrent(), mayPresent() else { return false }
+            if prefersNativePrompt {
+                await requestTrackingIfNeeded {
+                    stillCurrent() && mayPresent() && prefersNativePrompt
+                }
+                // Never fall through to the cached explainer if interrupted.
+                // Apple's answer does not grant permission to serve ads.
+                guard !Task.isCancelled, stillCurrent(), mayPresent(),
+                      ATTrackingManager.trackingAuthorizationStatus != .notDetermined else { return false }
+                try await ConsentInformation.shared.requestConsentInfoUpdate(with: parameters)
+                guard !Task.isCancelled, stillCurrent(), mayPresent() else { return false }
+                // UMP may keep its first response cached for this session,
+                // even after a denial. Defer ads until a later successful
+                // refresh instead of loading that same IDFA message.
+                guard !prefersNativePrompt else { return false }
+            }
             // The combined convenience API loads asynchronously and can present
             // after the learner leaves the admitted browse page. Load first,
             // then recheck the exact current route immediately before presenting.
@@ -75,6 +120,8 @@ enum ConsentManager {
         do {
             try await ConsentInformation.shared.requestConsentInfoUpdate(with: parameters)
             guard stillCurrent(), mayPresent() else { return .unavailable }
+            // Tracking belongs to the normal browse flow, never Settings.
+            if prefersNativePrompt { return .notRequired }
             if ConsentInformation.shared.consentStatus == .required {
                 let form = try await ConsentForm.load()
                 guard stillCurrent(), mayPresent(),

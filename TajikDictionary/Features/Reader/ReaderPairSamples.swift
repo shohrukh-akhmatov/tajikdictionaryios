@@ -92,6 +92,13 @@ enum ReaderPairLookup {
         let key = TextNormalizer.searchKey(outcome.query)
         guard !key.isEmpty else { return nil }
         let exact = eligible.filter { TextNormalizer.searchKey($0.headword) == key }
+        // Keep the dictionary's verified verb ahead of a same-language
+        // adjective. Never guess across two possible source languages.
+        if outcome.matchType == .direct, let verbID = outcome.inflectedVerbID, let verb = eligible.first,
+           verb.id == verbID, verb.language == .english, verb.pos == .verb {
+            guard exact.allSatisfy({ $0.language == verb.language }) else { return nil }
+            return verb
+        }
         if let first = exact.first {
             // For custom text with no known language, don't guess between
             // same-spelling words in both languages of the selected pair.

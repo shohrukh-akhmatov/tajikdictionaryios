@@ -35,6 +35,8 @@ struct SearchOutcome: Sendable {
     let suggestedMode: DictionaryMode?
     let matchType: SearchMatchType
     let phraseHits: [SearchPhraseHit]
+    /// An indexed verb for the input form, even when the spelling also has its own entry.
+    let inflectedVerbID: Int64?
 
     init(
         query: String,
@@ -43,7 +45,8 @@ struct SearchOutcome: Sendable {
         suggestedMode: DictionaryMode?,
         matchType: SearchMatchType = .direct,
         phrases: [SearchResult] = [],
-        phraseHits: [SearchPhraseHit] = []
+        phraseHits: [SearchPhraseHit] = [],
+        inflectedVerbID: Int64? = nil
     ) {
         self.query = query
         self.results = results
@@ -52,6 +55,7 @@ struct SearchOutcome: Sendable {
         self.suggestedMode = suggestedMode
         self.matchType = matchType
         self.phraseHits = phraseHits
+        self.inflectedVerbID = inflectedVerbID
     }
 
     static let empty = SearchOutcome(query: "", results: [], searchedLanguages: [], suggestedMode: nil)
@@ -98,6 +102,7 @@ struct EntryDetail: Sendable {
     let entry: Entry
     let translations: [Language: [Translation]]
     let examples: [Example]
+    let baseVerb: SearchResult?
     let homographs: [SearchResult]
     let synonyms: [SearchResult]
     let relatedWords: [SearchResult]
@@ -107,6 +112,7 @@ struct EntryDetail: Sendable {
         entry: Entry,
         translations: [Language: [Translation]],
         examples: [Example],
+        baseVerb: SearchResult? = nil,
         homographs: [SearchResult] = [],
         synonyms: [SearchResult] = [],
         relatedWords: [SearchResult] = [],
@@ -115,6 +121,7 @@ struct EntryDetail: Sendable {
         self.entry = entry
         self.translations = translations
         self.examples = examples
+        self.baseVerb = baseVerb
         self.homographs = homographs
         self.synonyms = synonyms
         self.relatedWords = relatedWords

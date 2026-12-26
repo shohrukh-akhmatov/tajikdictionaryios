@@ -1,4 +1,3 @@
-import AppTrackingTransparency
 import CoreFoundation
 import Foundation
 @preconcurrency import GoogleMobileAds
@@ -243,7 +242,9 @@ final class AdsManager {
             stillCurrent: { [weak self] in
                 self?.consentAttempt === attempt && self?.current(authority) == true
             },
-            mayPresent: { [weak self] in self?.admitsStartup(authority, leaf: leaf) == true }
+            mayPresent: { [weak self] in
+                self?.isAdsSuppressed == false && self?.admitsStartup(authority, leaf: leaf) == true
+            }
         )
         let stillAdmitted = admitsStartup(authority, leaf: leaf)
         guard completeConsentAttempt(attempt, confirmed: confirmed) else {
@@ -372,7 +373,14 @@ final class AdsManager {
         startupStatus = .initializing
         Self.log("Initializing ad SDKs")
         applyYandexConsent()
-        await requestTrackingAuthorizationIfNeeded(proof, leaf: leaf)
+        await ConsentManager.requestTrackingIfNeeded {
+            consentAllowsInitialization(proof, leaf: leaf) && Self.mayRequestTrackingAuthorization(
+                signals: TcfConsentSignals.from(),
+                consentNotRequired: ConsentManager.isConsentNotRequired,
+                privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired,
+                privacyOptionsRequired: ConsentManager.isPrivacyOptionsRequired
+            )
+        }
         guard !Task.isCancelled, consentAllowsInitialization(proof, leaf: leaf) else {
             if current(proof.authority), confirmedConsent === proof {
                 startupStatus = .awaitingBrowse
@@ -419,24 +427,6 @@ final class AdsManager {
             privacyOptionsNotRequired: privacyOptionsNotRequired,
             privacyOptionsRequired: privacyOptionsRequired
         )
-    }
-
-    private func requestTrackingAuthorizationIfNeeded(_ proof: ConsentAttempt,
-                                                      leaf: (@MainActor () -> Bool)?) async {
-        guard !Task.isCancelled, consentAllowsInitialization(proof, leaf: leaf),
-              ATTrackingManager.trackingAuthorizationStatus == .notDetermined,
-              Self.mayRequestTrackingAuthorization(
-                  signals: TcfConsentSignals.from(),
-                  consentNotRequired: ConsentManager.isConsentNotRequired,
-                  privacyOptionsNotRequired: ConsentManager.isPrivacyOptionsNotRequired,
-                  privacyOptionsRequired: ConsentManager.isPrivacyOptionsRequired
-              ),
-              UIApplication.shared.applicationState == .active else { return }
-        do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
-        guard !Task.isCancelled, consentAllowsInitialization(proof, leaf: leaf),
-              UIApplication.shared.applicationState == .active,
-              ATTrackingManager.trackingAuthorizationStatus == .notDetermined else { return }
-        _ = await ATTrackingManager.requestTrackingAuthorization()
     }
 
     /// Yandex takes one boolean, derived from UMP's TCF values (purpose 1 + Additional Consent 1033

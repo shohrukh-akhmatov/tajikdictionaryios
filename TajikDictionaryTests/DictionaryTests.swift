@@ -1491,6 +1491,31 @@ final class DictionaryTests: XCTestCase {
 }
 
 extension DictionaryTests {
+    func testBundledTriedShowsVerbTranslationsAndKeepsAdjective() async throws {
+        let repo = try DictionaryRepository()
+        for mode in [DictionaryMode.tjEn, .uzEn, .ruEn] {
+            for query in ["tried", "TRIED", " tried "] {
+                let outcome = try await repo.search(query: query, mode: mode)
+                let verb = try XCTUnwrap(outcome.results.first)
+                XCTAssertEqual(verb.headword, "to try", "\(query) in \(mode)")
+                XCTAssertEqual(verb.pos, .verb)
+                XCTAssertFalse(verb.preview.isEmpty)
+                let adjective = try XCTUnwrap(outcome.results.first { $0.headword == "tried" && $0.pos == .adjective })
+                XCTAssertNotEqual(verb.id, adjective.id)
+                XCTAssertEqual(outcome.inflectedVerbID, verb.id)
+                let adjectiveDetail = try await repo.detail(id: adjective.id, mode: mode)
+                XCTAssertEqual(adjectiveDetail?.baseVerb, verb)
+                if mode == .tjEn {
+                    XCTAssertTrue(verb.preview.contains("кӯшидан"))
+                    XCTAssertTrue(adjective.preview.contains("муҷарраб"))
+                }
+                let reading = try await repo.readingTranslation(query, mode: mode, sourceLanguage: .english)
+                XCTAssertEqual(reading?.0.entry.headword, "to try")
+                XCTAssertFalse(reading?.1.isEmpty ?? true)
+            }
+        }
+    }
+
     func testEnglishConsonantIedRootOnlyOnExactOriginalASCII() {
         for (input, root) in [("tried", "try"), ("CRIED", "cry"), ("studied", "study"), ("spied", "spy")] {
             XCTAssertEqual(WordStemmer.englishConsonantIedRoot(original: input), root)

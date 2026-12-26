@@ -833,7 +833,7 @@ struct EntryDetailView: View {
         let renderedContributionLoad = contributionLoad
         let preferred = settings.mode.translationTarget(for: detail.entry.language)
         let relatedTranslationsVisible = revealedL1 || settings.immersionMode == .support
-        let hasRelatedTranslations = detail.synonyms.prefix(8).contains {
+        let hasRelatedTranslations = detail.baseVerb?.preview.isEmpty == false || detail.synonyms.prefix(8).contains {
             EntryDetailRelatedPreview.text($0.preview, translationsVisible: true) != nil
         } || detail.relatedWords.prefix(8).contains {
             EntryDetailRelatedPreview.text($0.preview, translationsVisible: true) != nil
@@ -980,6 +980,10 @@ struct EntryDetailView: View {
                 InlineBannerAd(placement: .wordDetailCard, admitted: {
                     currentBannerDetail(detail, renderedReceipt: renderedBannerReceipt)
                 })
+
+                if let verb = detail.baseVerb {
+                    relatedChip(verb, target: preferred, translationsVisible: relatedTranslationsVisible)
+                }
 
                 // Homographs / Other parts of speech (e.g. соҳибӣ n. vs adj.)
                 if !detail.homographs.isEmpty {

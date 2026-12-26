@@ -3,6 +3,18 @@ import XCTest
 @testable import TajikDictionary
 
 final class ContextualReaderPairTests: XCTestCase {
+    func testInflectionPreservesSourceLanguageAndAmbiguityChecks() {
+        let verb = SearchResult(id: 1, language: .english, headword: "to try", pos: .verb, preview: "urinmoq")
+        let adjective = SearchResult(id: 2, language: .english, headword: "tried", pos: .adjective, preview: "sinalgan")
+        let other = SearchResult(id: 3, language: .uzbek, headword: "tried", pos: nil, preview: "fixture")
+        let outcome = SearchOutcome(query: "tried", results: [verb, adjective, other],
+                                    searchedLanguages: [.english, .uzbek], suggestedMode: nil,
+                                    inflectedVerbID: verb.id)
+        XCTAssertNil(ReaderPairLookup.hit(outcome, mode: .uzEn))
+        XCTAssertEqual(ReaderPairLookup.hit(outcome, mode: .uzEn, sourceLanguage: .english), verb)
+        XCTAssertEqual(ReaderPairLookup.hit(outcome, mode: .uzEn, sourceLanguage: .uzbek), other)
+    }
+
     @MainActor
     func testReaderFollowsLearningPairNotIndependentDictionaryPair() throws {
         let defaultsName = UUID().uuidString

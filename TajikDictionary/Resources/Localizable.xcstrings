@@ -1,789 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Suggest correction or translation" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Suggest correction or translation"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Предложить исправление или перевод"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ислоҳ ё тарҷума пешниҳод кунед"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tuzatish yoki tarjima taklif qilish"
-          }
-        }
-      }
-    },
-    "Contribution page is not available yet." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Contribution page is not available yet."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Страница предложений пока недоступна."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Саҳифаи пешниҳодҳо ҳоло дастрас нест."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Takliflar sahifasi hozircha mavjud emas."
-          }
-        }
-      }
-    },
-    "Could not open the contribution page." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not open the contribution page."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не удалось открыть страницу предложений."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Саҳифаи пешниҳодҳо кушода нашуд."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Takliflar sahifasini ochib bo‘lmadi."
-          }
-        }
-      }
-    },
-    "30 seconds per player" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "30 seconds per player"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "30 секунд на игрока"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "30 сония барои ҳар бозигар"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Har bir o‘yinchiga 30 soniya"
-          }
-        }
-      }
-    },
-    "Quick Match · EN · 30s per player" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quick Match · EN · 30s per player"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Быстрый матч · EN · 30 с на игрока"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Бозии зуд · EN · 30 сония барои ҳар бозигар"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tezkor o‘yin · EN · har bir o‘yinchiga 30 soniya"
-          }
-        }
-      }
-    },
-    "Time per player" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Time per player"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Время на игрока"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вақт барои ҳар бозигар"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Har bir o‘yinchi vaqti"
-          }
-        }
-      }
-    },
-    "vs %@ · %ds/player · %@" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "vs %@ · %ds/player · %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "против %@ · %d с/игрок · %@"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "бар зидди %@ · %d сония/бозигар · %@"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ bilan · %d soniya/o‘yinchi · %@"
-          }
-        }
-      }
-    },
-    "WORD-CHAIN DUEL · %dS EACH" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "WORD-CHAIN DUEL · %dS EACH"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ЦЕПОЧКА СЛОВ · %d С КАЖДОМУ"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ЗАНҶИРИ КАЛИМАҲО · %d СОН. БА ҲАР КАС"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "SO‘Z ZANJIRI · HAR BIRIGA %d SONIYA"
-          }
-        }
-      }
-    },
-    "Bot time ran out." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bot time ran out."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Время бота истекло."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вақти бот ба охир расид."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bot vaqti tugadi."
-          }
-        }
-      }
-    },
-    "Your time ran out." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your time ran out."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ваше время истекло."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вақти шумо ба охир расид."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vaqtingiz tugadi."
-          }
-        }
-      }
-    },
-    "45 seconds per player" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "45 seconds per player"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "45 секунд на игрока"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "45 сония барои ҳар бозигар"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Har bir o‘yinchiga 45 soniya"
-          }
-        }
-      }
-    },
-    "Quick Match · EN · 45s per player" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quick Match · EN · 45s per player"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Быстрый матч · EN · 45 с на игрока"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Бозии зуд · EN · 45 сония барои ҳар бозигар"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tezkor o‘yin · EN · har bir o‘yinchiga 45 soniya"
-          }
-        }
-      }
-    },
-    "Your time (seconds)" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your time (seconds)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ваше время (секунды)"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вақти шумо (сония)"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vaqtingiz (soniya)"
-          }
-        }
-      }
-    },
-    "Bot time (seconds)" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bot time (seconds)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Время бота (секунды)"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вақти бот (сония)"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bot vaqti (soniya)"
-          }
-        }
-      }
-    },
-    "Opponent time (seconds)" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opponent time (seconds)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Время соперника (секунды)"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Вақти рақиб (сония)"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Raqib vaqti (soniya)"
-          }
-        }
-      }
-    },
-    "Continue to full practice check" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Continue to full practice check"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Продолжить полную проверку знаний"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Санҷиши пурраи донишро идома диҳед"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To‘liq bilim tekshiruvini davom ettiring"
-          }
-        }
-      }
-    },
-    "Your answers so far are saved." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your answers so far are saved."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ваши ответы уже сохранены."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ҷавобҳои то ҳол додаатон захира шудаанд."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hozirgacha bergan javoblaringiz saqlandi."
-          }
-        }
-      }
-    },
-    "Estimate your starting point" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Estimate your starting point"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Оцените свой начальный уровень"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сатҳи ибтидоии худро тахмин кунед"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Boshlangʻich darajangizni baholang"
-          }
-        }
-      }
-    },
-    "Just starting" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Just starting"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Только начинаю"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Нав оғоз мекунам"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Endi boshlayapman"
-          }
-        }
-      }
-    },
-    "Basics (A1–A2)" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Basics (A1–A2)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Начальный (A1–A2)"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Асосҳо (A1–A2)"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Boshlangʻich (A1–A2)"
-          }
-        }
-      }
-    },
-    "Intermediate (B1–B2)" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Intermediate (B1–B2)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Средний (B1–B2)"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Миёна (B1–B2)"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oʻrta (B1–B2)"
-          }
-        }
-      }
-    },
-    "Advanced / IELTS 7+ (B2–C1)" : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Advanced / IELTS 7+ (B2–C1)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Продвинутый / IELTS 7+ (B2–C1)"
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Пешрафта / IELTS 7+ (B2–C1)"
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Yuqori / IELTS 7+ (B2–C1)"
-          }
-        }
-      }
-    },
-    "Online account deletion is pending." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Online account deletion is pending."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удаление онлайн-аккаунта ожидается."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Нест кардани ҳисоби онлайн дар интизор аст."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Onlayn hisobni oʻchirish kutilmoqda."
-          }
-        }
-      }
-    },
-    "Online account deletion requested. Your account is not yet deleted." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Online account deletion requested. Your account is not yet deleted."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Запрос на удаление онлайн-аккаунта отправлен. Аккаунт ещё не удалён."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Дархости нест кардани ҳисоби онлайн фиристода шуд. Ҳисоб ҳанӯз нест нашудааст."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Onlayn hisobni oʻchirish soʻrovi yuborildi. Hisob hali oʻchirilmagan."
-          }
-        }
-      }
-    },
-    "Deletion request could not be confirmed. Retry the same request." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deletion request could not be confirmed. Retry the same request."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не удалось подтвердить запрос на удаление. Повторите тот же запрос."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Тасдиқи дархости несткунӣ имконнопазир шуд. Ҳамон дархостро такрор кунед."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oʻchirish soʻrovini tasdiqlab boʻlmadi. Shu soʻrovni qayta yuboring."
-          }
-        }
-      }
-    },
-    "This requests deletion of your online account. Local dictionary data stays on this device." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This requests deletion of your online account. Local dictionary data stays on this device."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Будет отправлен запрос на удаление онлайн-аккаунта. Локальные данные словаря останутся на устройстве."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Дархости нест кардани ҳисоби онлайн фиристода мешавад. Маълумоти маҳаллии луғат дар дастгоҳ мемонад."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Onlayn hisobni oʻchirish soʻrovi yuboriladi. Mahalliy lugʻat maʼlumotlari qurilmada qoladi."
-          }
-        }
-      }
-    },
-    "Could not delete online account." : {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not delete online account."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не удалось запросить удаление онлайн-аккаунта."
-          }
-        },
-        "tg": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Дархости нест кардани ҳисоби онлайн имконнопазир шуд."
-          }
-        },
-        "uz": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Onlayn hisobni oʻchirishni soʻrab boʻlmadi."
-          }
-        }
-      }
-    },
     "" : {
 
     },
@@ -2971,6 +2188,9 @@
         }
       }
     },
+    "🤔" : {
+
+    },
     "0.75×" : {
       "localizations" : {
         "ru" : {
@@ -3601,6 +2821,9 @@
         }
       }
     },
+    "6-letter code" : {
+
+    },
     "6-word rounds · multiple choice · no ads" : {
       "localizations" : {
         "en" : {
@@ -3796,6 +3019,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "30 son (1 karta)"
+          }
+        }
+      }
+    },
+    "30 seconds per player" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 seconds per player"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 секунд на игрока"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "30 сония барои ҳар бозигар"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Har bir o‘yinchiga 30 soniya"
+          }
+        }
+      }
+    },
+    "45 seconds per player" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "45 seconds per player"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "45 секунд на игрока"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "45 сония барои ҳар бозигар"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Har bir o‘yinchiga 45 soniya"
           }
         }
       }
@@ -4810,6 +4091,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ilgʻor (40–69)"
+          }
+        }
+      }
+    },
+    "Advanced / IELTS 7+ (B2–C1)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advanced / IELTS 7+ (B2–C1)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продвинутый / IELTS 7+ (B2–C1)"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пешрафта / IELTS 7+ (B2–C1)"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yuqori / IELTS 7+ (B2–C1)"
           }
         }
       }
@@ -6140,6 +5450,35 @@
         }
       }
     },
+    "Basics (A1–A2)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Basics (A1–A2)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Начальный (A1–A2)"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Асосҳо (A1–A2)"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boshlangʻich (A1–A2)"
+          }
+        }
+      }
+    },
     "Before sleep" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6437,6 +5776,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bot o‘ylamoqda…"
+          }
+        }
+      }
+    },
+    "Bot time (seconds)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot time (seconds)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Время бота (секунды)"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вақти бот (сония)"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot vaqti (soniya)"
+          }
+        }
+      }
+    },
+    "Bot time ran out." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot time ran out."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Время бота истекло."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вақти бот ба охир расид."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bot vaqti tugadi."
           }
         }
       }
@@ -8338,6 +7735,9 @@
         }
       }
     },
+    "Claim Timeout" : {
+
+    },
     "Classic Flip Flashcards" : {
       "localizations" : {
         "en" : {
@@ -9132,6 +8532,9 @@
         }
       }
     },
+    "Connected" : {
+
+    },
     "Context" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -9362,6 +8765,35 @@
         }
       }
     },
+    "Continue to full practice check" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue to full practice check"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продолжить полную проверку знаний"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Санҷиши пурраи донишро идома диҳед"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To‘liq bilim tekshiruvini davom ettiring"
+          }
+        }
+      }
+    },
     "Continue without saving" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9387,6 +8819,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saqlamasdan davom etish"
+          }
+        }
+      }
+    },
+    "Contribution page is not available yet." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contribution page is not available yet."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Страница предложений пока недоступна."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Саҳифаи пешниҳодҳо ҳоло дастрас нест."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Takliflar sahifasi hozircha mavjud emas."
           }
         }
       }
@@ -9883,6 +9344,41 @@
         }
       }
     },
+    "Could not create invite code right now." : {
+
+    },
+    "Could not delete online account." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not delete online account."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось запросить удаление онлайн-аккаунта."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дархости нест кардани ҳисоби онлайн имконнопазир шуд."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onlayn hisobni oʻchirishni soʻrab boʻlmadi."
+          }
+        }
+      }
+    },
+    "Could not join invite right now." : {
+
+    },
     "Could not load graded stories." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10045,6 +9541,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu mashq bosqichini yuklab bo‘lmadi"
+          }
+        }
+      }
+    },
+    "Could not open the contribution page." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not open the contribution page."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось открыть страницу предложений."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Саҳифаи пешниҳодҳо кушода нашуд."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Takliflar sahifasini ochib bo‘lmadi."
           }
         }
       }
@@ -10920,6 +10445,9 @@
         }
       }
     },
+    "Decline" : {
+
+    },
     "Decline challenge" : {
       "localizations" : {
         "en" : {
@@ -11055,6 +10583,9 @@
         }
       }
     },
+    "Delete" : {
+
+    },
     "Delete %@?" : {
       "localizations" : {
         "en" : {
@@ -11083,6 +10614,12 @@
         }
       }
     },
+    "Delete Online Account" : {
+
+    },
+    "Delete Online Account?" : {
+
+    },
     "Delete profile" : {
       "localizations" : {
         "en" : {
@@ -11107,6 +10644,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Profilni oʻchirish"
+          }
+        }
+      }
+    },
+    "Deletion request could not be confirmed. Retry the same request." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deletion request could not be confirmed. Retry the same request."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось подтвердить запрос на удаление. Повторите тот же запрос."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тасдиқи дархости несткунӣ имконнопазир шуд. Ҳамон дархостро такрор кунед."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oʻchirish soʻrovini tasdiqlab boʻlmadi. Shu soʻrovni qayta yuboring."
           }
         }
       }
@@ -12902,6 +12468,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Taxmin"
+          }
+        }
+      }
+    },
+    "Estimate your starting point" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estimate your starting point"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оцените свой начальный уровень"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сатҳи ибтидоии худро тахмин кунед"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boshlangʻich darajangizni baholang"
           }
         }
       }
@@ -14974,6 +14569,35 @@
         }
       }
     },
+    "General translation hints (not aligned to individual meanings)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "General translation hints (not aligned to individual meanings)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Общие подсказки перевода (без привязки к отдельным значениям)"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тарҷумаҳои умумӣ (ба маъноҳои алоҳида нисбат дода нашудаанд)"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umumiy tarjima izohlari (alohida maʼnolarga bogʻlanmagan)"
+          }
+        }
+      }
+    },
     "Get started" : {
       "comment" : "First-launch onboarding.",
       "localizations" : {
@@ -15030,6 +14654,9 @@
           }
         }
       }
+    },
+    "GG" : {
+
     },
     "Gloss: Off" : {
       "localizations" : {
@@ -16907,6 +16534,35 @@
         }
       }
     },
+    "Intermediate (B1–B2)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intermediate (B1–B2)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Средний (B1–B2)"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Миёна (B1–B2)"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oʻrta (B1–B2)"
+          }
+        }
+      }
+    },
     "Internal course milestone completed for %@ (not an official CEFR certification)." : {
       "localizations" : {
         "en" : {
@@ -17167,7 +16823,6 @@
       }
     },
     "Join" : {
-      "extractionState" : "stale",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -17269,6 +16924,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tekshiruvdan tavsiya etilgan modullarga o‘ting."
+          }
+        }
+      }
+    },
+    "Just starting" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Just starting"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Только начинаю"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нав оғоз мекунам"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endi boshlayapman"
           }
         }
       }
@@ -20708,6 +20392,9 @@
         }
       }
     },
+    "Nice!" : {
+
+    },
     "No active purchases could be verified." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -21293,6 +20980,9 @@
           }
         }
       }
+    },
+    "Not connected" : {
+
     },
     "Not enough words yet" : {
       "localizations" : {
@@ -22172,6 +21862,67 @@
         }
       }
     },
+    "Online Account" : {
+
+    },
+    "Online account deletion is pending." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Online account deletion is pending."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удаление онлайн-аккаунта ожидается."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нест кардани ҳисоби онлайн дар интизор аст."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onlayn hisobni oʻchirish kutilmoqda."
+          }
+        }
+      }
+    },
+    "Online account deletion requested. Your account is not yet deleted." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Online account deletion requested. Your account is not yet deleted."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запрос на удаление онлайн-аккаунта отправлен. Аккаунт ещё не удалён."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дархости нест кардани ҳисоби онлайн фиристода шуд. Ҳисоб ҳанӯз нест нашудааст."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onlayn hisobni oʻchirish soʻrovi yuborildi. Hisob hali oʻchirilmagan."
+          }
+        }
+      }
+    },
     "Online backup and restore" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -22251,6 +22002,9 @@
           }
         }
       }
+    },
+    "Online Duels" : {
+
     },
     "Online duels are unavailable right now. Try Practice with Bot!" : {
       "localizations" : {
@@ -22604,6 +22358,12 @@
         }
       }
     },
+    "Opponent declined." : {
+
+    },
+    "Opponent found!" : {
+
+    },
     "Opponent move could not be verified. Reporting is unavailable." : {
       "localizations" : {
         "en" : {
@@ -22628,6 +22388,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Raqibning yurishini tasdiqlab boʻlmadi. Xabar yuborish hozircha imkonsiz."
+          }
+        }
+      }
+    },
+    "Opponent time (seconds)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opponent time (seconds)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Время соперника (секунды)"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вақти рақиб (сония)"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Raqib vaqti (soniya)"
           }
         }
       }
@@ -23885,6 +23674,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Koʻplik: -ҳо / -он"
+          }
+        }
+      }
+    },
+    "Possible word family" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Possible word family"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Возможно однокоренные слова"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Калимаҳои эҳтимолан ҳамреша"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ehtimoliy oʻzakdosh soʻzlar"
           }
         }
       }
@@ -25577,6 +25395,64 @@
         }
       }
     },
+    "Quick Match · EN · 30s per player" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quick Match · EN · 30s per player"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Быстрый матч · EN · 30 с на игрока"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Бозии зуд · EN · 30 сония барои ҳар бозигар"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tezkor o‘yin · EN · har bir o‘yinchiga 30 soniya"
+          }
+        }
+      }
+    },
+    "Quick Match · EN · 45s per player" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quick Match · EN · 45s per player"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Быстрый матч · EN · 45 с на игрока"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Бозии зуд · EN · 45 сония барои ҳар бозигар"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tezkor o‘yin · EN · har bir o‘yinchiga 45 soniya"
+          }
+        }
+      }
+    },
     "Quiet duel" : {
       "localizations" : {
         "en" : {
@@ -25654,6 +25530,9 @@
           }
         }
       }
+    },
+    "Ready" : {
+
     },
     "Ready. Waiting for the other player." : {
       "localizations" : {
@@ -26022,122 +25901,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Muntazam"
-          }
-        }
-      }
-    },
-    "Words with shared translations" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Words with shared translations"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Слова с общими переводами"
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Калимаҳо бо тарҷумаҳои муштарак"
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Umumiy tarjimaga ega soʻzlar"
-          }
-        }
-      }
-    },
-    "Similar spellings" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Similar spellings"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Похожие по написанию слова"
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Калимаҳои монанд аз рӯи имло"
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Yozilishi oʻxshash soʻzlar"
-          }
-        }
-      }
-    },
-    "Possible word family" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Possible word family"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Возможно однокоренные слова"
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Калимаҳои эҳтимолан ҳамреша"
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ehtimoliy oʻzakdosh soʻzlar"
-          }
-        }
-      }
-    },
-    "General translation hints (not aligned to individual meanings)" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "General translation hints (not aligned to individual meanings)"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Общие подсказки перевода (без привязки к отдельным значениям)"
-          }
-        },
-        "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Тарҷумаҳои умумӣ (ба маъноҳои алоҳида нисбат дода нашудаанд)"
-          }
-        },
-        "uz" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Umumiy tarjima izohlari (alohida maʼnolarga bogʻlanmagan)"
           }
         }
       }
@@ -26660,6 +26423,12 @@
           }
         }
       }
+    },
+    "Resign" : {
+
+    },
+    "Resign Duel?" : {
+
     },
     "Restore" : {
       "extractionState" : "stale",
@@ -29201,6 +28970,9 @@
         }
       }
     },
+    "Share this code with your friend:" : {
+
+    },
     "Share your weekly goal days with 1 trusted friend and send 1 encouraging nudge per day." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -29506,6 +29278,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kumush"
+          }
+        }
+      }
+    },
+    "Similar spellings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Similar spellings"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Похожие по написанию слова"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Калимаҳои монанд аз рӯи имло"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yozilishi oʻxshash soʻzlar"
           }
         }
       }
@@ -31516,6 +31317,35 @@
         }
       }
     },
+    "Suggest correction or translation" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suggest correction or translation"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Предложить исправление или перевод"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ислоҳ ё тарҷума пешниҳод кунед"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tuzatish yoki tarjima taklif qilish"
+          }
+        }
+      }
+    },
     "Suggested because %lld words are ready for a quick refresh" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -33273,6 +33103,35 @@
         }
       }
     },
+    "This requests deletion of your online account. Local dictionary data stays on this device." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This requests deletion of your online account. Local dictionary data stays on this device."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Будет отправлен запрос на удаление онлайн-аккаунта. Локальные данные словаря останутся на устройстве."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дархости нест кардани ҳисоби онлайн фиристода мешавад. Маълумоти маҳаллии луғат дар дастгоҳ мемонад."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onlayn hisobni oʻchirish soʻrovi yuboriladi. Mahalliy lugʻat maʼlumotlari qurilmada qoladi."
+          }
+        }
+      }
+    },
     "This turn is already closed." : {
       "localizations" : {
         "en" : {
@@ -33354,6 +33213,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vaqt"
+          }
+        }
+      }
+    },
+    "Time per player" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time per player"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Время на игрока"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вақт барои ҳар бозигар"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Har bir o‘yinchi vaqti"
           }
         }
       }
@@ -36065,6 +35953,35 @@
         }
       }
     },
+    "vs %@ · %ds/player · %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vs %@ · %ds/player · %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "против %@ · %d с/игрок · %@"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "бар зидди %@ · %d сония/бозигар · %@"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ bilan · %d soniya/o‘yinchi · %@"
+          }
+        }
+      }
+    },
     "vs %@ · %ds/turn · %@" : {
       "localizations" : {
         "en" : {
@@ -36171,6 +36088,9 @@
           }
         }
       }
+    },
+    "Waiting for opponent to tap Ready…" : {
+
     },
     "Watch" : {
       "localizations" : {
@@ -37573,6 +37493,35 @@
         }
       }
     },
+    "WORD-CHAIN DUEL · %dS EACH" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WORD-CHAIN DUEL · %dS EACH"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ЦЕПОЧКА СЛОВ · %d С КАЖДОМУ"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ЗАНҶИРИ КАЛИМАҲО · %d СОН. БА ҲАР КАС"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SO‘Z ZANJIRI · HAR BIRIGA %d SONIYA"
+          }
+        }
+      }
+    },
     "words" : {
       "comment" : "A text showing the user how many words they know out of the total in the vocabulary list.",
       "isCommentAutoGenerated" : true,
@@ -37714,6 +37663,35 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Biladigan soʻzlar"
+          }
+        }
+      }
+    },
+    "Words with shared translations" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Words with shared translations"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слова с общими переводами"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Калимаҳо бо тарҷумаҳои муштарак"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umumiy tarjimaga ega soʻzlar"
           }
         }
       }
@@ -38450,6 +38428,9 @@
         }
       }
     },
+    "You will forfeit this match." : {
+
+    },
     "You won on time." : {
       "localizations" : {
         "en" : {
@@ -38970,6 +38951,35 @@
         }
       }
     },
+    "Your answers so far are saved." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your answers so far are saved."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваши ответы уже сохранены."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ҷавобҳои то ҳол додаатон захира шудаанд."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hozirgacha bergan javoblaringiz saqlandi."
+          }
+        }
+      }
+    },
     "Your corrected sentence" : {
       "localizations" : {
         "en" : {
@@ -39166,6 +39176,64 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Smart Mix endi darajangizga mos soʻzlarni birinchi oʻringa qoʻyadi."
+          }
+        }
+      }
+    },
+    "Your time (seconds)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your time (seconds)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваше время (секунды)"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вақти шумо (сония)"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaqtingiz (soniya)"
+          }
+        }
+      }
+    },
+    "Your time ran out." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your time ran out."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваше время истекло."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вақти шумо ба охир расид."
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vaqtingiz tugadi."
           }
         }
       }

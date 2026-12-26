@@ -236,7 +236,8 @@ actor DictionaryRepository {
         guard !phrasals.isEmpty else { return ordinary }
         return SearchOutcome(query: ordinary.query, results: ordinary.results,
             searchedLanguages: ordinary.searchedLanguages, suggestedMode: ordinary.suggestedMode,
-            matchType: ordinary.matchType, phrases: ordinary.phrases, phraseHits: phrasals)
+            matchType: ordinary.matchType, phrases: ordinary.phrases, phraseHits: phrasals,
+            inflectedVerbID: ordinary.inflectedVerbID)
     }
 
     private func ordinarySearch(rawQuery: String, key: String, languages: Set<Language>,
@@ -246,10 +247,10 @@ actor DictionaryRepository {
         // tried/to try). Probe only the one credible, indexed English root;
         // exact direct rows must not suppress the verified verb sense.
         if limit > 0, languages.contains(.english),
-           let root = WordStemmer.englishConsonantIedRoot(original: rawQuery),
-           key == rawQuery.lowercased() {
+           let root = WordStemmer.englishConsonantIedRoot(
+               original: rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)) {
             let verbs = try englishInflectedVerbMatches(root: root, mode: mode, limit: min(limit, 8))
-            if !verbs.isEmpty {
+            if let verb = verbs.first {
                 let results = Self.mergeInflectedVerbResults(verbs: verbs, direct: direct,
                     key: key, limit: limit)
                 let relatedPhrases = hasExactDirect
@@ -257,7 +258,8 @@ actor DictionaryRepository {
                                                excludingId: nil, limit: 8)) ?? []
                     : []
                 return SearchOutcome(query: rawQuery, results: results, searchedLanguages: languages,
-                    suggestedMode: nil, matchType: hasExactDirect ? .direct : .stem, phrases: relatedPhrases)
+                    suggestedMode: nil, matchType: hasExactDirect ? .direct : .stem, phrases: relatedPhrases,
+                    inflectedVerbID: verb.id)
             }
         }
         if !direct.isEmpty && hasExactDirect {
@@ -875,6 +877,13 @@ actor DictionaryRepository {
 
         let entryKey = TextNormalizer.searchKey(entry.headword)
         let previewPartner = mode.translationTarget(for: entry.language).rawValue
+        let baseVerb: SearchResult?
+        if entry.language == .english, mode.languages.contains(.english), entry.pos == .adjective,
+           let root = WordStemmer.englishConsonantIedRoot(original: entry.headword) {
+            baseVerb = try englishInflectedVerbMatches(root: root, mode: mode, limit: 1).first
+        } else {
+            baseVerb = nil
+        }
 
         let homographs: [SearchResult] = entryKey.isEmpty ? [] : try db.query(
             """
@@ -967,6 +976,7 @@ actor DictionaryRepository {
             entry: entry,
             translations: grouped,
             examples: examples,
+            baseVerb: baseVerb,
             homographs: homographs,
             synonyms: synonyms,
             relatedWords: relatedWords,

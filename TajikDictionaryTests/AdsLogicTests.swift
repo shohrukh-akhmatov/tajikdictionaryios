@@ -191,6 +191,23 @@ final class BannerWaterfallTests: XCTestCase {
 final class TcfConsentSignalsTests: XCTestCase {
     private let allPurposes = String(repeating: "1", count: 11)
 
+    func testNativeTrackingPromptPrecedesOnlyUnrestrictedConsentFlow() {
+        func native(_ gdpr: Int?, gpp: Bool = false, required: Bool = true,
+                    noPrivacyOptions: Bool = true) -> Bool {
+            ConsentManager.prefersNativeTrackingPrompt(
+                consentRequired: required, privacyOptionsNotRequired: noPrivacyOptions,
+                signals: TcfConsentSignals(gdprApplies: gdpr, purposeConsents: nil,
+                                           additionalConsent: nil, hasGppSignal: gpp))
+        }
+        XCTAssertTrue(native(0))
+        XCTAssertFalse(native(nil))
+        XCTAssertFalse(native(-1))
+        XCTAssertFalse(native(1))
+        XCTAssertFalse(native(0, gpp: true))
+        XCTAssertFalse(native(0, required: false))
+        XCTAssertFalse(native(0, noPrivacyOptions: false))
+    }
+
     func testOutsideGdprAllowsEverything() {
         let signals = TcfConsentSignals(gdprApplies: 0, purposeConsents: nil, additionalConsent: nil)
         XCTAssertTrue(signals.allowsStorage(consentNotRequired: true))

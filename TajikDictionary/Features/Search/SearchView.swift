@@ -628,7 +628,9 @@ struct SearchView: View {
                                 HStack {
                                     WordRowView(
                                         language: row.language,
-                                        headword: row.headword,
+                                        headword: row.id == outcome.inflectedVerbID
+                                            ? "\(trimmed.lowercased()) → \(TextNormalizer.searchKey(row.headword))"
+                                            : row.headword,
                                         pos: row.pos,
                                         preview: row.preview
                                     )
