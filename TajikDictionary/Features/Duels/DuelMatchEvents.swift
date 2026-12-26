@@ -186,7 +186,7 @@ struct DuelObservedEventHistory {
                       DuelEventWire.optional(old.currentTurnPlayer, latest.playerId),
                       let rev = event.latestServerRevision, rev > prior.cursor, rev == event.cursor,
                       initialRequiredLetter != nil,
-                      old.timerPolicy != "chess_45s" || validChessMoveClock(old, next)
+                      DuelChessClockPolicy(rawValue: old.timerPolicy) == nil || validChessMoveClock(old, next)
                 else { held = true; return .rejected }
             }
         } else {
@@ -248,13 +248,13 @@ struct DuelObservedEventHistory {
               DuelEventWire.same(h.language, req.language), DuelEventWire.same(h.matchFormat, req.matchFormat),
               ["classic", "escalating", "three_lives"].contains(h.matchFormat),
               DuelEventWire.same(h.timerPolicy, req.timerPolicy),
-              ["per_turn_60s", "per_turn_45s", "per_turn_30s", "chess_45s"].contains(h.timerPolicy),
+              ["per_turn_60s", "per_turn_45s", "per_turn_30s", "chess_45s", "chess_30s"].contains(h.timerPolicy),
               DuelEventWire.same(h.topicFilter, req.topicFilter),
               ["waiting", "active", "finished", "voided"].contains(h.status),
               (0...512).contains(h.turnSeq), Int64(h.turnSeq) < e.cursor, (2...5).contains(h.minWordLength),
               letter(h.requiredLetter), (0...3).contains(h.p1Lives), (0...3).contains(h.p2Lives),
               h.p1BankMs >= 0, h.p2BankMs >= 0,
-              h.timerPolicy != "chess_45s" || h.hasValidChessBanks,
+              DuelChessClockPolicy(rawValue: h.timerPolicy) == nil || h.hasValidChessBanks,
               h.turnDeadlineEpoch.map({ $0.isFinite && $0 >= 0 && $0 < Double(Int.max / 2) }) ?? true,
               h.currentTurnPlayer.map(participant) ?? true,
               h.winnerId.map(participant) ?? true else { return false }
@@ -275,8 +275,8 @@ struct DuelObservedEventHistory {
         default: return false
         }
         if h.turnSeq == 0 {
-            if h.timerPolicy == "chess_45s" && h.status == "active" &&
-                (h.p1BankMs != 45_000 || h.p2BankMs != 45_000) { return false }
+            if let policy = DuelChessClockPolicy(rawValue: h.timerPolicy), h.status == "active",
+                h.p1BankMs != policy.bankMs || h.p2BankMs != policy.bankMs { return false }
             return e.latestMove == nil && e.latestServerGeneration == nil && e.latestServerRevision == nil &&
                 (h.status == "waiting" || h.status == "active" || e.cursor > 1)
         }
@@ -300,7 +300,7 @@ struct DuelObservedEventHistory {
               old.minWordLength == next.minWordLength, old.p1Lives == next.p1Lives,
               old.p2Lives == next.p2Lives
         else { return false }
-        if old.timerPolicy == "chess_45s", next.status != "active" {
+        if DuelChessClockPolicy(rawValue: old.timerPolicy) != nil, next.status != "active" {
             guard old.turnDeadlineEpoch == next.turnDeadlineEpoch,
                   DuelEventWire.optional(old.currentTurnPlayer, next.currentTurnPlayer),
                   let active = old.currentTurnPlayer else { return false }

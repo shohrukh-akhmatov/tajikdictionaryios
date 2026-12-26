@@ -781,13 +781,13 @@ actor SupabaseSyncClient {
         var champWeek: String? = nil
 
         var hasValidChessBanks: Bool {
-            guard timerPolicy == "chess_45s",
-                  (0...45_000).contains(p1BankMs), (0...45_000).contains(p2BankMs),
+            guard let policy = DuelChessClockPolicy(rawValue: timerPolicy),
+                  (0...policy.bankMs).contains(p1BankMs), (0...policy.bankMs).contains(p2BankMs),
                   ["waiting", "active", "finished", "voided"].contains(status),
                   turnDeadlineEpoch.map({ $0.isFinite && $0 >= 0 && $0 <= 9_007_199_254_740.991 }) ?? true
             else { return false }
             if status == "waiting" {
-                return p1BankMs == 45_000 && p2BankMs == 45_000 && endReason == nil && winnerId == nil
+                return p1BankMs == policy.bankMs && p2BankMs == policy.bankMs && endReason == nil && winnerId == nil
             }
             if status == "active" {
                 return p1BankMs > 0 && p2BankMs > 0 && endReason == nil && winnerId == nil && currentTurnPlayer != nil &&
@@ -883,7 +883,8 @@ actor SupabaseSyncClient {
 
         let policy = (o["tp"] as? String) ?? (o["timer_policy"] as? String) ?? "per_turn_45s"
         let status = (o["st"] as? String) ?? (o["status"] as? String) ?? "waiting"
-        let chess = policy == "chess_45s"
+        let chessPolicy = DuelChessClockPolicy(rawValue: policy)
+        let chess = chessPolicy != nil
         func exactInteger(_ value: Any?, maximum: Int64) -> Int64? {
             guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
             let raw = n.doubleValue
@@ -891,11 +892,11 @@ actor SupabaseSyncClient {
                   raw.rounded(.towardZero) == raw else { return nil }
             return Int64(raw)
         }
-        let chessP1 = chess ? exactInteger(o["b1"], maximum: 45_000) : nil
-        let chessP2 = chess ? exactInteger(o["b2"], maximum: 45_000) : nil
+        let chessP1 = chessPolicy.flatMap { exactInteger(o["b1"], maximum: Int64($0.bankMs)) }
+        let chessP2 = chessPolicy.flatMap { exactInteger(o["b2"], maximum: Int64($0.bankMs)) }
         let chessDeadline = chess ? exactInteger(o["dl"], maximum: 9_007_199_254_740_991) : nil
         if chess {
-            guard o["tp"] as? String == "chess_45s", chessP1 != nil, chessP2 != nil,
+            guard o["tp"] as? String == policy, chessP1 != nil, chessP2 != nil,
                   o["dl"] == nil || chessDeadline != nil,
                   status != "active" || (chessDeadline ?? 0) > 0 else { return nil }
         }
@@ -1016,7 +1017,7 @@ actor SupabaseSyncClient {
         secretToken: String,
         action: String,
         language: String = "en",
-        timerPolicy: String = "chess_45s",
+        timerPolicy: String = "chess_30s",
         matchFormat: String = "escalating",
         topicFilter: String = "",
         code: String? = nil,
@@ -1264,7 +1265,7 @@ actor SupabaseSyncClient {
         return (o["ok"] as? Bool) ?? false
     }
 
-    func duelRematchAccept(prevMatchId: String, language: String = "en", timerPolicy: String = "chess_45s") async -> RemoteDuelMatch? {
+    func duelRematchAccept(prevMatchId: String, language: String = "en", timerPolicy: String = "chess_30s") async -> RemoteDuelMatch? {
         guard permitsPrivateCallable(admission: nil) else { return nil }
         let fbBody: [String: Any] = ["matchId": prevMatchId, "language": language, "timerPolicy": timerPolicy]
         guard let data = await postFirebaseFunction(name: "duelRematchAccept", body: fbBody),
@@ -1553,7 +1554,7 @@ actor SupabaseSyncClient {
         secretToken: String,
         targetUid: String,
         language: String = "en",
-        timerPolicy: String = "chess_45s"
+        timerPolicy: String = "chess_30s"
     ) async -> Bool {
         guard permitsPrivateCallable(admission: nil) else { return false }
         let body: [String: Any] = [

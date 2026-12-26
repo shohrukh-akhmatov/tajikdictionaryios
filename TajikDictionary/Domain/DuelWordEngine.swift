@@ -194,6 +194,17 @@ enum LetterTransitionEngine {
     }
 }
 
+/// New timed Duels use 30 seconds each; persisted 45-second rooms
+/// retain their original bank size and older per-turn policies stay separate.
+enum DuelChessClockPolicy: String {
+    case thirty = "chess_30s"
+    case fortyFive = "chess_45s"
+
+    static let current = Self.thirty
+    var bankMs: Int { self == .thirty ? 30_000 : 45_000 }
+    var seconds: Int { bankMs / 1000 }
+}
+
 /// On-device duel word validator and lexicon index loaded from bundled `duel_lexicon_v2.json`.
 final class DuelWordEngine: @unchecked Sendable {
     let lexiconVersion: String
@@ -564,7 +575,7 @@ final class DuelWordEngine: @unchecked Sendable {
 
     /// Resolves turn length in seconds for the given timer policy and format (default: 45s).
     static func turnDurationSeconds(forTimerPolicy policy: String, matchFormat: String = "classic", turnSeq: Int = 0) -> TimeInterval {
-        if policy == "untimed" || policy == "chess_45s" { return 0 }
+        if policy == "untimed" || DuelChessClockPolicy(rawValue: policy) != nil { return 0 }
         if matchFormat == "escalating" && turnSeq >= 24 { return 15 }
         if matchFormat == "escalating" && turnSeq >= 12 { return 20 }
         if matchFormat == "three_lives" { return 35 }

@@ -42,7 +42,7 @@ enum RankedQueueWire {
 
     static func validKey(_ key: RankedQueueKey) -> Bool {
         // New public casual entries use the fixed per-player bank.
-        key.language == "en" && key.timerPolicy == "chess_45s" &&
+        key.language == "en" && key.timerPolicy == DuelChessClockPolicy.current.rawValue &&
             ["classic", "escalating", "three_lives"].contains(key.matchFormat) &&
             key.topicFilter.isEmpty && !key.championship
     }

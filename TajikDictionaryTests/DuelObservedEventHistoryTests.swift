@@ -284,4 +284,29 @@ final class DuelObservedEventHistoryTests: XCTestCase {
         XCTAssertNil(SupabaseSyncClient.parseMatchDict(bothZero))
     }
 
+    func testThirtySecondWireAndHistoryArePolicySizedNotLegacyFortyFive() throws {
+        let base: [String: Any] = ["id":"room", "tp":"chess_30s", "st":"active",
+            "p1":"uidA", "p2":"uidB", "turn":"uidA", "dl":130_000, "b1":30_000, "b2":20_000]
+        let match = try XCTUnwrap(SupabaseSyncClient.parseMatchDict(base))
+        XCTAssertEqual(match.chessRemainingMs(nowEpoch: 110).p1, 20_000)
+        XCTAssertEqual(match.chessRemainingMs(nowEpoch: 110).p2, 20_000)
+        var wrongCap = base
+        wrongCap["b1"] = 30_001
+        XCTAssertNil(SupabaseSyncClient.parseMatchDict(wrongCap))
+        wrongCap["tp"] = "chess_45s"
+        XCTAssertNotNil(SupabaseSyncClient.parseMatchDict(wrongCap))
+        let b = binding(policy: "chess_30s")
+        var state = DuelObservedEventHistory()
+        let initial = header(deadline: 130, bank: 30_000, bank2: 30_000, policy: "chess_30s")
+        XCTAssertEqual(state.consume(event(b, 40, initial), binding: b), .accepted)
+        let switched = header(seq: 1, letter: "b", deadline: 140, bank: 20_000, bank2: 30_000, policy: "chess_30s")
+        XCTAssertEqual(state.consume(event(b, 41, switched, move()), binding: b), .accepted)
+        let timeout = header(seq: 1, status: "finished", letter: "b", winner: "uidA", reason: "timeout",
+            turn: "uidB", deadline: 140, bank: 20_000, bank2: 0, policy: "chess_30s")
+        XCTAssertEqual(state.consume(event(b, 42, timeout, move(), moveRevision: 41), binding: b), .accepted)
+        var forged = DuelObservedEventHistory()
+        let inflated = header(deadline: 145, bank: 45_000, bank2: 45_000, policy: "chess_30s")
+        XCTAssertEqual(forged.consume(event(b, 40, inflated), binding: b), .rejected)
+    }
+
 }

@@ -382,7 +382,7 @@ struct DuelsHubView: View {
     private let selectedLang = "en"
     private let selectedFormat = "classic"
     @State private var botDifficulty: BotDifficulty = .medium
-    @State private var selectedTimerPolicy = "chess_45s"
+    @State private var selectedTimerPolicy = "chess_30s"
      @State private var isPreparingOnline = false
     @State private var friendInvite: OnlineFriendInvite?
     @State private var joinCodeInput = ""
@@ -399,7 +399,7 @@ struct DuelsHubView: View {
     @State private var lastChampionFetch: ContinuousClock.Instant?
 
     private let turnLengthChoices: [(policy: String, label: String)] = [
-        ("chess_45s", "45 seconds per player"),
+        ("chess_30s", "30 seconds per player"),
     ]
 
     init(onOpenYou: @escaping () -> Void = {}, pendingInviteCode: Binding<String> = .constant(""),
@@ -609,7 +609,7 @@ struct DuelsHubView: View {
             let ownerNow = rankedHubOwner() ?? renderedOwner
             let visitNow = rankedHubVisit ?? renderedVisit
             startRanked(renderedOwner: ownerNow, renderedVisit: visitNow,
-                        timer: "chess_45s", championship: false)
+                        timer: "chess_30s", championship: false)
         }
     }
 
@@ -618,7 +618,7 @@ struct DuelsHubView: View {
         let renderedVisit = rankedHubVisit
         return AppCard {
             VStack(alignment: .leading, spacing: 10) {
-                Text(AppLanguage.localized("Quick Match · EN · 45s per player"))
+                Text(AppLanguage.localized("Quick Match · EN · 30s per player"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.textSecondary)
                 Button {
@@ -656,7 +656,7 @@ struct DuelsHubView: View {
                     }
                 }
                 .pickerStyle(.menu)
-                Text(AppLanguage.localized("45 seconds per player"))
+                Text(AppLanguage.localized("30 seconds per player"))
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                 Button(action: { startPractice() }) {

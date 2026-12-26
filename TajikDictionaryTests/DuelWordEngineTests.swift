@@ -526,7 +526,7 @@ extension DuelWordEngineTests {
 final class LocalChessDuelClockTests: XCTestCase {
     func testAlternatingMovesChargeOnlyActiveBankAndNeverReset() {
         let start = ContinuousClock.now
-        var clock = LocalChessDuelClock(now: start)
+        var clock = LocalChessDuelClock(now: start, policy: .fortyFive)
         XCTAssertEqual(clock.remaining(.player, now: start), .seconds(45))
         XCTAssertEqual(clock.remaining(.bot, now: start.advanced(by: .seconds(10))), .seconds(45))
         XCTAssertFalse(clock.accept(.bot, now: start.advanced(by: .seconds(10))))
@@ -540,9 +540,28 @@ final class LocalChessDuelClockTests: XCTestCase {
         XCTAssertEqual(clock.remaining(.bot, now: start.advanced(by: .seconds(37))), .seconds(33))
     }
 
-    func testSharedNinetySecondBankVector() {
+    func testNewThirtySecondBankVectorAndLegacyPolicyCompatibility() {
         let start = ContinuousClock.now
         var clock = LocalChessDuelClock(now: start)
+        XCTAssertEqual(clock.policy, .thirty)
+        XCTAssertEqual(clock.remaining(.player, now: start), .seconds(30))
+        XCTAssertEqual(clock.remaining(.bot, now: start), .seconds(30))
+        XCTAssertTrue(clock.accept(.player, now: start.advanced(by: .milliseconds(10_000))))
+        XCTAssertEqual(clock.remaining(.player, now: start.advanced(by: .milliseconds(10_000))), .milliseconds(20_000))
+        XCTAssertTrue(clock.accept(.bot, now: start.advanced(by: .milliseconds(20_000))))
+        XCTAssertEqual(clock.remaining(.bot, now: start.advanced(by: .milliseconds(20_000))), .milliseconds(20_000))
+        XCTAssertTrue(clock.accept(.player, now: start.advanced(by: .milliseconds(39_999))))
+        XCTAssertEqual(clock.remaining(.player, now: start.advanced(by: .milliseconds(39_999))), .milliseconds(1))
+        XCTAssertNil(clock.expire(now: start.advanced(by: .milliseconds(59_998))))
+        XCTAssertEqual(clock.expire(now: start.advanced(by: .milliseconds(59_999))), .bot)
+        XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "chess_30s"), 0)
+        XCTAssertEqual(DuelChessClockPolicy(rawValue: "chess_45s")?.bankMs, 45_000)
+        XCTAssertNil(DuelChessClockPolicy(rawValue: "per_turn_30s"))
+    }
+
+    func testSharedNinetySecondBankVector() {
+        let start = ContinuousClock.now
+        var clock = LocalChessDuelClock(now: start, policy: .fortyFive)
         XCTAssertTrue(clock.accept(.player, now: start.advanced(by: .milliseconds(10_000))))
         XCTAssertEqual(clock.remaining(.player, now: start.advanced(by: .milliseconds(10_000))), .milliseconds(35_000))
         XCTAssertTrue(clock.accept(.bot, now: start.advanced(by: .milliseconds(30_000))))
@@ -556,7 +575,7 @@ final class LocalChessDuelClockTests: XCTestCase {
 
     func testExactZeroIsTerminalAndBotThinkTimeCounts() {
         let start = ContinuousClock.now
-        var clock = LocalChessDuelClock(now: start)
+        var clock = LocalChessDuelClock(now: start, policy: .fortyFive)
         XCTAssertTrue(clock.accept(.player, now: start.advanced(by: .seconds(44))))
         XCTAssertNil(clock.expire(now: start.advanced(by: .milliseconds(88_999))))
         XCTAssertFalse(clock.accept(.bot, now: start.advanced(by: .seconds(89))))
@@ -570,7 +589,7 @@ final class LocalChessDuelClockTests: XCTestCase {
 
     func testFreshRoundAndTurnRejectStaleBotReceipt() {
         let start = ContinuousClock.now
-        let first = LocalChessDuelClock(now: start), second = LocalChessDuelClock(now: start)
+        let first = LocalChessDuelClock(now: start, policy: .fortyFive), second = LocalChessDuelClock(now: start, policy: .fortyFive)
         let launch = UUID(), visit = UUID()
         let old = LocalChessTaskReceipt(launchID: launch, visit: visit, round: 1, turnSeq: 2, clockID: first.id, side: .bot)
         XCTAssertNotEqual(old, LocalChessTaskReceipt(launchID: launch, visit: visit, round: 2, turnSeq: 2, clockID: second.id, side: .bot))
