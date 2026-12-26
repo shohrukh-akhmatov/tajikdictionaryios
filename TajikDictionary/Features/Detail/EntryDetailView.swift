@@ -1,6 +1,31 @@
 import SwiftData
 import SwiftUI
 
+/// Public headword prefill only; no submission or authority is established here.
+enum ContributionLink {
+    // Enable only after the site route and trusted submission provider are verified.
+    static let enabled = false
+    static let blankURL = URL(string: "https://jahon.web.app/contributions/")!
+    static func url(word: String, source: String, target: String) -> URL? {
+        let languages = Set(["en", "ru", "tg", "uz"])
+        guard languages.contains(source), languages.contains(target), source != target,
+              !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              word.unicodeScalars.count <= 120, word.utf8.count <= 480,
+              !word.unicodeScalars.contains(where: { scalar in
+                let cp = scalar.value
+                return (0...31).contains(cp) || (127...159).contains(cp) ||
+                    cp == 0x061C || cp == 0x200E || cp == 0x200F ||
+                    (0x202A...0x202E).contains(cp) || (0x2066...0x2069).contains(cp)
+              }) else { return nil }
+        guard word.utf8.elementsEqual(word.precomposedStringWithCanonicalMapping.utf8),
+              word.range(of: #"\A\p{L}[\p{L}\p{M}]*(?:[ '’ʻʼ-]\p{L}[\p{L}\p{M}]*)*\z"#,
+                         options: .regularExpression) != nil else { return nil }
+        let safe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard let encoded = word.addingPercentEncoding(withAllowedCharacters: safe) else { return nil }
+        return URL(string: "https://jahon.web.app/contributions/#word=\(encoded)&source=\(source)&target=\(target)")
+    }
+}
+
 /// Related-entry previews come from the selected-pair query. Do not show
 /// translated text in an unrevealed immersion/bridge view or invent a fallback.
 enum EntryDetailRelatedPreview {
@@ -522,6 +547,7 @@ struct EntryDetailView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.savedWordProfileOrigin) private var savedWordOrigin
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openContributionURL
     @Environment(SettingsStore.self) private var settings
 
     @Query private var favorites: [FavoriteItem]
@@ -534,6 +560,7 @@ struct EntryDetailView: View {
     @State private var exampleNoticeOrigin: EntryDetailActionReceipt?
     @State private var entryDetailVisible = false
     @State private var revealedL1 = false
+    @State private var contributionUnavailable = false
     @State private var sentenceToExplain: ExplainSentenceTarget?
     @State private var routeVisitID = UUID()
     @State private var saveError: EntryDetailWriteError?
@@ -624,6 +651,7 @@ struct EntryDetailView: View {
             learnerDetail = nil
             isLoading = true
             revealedL1 = false
+            contributionUnavailable = false
             let capturedReceipt = EntryDetailActionReceipt.capture(
                 settings: settings,
                 context: modelContext,
@@ -1135,6 +1163,39 @@ struct EntryDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.adaptiveBordered)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Button {
+                        guard ContributionLink.enabled, entryDetailVisible, scenePhase == .active,
+                              !isLoading, self.detail?.entry.id == detail.entry.id,
+                              self.detail?.entry.headword == detail.entry.headword,
+                              self.detail?.entry.language == detail.entry.language,
+                              let receipt = renderedBannerReceipt, receipt == exampleNoticeOrigin,
+                              receipt.isCurrent(settings: settings, context: modelContext,
+                                  mountedOrigin: savedWordOrigin, routeEntryID: entryId, routeVisitID: routeVisitID),
+                              settings.mode.translationTarget(for: detail.entry.language) == preferred else { return }
+                        let url = ContributionLink.url(word: detail.entry.headword,
+                            source: detail.entry.language.rawValue, target: preferred.rawValue) ?? ContributionLink.blankURL
+                        let visit = routeVisitID
+                        openContributionURL(url) { accepted in
+                            if !accepted {
+                                Task { @MainActor in
+                                    if entryDetailVisible && routeVisitID == visit { contributionUnavailable = true }
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(AppLanguage.localized("Suggest correction or translation"))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.adaptiveBordered)
+                    .disabled(!ContributionLink.enabled)
+                    if !ContributionLink.enabled || contributionUnavailable {
+                        Text(AppLanguage.localized(contributionUnavailable ? "Could not open the contribution page." : "Contribution page is not available yet."))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
                     }
                 }
 
