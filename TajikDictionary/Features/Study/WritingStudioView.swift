@@ -148,6 +148,24 @@ struct WritingDueCandidate: Equatable {
     let suspended: Bool
 }
 
+/// Admit only a complete, bounded snapshot. Selecting a prefix can bypass
+/// duplicate-entry and English-spelling ambiguity checks in WritingDuePolicy.
+enum WritingDueReadAdmission {
+    static let maximumRows = 2_048
+
+    static func descriptor() -> FetchDescriptor<FlashcardProgress> {
+        var descriptor = FetchDescriptor<FlashcardProgress>()
+        descriptor.fetchLimit = maximumRows + 1
+        return descriptor
+    }
+
+    static func projectComplete<Row, Value>(_ rows: [Row],
+        project: (Row) -> Value) -> [Value]? {
+        guard rows.count <= maximumRows else { return nil }
+        return rows.map(project)
+    }
+}
+
 enum WritingDuePolicy {
     private static let englishLocale = Locale(identifier: "en_US_POSIX")
 
@@ -327,6 +345,7 @@ struct WritingStudioView: View {
     @State private var didCaptureOwner = false
     @State private var visitLifecycle = WritingStudioVisitLifecycle()
     @State private var frozenDue: [WritingDueCandidate] = []
+    @State private var dueRowsUnavailable = false
     @State private var useDueWords = false
     @State private var topic = WritingDueTopic.dailyLife
     private var visit: UUID? { visitLifecycle.visit }
@@ -412,6 +431,7 @@ struct WritingStudioView: View {
         resetTimer()
         invalidateAnalysis()
         frozenDue = []
+        dueRowsUnavailable = false
         useDueWords = false
         userText = ""
     }
@@ -460,14 +480,23 @@ struct WritingStudioView: View {
         // Capture exact mounted owner's stored rows. Pending context or failed
         // fetch does not qualify due words; ordinary generic advice remains.
         frozenDue = []
+        dueRowsUnavailable = false
         useDueWords = false
-        guard let owner, ownsVisit(id), !modelContext.hasChanges else { return }
+        guard let owner, ownsVisit(id) else { return }
+        guard !modelContext.hasChanges else { dueRowsUnavailable = true; return }
         do {
-            let rows = try modelContext.fetch(FetchDescriptor<FlashcardProgress>()).map {
+            let stored = try modelContext.fetch(WritingDueReadAdmission.descriptor())
+            guard ownsVisit(id), !modelContext.hasChanges else { revokeVisit(); return }
+            guard let rows = WritingDueReadAdmission.projectComplete(stored, project: {
                 WritingDueCandidate(entryID: $0.entryId, lang: $0.lang, headword: $0.headword,
                     state: $0.vocabState, stabilityDays: $0.stabilityDays,
                     reviewedAt: $0.lastReviewedAt, dueAt: $0.nextReviewAt, repetitions: $0.repetitions,
                     known: $0.isKnownSkipped, suspended: $0.isSuspended)
+            }) else {
+                // A sentinel row means the complete ambiguity check is
+                // unavailable. Preserve the draft and ordinary writing prompt.
+                dueRowsUnavailable = true
+                return
             }
             guard ownsVisit(id), !modelContext.hasChanges else { revokeVisit(); return }
             frozenDue = WritingDuePolicy.select(rows, mode: owner.mode, now: .now)
@@ -479,6 +508,7 @@ struct WritingStudioView: View {
         } catch {
             guard ownsVisit(id) else { revokeVisit(); return }
             frozenDue = []
+            dueRowsUnavailable = true
             useDueWords = false
         }
     }
@@ -599,6 +629,12 @@ struct WritingStudioView: View {
                             Text("Prompt").tag(false)
                         }
                         .pickerStyle(.segmented)
+                    }
+                    if dueRowsUnavailable {
+                        Text(AppLanguage.localized("Due words") + ": " +
+                             AppLanguage.localized("Saved-word practice unavailable"))
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
                     }
                     if !useDueWords {
                         Picker("Level", selection: levelBinding(renderedVisit)) {

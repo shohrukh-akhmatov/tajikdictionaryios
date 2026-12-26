@@ -799,3 +799,190 @@ extension DuelWordEngineTests {
     }
 
 }
+
+extension DuelWordEngineTests {
+    func testBotProposalUsesValidatedFieldsAndRejectsWrongIdentityOrTurn() throws {
+        let engine = try loadEngine()
+        let result = engine.validateLocalMove(lang: "en", rawInput: "apple",
+            requiredLetter: "a", usedLemmaIds: [], minLength: 3, nextMinLength: 2)
+        guard case .accepted(let norm, let display, let id, let next, _, _, _, _) = result else {
+            return XCTFail("Expected fixture apple")
+        }
+        func proposal(_ lemma: Int64? = nil, word: String = "apple") -> DuelLexiconEntry {
+            .init(id: lemma ?? id, norm: word, start: "a", next: "z", frequency: 0,
+                pos: "", topic: "", examTag: "", display: "untrusted display")
+        }
+        func admission(_ entry: DuelLexiconEntry, exhausted: Bool = false,
+                       required: String = "a", used: Set<Int64> = [],
+                       minimum: Int = 3) -> LocalBotValidatedMove? {
+            LocalBotValidatedMove.admit(engine: engine, proposal: entry, exhausted: exhausted,
+                lang: "en", requiredLetter: required, usedLemmaIDs: used,
+                minLength: minimum, nextMinLength: 2, topicFilter: "")
+        }
+        let accepted = try XCTUnwrap(admission(proposal()))
+        XCTAssertEqual(accepted.normWord, norm)
+        XCTAssertEqual(accepted.displayWord, display)
+        XCTAssertEqual(accepted.startLetter, "a")
+        XCTAssertEqual(accepted.nextLetter, next)
+        XCTAssertEqual(accepted.lemmaEntryID, id)
+        XCTAssertNil(admission(proposal(id == 0 ? 1 : 0)))
+        XCTAssertNil(admission(proposal(), exhausted: true))
+        XCTAssertNil(admission(proposal(), required: "z"))
+        XCTAssertNil(admission(proposal(), used: [id]))
+        XCTAssertNil(admission(proposal(), minimum: 6))
+        XCTAssertNil(admission(proposal(word: "aрple"))) // non-ASCII p
+    }
+}
+
+extension LocalChessDuelClockTests {
+    func testBotHesitationKeepsExistingTurnAndExhaustionWaitsForActualZero() {
+        XCTAssertEqual(LocalBotNoReplyDisposition.resolve(usesChessClock: true, exhausted: false),
+            .retrySameChessTurn)
+        XCTAssertEqual(LocalBotNoReplyDisposition.resolve(usesChessClock: true, exhausted: true),
+            .awaitChessExpiry)
+        XCTAssertEqual(LocalBotNoReplyDisposition.resolve(usesChessClock: false, exhausted: false),
+            .legacyOutcome)
+        XCTAssertEqual(LocalBotNoReplyDisposition.resolve(usesChessClock: false, exhausted: true),
+            .legacyOutcome)
+        let start = ContinuousClock.now
+        var clock = LocalChessDuelClock(now: start)
+        XCTAssertTrue(clock.accept(.player, now: start.advanced(by: .seconds(5))))
+        let sameClock = clock.id
+        for elapsed in [11, 16, 23] {
+            XCTAssertNil(clock.expire(now: start.advanced(by: .seconds(elapsed))))
+            XCTAssertEqual(clock.active, .bot)
+            XCTAssertEqual(clock.id, sameClock)
+            XCTAssertEqual(clock.remaining(.bot, now: start.advanced(by: .seconds(elapsed))),
+                .seconds(Int64(35 - elapsed)))
+        }
+        XCTAssertEqual(clock.remaining(.player, now: start.advanced(by: .seconds(34))), .seconds(25))
+        XCTAssertNil(clock.expire(now: start.advanced(by: .milliseconds(34_999))))
+        XCTAssertEqual(clock.expire(now: start.advanced(by: .seconds(35))), .bot)
+    }
+
+    func testLocalChessReceiptRequiresForegroundOwnerAndFreshVisitWithoutRefill() throws {
+        let start = ContinuousClock.now
+        var clock = LocalChessDuelClock(now: start)
+        XCTAssertTrue(clock.accept(.player, now: start.advanced(by: .seconds(5))))
+        let launch = UUID(), oldVisit = UUID(), newVisit = UUID()
+        func receipt(visit: UUID?, foreground: Bool, owner: Bool = true,
+                     startedRound: Int? = 1, ongoing: Bool = true) -> LocalChessTaskReceipt? {
+            LocalChessTaskReceipt.admitted(launchID: launch, visit: visit, round: 1,
+                startedRound: startedRound, turnSeq: 2, clock: clock, ongoing: ongoing,
+                foreground: foreground, ownerCurrent: owner)
+        }
+        let old = try XCTUnwrap(receipt(visit: oldVisit, foreground: true))
+        XCTAssertNil(receipt(visit: oldVisit, foreground: false))
+        XCTAssertNil(receipt(visit: nil, foreground: true))
+        XCTAssertNil(receipt(visit: newVisit, foreground: true, owner: false))
+        XCTAssertNil(receipt(visit: newVisit, foreground: true, startedRound: 0))
+        XCTAssertNil(receipt(visit: newVisit, foreground: true, ongoing: false))
+        let resumed = try XCTUnwrap(receipt(visit: newVisit, foreground: true))
+        XCTAssertNotEqual(old, resumed)
+        XCTAssertEqual(old.clockID, resumed.clockID)
+        XCTAssertEqual(resumed.side, .bot)
+        XCTAssertTrue(old.allowsBotPlanning(exhaustedClockID: nil))
+        XCTAssertFalse(old.allowsBotPlanning(exhaustedClockID: clock.id))
+        XCTAssertFalse(resumed.allowsBotPlanning(exhaustedClockID: clock.id))
+        XCTAssertTrue(resumed.allowsBotPlanning(exhaustedClockID: UUID()))
+        XCTAssertEqual(clock.remaining(.bot, now: start.advanced(by: .seconds(19))), .seconds(16))
+        XCTAssertEqual(clock.remaining(.player, now: start.advanced(by: .seconds(19))), .seconds(25))
+        XCTAssertEqual(clock.expire(now: start.advanced(by: .seconds(35))), .bot)
+        XCTAssertNil(receipt(visit: newVisit, foreground: true))
+    }
+
+    func testMalformedBotNeutralStopDoesNotSwitchOrRefillBank() {
+        let start = ContinuousClock.now
+        var clock = LocalChessDuelClock(now: start)
+        XCTAssertTrue(clock.accept(.player, now: start.advanced(by: .seconds(5))))
+        clock.stopUnavailable(now: start.advanced(by: .seconds(12)))
+        XCTAssertNil(clock.active)
+        XCTAssertNil(clock.loser)
+        XCTAssertEqual(clock.remaining(.bot, now: start.advanced(by: .seconds(100))), .seconds(23))
+        XCTAssertEqual(clock.remaining(.player, now: start.advanced(by: .seconds(100))), .seconds(25))
+        XCTAssertFalse(clock.accept(.bot, now: start.advanced(by: .seconds(13))))
+        XCTAssertNil(clock.expire(now: start.advanced(by: .seconds(100))))
+    }
+}
+
+extension LocalChessDuelClockTests {
+    func testPracticeLaunchAndClockReceiptRequirePositiveOriginalLocalOwner() {
+        let settings = NSObject(), context = NSObject(), container = NSObject()
+        let originalActivation = UUID(), visit = UUID(), launch = UUID()
+        func owner(profile: String = "local-profile", activation: UUID? = nil,
+                   createdAtMs: Int64 = 1, kind: ProfileKind = .adult) -> WordGameMountedOwner {
+            .init(settingsID: ObjectIdentifier(settings), profileID: profile,
+                createdAtMs: createdAtMs, kind: kind, activation: activation ?? originalActivation,
+                contextID: ObjectIdentifier(context), containerID: ObjectIdentifier(container))
+        }
+        let original = owner()
+        XCTAssertFalse(LocalDuelOwnerAdmission.matches(launchingOwner: nil, observedOwner: nil))
+        XCTAssertFalse(LocalDuelOwnerAdmission.matches(launchingOwner: nil, observedOwner: original))
+        XCTAssertFalse(LocalDuelOwnerAdmission.matches(launchingOwner: original, observedOwner: nil))
+        XCTAssertFalse(LocalDuelOwnerAdmission.matches(launchingOwner: original, observedOwner: owner(profile: "other")))
+        XCTAssertFalse(LocalDuelOwnerAdmission.matches(launchingOwner: original, observedOwner: owner(activation: UUID())))
+        XCTAssertFalse(LocalDuelOwnerAdmission.matches(launchingOwner: original, observedOwner: owner(createdAtMs: 2)))
+        XCTAssertTrue(LocalDuelOwnerAdmission.matches(launchingOwner: original, observedOwner: original))
+        XCTAssertTrue(LocalDuelOwnerAdmission.canIssue(renderedOwner: original, observedOwner: original,
+            renderedVisit: visit, observedVisit: visit))
+        let exactVisit = LocalDuelPracticeVisit(owner: original)
+        XCTAssertTrue(exactVisit.admits(observedOwner: original))
+        XCTAssertFalse(exactVisit.admits(observedOwner: nil))
+        XCTAssertFalse(exactVisit.admits(observedOwner: owner(activation: UUID())))
+        let anotherLocalOwner = owner(kind: .child)
+        XCTAssertFalse(exactVisit.admits(observedOwner: anotherLocalOwner))
+        XCTAssertTrue(LocalDuelOwnerAdmission.canIssue(renderedOwner: anotherLocalOwner, observedOwner: anotherLocalOwner,
+            renderedVisit: visit, observedVisit: visit))
+        XCTAssertFalse(LocalDuelOwnerAdmission.canIssue(renderedOwner: original, observedOwner: original,
+            renderedVisit: nil, observedVisit: nil))
+        XCTAssertFalse(LocalDuelOwnerAdmission.canIssue(renderedOwner: original, observedOwner: original,
+            renderedVisit: visit, observedVisit: UUID()))
+        XCTAssertFalse(LocalDuelOwnerAdmission.canIssue(renderedOwner: original, observedOwner: owner(activation: UUID()),
+            renderedVisit: visit, observedVisit: visit))
+        let clock = LocalChessDuelClock(now: ContinuousClock.now)
+        func receipt(launching: WordGameMountedOwner?, observed: WordGameMountedOwner?) -> LocalChessTaskReceipt? {
+            LocalChessTaskReceipt.admitted(launchID: launch, visit: visit, round: 0,
+                startedRound: 0, turnSeq: 1, clock: clock, ongoing: true, foreground: true,
+                ownerCurrent: LocalDuelOwnerAdmission.matches(launchingOwner: launching, observedOwner: observed))
+        }
+        XCTAssertNil(receipt(launching: nil, observed: nil))
+        XCTAssertNil(receipt(launching: nil, observed: original))
+        XCTAssertNil(receipt(launching: original, observed: nil))
+        XCTAssertNil(receipt(launching: original, observed: owner(activation: UUID())))
+        XCTAssertNotNil(receipt(launching: original, observed: original))
+    }
+}
+
+extension DuelWordEngineTests {
+    func testUsedDuelWordsSearchPreservesRawBudgetAndOrdinaryFiltering() {
+        let moves = [
+            BoardChainMove(turnSeq: 1, isMine: false, playerLabel: "Bot",
+                displayWord: "Apple", normWord: "apple", startLetter: "a",
+                nextLetter: "e", lemmaEntryId: 1),
+            BoardChainMove(turnSeq: 2, isMine: true, playerLabel: "You",
+                displayWord: "Eagle", normWord: "eagle", startLetter: "e",
+                nextLetter: "e", lemmaEntryId: 2)
+        ]
+        func search(_ raw: String, letter: String = "ALL") -> [Int]? {
+            UsedDuelWordsSearch.filtered(moves, rawSearch: raw, selectedLetter: letter)?.map(\.turnSeq)
+        }
+        XCTAssertEqual(search("  APP  "), [1])
+        XCTAssertEqual(search("eAg", letter: "E"), [2])
+        XCTAssertEqual(search("eAg", letter: "A"), [])
+        XCTAssertEqual(search("   "), [1, 2])
+        XCTAssertEqual(search("   ", letter: "A"), [1])
+        let edge = String(repeating: "a", count: 4_000)
+        XCTAssertEqual(search(edge), [])
+        let multi = String(repeating: "ӯ", count: 2_000)
+        XCTAssertEqual(search(multi), [])
+        for invalid in [edge + " ", multi + " ", String(repeating: " ", count: 4_001)] {
+            XCTAssertNil(search(invalid), "Raw oversize is unavailable, even if trimming would fit")
+            XCTAssertNil(search(invalid, letter: "A"))
+            XCTAssertEqual(UsedDuelWordsSearch.clearedOversized(invalid), "")
+        }
+        XCTAssertNil(UsedDuelWordsSearch.clearedOversized(edge))
+        XCTAssertNil(UsedDuelWordsSearch.clearedOversized("  apple  "),
+            "An old clear action cannot erase the now-valid current draft")
+        XCTAssertEqual(search("  apple  "), [1], "Editing back within the budget restores normal results")
+    }
+}

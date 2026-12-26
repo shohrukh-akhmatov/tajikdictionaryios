@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		7D0A00000000000000000A01 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7D0A00000000000000000A02 /* PrivacyInfo.xcprivacy */; };
 		1B7A93295FB9A27EC7B12019 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C12BC18415C6F211F2B34A03 /* WidgetKit.framework */; };
 		1F152AE509615C27A32EC8D4 /* WordOfTheDayWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90E3B5329609D0FD448B5CA /* WordOfTheDayWidget.swift */; };
 		73401227E27046883F0B315D /* TajikDictionaryWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 45CA23676F3AE0E127342AEB /* TajikDictionaryWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -69,6 +70,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		7D0A00000000000000000A02 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		02BDECB6D5C3E2340E9EB311 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		45CA23676F3AE0E127342AEB /* TajikDictionaryWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TajikDictionaryWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A915EEBB020937E52581F0D /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
@@ -162,6 +164,7 @@
 			children = (
 				C90E3B5329609D0FD448B5CA /* WordOfTheDayWidget.swift */,
 				02BDECB6D5C3E2340E9EB311 /* Info.plist */,
+				7D0A00000000000000000A02 /* PrivacyInfo.xcprivacy */,
 			);
 			path = TajikDictionaryWidget;
 			sourceTree = "<group>";
@@ -370,6 +373,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B69CAAF597AA3D21770C58EE /* dictionary.sqlite in Resources */,
+				7D0A00000000000000000A01 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

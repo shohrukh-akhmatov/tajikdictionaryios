@@ -89,6 +89,58 @@ enum PaywallRestoreStatus {
     }
 }
 
+/// One enumeration is authoritative only when *every* result was verified.
+/// StoreKit's currentEntitlements sequence determines subscription eligibility,
+/// including billing grace periods; do not second-guess it using wall time.
+struct StoreKitEntitlementSnapshot {
+    private var active: Set<PlusProductId> = []
+    private(set) var isConclusive = true
+
+    mutating func observeVerified(productID: String, revoked: Bool, upgraded: Bool) {
+        guard isConclusive, !revoked, !upgraded,
+              let product = PlusProductId(rawValue: productID) else { return }
+        active.insert(product)
+    }
+
+    mutating func observeUnverified() {
+        // No field of an unverified transaction is trusted, including its product ID.
+        isConclusive = false
+    }
+
+    var confirmedProducts: Set<PlusProductId>? { isConclusive ? active : nil }
+}
+
+/// Decide acknowledgement only after a complete, current account reconciliation.
+enum StoreKitTransactionAcknowledgement: Equatable {
+    case held, delivered, terminal
+
+    /// The verified StoreKit JWS signing time is a conservative lower bound.
+    /// Never use the device wall clock to acknowledge an undelivered receipt.
+    static func expiryEstablished(expirationDate: Date?, signedDate: Date) -> Bool {
+        expirationDate.map { $0 <= signedDate } ?? false
+    }
+
+    /// A concurrent operation may already be finishing this transaction.
+    /// Report the freshly reconciled delivery state, without finishing twice.
+    static func beginFinish(_ acknowledgement: Self, transactionID: UInt64,
+                            inFlight: inout Set<UInt64>) -> (result: Self, shouldFinish: Bool) {
+        guard acknowledgement != .held else { return (.held, false) }
+        return (acknowledgement, inFlight.insert(transactionID).inserted)
+    }
+
+    static func decide(product: PlusProductId?, revoked: Bool, upgraded: Bool,
+                       expired: Bool, confirmedProducts: Set<PlusProductId>?,
+                       unlocked: Bool) -> Self {
+        guard let product, let confirmedProducts else { return .held }
+        if revoked || upgraded { return .terminal }
+        if confirmedProducts.contains(product) && unlocked { return .delivered }
+        // An expired transaction may still have a current grace-period entitlement.
+        // Never let wall time override StoreKit's actual confirmed product set.
+        if expired && !confirmedProducts.contains(product) { return .terminal }
+        return .held
+    }
+}
+
 /// Entitlements belong to the installation's App Store account, not to one
 /// learner or transient paywall. Only the most recent requested enumeration
 /// may update them. Leaving a view cannot cancel account-wide confirmation
@@ -184,6 +236,8 @@ final class StoreKitManager {
     private var isLoadingCatalog = false
     private var updatesTask: Task<Void, Never>?
     private let entitlementRefresh = StoreKitEntitlementRefresh()
+    private var finishingTransactionIDs: Set<UInt64> = []
+    private var isScanningUnfinished = false
 
     private init() {}
 
@@ -193,10 +247,10 @@ final class StoreKitManager {
             for await result in Transaction.updates {
                 switch result {
                 case .verified(let tx):
-                    await tx.finish()
-                    await self?.recomputeEntitlements(settings: settings)
-                case .unverified(let tx, _):
-                    await tx.finish()
+                    _ = await self?.reconcileAndAcknowledge(tx, settings: settings)
+                case .unverified:
+                    // No delivery was verified. StoreKit retains the unfinished transaction.
+                    continue
                 }
             }
         }
@@ -300,11 +354,11 @@ final class StoreKitManager {
             case .success(let verification):
                 switch verification {
                 case .verified(let tx):
-                    // The accepted OS transaction must finish and account entitlements must
-                    // be recomputed even if its original adult view has since gone away.
-                    await tx.finish()
-                    let refreshConfirmed = await recomputeEntitlements(settings: settings)
-                    if tx.offerType == .introductory,
+                    // Reconcile the account independently of whether the original paywall
+                    // is still mounted. Do not acknowledge delivery before confirmed access.
+                    let acknowledgement = await reconcileAndAcknowledge(tx, settings: settings)
+                    if acknowledgement == .delivered, tx.productID == productId.rawValue,
+                       tx.offerType == .introductory,
                        product.subscription?.introductoryOffer?.paymentMode == .freeTrial,
                        let expiry = tx.expirationDate {
                         // Preserve device-wide trial bookkeeping. The existing reminder helper
@@ -314,11 +368,12 @@ final class StoreKitManager {
                             productId: productId, settings: settings, trialEnd: expiry, scheduleNotification: false
                         )
                     }
-                    report(refreshConfirmed && entitlementRefresh.isCurrent(owner: ObjectIdentifier(settings))
+                    report(acknowledgement == .delivered && tx.productID == productId.rawValue
+                           && entitlementRefresh.isCurrent(owner: ObjectIdentifier(settings))
+                           && activeProducts.contains(productId)
                            && productId.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved)
                            ? AppLanguage.localized("Thank you! Unlocked.") : AppLanguage.localized("Purchase verified. Entitlement is not available yet."))
-                case .unverified(let tx, _):
-                    await tx.finish()
+                case .unverified:
                     report(AppLanguage.localized("Purchase could not be verified."))
                 }
             case .userCancelled:
@@ -365,17 +420,68 @@ final class StoreKitManager {
         }
     }
 
+    private func reconcileAndAcknowledge(_ transaction: Transaction, settings: SettingsStore) async -> StoreKitTransactionAcknowledgement {
+        guard await refreshEntitlements(settings: settings) else { return .held }
+        return await acknowledgeReconciled(transaction, settings: settings)
+    }
+
+    // This entry point is used only with a verified StoreKit transaction.
+    // No await separates the exact current-account check from starting finish.
+    private func acknowledgeReconciled(_ transaction: Transaction, settings: SettingsStore) async -> StoreKitTransactionAcknowledgement {
+        guard entitlementRefresh.isCurrent(owner: ObjectIdentifier(settings)) else { return .held }
+        let product = PlusProductId(rawValue: transaction.productID)
+        let acknowledgement = StoreKitTransactionAcknowledgement.decide(
+            product: product, revoked: transaction.revocationDate != nil, upgraded: transaction.isUpgraded,
+            expired: StoreKitTransactionAcknowledgement.expiryEstablished(
+                expirationDate: transaction.expirationDate, signedDate: transaction.signedDate),
+            confirmedProducts: activeProducts,
+            unlocked: product?.isUnlocked(in: settings.studyPlan, adsRemoved: settings.adsRemoved) ?? false
+        )
+        let flight = StoreKitTransactionAcknowledgement.beginFinish(
+            acknowledgement, transactionID: transaction.id, inFlight: &finishingTransactionIDs)
+        guard flight.shouldFinish else { return flight.result }
+        defer { finishingTransactionIDs.remove(transaction.id) }
+        await transaction.finish()
+        return acknowledgement
+    }
+
     @discardableResult
     func recomputeEntitlements(settings: SettingsStore) async -> Bool {
+        guard await refreshEntitlements(settings: settings) else { return false }
+        // A failed earlier delivery remains unfinished. Revisit only on an
+        // existing startup/foreground/restore refresh, once per invocation;
+        // no retry loop, raw transaction storage or repeated refresh per item.
+        if !isScanningUnfinished {
+            isScanningUnfinished = true
+            defer { isScanningUnfinished = false }
+            var inspected = 0
+            for await result in Transaction.unfinished {
+                guard !Task.isCancelled,
+                      entitlementRefresh.isCurrent(owner: ObjectIdentifier(settings)), inspected < 32 else { break }
+                inspected += 1
+                if case .verified(let transaction) = result {
+                    _ = await acknowledgeReconciled(transaction, settings: settings)
+                }
+            }
+        }
+        return entitlementRefresh.isCurrent(owner: ObjectIdentifier(settings))
+    }
+
+    private func refreshEntitlements(settings: SettingsStore) async -> Bool {
         let wait = entitlementRefresh.submit(owner: ObjectIdentifier(settings), load: {
-            var active: Set<PlusProductId> = []
+            var snapshot = StoreKitEntitlementSnapshot()
             for await result in Transaction.currentEntitlements {
                 guard !Task.isCancelled else { return nil }
-                guard case .verified(let tx) = result, tx.revocationDate == nil, !tx.isUpgraded,
-                      let product = PlusProductId(rawValue: tx.productID) else { continue }
-                active.insert(product)
+                switch result {
+                case .verified(let tx):
+                    snapshot.observeVerified(productID: tx.productID, revoked: tx.revocationDate != nil,
+                                             upgraded: tx.isUpgraded)
+                case .unverified:
+                    snapshot.observeUnverified()
+                    return snapshot.confirmedProducts
+                }
             }
-            return Task.isCancelled ? nil : active
+            return Task.isCancelled ? nil : snapshot.confirmedProducts
         }, apply: { [weak self] active in
             guard let self else { return false }
             self.apply(active, settings: settings)

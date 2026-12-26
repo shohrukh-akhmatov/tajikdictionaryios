@@ -21,7 +21,7 @@ enum WidgetCardState {
     static let revealedKey = "widget_card_revealed"
     static let offsetKey = "widget_card_offset"
     static var sharedDefaults: UserDefaults {
-        UserDefaults(suiteName: "group.com.shohlabs.langlearn") ?? .standard
+        .standard
     }
 
     static var revealed: Bool {

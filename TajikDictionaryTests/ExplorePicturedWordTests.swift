@@ -46,6 +46,38 @@ final class ExplorePicturedWordTests: XCTestCase {
         XCTAssertNil(ExplorePicturedWord.firstDecoded(candidates: [bad], catalog: catalog) { _ in nil })
     }
 
+    @MainActor
+    func testDetailPhotoRequiresExactDictionaryMappingAndCurrentVisit() throws {
+        let catalog = WordImageCatalog(dailyPool: [], byLanguage: [.tajik: ["good": "good-key"]])
+        let exact = Entry(id: 1, language: .tajik, headword: "good", pos: nil, frequency: 1, topic: nil)
+        let differentID = Entry(id: 2, language: .tajik, headword: "good", pos: nil, frequency: 1, topic: nil)
+        let differentLanguage = Entry(id: 1, language: .english, headword: "good", pos: nil, frequency: 1, topic: nil)
+        let differentHead = Entry(id: 1, language: .tajik, headword: "bad", pos: nil, frequency: 1, topic: nil)
+        let visit = UUID()
+        let decoded = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
+        var attempts: [String] = []
+        let photo = try XCTUnwrap(DetailWordPhoto.resolve(entry: exact, visit: visit, catalog: catalog) {
+            attempts.append($0)
+            return decoded
+        })
+        XCTAssertTrue(photo.image === decoded)
+        XCTAssertTrue(photo.matches(entry: exact, visit: visit))
+        XCTAssertFalse(photo.matches(entry: exact, visit: UUID()))
+        XCTAssertFalse(photo.matches(entry: differentID, visit: visit))
+        XCTAssertFalse(photo.matches(entry: differentLanguage, visit: visit))
+        XCTAssertFalse(photo.matches(entry: differentHead, visit: visit))
+        XCTAssertNil(DetailWordPhoto.resolve(entry: differentLanguage, visit: visit, catalog: catalog) {
+            attempts.append($0)
+            return decoded
+        })
+        XCTAssertNil(DetailWordPhoto.resolve(entry: differentHead, visit: visit, catalog: catalog) {
+            attempts.append($0)
+            return decoded
+        })
+        XCTAssertEqual(attempts, ["good-key"])
+        XCTAssertNil(DetailWordPhoto.resolve(entry: exact, visit: visit, catalog: catalog) { _ in nil })
+    }
+
     func testImmersionWithholdsOnlyUnrevealedNonEnglishMeaning() {
         for language in Language.allCases {
             XCTAssertTrue(ExplorePicturedWord.allowsMeaning(immersion: .support, language: language, revealed: false))

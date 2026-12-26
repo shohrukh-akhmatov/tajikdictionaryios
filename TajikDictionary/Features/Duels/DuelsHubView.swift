@@ -367,6 +367,8 @@ struct DuelsHubView: View {
     @State private var rankedLaunchTicket: RankedQueueLaunchTicket<WordGameLaunchOrigin>?
     @State private var rankedHubVisit: UUID?
     @State private var rankedHubMounted = false
+    @State private var localPracticeHubVisible = false
+    @State private var localPracticeVisit: LocalDuelPracticeVisit?
     @Environment(\.scenePhase) private var rankedHubScenePhase
 
     @Environment(SettingsStore.self) private var settings
@@ -458,7 +460,10 @@ struct DuelsHubView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    HeaderProfileActions(onOpenYou: { rotatePrivateCallVisit(); rankedHubVisit = nil; onOpenYou() })
+                    HeaderProfileActions(onOpenYou: {
+                        localPracticeVisit = nil
+                        rotatePrivateCallVisit(); rankedHubVisit = nil; onOpenYou()
+                    })
                 }
             }
             .fullScreenCover(item: Binding(get: { activeDuelConfig }, set: { value in
@@ -500,13 +505,37 @@ struct DuelsHubView: View {
                     .padding()
                 }
             }
-            .onAppear { rankedHubMounted = true; rotateRankedHubVisit() }
+            .onAppear {
+                rankedHubMounted = true; rotateRankedHubVisit()
+                localPracticeHubVisible = true
+                resumeLocalPracticeVisit()
+            }
             .onDisappear {
                 rankedHubMounted = false
                 rotateRankedHubVisit()
                 rotatePrivateCallVisit()
+                localPracticeHubVisible = false
+                localPracticeVisit = nil
             }
-            .onChange(of: rankedHubScenePhase) { _, _ in rotateRankedHubVisit() }
+            .onChange(of: rankedHubScenePhase) { _, phase in
+                rotateRankedHubVisit()
+                if phase == .active { resumeLocalPracticeVisit() }
+                else { localPracticeVisit = nil }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                localPracticeVisit = nil
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                resumeLocalPracticeVisit()
+            }
+            .onChange(of: activeDuelConfig?.id) { _, cover in
+                if cover == nil { resumeLocalPracticeVisit() }
+                else { localPracticeVisit = nil }
+            }
+            .onChange(of: observedLocalPracticeOwner()) { _, _ in
+                localPracticeVisit = nil
+                resumeLocalPracticeVisit()
+            }
             .onChange(of: settings.activeProfileId) { _, _ in
                 rotatePrivateCallVisit()
                 rotateRankedHubVisit()
@@ -648,7 +677,9 @@ struct DuelsHubView: View {
     }
 
     private var practiceBotCard: some View {
-        AppCard {
+        let renderedOwner = localPracticeOwner()
+        let renderedVisit = localPracticeVisit?.id
+        return AppCard {
             VStack(alignment: .leading, spacing: 10) {
                 Picker(AppLanguage.localized("Bot"), selection: $botDifficulty) {
                     ForEach(BotDifficulty.allCases) { diff in
@@ -659,12 +690,17 @@ struct DuelsHubView: View {
                 Text(AppLanguage.localized("30 seconds per player"))
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
-                Button(action: { startPractice() }) {
+                Button(action: { startPractice(renderedOwner: renderedOwner, renderedVisit: renderedVisit) }) {
                     Label(botDifficulty.practiceTitle, systemImage: "cpu")
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.adaptiveBorderedProminent)
-                .disabled(activeDuelConfig != nil)
+                .disabled(activeDuelConfig != nil || renderedOwner == nil || renderedVisit == nil)
+                if renderedOwner == nil || renderedVisit == nil {
+                    Text(AppLanguage.localized("Match state could not be confirmed."))
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
             }
             .padding(16)
         }
@@ -711,8 +747,41 @@ struct DuelsHubView: View {
         activeDuelConfig = cfg
     }
 
-    private func startPractice() {
-        guard activeDuelConfig == nil else { return }
+    @MainActor
+    private func observedLocalPracticeOwner() -> WordGameMountedOwner? {
+        WordGameMountedOwner.capture(settings: settings, context: modelContext, origin: wordGameOrigin)
+    }
+
+    @MainActor
+    private var localPracticeForeground: Bool {
+        localPracticeHubVisible && rankedHubScenePhase == .active &&
+            UIApplication.shared.applicationState == .active && activeDuelConfig == nil
+    }
+
+    @MainActor
+    private func resumeLocalPracticeVisit() {
+        guard localPracticeForeground, let owner = observedLocalPracticeOwner() else {
+            localPracticeVisit = nil
+            return
+        }
+        if localPracticeVisit?.admits(observedOwner: owner) != true {
+            localPracticeVisit = .init(owner: owner)
+        }
+    }
+
+    @MainActor
+    private func localPracticeOwner() -> WordGameMountedOwner? {
+        guard localPracticeForeground, let visit = localPracticeVisit,
+              visit.admits(observedOwner: observedLocalPracticeOwner()) else { return nil }
+        return visit.owner
+    }
+
+    @MainActor
+    private func startPractice(renderedOwner: WordGameMountedOwner?, renderedVisit: UUID?) {
+        guard activeDuelConfig == nil, let owner = renderedOwner,
+              LocalDuelOwnerAdmission.canIssue(renderedOwner: owner, observedOwner: localPracticeOwner(),
+                  renderedVisit: renderedVisit, observedVisit: localPracticeVisit?.id) else { return }
+        localPracticeVisit = nil
         rankedLaunchTicket = nil
         rotatePrivateCallVisit()
         activeDuelConfig = DuelLaunchConfig(
@@ -721,7 +790,8 @@ struct DuelsHubView: View {
             matchFormat: selectedFormat,
             timerPolicy: selectedTimerPolicy,
             topicFilter: "",
-            botDifficulty: botDifficulty
+            botDifficulty: botDifficulty,
+            launchingOwner: owner
         )
     }
 

@@ -36,4 +36,13 @@ final class EntryDetailRelatedPreviewTests: XCTestCase {
         XCTAssertTrue(EntryDetailRelatedPreview.generalHints(senses: senses, target: .tajik,
             hasSelectedTranslations: true).isEmpty)
     }
+    func testSelectedTranslationsNeverFallsBackToOtherLanguages() {
+        let en = Translation(entryId: 1, language: .english, headword: "word", pos: nil, note: nil, position: 1)
+        let enFirst = Translation(entryId: 2, language: .english, headword: "term", pos: nil, note: nil, position: 0)
+        let uz = Translation(entryId: 3, language: .uzbek, headword: "soʻz", pos: nil, note: nil, position: 0)
+        let grouped: [Language: [Translation]] = [.english: [en, uz, enFirst], .uzbek: [uz]]
+        XCTAssertEqual(EntryDetailRelatedPreview.selectedTranslations(grouped, target: .english).map(\.entryId), [2, 1])
+        XCTAssertEqual(EntryDetailRelatedPreview.selectedTranslations(grouped, target: .uzbek).map(\.entryId), [3])
+        XCTAssertTrue(EntryDetailRelatedPreview.selectedTranslations(grouped, target: .tajik).isEmpty)
+    }
 }

@@ -1,5 +1,24 @@
 import SwiftData
 import SwiftUI
+import UIKit
+
+/// Photo identity belongs to one exact loaded dictionary entry and visit.
+struct DetailWordPhoto {
+    let entry: Entry
+    let visit: UUID
+    let image: UIImage
+
+    static func resolve(entry: Entry, visit: UUID, catalog: WordImageCatalog = .shared,
+                        decode: (String) -> UIImage?) -> Self? {
+        guard let key = catalog.imageKey(for: entry.language, headword: entry.headword),
+              let image = decode(key) else { return nil }
+        return Self(entry: entry, visit: visit, image: image)
+    }
+
+    func matches(entry: Entry, visit: UUID) -> Bool {
+        self.entry == entry && self.visit == visit
+    }
+}
 
 /// Public headword prefill only; no submission or authority is established here.
 enum ContributionLink {
@@ -63,6 +82,10 @@ enum EntryDetailRelatedPreview {
         guard translationsVisible else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func selectedTranslations(_ translations: [Language: [Translation]], target: Language) -> [Translation] {
+        (translations[target] ?? []).filter { $0.language == target }.sorted { $0.position < $1.position }
     }
 
     /// A selected-language gloss can be useful even when it was not aligned to
@@ -583,6 +606,7 @@ struct EntryDetailView: View {
     @Query private var favorites: [FavoriteItem]
     @Query private var progressItems: [FlashcardProgress]
     @State private var detail: EntryDetail?
+    @State private var detailPhoto: DetailWordPhoto?
     @State private var learnerDetail: LearnerDetail?
     @State private var isLoading = true
     @State private var copied = false
@@ -691,6 +715,7 @@ struct EntryDetailView: View {
             queuedNotice = nil
             recordedEntryID = nil
             detail = nil
+            detailPhoto = nil
             learnerDetail = nil
             isLoading = true
             revealedL1 = false
@@ -719,6 +744,9 @@ struct EntryDetailView: View {
             detail = loaded
             if let loaded, loaded.entry.id == entryId, publicLoad == currentContributionLoad {
                 contributionLoad = publicLoad
+                detailPhoto = DetailWordPhoto.resolve(entry: loaded.entry, visit: visitID) {
+                    WordImageCatalog.shared.decodedExploreImage(forKey: $0)
+                }
             }
             learnerDetail = learner
             isLoading = false
@@ -833,28 +861,18 @@ struct EntryDetailView: View {
         let renderedContributionLoad = contributionLoad
         let preferred = settings.mode.translationTarget(for: detail.entry.language)
         let relatedTranslationsVisible = revealedL1 || settings.immersionMode == .support
-        let hasRelatedTranslations = detail.baseVerb?.preview.isEmpty == false || detail.synonyms.prefix(8).contains {
+        let relatedSynonyms = detail.synonyms.filter { $0.id != detail.baseVerb?.id }
+        let relatedSpellings = detail.relatedWords.filter { $0.id != detail.baseVerb?.id }
+        let hasRelatedTranslations = detail.baseVerb.flatMap {
+            EntryDetailRelatedPreview.text($0.preview, translationsVisible: true)
+        } != nil || relatedSynonyms.prefix(8).contains {
             EntryDetailRelatedPreview.text($0.preview, translationsVisible: true) != nil
-        } || detail.relatedWords.prefix(8).contains {
+        } || relatedSpellings.prefix(8).contains {
             EntryDetailRelatedPreview.text($0.preview, translationsVisible: true) != nil
         }
-        let excludedLanguage: Language? = switch detail.entry.language {
-        case .tajik: .uzbek
-        case .uzbek: .tajik
-        default: nil
-        }
-        let allTranslations = detail.translations.values
-            .flatMap { $0 }
-            .filter { excludedLanguage == nil || $0.language != excludedLanguage }
-        let groupedByLang = Dictionary(grouping: allTranslations, by: \.language)
-        let sortedLangs = groupedByLang.keys.sorted { lhs, rhs in
-            if lhs == preferred, rhs != preferred { return true }
-            if rhs == preferred, lhs != preferred { return false }
-            return lhs.rawValue < rhs.rawValue
-        }
-        let languageGroups: [LanguageSenseGroup] = sortedLangs.map { lang in
-            LanguageSenseGroup(language: lang, translations: (groupedByLang[lang] ?? []).sorted(by: { $0.position < $1.position }))
-        }
+        let selectedTranslations = EntryDetailRelatedPreview.selectedTranslations(detail.translations, target: preferred)
+        let languageGroups: [LanguageSenseGroup] = selectedTranslations.isEmpty ? [] :
+            [LanguageSenseGroup(language: preferred, translations: selectedTranslations)]
         let generalHints = EntryDetailRelatedPreview.generalHints(
             senses: learnerDetail?.senses ?? [], target: preferred,
             hasSelectedTranslations: languageGroups.contains { $0.language == preferred && !$0.translations.isEmpty }
@@ -865,6 +883,16 @@ struct EntryDetailView: View {
                 // Hero Word Card
                 AppCard(cornerRadius: 20) {
                     VStack(alignment: .leading, spacing: 12) {
+                        if let photo = detailPhoto, photo.matches(entry: detail.entry, visit: routeVisitID),
+                           contributionLoad == currentContributionLoad {
+                            Image(uiImage: photo.image)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 216, maxHeight: 216)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .frame(maxWidth: .infinity)
+                                .accessibilityHidden(true)
+                        }
                         HStack(spacing: 8) {
                             LanguageTag(language: detail.entry.language)
                             if let pos = detail.entry.pos {
@@ -980,10 +1008,6 @@ struct EntryDetailView: View {
                 InlineBannerAd(placement: .wordDetailCard, admitted: {
                     currentBannerDetail(detail, renderedReceipt: renderedBannerReceipt)
                 })
-
-                if let verb = detail.baseVerb {
-                    relatedChip(verb, target: preferred, translationsVisible: relatedTranslationsVisible)
-                }
 
                 // Homographs / Other parts of speech (e.g. соҳибӣ n. vs adj.)
                 if !detail.homographs.isEmpty {
@@ -1187,6 +1211,12 @@ struct EntryDetailView: View {
                     }
                 }
 
+                if languageGroups.isEmpty && generalHints.isEmpty {
+                    Text(AppLanguage.localized("No translation in the selected language."))
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+
                 // General fallback only: the source gloss is not certified
                 // against an individual sense, so it must not sit under a definition.
                 if !generalHints.isEmpty && (relatedTranslationsVisible || languageGroups.isEmpty) {
@@ -1217,6 +1247,11 @@ struct EntryDetailView: View {
                         }
                         .buttonStyle(.adaptiveBordered)
                     }
+                }
+
+                if let verb = detail.baseVerb {
+                    SectionHeader(title: AppLanguage.localized("Possible base form"))
+                    relatedChip(verb, target: preferred, translationsVisible: relatedTranslationsVisible)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -1340,18 +1375,6 @@ struct EntryDetailView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                if !detail.examples.isEmpty || EntryDetailExampleSuggestionNotice.isVisible(
-                    loaded: exampleNoticeOrigin,
-                    current: EntryDetailActionReceipt.capture(settings: settings, context: modelContext,
-                        mountedOrigin: savedWordOrigin, routeEntryID: entryId, routeVisitID: routeVisitID),
-                    entryID: detail.entry.id, hasExamples: !detail.examples.isEmpty,
-                    foreground: entryDetailVisible && scenePhase == .active
-                ) {
-                    InlineBannerAd(placement: .wordDetailExamples, admitted: {
-                        currentBannerDetail(detail, renderedReceipt: renderedBannerReceipt)
-                    })
-                }
-
                 // Common phrases
                 if !detail.phrases.isEmpty {
                     SectionHeader(title: AppLanguage.localized( "Common phrases"))
@@ -1384,20 +1407,20 @@ struct EntryDetailView: View {
                 }
 
                 // These entries share translations, not necessarily the same sense.
-                if !detail.synonyms.isEmpty {
+                if !relatedSynonyms.isEmpty {
                     SectionHeader(title: AppLanguage.localized("Words with shared translations"))
                     FlowLayout(spacing: 8) {
-                        ForEach(detail.synonyms.prefix(8)) { item in
+                        ForEach(relatedSynonyms.prefix(8)) { item in
                             relatedChip(item, target: preferred, translationsVisible: relatedTranslationsVisible)
                         }
                     }
                 }
 
                 // Prefix-matched dictionary entries may have no semantic relationship.
-                if !detail.relatedWords.isEmpty {
+                if !relatedSpellings.isEmpty {
                     SectionHeader(title: AppLanguage.localized("Similar spellings"))
                     FlowLayout(spacing: 8) {
-                        ForEach(detail.relatedWords.prefix(8)) { item in
+                        ForEach(relatedSpellings.prefix(8)) { item in
                             relatedChip(item, target: preferred, translationsVisible: relatedTranslationsVisible)
                         }
                     }
@@ -1548,6 +1571,17 @@ struct EntryDetailView: View {
                         }
                         .padding(16)
                     }
+                }
+                if !detail.examples.isEmpty || EntryDetailExampleSuggestionNotice.isVisible(
+                    loaded: exampleNoticeOrigin,
+                    current: EntryDetailActionReceipt.capture(settings: settings, context: modelContext,
+                        mountedOrigin: savedWordOrigin, routeEntryID: entryId, routeVisitID: routeVisitID),
+                    entryID: detail.entry.id, hasExamples: !detail.examples.isEmpty,
+                    foreground: entryDetailVisible && scenePhase == .active
+                ) {
+                    InlineBannerAd(placement: .wordDetailExamples, admitted: {
+                        currentBannerDetail(detail, renderedReceipt: renderedBannerReceipt)
+                    })
                 }
             }
             .padding(16)
