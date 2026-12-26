@@ -701,6 +701,30 @@ extension DuelWordEngineTests {
             XCTAssertNil(SupabaseSyncClient.parseCompactLastMove(match: legacy, last: mixed))
         }
     }
+    func testLegacyDuelEnvelopeAndRowsRejectAllExplicitWordMarkers() {
+        let row: [String: Any] = ["id": "one", "turn_seq": 1, "player_id": "p1",
+            "submitted_text": "book", "canonical_word": "book", "lemma_entry_id": 2, "next_letter": "k"]
+        XCTAssertNotNil(SupabaseSyncClient.parseLegacyMoveDict(row))
+        let envelope: [String: Any] = ["outcome": "ACCEPTED", "header": ["id": "room"],
+                                       "last": ["s": 1, "f": "en:w:2"], "move": row]
+        XCTAssertTrue(SupabaseSyncClient.allowsLegacyDuelEnvelope(envelope))
+        for marker in ["wp", "wordProtocol", "word"] {
+            for value in [NSNull(), "en-word-v2"] as [Any] {
+                var badRow = row
+                badRow[marker] = value
+                XCTAssertNil(SupabaseSyncClient.parseLegacyMoveDict(badRow))
+                var badEnvelope = envelope
+                badEnvelope[marker] = value
+                XCTAssertFalse(SupabaseSyncClient.allowsLegacyDuelEnvelope(badEnvelope))
+                for nested in ["header", "match", "last", "move"] {
+                    var nestedEnvelope = envelope
+                    nestedEnvelope[nested] = badRow
+                    XCTAssertFalse(SupabaseSyncClient.allowsLegacyDuelEnvelope(nestedEnvelope))
+                }
+            }
+        }
+    }
+
     func testHeldWordV2RejectsAmbiguousPackageWithoutChangingLegacyEngine() throws {
         let duplicated: [String: Any] = [
             "lexicon_version": "fixture",
@@ -748,6 +772,10 @@ extension DuelWordEngineTests {
         }
         XCTAssertEqual(next, "e")
         XCTAssertFalse(fallback)
+        XCTAssertNil(engine.validatePinnedWordV2(word: "apple", requiredLetter: "a",
+            usedLemmaIds: [], minLength: 1, topicFilter: "", revokedFormIds: []))
+        XCTAssertNil(engine.validatePinnedWordV2(word: "apple", requiredLetter: "a",
+            usedLemmaIds: [], minLength: 32, topicFilter: "", revokedFormIds: []))
         let form = engine.validatePinnedWordV2(word: "books", requiredLetter: "b",
             usedLemmaIds: [], minLength: 2, topicFilter: "", revokedFormIds: ["en:w:2"])
         XCTAssertNotNil(form, "Exact form revocation must not invent a lemma-wide policy")

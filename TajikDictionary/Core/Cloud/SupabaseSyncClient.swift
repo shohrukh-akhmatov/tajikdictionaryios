@@ -875,10 +875,24 @@ actor SupabaseSyncClient {
         return fmt.date(from: iso)?.timeIntervalSince1970
     }
 
+    /// Explicit word-protocol signals (including JSON null) must never
+    /// reach a legacy move parser or a success/cache side effect.
+    nonisolated static func allowsLegacyDuelRow(_ row: [String: Any]) -> Bool {
+        row["wp"] == nil && row["wordProtocol"] == nil && row["word"] == nil
+    }
+
+    nonisolated static func allowsLegacyDuelEnvelope(_ envelope: [String: Any]) -> Bool {
+        guard allowsLegacyDuelRow(envelope) else { return false }
+        for key in ["header", "match", "last", "move"] {
+            if let row = envelope[key] as? [String: Any], !allowsLegacyDuelRow(row) { return false }
+        }
+        return true
+    }
+
     nonisolated static func parseMatchDict(_ o: [String: Any]?, fallbackId: String = "") -> RemoteDuelMatch? {
         // Do not silently downgrade explicitly versioned rooms to the legacy ID wire.
         // Word V2 admission/projector remains unmounted until verified negotiation.
-        guard let o, o["wp"] == nil, o["wordProtocol"] == nil, o["word"] == nil else { return nil }
+        guard let o, allowsLegacyDuelRow(o) else { return nil }
         let rawId = (o["id"] as? String) ?? (o["matchId"] as? String) ?? fallbackId
         let id = rawId.isEmpty ? fallbackId : rawId
         guard !id.isEmpty else { return nil }
@@ -954,7 +968,7 @@ actor SupabaseSyncClient {
     }
 
     nonisolated static func parseCompactLastMove(match: RemoteDuelMatch, last: [String: Any]?) -> RemoteDuelMove? {
-        guard let last, last["wordProtocol"] == nil, last["word"] == nil, last["wp"] == nil,
+        guard let last, allowsLegacyDuelRow(last),
               let seq = (last["s"] as? NSNumber)?.intValue, seq > 0 else { return nil }
         let lemmaId = (last["i"] as? NSNumber)?.int64Value
         let pSlot = (last["p"] as? NSNumber)?.intValue ?? 1
@@ -977,8 +991,8 @@ actor SupabaseSyncClient {
         Self.parseMatchDict(o, fallbackId: fallbackId)
     }
 
-    private func parseMove(_ o: [String: Any]?) -> RemoteDuelMove? {
-        guard let o, let id = o["id"] as? String, !id.isEmpty else { return nil }
+    nonisolated static func parseLegacyMoveDict(_ o: [String: Any]?) -> RemoteDuelMove? {
+        guard let o, allowsLegacyDuelRow(o), let id = o["id"] as? String, !id.isEmpty else { return nil }
         let lemmaId = (o["lemma_entry_id"] as? NSNumber)?.int64Value
         let submitted = (o["submitted_text"] as? String) ?? ""
         return RemoteDuelMove(
@@ -1044,7 +1058,7 @@ actor SupabaseSyncClient {
             if let reservationId { fbBody["reservationId"] = reservationId }
             if let code { fbBody["code"] = code }
             guard let data = await postFirebaseFunction(name: "duelMatchmake", body: fbBody),
-                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o) else {
                 return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE")
             }
             if let err = o["error"] as? String, !err.isEmpty {
@@ -1072,7 +1086,7 @@ actor SupabaseSyncClient {
         ]
         body["p_code"] = code ?? NSNull()
         guard let data = await post(path: "/rest/v1/rpc/duel_matchmake", body: body),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o) else {
             return DuelMatchmakeResult(status: "error", code: "", match: nil, error: "OFFLINE")
         }
         if let err = o["error"] as? String, !err.isEmpty {
@@ -1116,7 +1130,7 @@ actor SupabaseSyncClient {
                 "lemmaEntryId": lemmaEntryId,
             ]
             guard let data = await postFirebaseFunction(name: "duelSubmitMove", body: fbBody),
-                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o) else {
                 return DuelSubmitResult(outcome: "SERVICE_UNAVAILABLE", move: nil, match: nil)
             }
             let updated = parseMatch((o["header"] ?? o["match"]) as? [String: Any], fallbackId: matchId)
@@ -1157,12 +1171,12 @@ actor SupabaseSyncClient {
             "p_idempotency_key": idempotencyKey,
         ]
         guard let data = await post(path: "/rest/v1/rpc/duel_submit_move", body: body),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o) else {
             return DuelSubmitResult(outcome: "SERVICE_UNAVAILABLE", move: nil, match: nil)
         }
         return DuelSubmitResult(
             outcome: (o["outcome"] as? String) ?? "SERVICE_UNAVAILABLE",
-            move: parseMove(o["move"] as? [String: Any]),
+            move: Self.parseLegacyMoveDict(o["move"] as? [String: Any]),
             match: parseMatch(o["match"] as? [String: Any])
         )
     }
@@ -1187,7 +1201,7 @@ actor SupabaseSyncClient {
             "p_reason": reason,
         ]
         guard let data = await post(path: "/rest/v1/rpc/duel_peer_dispute", body: body),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o) else { return nil }
         return parseMatch(o["match"] as? [String: Any])
     }
 
@@ -1210,7 +1224,7 @@ actor SupabaseSyncClient {
                 "action": action,
             ]
             guard let data = await postFirebaseFunction(name: "duelFinishOrClaim", body: fbBody),
-                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o) else { return nil }
             let parsed = parseMatch((o["header"] ?? o["match"]) as? [String: Any], fallbackId: matchId)
             if parsed?.status == "finished" || parsed?.status == "voided" || (o["roomDeleted"] as? Bool) == true {
                 matchMoveCache.removeValue(forKey: matchId)
@@ -1225,7 +1239,7 @@ actor SupabaseSyncClient {
             "p_action": action,
         ]
         guard let data = await post(path: "/rest/v1/rpc/duel_finish_or_claim", body: body),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o) else { return nil }
         return parseMatch(o["match"] as? [String: Any])
     }
 
@@ -1272,7 +1286,7 @@ actor SupabaseSyncClient {
         guard permitsPrivateCallable(admission: nil) else { return nil }
         let fbBody: [String: Any] = ["matchId": prevMatchId, "language": language, "timerPolicy": timerPolicy]
         guard let data = await postFirebaseFunction(name: "duelRematchAccept", body: fbBody),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o) else { return nil }
         return parseMatch(o["header"] as? [String: Any], fallbackId: (o["matchId"] as? String) ?? "")
     }
 
@@ -1293,7 +1307,7 @@ actor SupabaseSyncClient {
             "p_token": secretToken,
         ]
         guard let data = await post(path: "/rest/v1/rpc/duel_rematch", body: body),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o) else { return nil }
         return parseMatch(o["match"] as? [String: Any])
     }
 
@@ -1399,8 +1413,8 @@ actor SupabaseSyncClient {
         guard permitsPrivateCallable(admission: mountedAdmission) else { return nil }
         if isFirebaseFunctionsActive {
             guard let data = await postFirebaseFunction(name: "duelGetActiveMatches", body: [:]),
-                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let arr = o["matches"] as? [[String: Any]] else { return nil }
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o),
+                  let arr = o["matches"] as? [[String: Any]], arr.allSatisfy(Self.allowsLegacyDuelEnvelope) else { return nil }
             return arr.compactMap { item in
                 if let header = item["header"] as? [String: Any] {
                     return parseMatch(header, fallbackId: (item["matchId"] as? String) ?? "")
@@ -1414,7 +1428,7 @@ actor SupabaseSyncClient {
         }
         let body: [String: Any] = ["p_install_id": installId, "p_token": secretToken]
         guard let data = await post(path: "/rest/v1/rpc/duel_get_active_matches", body: body),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o),
               let arr = o["matches"] as? [[String: Any]] else { return nil }
         return arr.compactMap { parseMatch($0) }
     }
@@ -1426,7 +1440,7 @@ actor SupabaseSyncClient {
     func duelFetchMatchStateEnvelope(matchId: String) async -> (match: RemoteDuelMatch?, lastMove: RemoteDuelMove?, serverGeneration: String?, serverRevision: Int64?, latestRevision: Int64?) {
         guard permitsPrivateCallable(admission: mountedAdmission), isFirebaseFunctionsActive,
               let data = await postFirebaseFunction(name: "duelFetchMatchState", body: ["matchId": matchId]),
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o),
               (o["status"] as? String) == "confirmed",
               let rawHeader = o["match"] as? [String: Any],
               let match = parseMatch(rawHeader, fallbackId: matchId) else {
@@ -1468,7 +1482,7 @@ actor SupabaseSyncClient {
         guard permitsPrivateCallable(admission: mountedAdmission) else { return (nil, []) }
         if isFirebaseFunctionsActive {
             guard let data = await postFirebaseFunction(name: "duelFetchMatchState", body: ["matchId": matchId]),
-                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], Self.allowsLegacyDuelEnvelope(o),
                   let match = parseMatch(o["match"] as? [String: Any], fallbackId: matchId) else {
                 return (nil, [])
             }
@@ -1489,7 +1503,9 @@ actor SupabaseSyncClient {
         async let mvData = get(path: "/rest/v1/duel_moves?match_id=eq.\(matchId)&accepted=eq.true&order=turn_seq.asc&select=*")
         let matchArr = (await mData).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] }
         let moveArr = (await mvData).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
-        return (parseMatch(matchArr?.first), moveArr.compactMap { parseMove($0) })
+        guard (matchArr ?? []).allSatisfy(Self.allowsLegacyDuelRow),
+              moveArr.allSatisfy(Self.allowsLegacyDuelRow) else { return (nil, []) }
+        return (parseMatch(matchArr?.first), moveArr.compactMap { Self.parseLegacyMoveDict($0) })
     }
 
     func duelChampionshipEnroll(
