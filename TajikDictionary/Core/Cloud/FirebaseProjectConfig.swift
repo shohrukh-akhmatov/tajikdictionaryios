@@ -219,6 +219,15 @@ enum FirebaseHTTPTransport {
     private static let session = URLSession(configuration: .ephemeral,
                                             delegate: FirebaseNoRedirectDelegate(), delegateQueue: nil)
 
+    static func callablePayload(for request: URLRequest) async throws -> Data {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.url == request.url,
+              (200...599).contains(http.statusCode), data.count <= 512 * 1024 else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
     static func dataWithStatus(for request: URLRequest,
                                admit: @Sendable () -> Bool = { true }) async -> (data: Data?, statusCode: Int) {
         guard !Task.isCancelled, admit(), let target = request.url else { return (nil, 0) }
@@ -348,6 +357,7 @@ actor FirebaseAuthSession {
         request.httpBody = Data("grant_type=refresh_token&refresh_token=\(encoded)".utf8)
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue(config.bundleId, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+        request.setValue(admission.currentAppCheckForDispatch(), forHTTPHeaderField: "X-Firebase-AppCheck")
         guard let data = await FirebaseHTTPTransport.data(for: request, admit: admission.isCurrent),
               let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let uid = response["user_id"] as? String,
@@ -358,9 +368,9 @@ actor FirebaseAuthSession {
         return FirebaseRefreshResponse(uid: uid, idToken: token, refreshToken: nextRefresh, expiresIn: expiresIn)
     }
 
-    /// Explicit adult-initiated anonymous sign-up via Identity Toolkit REST API.
+    /// Explicit user-initiated anonymous sign-up via Identity Toolkit REST API.
     /// Never called passively on app launch.
-    static func signUpAnonymousExplicit(config: FirebaseProjectConfig? = .bundled) async -> FirebaseRefreshResponse? {
+    static func signUpAnonymousExplicit(config: FirebaseProjectConfig? = .bundled, appCheck: String? = nil) async -> FirebaseRefreshResponse? {
         guard let config, config.matchesApprovedProject,
               var parts = URLComponents(string: "https://identitytoolkit.googleapis.com/v1/accounts:signUp") else {
             return nil
@@ -375,6 +385,7 @@ actor FirebaseAuthSession {
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(config.bundleId, forHTTPHeaderField: "X-Ios-Bundle-Identifier")
+        request.setValue(appCheck, forHTTPHeaderField: "X-Firebase-AppCheck")
         guard let data = await FirebaseHTTPTransport.data(for: request),
               let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let uid = response["localId"] as? String,

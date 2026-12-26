@@ -366,6 +366,7 @@ struct DuelsHubView: View {
     private let rankedQueueService: (any RankedQueueService)?
     @State private var rankedLaunchTicket: RankedQueueLaunchTicket<WordGameLaunchOrigin>?
     @State private var rankedHubVisit: UUID?
+    @State private var onlineProfile: String?
     @State private var rankedHubMounted = false
     @State private var localPracticeHubVisible = false
     @State private var localPracticeVisit: LocalDuelPracticeVisit?
@@ -421,9 +422,14 @@ struct DuelsHubView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 12) {
-                    if !settings.activeProfile.isChild {
-                        callForChallengeCard
+                    Button {
+                        onlineProfile = settings.activeProfileId
+                    } label: {
+                        Label("Online Duels · Quick Match or Code", systemImage: "globe")
+                            .frame(maxWidth: .infinity).padding(.vertical, 6)
                     }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(DuelWordEngine.shared == nil || activeDuelConfig != nil)
                     practiceBotCard
                     if !settings.activeProfile.isChild {
                         if privateCallService != nil || privateCallIncoming != nil {
@@ -431,8 +437,6 @@ struct DuelsHubView: View {
                                 expected == privateCallEpoch &&
                                     !settings.activeProfile.isChild && activeDuelConfig == nil
                             }, controller: privateCallController)
-                        } else {
-                            friendChallengeCard
                         }
 
                         if rankedHubOwner() != nil {
@@ -464,6 +468,13 @@ struct DuelsHubView: View {
                         localPracticeVisit = nil
                         rotatePrivateCallVisit(); rankedHubVisit = nil; onOpenYou()
                     })
+                }
+            }
+            .fullScreenCover(isPresented: Binding(get: { onlineProfile != nil }, set: {
+                if !$0 { onlineProfile = nil }
+            })) {
+                if let profile = onlineProfile, let engine = DuelWordEngine.shared {
+                    CasualDuelView(profile: profile, engine: engine)
                 }
             }
             .fullScreenCover(item: Binding(get: { activeDuelConfig }, set: { value in
@@ -537,6 +548,7 @@ struct DuelsHubView: View {
                 resumeLocalPracticeVisit()
             }
             .onChange(of: settings.activeProfileId) { _, _ in
+                onlineProfile = nil
                 rotatePrivateCallVisit()
                 rotateRankedHubVisit()
             }
@@ -609,7 +621,7 @@ struct DuelsHubView: View {
 
     @MainActor
     private var mayMountLobbyBanner: Bool {
-        isIdleLobby && didLoadChampions && !isLoadingChampions
+        onlineProfile == nil && isIdleLobby && didLoadChampions && !isLoadingChampions
     }
 
     @MainActor

@@ -3,7 +3,6 @@ import FirebaseCore
 import FirebaseAppCheck
 import Security
 
-#if !DEBUG
 private final class JahonAppCheckProviderFactory: NSObject, AppCheckProviderFactory {
     func createProvider(with app: FirebaseApp) -> AppCheckProvider? {
         if #available(iOS 14.0, *) {
@@ -12,7 +11,6 @@ private final class JahonAppCheckProviderFactory: NSObject, AppCheckProviderFact
         return DeviceCheckProvider(app: app)
     }
 }
-#endif
 
 /// Configures FirebaseCore + AppCheck only when an explicit token request
 /// is admitted. Periodic App Check token refresh stays disabled.
@@ -26,7 +24,18 @@ enum FirebaseAppBootstrap {
             guard !configured else { return }
             if FirebaseApp.app() == nil {
                 #if DEBUG
-                AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
+                // Signed phone builds use the same attestation as the release.
+                // An explicit development token still selects Firebase's debug provider.
+                #if targetEnvironment(simulator)
+                let useDebugProvider = true
+                #else
+                let useDebugProvider = ProcessInfo.processInfo.environment["FIRAAppCheckDebugToken"] != nil
+                #endif
+                if useDebugProvider {
+                    AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
+                } else {
+                    AppCheck.setAppCheckProviderFactory(JahonAppCheckProviderFactory())
+                }
                 #else
                 AppCheck.setAppCheckProviderFactory(JahonAppCheckProviderFactory())
                 #endif
@@ -224,7 +233,7 @@ struct StoredFirebaseAccount: Codable, Sendable, Equatable {
     }
 }
 
-/// Keychain persistence for the explicit adult Firebase anonymous credential.
+/// Device-only persistence for explicitly requested Firebase anonymous credentials.
 enum FirebaseKeychainStore {
     private static let service = "tj.tajikdictionary.firebase.auth"
 
