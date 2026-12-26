@@ -1006,28 +1006,6 @@ struct StudyView: View {
         loading = true
     }
 
-    private func readProgress() throws -> (progress: [Int64: StudyStoredProgress], favorites: [Int64: StudyStoredFavorite]) {
-        let read = ModelContext(modelContext.container)
-        read.autosaveEnabled = false
-        var query = FetchDescriptor<FlashcardProgress>()
-        query.fetchLimit = 65_537
-        var favoriteQuery = FetchDescriptor<FavoriteItem>()
-        favoriteQuery.fetchLimit = 65_537
-        let rows = try read.fetch(query), favorites = try read.fetch(favoriteQuery)
-        guard rows.count <= 65_536, favorites.count <= 65_536 else { throw WordGameOwnedWriteError.notAttempted }
-        var copies: [Int64: StudyStoredProgress] = [:]
-        for row in rows {
-            guard row.entryId > 0, copies.updateValue(StudyStoredProgress(row), forKey: row.entryId) == nil
-            else { throw WordGameOwnedWriteError.notAttempted }
-        }
-        var favoriteCopies: [Int64: StudyStoredFavorite] = [:]
-        for row in favorites {
-            guard row.entryId > 0, favoriteCopies.updateValue(StudyStoredFavorite(row), forKey: row.entryId) == nil
-            else { throw WordGameOwnedWriteError.notAttempted }
-        }
-        return (copies, favoriteCopies)
-    }
-
     private func reloadCards(_ requestedGeneration: UUID) async {
         guard !Task.isCancelled, requestedGeneration == generation,
               let originalVisit = visit, let origin = acceptingCurrentMount(), let repository else { return }
@@ -1035,7 +1013,6 @@ struct StudyView: View {
         let repoID = ObjectIdentifier(repository)
         let mode = origin.mode
         let startOffset = settings.hasCompletedPlacement ? max(0, settings.placementBaselineWords) : 0
-        let now = Date.now
         func admitsLoad() -> Bool {
             !Task.isCancelled && generation == requestedGeneration && visit == originalVisit &&
                 selectedDeck == deck && acceptingCurrentMount() == origin &&
@@ -1045,13 +1022,6 @@ struct StudyView: View {
         // Saved rows in this actual route have only legacy numeric identity.
         // No qualified saved mount/writer was supplied. Hold rather than remap.
         if deck == .saved { unavailable = true; return }
-
-        // The fresh context and model references stay inside this synchronous
-        // read helper. Only immutable copies survive the first suspension.
-        guard let stored = try? readProgress(), admitsLoad() else {
-            if admitsLoad() { unavailable = true }
-            return
-        }
 
         let candidates: [WordCardCandidate]
         do {
@@ -1071,19 +1041,42 @@ struct StudyView: View {
             return
         }
         guard admitsLoad() else { return }
+        // Bound the complete candidate response before allocating candidate indices.
+        let maximum: Int = switch deck {
+        case .frequency: 100
+        case .illustrated: 450
+        case .topic: 200
+        case .saved: 0
+        }
+        guard candidates.count <= maximum else {
+            unavailable = true
+            return
+        }
         // Only unambiguous direct current-language candidates are eligible.
         let counts = Dictionary(grouping: candidates, by: \.entryId)
-        let raw: [StudyOwnedDeckCard] = candidates.compactMap { candidate in
+        let vetted: [StudyCard] = candidates.compactMap { candidate in
             guard counts[candidate.entryId]?.count == 1, candidate.language == mode.base,
                   FavoriteEntryFingerprint.isValidID(candidate.entryId),
                   QualifiedFavoriteSnapshotFields.validRequiredText(candidate.headword),
                   QualifiedFavoriteSnapshotFields.validRequiredText(candidate.preview) else { return nil }
             let image = WordImageCatalog.shared.imageKey(for: candidate.language, headword: candidate.headword)
             if deck == .illustrated && image == nil { return nil }
-            let card = StudyCard(entryId: candidate.entryId, language: candidate.language,
+            return StudyCard(entryId: candidate.entryId, language: candidate.language,
                 headword: candidate.headword, preview: candidate.preview, imageKey: image)
-            let preimage = stored.progress[card.entryId]
-            let favorite = stored.favorites[card.entryId]
+        }
+        // The dictionary fetch suspended; recheck the exact visit before reading
+        // only the now-known candidate IDs. A partial/ambiguous read is not absence.
+        guard admitsLoad() else { return }
+        guard let stored = try? StudyClassicCandidateStorage.read(
+            container: modelContext.container, candidateIDs: vetted.map(\.entryId)), admitsLoad() else {
+            if admitsLoad() { unavailable = true }
+            return
+        }
+        let now = Date.now
+        let raw: [StudyOwnedDeckCard] = vetted.compactMap { card in
+            guard let rows = stored.rows(for: card.entryId) else { return nil }
+            let preimage = rows.progress
+            let favorite = rows.favorite
             // Existing legacy stores can only be reviewed as their exact
             // frozen visible row; any conflicting favorite also blocks the ID.
             guard preimage?.evidence.matches(card, now: now) ?? true,
