@@ -696,14 +696,17 @@ enum DiagnosticPlacementEngine {
         private var streak = 0
         init(_ anchor: Int) { target = min(6, max(0, anchor)) }
 
-        mutating func observe(actualBand: Int, answered: Int, correct: Int) {
+        mutating func observe(actualBand: Int, answered: Int, correct: Int, allowRebase: Bool = true) {
+            guard answered > 0 else { previousCorrect = nil; streak = 0; return }
             let actual = min(6, max(0, actualBand))
             if target != actual {
-                // No item remained at the target band. Confirm the actual
-                // offered band instead of carrying a streak across a fallback.
-                target = actual; previousCorrect = nil; streak = 0
+                previousCorrect = nil; streak = 0
+                // A dual-cloze offer is selected by grammar, not vocabulary.
+                // Off-target evidence is scored normally but cannot move the
+                // independent vocabulary route to grammar's selected band.
+                guard allowRebase else { return }
+                target = actual
             }
-            guard answered > 0 else { previousCorrect = nil; streak = 0; return }
             let passed = correct == answered
             streak = previousCorrect == passed ? streak + 1 : 1
             previousCorrect = passed
@@ -810,7 +813,12 @@ enum DiagnosticPlacementEngine {
                                                                responses: [response], skipListening: false)
             if routingVersion == 2 {
                 switch item {
-                case .dualCloze, .morphology:
+                case .dualCloze:
+                    grammarRoute.observe(actualBand: item.band, answered: observation.grammar.answered,
+                                         correct: observation.grammar.correct)
+                    vocabularyRoute.observe(actualBand: item.band, answered: observation.vocabulary.answered,
+                                            correct: observation.vocabulary.correct, allowRebase: false)
+                case .morphology:
                     grammarRoute.observe(actualBand: item.band, answered: observation.grammar.answered,
                                          correct: observation.grammar.correct)
                 case .vocabProbe:

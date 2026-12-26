@@ -108,7 +108,13 @@ final class DiagnosticPlacementEngineTests: XCTestCase {
         let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: .quick, anchor: .advanced)
         for _ in 0..<4 {
             let item = try XCTUnwrap(stepper.nextItem())
-            stepper.submitResponse(item: item, response: response(item, correct: false))
+            let answer: DiagnosticRecordedResponse
+            if case .dualCloze(let x) = item {
+                answer = .init(itemId: x.id, blankInputs: x.blanks.map { $0.role == "grammar" ? "definitely-wrong-grammar" : "" })
+            } else {
+                answer = response(item, correct: false)
+            }
+            stepper.submitResponse(item: item, response: answer)
         }
         let firstVocab = try XCTUnwrap(stepper.nextItem())
         guard case .vocabProbe = firstVocab else { return XCTFail("Vocabulary section not reached") }
@@ -118,6 +124,34 @@ final class DiagnosticPlacementEngineTests: XCTestCase {
         var unknown = stepper.draft
         unknown.routingVersion = 99
         XCTAssertNil(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: unknown))
+    }
+
+    func testDualVocabularyRoutesIndependentlyFromWrongGrammar() throws {
+        let p = try loadPayload()
+        let stepper = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: .quick, anchor: .advanced)
+        for index in 0..<4 {
+            let item = try XCTUnwrap(stepper.nextItem())
+            if index < 2 {
+                XCTAssertEqual(item.band, 4)
+                guard case .dualCloze = item else { return XCTFail("Expected initial dual cloze") }
+                stepper.submitResponse(item: item, response: response(item, correct: false))
+            } else if case .dualCloze(let x) = item {
+                // Real off-target vocabulary evidence must not rebase the
+                // independent C1 vocabulary route to grammar's lower target.
+                XCTAssertLessThan(item.band, 5)
+                stepper.submitResponse(item: item, response: .init(itemId: x.id, blankInputs: x.blanks.map {
+                    $0.role == "grammar" ? "definitely-wrong-grammar" : ($0.accepted.first ?? "")
+                }))
+            } else {
+                if index == 2 { XCTAssertEqual(item.band, 3, "Vocab must not raise grammar") }
+                stepper.submitResponse(item: item, response: response(item, correct: false))
+            }
+        }
+        let firstVocab = try XCTUnwrap(stepper.nextItem())
+        guard case .vocabProbe = firstVocab else { return XCTFail("Vocabulary section not reached") }
+        XCTAssertEqual(firstVocab.band, 5, "Two correct B2 vocab answers independently raise target")
+        let resumed = try XCTUnwrap(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: stepper.draft))
+        XCTAssertEqual(resumed.nextItem()?.id, firstVocab.id)
     }
 
     func testPreviousFirstProbeAnchorDraftKeepsHistoricalSequence() throws {
