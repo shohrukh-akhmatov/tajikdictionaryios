@@ -878,7 +878,7 @@ actor SupabaseSyncClient {
     nonisolated static func parseMatchDict(_ o: [String: Any]?, fallbackId: String = "") -> RemoteDuelMatch? {
         // Do not silently downgrade explicitly versioned rooms to the legacy ID wire.
         // Word V2 admission/projector remains unmounted until verified negotiation.
-        guard let o, o["wp"] == nil, o["wordProtocol"] == nil else { return nil }
+        guard let o, o["wp"] == nil, o["wordProtocol"] == nil, o["word"] == nil else { return nil }
         let rawId = (o["id"] as? String) ?? (o["matchId"] as? String) ?? fallbackId
         let id = rawId.isEmpty ? fallbackId : rawId
         guard !id.isEmpty else { return nil }

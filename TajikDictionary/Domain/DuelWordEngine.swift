@@ -80,8 +80,21 @@ enum DuelWordV2Wire {
     private static func admitted(engine: DuelWordEngine, protocolName: String,
                                  language: String, lexiconVersion: String) -> Bool {
         protocolName == Self.protocolName && language == "en" &&
-            !lexiconVersion.isEmpty && lexiconVersion == engine.lexiconVersion &&
+            asciiIdentifier(lexiconVersion, allowsDot: true) && lexiconVersion.utf8.elementsEqual(engine.lexiconVersion.utf8) &&
             engine.supportsLanguage("en") && engine.wordV2PackageUnambiguous
+    }
+
+    static func asciiIdentifier(_ value: String, allowsDot: Bool) -> Bool {
+        (1...128).contains(value.utf8.count) && value.utf8.allSatisfy {
+            (65...90).contains(Int($0)) || (97...122).contains(Int($0)) ||
+                (48...57).contains(Int($0)) || $0 == 45 || $0 == 95 || $0 == 58 || (allowsDot && $0 == 46)
+        }
+    }
+
+    static func canonicalGeneration(_ value: String) -> Bool {
+        let bytes = Array(value.utf8)
+        guard bytes.count == 36, bytes[14] == 52, [56, 57, 97, 98].contains(Int(bytes[19])) else { return false }
+        return UUID(uuidString: value).map { $0.uuidString.lowercased().utf8.elementsEqual(bytes) } == true
     }
 
     /// Call only with current authenticated room/turn evidence. This helper
@@ -91,21 +104,21 @@ enum DuelWordV2Wire {
                         matchId: String, generation: String, expectedTurnSeq: Int, opId: String,
                         originalCommittedInput: String, requiredLetter: String,
                         usedLemmaIds: Set<Int64>, minLength: Int, topicFilter: String = "",
-                        nextMinLength: Int? = nil) -> [String: Any]? {
+                        revokedFormIds: Set<String>?) -> [String: Any]? {
         guard admitted(engine: engine, protocolName: negotiatedProtocol,
                        language: language, lexiconVersion: lexiconVersion),
-              !matchId.isEmpty, matchId.utf8.count <= 128,
-              let uuid = UUID(uuidString: generation), uuid.uuidString.lowercased() == generation,
-              (0...512).contains(expectedTurnSeq),
-              !opId.isEmpty, opId.utf8.count <= 128,
+              asciiIdentifier(matchId, allowsDot: false), canonicalGeneration(generation),
+              (0...65_536).contains(expectedTurnSeq),
+              asciiIdentifier(opId, allowsDot: true),
               (2...maximumWordBytes).contains(originalCommittedInput.utf8.count),
               originalCommittedInput.utf8.allSatisfy({
                   (65...90).contains(Int($0)) || (97...122).contains(Int($0))
               }),
-              case .accepted(let norm, _, let lemma, _, _, _, _, _) = engine.validateLocalMove(
-                lang: language, rawInput: originalCommittedInput, requiredLetter: requiredLetter,
+              let accepted = engine.validatePinnedWordV2(
+                word: originalCommittedInput.lowercased(), requiredLetter: requiredLetter,
                 usedLemmaIds: usedLemmaIds, minLength: minLength, topicFilter: topicFilter,
-                nextMinLength: nextMinLength),
+                revokedFormIds: revokedFormIds),
+              case .accepted(let norm, _, let lemma, _, _, _, _, _) = accepted,
               lemma > 0, isCanonicalWord(norm)
         else { return nil }
         return [
@@ -123,20 +136,19 @@ enum DuelWordV2Wire {
                                  payload: [String: Any], requiredLetter: String,
                                  claimedNextLetter: String, usedLemmaIds: Set<Int64>,
                                  minLength: Int, topicFilter: String = "",
-                                 nextMinLength: Int? = nil) -> DuelValidationResult? {
+                                 revokedFormIds: Set<String>?) -> DuelValidationResult? {
         guard admitted(engine: engine, protocolName: negotiatedProtocol,
                        language: language, lexiconVersion: lexiconVersion),
               payload["wordProtocol"] as? String == Self.protocolName,
-              ["formId", "lemmaEntryId", "submittedText", "displayWord", "f", "i", "wordId"].allSatisfy({ payload[$0] == nil }),
+              ["formId", "lemmaEntryId", "submittedText", "displayWord", "canonicalWord", "f", "i", "wordId", "form_id", "lemma_entry_id", "submitted_text", "display_word", "canonical_word", "word_id"].allSatisfy({ payload[$0] == nil }),
               let word = payload["word"] as? String, isCanonicalWord(word),
               claimedNextLetter.utf8.count == 1,
               claimedNextLetter.utf8.allSatisfy({ (97...122).contains(Int($0)) })
         else { return nil }
-        let result = engine.validateLocalMove(
-            lang: language, rawInput: word, requiredLetter: requiredLetter,
-            usedLemmaIds: usedLemmaIds, minLength: minLength, topicFilter: topicFilter,
-            nextMinLength: nextMinLength)
-        guard case .accepted(let norm, _, let lemma, let next, _, _, _, _) = result,
+        guard let result = engine.validatePinnedWordV2(
+            word: word, requiredLetter: requiredLetter, usedLemmaIds: usedLemmaIds,
+            minLength: minLength, topicFilter: topicFilter, revokedFormIds: revokedFormIds),
+              case .accepted(let norm, _, let lemma, let next, _, _, _, _) = result,
               norm.utf8.elementsEqual(word.utf8), lemma > 0,
               next.utf8.elementsEqual(claimedNextLetter.utf8) else { return nil }
         return result
@@ -624,6 +636,42 @@ final class DuelWordEngine: @unchecked Sendable {
             }
             return .valid
         }
+    }
+
+    /// Exact online word metadata. Unlike the offline bot, a trusted room
+    /// cannot substitute a fallback next letter. The revocation set must be
+    /// a fresh, externally verified snapshot; absence never means empty.
+    func validatePinnedWordV2(word: String, requiredLetter: String,
+                              usedLemmaIds: Set<Int64>, minLength: Int,
+                              topicFilter: String, revokedFormIds: Set<String>?) -> DuelValidationResult? {
+        guard let revokedFormIds, wordV2PackageUnambiguous, DuelWordV2Wire.isCanonicalWord(word),
+              (2...5).contains(minLength), word.utf8.count >= minLength,
+              requiredLetter.utf8.count == 1,
+              requiredLetter.utf8.allSatisfy({ (97...122).contains(Int($0)) }),
+              word.utf8.first == requiredLetter.utf8.first else { return nil }
+
+        func validNext(_ next: String) -> Bool {
+            next.utf8.count == 1 && next.utf8.allSatisfy { (97...122).contains(Int($0)) }
+        }
+
+        if let entry = wordsByLang["en"]?[word] {
+            guard entry.id > 0, entry.norm.utf8.elementsEqual(word.utf8),
+                  entry.start.utf8.elementsEqual(requiredLetter.utf8), validNext(entry.next),
+                  !usedLemmaIds.contains(entry.id), matchesTopicFilter(entry, filter: topicFilter),
+                  !revokedFormIds.contains("en:w:\(entry.id)") else { return nil }
+            return .accepted(normWord: entry.norm, displayWord: entry.display,
+                lemmaEntryId: entry.id, nextLetter: entry.next, isInflectedForm: false,
+                pos: entry.pos, frequency: entry.frequency, usedFallbackLetter: false)
+        }
+        guard let form = inflectionsByLang["en"]?[word], form.lemmaEntryId > 0,
+              form.form.utf8.elementsEqual(word.utf8), validNext(form.next),
+              let parent = entriesById["en"]?[form.lemmaEntryId], parent.id == form.lemmaEntryId,
+              !usedLemmaIds.contains(parent.id), matchesTopicFilter(parent, filter: topicFilter),
+              !revokedFormIds.contains(form.formId)
+        else { return nil }
+        return .accepted(normWord: form.form, displayWord: form.form,
+            lemmaEntryId: parent.id, nextLetter: form.next, isInflectedForm: true,
+            pos: parent.pos, frequency: parent.frequency, usedFallbackLetter: false)
     }
 
     private func matchesTopicFilter(_ entry: DuelLexiconEntry, filter: String) -> Bool {

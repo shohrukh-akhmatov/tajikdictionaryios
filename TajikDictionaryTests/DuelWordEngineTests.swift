@@ -613,12 +613,12 @@ extension DuelWordEngineTests {
     func testHeldWordV2RequestUsesOnlyCanonicalWord() throws {
         let engine = try loadEngine()
         func request(_ input: String, protocolName: String = DuelWordV2Wire.protocolName,
-                     version: String? = nil, used: Set<Int64> = []) -> [String: Any]? {
+                     version: String? = nil, used: Set<Int64> = [], revoked: Set<String>? = []) -> [String: Any]? {
             DuelWordV2Wire.request(engine: engine, negotiatedProtocol: protocolName,
                 language: "en", lexiconVersion: version ?? engine.lexiconVersion,
                 matchId: "test-match", generation: "b1412f25-938d-4a59-8b85-9472c73acabc",
                 expectedTurnSeq: 0, opId: "operation", originalCommittedInput: input,
-                requiredLetter: "a", usedLemmaIds: used, minLength: 2)
+                requiredLetter: "a", usedLemmaIds: used, minLength: 2, revokedFormIds: revoked)
         }
         let body = try XCTUnwrap(request("Apple"))
         XCTAssertEqual(Set(body.keys), Set(["matchId", "generation", "expectedTurnSeq", "opId",
@@ -634,16 +634,18 @@ extension DuelWordEngineTests {
             return XCTFail("Expected approved apple")
         }
         XCTAssertNil(request("Apple", used: [apple]))
+        XCTAssertNil(request("Apple", revoked: nil))
+        XCTAssertNil(request("Apple", revoked: ["en:w:\(apple)"]))
     }
 
     func testHeldWordV2ProjectionResolvesOnlyApprovedWordsAndCanonicalDuplicateIdentity() throws {
         let engine = try loadEngine()
         func projection(_ payload: [String: Any], used: Set<Int64> = [],
-                        next: String = "s") -> DuelValidationResult? {
+                        next: String = "s", revoked: Set<String>? = []) -> DuelValidationResult? {
             DuelWordV2Wire.verifyProjection(engine: engine, negotiatedProtocol: DuelWordV2Wire.protocolName,
                 language: "en", lexiconVersion: engine.lexiconVersion,
                 payload: payload, requiredLetter: "b", claimedNextLetter: next,
-                usedLemmaIds: used, minLength: 2)
+                usedLemmaIds: used, minLength: 2, revokedFormIds: revoked)
         }
         let payload: [String: Any] = ["wordProtocol": DuelWordV2Wire.protocolName, "word": "books"]
         guard case .accepted(let norm, _, let lemma, _, _, _, _, _)? = projection(payload) else {
@@ -656,12 +658,14 @@ extension DuelWordEngineTests {
         }
         XCTAssertEqual(lemma, base)
         XCTAssertNil(projection(payload, used: [base]))
+        XCTAssertNil(projection(payload, revoked: nil))
+        XCTAssertNil(projection(payload, revoked: [engine.opaqueFormId(lang: "en", normWord: "books", lemmaEntryId: base, isInflectedForm: true)]))
         XCTAssertNil(projection(payload, next: "z"))
         for word in ["Books", "books ", "bоoks", "b00ks", "badunknownwordxyz"] {
             XCTAssertNil(projection(["wordProtocol": DuelWordV2Wire.protocolName, "word": word]))
         }
         XCTAssertNil(projection(["word": "books"]))
-        for key in ["formId", "lemmaEntryId", "submittedText", "displayWord", "f", "i", "wordId"] {
+        for key in ["formId", "lemmaEntryId", "submittedText", "displayWord", "canonicalWord", "f", "i", "wordId", "form_id", "lemma_entry_id", "submitted_text", "display_word", "canonical_word", "word_id"] {
             var mixed = payload
             mixed[key] = NSNull()
             XCTAssertNil(projection(mixed))
@@ -673,6 +677,7 @@ extension DuelWordEngineTests {
         for value in [DuelWordV2Wire.protocolName, "unknown", NSNull()] as [Any] {
             XCTAssertNil(SupabaseSyncClient.parseMatchDict(["id": "legacy", "l": "en", "wp": value]))
             XCTAssertNil(SupabaseSyncClient.parseMatchDict(["id": "legacy", "l": "en", "wordProtocol": value]))
+            XCTAssertNil(SupabaseSyncClient.parseMatchDict(["id": "legacy", "l": "en", "word": value]))
         }
         let legacy = SupabaseSyncClient.parseMatchDict(["id": "legacy", "l": "en", "p1": "a"])!
         let old: [String: Any] = ["s": 1, "i": 17, "p": 1, "f": "en:w:17", "n": "e"]
@@ -697,7 +702,7 @@ extension DuelWordEngineTests {
             negotiatedProtocol: DuelWordV2Wire.protocolName, language: "en", lexiconVersion: "fixture",
             matchId: "match", generation: "b1412f25-938d-4a59-8b85-9472c73acabc",
             expectedTurnSeq: 0, opId: "operation", originalCommittedInput: "apple",
-            requiredLetter: "a", usedLemmaIds: [], minLength: 2))
+            requiredLetter: "a", usedLemmaIds: [], minLength: 2, revokedFormIds: []))
     }
 
     func testHeldWordV2RejectsLocalOnlyNegativeLemma() throws {
@@ -710,7 +715,46 @@ extension DuelWordEngineTests {
             negotiatedProtocol: DuelWordV2Wire.protocolName, language: "en", lexiconVersion: "fixture",
             matchId: "match", generation: "b1412f25-938d-4a59-8b85-9472c73acabc",
             expectedTurnSeq: 0, opId: "operation", originalCommittedInput: "apple",
-            requiredLetter: "a", usedLemmaIds: [], minLength: 2))
+            requiredLetter: "a", usedLemmaIds: [], minLength: 2, revokedFormIds: []))
+    }
+
+    func testHeldWordV2PinsNextWithoutOfflineFallbackAndRequiresExactMetadata() throws {
+        let fixture: [String: Any] = [
+            "lexicon_version": "fixture",
+            "words": ["en": [
+                [1, "apple", "a", "e", 10, "n"] as [Any],
+                [2, "book", "b", "k", 10, "n"] as [Any]
+            ]],
+            "inflections": ["en": [["books", 2, "s"] as [Any]]]
+        ]
+        let engine = try DuelWordEngine(data: JSONSerialization.data(withJSONObject: fixture))
+        let accepted = engine.validatePinnedWordV2(word: "apple", requiredLetter: "a",
+            usedLemmaIds: [], minLength: 2, topicFilter: "", revokedFormIds: [])
+        guard case .accepted(_, _, _, let next, _, _, _, let fallback)? = accepted else {
+            return XCTFail("Expected authoritative exact next letter")
+        }
+        XCTAssertEqual(next, "e")
+        XCTAssertFalse(fallback)
+        let form = engine.validatePinnedWordV2(word: "books", requiredLetter: "b",
+            usedLemmaIds: [], minLength: 2, topicFilter: "", revokedFormIds: ["en:w:2"])
+        XCTAssertNotNil(form, "Exact form revocation must not invent a lemma-wide policy")
+        XCTAssertNil(engine.validatePinnedWordV2(word: "books", requiredLetter: "b",
+            usedLemmaIds: [], minLength: 2, topicFilter: "", revokedFormIds: ["en:i:2:0"]))
+        XCTAssertNil(engine.validatePinnedWordV2(word: "books", requiredLetter: "", usedLemmaIds: [],
+            minLength: 2, topicFilter: "", revokedFormIds: []))
+
+        func request(match: String = "m:1", op: String = "op.1", seq: Int = 0,
+                     generation: String = "b1412f25-938d-4a59-8b85-9472c73acabc") -> [String: Any]? {
+            DuelWordV2Wire.request(engine: engine, negotiatedProtocol: DuelWordV2Wire.protocolName,
+                language: "en", lexiconVersion: "fixture", matchId: match, generation: generation,
+                expectedTurnSeq: seq, opId: op, originalCommittedInput: "Apple", requiredLetter: "a",
+                usedLemmaIds: [], minLength: 2, revokedFormIds: [])
+        }
+        XCTAssertNotNil(request(seq: 65_536))
+        XCTAssertNil(request(seq: 65_537))
+        XCTAssertNil(request(match: "m.1"))
+        XCTAssertNil(request(op: "hello world"))
+        XCTAssertNil(request(generation: "b1412f25-938d-1a59-8b85-9472c73acabc"))
     }
 
 }
