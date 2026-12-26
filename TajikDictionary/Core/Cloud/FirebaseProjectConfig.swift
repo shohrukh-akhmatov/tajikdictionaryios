@@ -160,6 +160,20 @@ struct FirebaseCallableAdmission: Sendable {
             && Self.validUID(binding.uid) && Self.validRefreshToken(refreshToken) && isCurrent()
     }
 
+    /// Read the current synchronous cache only after the latest exact owner
+    /// admission. Recheck after token access; it may itself retire the owner.
+    func currentAppCheckForDispatch() -> String? {
+        guard isAdmitted, let token = appCheckToken?(),
+              !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, isAdmitted else { return nil }
+        return token
+    }
+
+    /// The header selected for this request must still be the current
+    /// cache value when the transport actually sends (and returns).
+    func sameAppCheckForDispatch(_ selected: String) -> Bool {
+        currentAppCheckForDispatch().map { $0.utf8.elementsEqual(selected.utf8) } == true
+    }
+
     static func validUID(_ uid: String) -> Bool {
         !uid.isEmpty && uid.utf8.count <= 128 && uid.utf8.allSatisfy {
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95

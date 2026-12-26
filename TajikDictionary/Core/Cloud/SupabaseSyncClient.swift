@@ -1644,7 +1644,7 @@ actor SupabaseSyncClient {
         guard now >= callableCooldownUntil else { return nil }
         guard !Task.isCancelled, let admission = admission ?? mountedAdmission,
               (!requireOwnerEpoch || !(admission.ownerEpoch ?? "").isEmpty),
-              let appCheck = admission.appCheckToken?(), !appCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              admission.currentAppCheckForDispatch() != nil,
               permitsPrivateCallable(admission: admission),
               let url = FirebaseProjectConfig.approvedCallableURL(base: cachedConfig.functionsBaseUrl, name: name),
               let envelope = try? JSONSerialization.data(withJSONObject: ["data": body]) else { return nil }
@@ -1662,15 +1662,20 @@ actor SupabaseSyncClient {
         guard let receipt = await FirebaseAuthSession.shared.validSession(admission: scoped),
               !Task.isCancelled, admission.isAdmitted, receipt.binding == admission.binding,
               generation == firebaseConfigGeneration, isFirebaseFunctionsActive,
-              FirebaseProjectConfig.approvedCallableURL(base: cachedConfig.functionsBaseUrl, name: name) == url
+              FirebaseProjectConfig.approvedCallableURL(base: cachedConfig.functionsBaseUrl, name: name) == url,
+              let appCheck = scoped.currentAppCheckForDispatch()
         else { return nil }
+        // Token may have expired or rotated during the awaited ID-token
+        // refresh above. Capture only the current synchronous cache here.
         var req = URLRequest(url: url, timeoutInterval: 8)
         req.httpMethod = "POST"
         req.httpBody = envelope
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(receipt.idToken)", forHTTPHeaderField: "Authorization")
         req.setValue(appCheck, forHTTPHeaderField: "X-Firebase-AppCheck")
-        let (maybeData, statusCode) = await FirebaseHTTPTransport.dataWithStatus(for: req, admit: scoped.isCurrent)
+        let (maybeData, statusCode) = await FirebaseHTTPTransport.dataWithStatus(for: req, admit: {
+            scoped.sameAppCheckForDispatch(appCheck)
+        })
         if statusCode == 429 {
             callableCooldownUntil = Date().timeIntervalSince1970 + Self.rateLimitBackoffSeconds
             return nil

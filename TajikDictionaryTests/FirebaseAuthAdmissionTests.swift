@@ -562,4 +562,39 @@ final class FirebaseAuthAdmissionTests: XCTestCase {
             minRemainingSeconds: 120), token)
     }
 
+    private final class AppCheckDispatchFixture: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current = true
+        private var cached: String? = "initial-appcheck"
+        private var retireOnRead = false
+        func isCurrent() -> Bool { lock.withLock { current } }
+        func token() -> String? {
+            lock.withLock {
+                if retireOnRead { current = false }
+                return cached
+            }
+        }
+        func replace(_ token: String?) { lock.withLock { cached = token } }
+        func retireDuringRead() { lock.withLock { retireOnRead = true } }
+    }
+
+    func testAppCheckDispatchReReadsAfterRefreshAndRejectsRetiredOrReplacedHeader() {
+        let f = AppCheckDispatchFixture()
+        let admission = FirebaseCallableAdmission(binding: .init(projectID: FirebaseProjectConfig.approvedProjectID,
+            uid: "fixture-uid", generation: UUID()), refreshToken: "fixture-refresh",
+            isCurrent: { f.isCurrent() }, persistRefreshToken: { _ in true }, appCheckToken: { f.token() })
+        XCTAssertNotNil(admission.currentAppCheckForDispatch())
+        // Simulates rotation during an awaited Firebase ID-token refresh:
+        // the preflight token is deliberately not retained as the header.
+        f.replace("replacement-appcheck")
+        XCTAssertEqual(admission.currentAppCheckForDispatch(), "replacement-appcheck")
+        XCTAssertFalse(admission.sameAppCheckForDispatch("initial-appcheck"))
+        XCTAssertTrue(admission.sameAppCheckForDispatch("replacement-appcheck"))
+        f.replace(nil)
+        XCTAssertFalse(admission.sameAppCheckForDispatch("replacement-appcheck"))
+        f.replace("valid-appcheck")
+        f.retireDuringRead()
+        XCTAssertNil(admission.currentAppCheckForDispatch())
+    }
+
 }
