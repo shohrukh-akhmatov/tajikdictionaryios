@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 enum DuelRejectReason: String, Sendable {
     case invalidScript = "INVALID_SCRIPT"
@@ -133,14 +134,33 @@ enum DuelWordV2Wire {
     /// The caller owns authenticated event/room sequencing and revocation proof.
     static func verifyProjection(engine: DuelWordEngine, negotiatedProtocol: String,
                                  language: String, lexiconVersion: String,
-                                 payload: [String: Any], requiredLetter: String,
-                                 claimedNextLetter: String, usedLemmaIds: Set<Int64>,
+                                 payload: [String: Any], expectedGeneration: String,
+                                 expectedRevision: Int64, expectedSeq: Int, expectedMoverSlot: Int,
+                                 requiredLetter: String, claimedNextLetter: String, usedLemmaIds: Set<Int64>,
                                  minLength: Int, topicFilter: String = "",
                                  revokedFormIds: Set<String>?) -> DuelValidationResult? {
+        func exactInteger(_ value: Any?) -> Int64? {
+            guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+            let v = n.doubleValue
+            guard v.isFinite, v >= 0, v <= 9_007_199_254_740_991,
+                  v.rounded(.towardZero) == v else { return nil }
+            return Int64(v)
+        }
         guard admitted(engine: engine, protocolName: negotiatedProtocol,
                        language: language, lexiconVersion: lexiconVersion),
+              Set(payload.keys) == Set(["g", "r", "n", "p", "s", "op", "ts", "wordProtocol", "word"]),
               payload["wordProtocol"] as? String == Self.protocolName,
-              ["formId", "lemmaEntryId", "submittedText", "displayWord", "canonicalWord", "f", "i", "wordId", "form_id", "lemma_entry_id", "submitted_text", "display_word", "canonical_word", "word_id"].allSatisfy({ payload[$0] == nil }),
+              canonicalGeneration(expectedGeneration),
+              let generation = payload["g"] as? String, generation.utf8.elementsEqual(expectedGeneration.utf8),
+              (1...65_536).contains(expectedSeq), expectedRevision > Int64(expectedSeq),
+              (1...2).contains(expectedMoverSlot),
+              exactInteger(payload["r"]) == expectedRevision,
+              exactInteger(payload["s"]) == Int64(expectedSeq),
+              exactInteger(payload["p"]) == Int64(expectedMoverSlot),
+              let op = payload["op"] as? String, asciiIdentifier(op, allowsDot: true),
+              exactInteger(payload["ts"]) != nil,
+              let projectedNext = payload["n"] as? String,
+              projectedNext.utf8.elementsEqual(claimedNextLetter.utf8),
               let word = payload["word"] as? String, isCanonicalWord(word),
               claimedNextLetter.utf8.count == 1,
               claimedNextLetter.utf8.allSatisfy({ (97...122).contains(Int($0)) })

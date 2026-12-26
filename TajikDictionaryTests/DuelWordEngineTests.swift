@@ -644,10 +644,16 @@ extension DuelWordEngineTests {
                         next: String = "s", revoked: Set<String>? = []) -> DuelValidationResult? {
             DuelWordV2Wire.verifyProjection(engine: engine, negotiatedProtocol: DuelWordV2Wire.protocolName,
                 language: "en", lexiconVersion: engine.lexiconVersion,
-                payload: payload, requiredLetter: "b", claimedNextLetter: next,
+                payload: payload, expectedGeneration: "b1412f25-938d-4a59-8b85-9472c73acabc",
+                expectedRevision: 2, expectedSeq: 1, expectedMoverSlot: 1,
+                requiredLetter: "b", claimedNextLetter: next,
                 usedLemmaIds: used, minLength: 2, revokedFormIds: revoked)
         }
-        let payload: [String: Any] = ["wordProtocol": DuelWordV2Wire.protocolName, "word": "books"]
+        let payload: [String: Any] = [
+            "g": "b1412f25-938d-4a59-8b85-9472c73acabc", "r": 2, "s": 1,
+            "p": 1, "ts": 100, "op": "op", "n": "s",
+            "wordProtocol": DuelWordV2Wire.protocolName, "word": "books"
+        ]
         guard case .accepted(let norm, _, let lemma, _, _, _, _, _)? = projection(payload) else {
             return XCTFail("Expected approved books")
         }
@@ -662,9 +668,16 @@ extension DuelWordEngineTests {
         XCTAssertNil(projection(payload, revoked: [engine.opaqueFormId(lang: "en", normWord: "books", lemmaEntryId: base, isInflectedForm: true)]))
         XCTAssertNil(projection(payload, next: "z"))
         for word in ["Books", "books ", "bоoks", "b00ks", "badunknownwordxyz"] {
-            XCTAssertNil(projection(["wordProtocol": DuelWordV2Wire.protocolName, "word": word]))
+            var bad = payload
+            bad["word"] = word
+            XCTAssertNil(projection(bad))
         }
         XCTAssertNil(projection(["word": "books"]))
+        for (key, value) in [("r", 3 as Any), ("p", 2 as Any), ("s", 1.5 as Any), ("ts", true as Any), ("g", "wrong" as Any), ("op", "bad id" as Any)] {
+            var malformed = payload
+            malformed[key] = value
+            XCTAssertNil(projection(malformed))
+        }
         for key in ["formId", "lemmaEntryId", "submittedText", "displayWord", "canonicalWord", "f", "i", "wordId", "form_id", "lemma_entry_id", "submitted_text", "display_word", "canonical_word", "word_id"] {
             var mixed = payload
             mixed[key] = NSNull()
