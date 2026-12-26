@@ -3,13 +3,24 @@ import SwiftUI
 
 /// Public headword prefill only; no submission or authority is established here.
 enum ContributionLink {
-    static let blankURL = URL(string: "https://jahon.web.app/contributions/")!
+    static func blankURL(appLanguage: AppLanguage) -> URL {
+        // Only the selected public UI locale is included in the HTTP query.
+        // Word and direction are kept in the existing fragment.
+        let code: String
+        switch appLanguage {
+        case .english: code = "en"
+        case .russian: code = "ru"
+        case .tajik: code = "tg"
+        case .uzbek: code = "uz"
+        }
+        return URL(string: "https://jahon.web.app/contributions/?lang=\(code)")!
+    }
     static func admitsPublicRoute(renderedVisit: UUID, currentVisit: UUID,
                                   sameLoad: Bool, sameDetail: Bool, foreground: Bool) -> Bool {
         renderedVisit == currentVisit && sameLoad && sameDetail && foreground
     }
 
-    static func url(word: String, source: String, target: String) -> URL? {
+    static func url(word: String, source: String, target: String, appLanguage: AppLanguage) -> URL? {
         let languages = Set(["en", "ru", "tg", "uz"])
         guard languages.contains(source), languages.contains(target), source != target,
               !word.isEmpty, word.unicodeScalars.count <= 120, word.utf8.count <= 480,
@@ -41,7 +52,7 @@ enum ContributionLink {
         guard !needsLetter else { return nil }
         let safe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         guard let encoded = word.addingPercentEncoding(withAllowedCharacters: safe) else { return nil }
-        return URL(string: "https://jahon.web.app/contributions/#word=\(encoded)&source=\(source)&target=\(target)")
+        return URL(string: "\(blankURL(appLanguage: appLanguage).absoluteString)#word=\(encoded)&source=\(source)&target=\(target)")
     }
 }
 
@@ -1217,8 +1228,10 @@ struct EntryDetailView: View {
                                 settings.mode.translationTarget(for: detail.entry.language) == preferred,
                             foreground: entryDetailVisible && scenePhase == .active
                         ) else { return }
+                        let appLanguage = settings.appLanguage
                         let url = ContributionLink.url(word: detail.entry.headword,
-                            source: detail.entry.language.rawValue, target: preferred.rawValue) ?? ContributionLink.blankURL
+                            source: detail.entry.language.rawValue, target: preferred.rawValue, appLanguage: appLanguage)
+                            ?? ContributionLink.blankURL(appLanguage: appLanguage)
                         contributionUnavailable = false
                         let visit = contributionVisitID
                         let route = routeVisitID
