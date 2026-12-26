@@ -25939,6 +25939,122 @@
         }
       }
     },
+    "Words with shared translations" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Words with shared translations"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слова с общими переводами"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Калимаҳо бо тарҷумаҳои муштарак"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umumiy tarjimaga ega soʻzlar"
+          }
+        }
+      }
+    },
+    "Similar spellings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Similar spellings"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Похожие по написанию слова"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Калимаҳои монанд аз рӯи имло"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yozilishi oʻxshash soʻzlar"
+          }
+        }
+      }
+    },
+    "Possible word family" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Possible word family"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Возможно однокоренные слова"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Калимаҳои эҳтимолан ҳамреша"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ehtimoliy oʻzakdosh soʻzlar"
+          }
+        }
+      }
+    },
+    "General translation hints (not aligned to individual meanings)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "General translation hints (not aligned to individual meanings)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Общие подсказки перевода (без привязки к отдельным значениям)"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тарҷумаҳои умумӣ (ба маъноҳои алоҳида нисбат дода нашудаанд)"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umumiy tarjima izohlari (alohida maʼnolarga bogʻlanmagan)"
+          }
+        }
+      }
+    },
     "Related words" : {
       "extractionState" : "manual",
       "localizations" : {
