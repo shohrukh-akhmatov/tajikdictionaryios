@@ -1334,6 +1334,9 @@ struct WordGameView: View {
     @ViewBuilder
     private func activeGameView(item: GameRoundItem) -> some View {
         let renderedAuthority = delayedRoundAuthority
+        let typingAnchorID = "wordgame-typing-anchor"
+        let typingActive = item.challengeKind != .multipleChoice && !cardPhase.isFinished
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 14) {
                 VStack(spacing: 6) {
@@ -1426,10 +1429,23 @@ struct WordGameView: View {
                 }
 
                 challengeArea(item: item, renderedAuthority: renderedAuthority)
+                Color.clear
+                    .frame(height: 1)
+                    .id(typingAnchorID)
             }
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
+        .scrollAnchorOnKeyboard(proxy: proxy, id: typingAnchorID, isActive: typingActive)
+        .onChange(of: answerFocused) { _, focused in
+            guard focused, typingActive else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo(typingAnchorID, anchor: .bottom)
+                }
+            }
+        }
+        }
     }
 
     @ViewBuilder
@@ -3081,6 +3097,8 @@ struct WordGameView: View {
 
     @ViewBuilder
     private func localPracticeView(_ practice: WordGameLocalPracticeState) -> some View {
+        let localTypingAnchorID = "wordgame-local-typing-anchor"
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Label(AppLanguage.localized("Practice only — progress not saved"), systemImage: "exclamationmark.circle")
@@ -3141,7 +3159,13 @@ struct WordGameView: View {
                                     localPracticeAnswer = value
                                 }), isEnabled: localPracticeRouteCurrent && localPractice?.step == step,
                                 returnKeyType: .done, capitalization: .sentences, dismissOnReturn: true,
-                                allowEmptyReturn: true)
+                                allowEmptyReturn: true, onEditingBegan: {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                        withAnimation(.easeOut(duration: 0.22)) {
+                                            proxy.scrollTo(localTypingAnchorID, anchor: .bottom)
+                                        }
+                                    }
+                                })
                                 .id(step)
                                 .frame(minHeight: 44)
                             if !WordGameTypingAdmission.fits(localPracticeAnswer) {
@@ -3184,10 +3208,15 @@ struct WordGameView: View {
                     .buttonStyle(.adaptiveBorderedProminent)
                     .frame(minHeight: 44)
                 }
+                Color.clear
+                    .frame(height: 1)
+                    .id(localTypingAnchorID)
             }
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
+        .scrollAnchorOnKeyboard(proxy: proxy, id: localTypingAnchorID, isActive: practice.current != nil && practice.feedback == nil)
+        }
     }
 
     private func resetCardInputs() {

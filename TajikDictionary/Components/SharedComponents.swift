@@ -292,6 +292,34 @@ extension View {
             .onTapGesture { KeyboardDismisser.dismiss() }
             .scrollDismissesKeyboard(.immediately)
     }
+
+    func scrollAnchorOnKeyboard<ID: Hashable>(
+        proxy: ScrollViewProxy,
+        id: ID,
+        isActive: Bool,
+        anchor: UnitPoint = .bottom
+    ) -> some View {
+        self
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                guard isActive else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        proxy.scrollTo(id, anchor: anchor)
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+                guard isActive,
+                      let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+                      frame.height > 0,
+                      frame.minY < UIScreen.main.bounds.height else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        proxy.scrollTo(id, anchor: anchor)
+                    }
+                }
+            }
+    }
 }
 
 struct TajikLettersBar: View {
@@ -773,6 +801,7 @@ struct NoSuggestionsTextField: UIViewRepresentable {
     var accessibilityName: String? = nil
     var dismissOnReturn: Bool = false
     var allowEmptyReturn: Bool = false
+    var onEditingBegan: (() -> Void)? = nil
     var onSubmit: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -919,6 +948,7 @@ struct NoSuggestionsTextField: UIViewRepresentable {
         func textFieldDidBeginEditing(_ textField: UITextField) {
             guard mounted, !updating, parent.isEnabled else { return }
             if parent.focus?.wrappedValue == false { parent.focus?.wrappedValue = true }
+            parent.onEditingBegan?()
         }
 
         func textFieldDidEndEditing(_ textField: UITextField) {

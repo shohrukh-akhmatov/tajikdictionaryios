@@ -628,6 +628,15 @@ struct GrammarExercisePlayerView: View {
             return session.instruction
         }()
 
+        let inputAnchorID = "grammar-input-anchor"
+        let hasTypingInput: Bool = {
+            switch item.type {
+            case .gapFill, .errorCorrection, .transform, .freeWrite: return true
+            default: return false
+            }
+        }()
+
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -843,8 +852,22 @@ struct GrammarExercisePlayerView: View {
                     }
                     .padding(16)
                 }
+                Color.clear
+                    .frame(height: 1)
+                    .id(inputAnchorID)
             }
             .padding(16)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollAnchorOnKeyboard(proxy: proxy, id: inputAnchorID, isActive: hasTypingInput && lastGrade == nil)
+        .onChange(of: focusedBlankIndex) { _, focused in
+            guard focused != nil, hasTypingInput, lastGrade == nil else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo(inputAnchorID, anchor: .bottom)
+                }
+            }
+        }
         }
     }
 

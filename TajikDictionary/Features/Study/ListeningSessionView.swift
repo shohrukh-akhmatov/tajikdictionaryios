@@ -383,12 +383,13 @@ struct ListeningSessionView: View {
         let renderedDraft = renderedInput.flatMap {
             ListeningQuizDraft.capture(input: $0, answer: typedAnswer, tileIndices: selectedTileIndices)
         }
+        let quizAnchorID = "listening-session-input-anchor"
 
+        ScrollViewReader { proxy in
+        ScrollView {
         VStack(spacing: 20) {
             ProgressView(value: Double(currentIndex + 1), total: Double(max(1, cards.count)))
                 .tint(AppTheme.accent)
-
-            Spacer()
 
             AppCard(cornerRadius: 24) {
                 VStack(spacing: 16) {
@@ -493,7 +494,14 @@ struct ListeningSessionView: View {
                                         }
                                     ), isEnabled: !isSubmitted, returnKeyType: .done,
                                        font: .preferredFont(forTextStyle: .title3),
-                                       textAlignment: .center, dismissOnReturn: true, allowEmptyReturn: true)
+                                       textAlignment: .center, dismissOnReturn: true, allowEmptyReturn: true,
+                                       onEditingBegan: {
+                                           DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                               withAnimation(.easeOut(duration: 0.22)) {
+                                                   proxy.scrollTo(quizAnchorID, anchor: .bottom)
+                                               }
+                                           }
+                                       })
                                         .id(renderedInput?.generation)
                                         .frame(maxWidth: 130)
                                         .disabled(isSubmitted)
@@ -547,7 +555,14 @@ struct ListeningSessionView: View {
                             }
                         ), isEnabled: !isSubmitted, returnKeyType: .done,
                            font: .preferredFont(forTextStyle: .title3),
-                           textAlignment: .center, dismissOnReturn: true, allowEmptyReturn: true)
+                           textAlignment: .center, dismissOnReturn: true, allowEmptyReturn: true,
+                           onEditingBegan: {
+                               DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                   withAnimation(.easeOut(duration: 0.22)) {
+                                       proxy.scrollTo(quizAnchorID, anchor: .bottom)
+                                   }
+                               }
+                           })
                             .id(renderedInput?.generation)
                             .disabled(isSubmitted)
                         SpecialCharKeyboardBar(targetLanguage: card.language) { tok in
@@ -570,8 +585,6 @@ struct ListeningSessionView: View {
                 .frame(maxWidth: .infinity)
                 .padding(20)
             }
-
-            Spacer()
 
             if isSubmitted {
                 VStack(spacing: 8) {
@@ -643,6 +656,14 @@ struct ListeningSessionView: View {
                               typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            Color.clear
+                .frame(height: 1)
+                .id(quizAnchorID)
+        }
+        .padding(.bottom, 16)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollAnchorOnKeyboard(proxy: proxy, id: quizAnchorID, isActive: !usesTiles && !isSubmitted)
         }
 
     }

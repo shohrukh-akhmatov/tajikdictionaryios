@@ -29,6 +29,9 @@ struct ListeningQuizView: View {
     }
 
     var body: some View {
+        let quizAnchorID = "listening-quiz-input-anchor"
+        ScrollViewReader { proxy in
+        ScrollView {
         VStack(spacing: 20) {
             HStack(spacing: 24) {
                 Button {
@@ -106,7 +109,14 @@ struct ListeningQuizView: View {
 
                     NoSuggestionsTextField(placeholder: "____", text: $answer,
                                            isEnabled: !isSubmitted, returnKeyType: .done,
-                                           dismissOnReturn: true, allowEmptyReturn: true)
+                                           dismissOnReturn: true, allowEmptyReturn: true,
+                                           onEditingBegan: {
+                                               DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                                   withAnimation(.easeOut(duration: 0.22)) {
+                                                       proxy.scrollTo(quizAnchorID, anchor: .bottom)
+                                                   }
+                                               }
+                                           })
                         .id(item.id)
                         .frame(maxWidth: 140)
                         .disabled(isSubmitted)
@@ -150,8 +160,6 @@ struct ListeningQuizView: View {
                 .background(Color.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
             }
 
-            Spacer()
-
             if isSubmitted {
                 VStack(spacing: 8) {
                     HStack {
@@ -187,8 +195,15 @@ struct ListeningQuizView: View {
                 .controlSize(.large)
                 .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            Color.clear
+                .frame(height: 1)
+                .id(quizAnchorID)
         }
         .padding()
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .scrollAnchorOnKeyboard(proxy: proxy, id: quizAnchorID, isActive: !useWordTiles && !isSubmitted)
+        }
         .onDisappear {
             audioPlayer.stop()
         }

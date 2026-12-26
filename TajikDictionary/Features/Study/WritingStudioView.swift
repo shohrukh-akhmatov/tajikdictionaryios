@@ -332,6 +332,7 @@ struct WritingStudioView: View {
     private var visit: UUID? { visitLifecycle.visit }
     @State private var revision = UUID()
     @State private var allowanceDate = Date.now
+    @FocusState private var editorFocused: Bool
 
     private var currentOwner: WritingStudioOwner? {
         WritingStudioOwner.verified(mountedOrigin, context: modelContext, settings: settings)
@@ -586,7 +587,9 @@ struct WritingStudioView: View {
         // projections are unavailable while it exceeds the local ceiling.
         let boundedDraft = WritingStudioFeedbackAdmission.fitsDraftLimit(userText) ? userText : nil
         let renderedTimer = timer
+        let editorAnchorID = "writing-editor-anchor"
         return NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if frozenDue.count >= 2 {
@@ -687,6 +690,7 @@ struct WritingStudioView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         TextEditor(text: draftBinding(renderedVisit))
+                            .focused($editorFocused)
                             .frame(minHeight: 160)
                             .padding(8)
                             .background(AppTheme.card, in: RoundedRectangle(cornerRadius: 12))
@@ -711,6 +715,7 @@ struct WritingStudioView: View {
                             }
                         }
                     }
+                    .id(editorAnchorID)
 
                     let remainingFeedback = settings.remaining(.writingFeedback, now: allowanceDate)
                     let allowanceUnavailable = settings.allowanceStorageUnavailable(.writingFeedback, now: allowanceDate)
@@ -783,6 +788,17 @@ struct WritingStudioView: View {
                     }
                 }
                 .padding()
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .scrollAnchorOnKeyboard(proxy: proxy, id: editorAnchorID, isActive: editorFocused)
+            .onChange(of: editorFocused) { _, focused in
+                guard focused else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        proxy.scrollTo(editorAnchorID, anchor: .bottom)
+                    }
+                }
+            }
             }
             .background(AppTheme.background)
             .navigationTitle("Writing Studio")

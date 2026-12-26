@@ -421,6 +421,8 @@ struct PlacementTestView: View {
 
     @ViewBuilder
     private func itemView(_ item: DiagnosticItemKind, origin: ItemOrigin) -> some View {
+        let inputAnchorID = "placement-input-anchor"
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 16) {
                 if writeFailed {
@@ -476,10 +478,31 @@ struct PlacementTestView: View {
                     .disabled(!inputWithinBudget(for: item))
                     .padding(.top)
                 }
+                Color.clear
+                    .frame(height: 1)
+                    .id(inputAnchorID)
             }
             .padding()
         }
         .scrollDismissesKeyboard(.interactively)
+        .scrollAnchorOnKeyboard(proxy: proxy, id: inputAnchorID, isActive: checkedOutcome == nil)
+        .onChange(of: answerFocused) { _, focused in
+            guard focused, checkedOutcome == nil else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo(inputAnchorID, anchor: .bottom)
+                }
+            }
+        }
+        .onChange(of: focusedBlank) { _, _ in
+            guard answerFocused, checkedOutcome == nil else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    proxy.scrollTo(inputAnchorID, anchor: .bottom)
+                }
+            }
+        }
+        }
     }
 
     private func dualClozeView(_ data: DiagnosticDualClozeItem, origin: ItemOrigin) -> some View {

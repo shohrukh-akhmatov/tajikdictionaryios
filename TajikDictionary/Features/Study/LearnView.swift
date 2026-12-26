@@ -873,12 +873,20 @@ private struct LearnContent: View {
             }
             .sheet(isPresented: $showSentenceCheck) {
                 NavigationStack {
-                    ScrollView { SentenceCheckView().padding() }
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { showSentenceCheck = false }
-                            }
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            SentenceCheckView()
+                                .padding()
+                                .id("sentence-check-anchor")
                         }
+                        .scrollDismissesKeyboard(.interactively)
+                        .scrollAnchorOnKeyboard(proxy: proxy, id: "sentence-check-anchor", isActive: true)
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showSentenceCheck = false }
+                        }
+                    }
                 }
             }
             .fullScreenCover(isPresented: $showWritingStudio) {
