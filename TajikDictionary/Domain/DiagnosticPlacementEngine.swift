@@ -282,6 +282,8 @@ struct PracticeDraft: Codable {
     // Missing means the historical adaptive order, including anchor-only
     // first-probe drafts. New directional routing is explicitly versioned.
     var routingVersion: Int? = nil
+    // Only a validated v3 Quick prefix can be credited in a Full draft.
+    var quickPrefixCount: Int? = nil
 }
 
 struct PracticeState: Codable {
@@ -724,6 +726,7 @@ enum DiagnosticPlacementEngine {
         let mode: DiagnosticMode
         private let anchor: DiagnosticAnchor?
         private let routingVersion: Int?
+        private let quickPrefixCount: Int?
         private var grammarRoute: DirectionalBand
         private var vocabularyRoute: DirectionalBand
         private var answeredIds = Set<String>()
@@ -747,12 +750,18 @@ enum DiagnosticPlacementEngine {
             return responses.count == totalTargetItems
         }
 
-        init(payload: DiagnosticPayload, mode: DiagnosticMode, anchor: DiagnosticAnchor? = .basics,
-             routingVersion: Int? = 3) {
+        convenience init(payload: DiagnosticPayload, mode: DiagnosticMode, anchor: DiagnosticAnchor? = .basics,
+                         routingVersion: Int? = 3) {
+            self.init(payload: payload, mode: mode, anchor: anchor, routingVersion: routingVersion, quickPrefixCount: nil)
+        }
+
+        private init(payload: DiagnosticPayload, mode: DiagnosticMode, anchor: DiagnosticAnchor?,
+                     routingVersion: Int?, quickPrefixCount: Int?) {
             self.payload = payload
             self.mode = mode
             self.anchor = anchor
             self.routingVersion = routingVersion
+            self.quickPrefixCount = quickPrefixCount
             grammarRoute = DirectionalBand((anchor ?? .basics).startBand)
             vocabularyRoute = DirectionalBand((anchor ?? .basics).startBand)
         }
@@ -761,7 +770,16 @@ enum DiagnosticPlacementEngine {
             guard payload.fingerprint == draft.fingerprint,
                   DiagnosticPlacementInputBudget.admits(draft),
                   draft.routingVersion == nil || draft.routingVersion == 1 || draft.routingVersion == 2 || draft.routingVersion == 3 else { return nil }
-            self.init(payload: payload, mode: draft.mode, anchor: draft.anchor, routingVersion: draft.routingVersion)
+            if let prefix = draft.quickPrefixCount {
+                guard draft.mode == .full, draft.routingVersion == 3, prefix == 9,
+                      draft.responses.count >= prefix else { return nil }
+                let quickDraft = PracticeDraft(fingerprint: draft.fingerprint, mode: .quick,
+                    responses: Array(draft.responses.prefix(prefix)), anchor: draft.anchor, routingVersion: 3)
+                guard let quick = AdaptiveStepper(payload: payload, draft: quickDraft),
+                      quick.canFinish(skipListening: false) else { return nil }
+            }
+            self.init(payload: payload, mode: draft.mode, anchor: draft.anchor,
+                      routingVersion: draft.routingVersion, quickPrefixCount: draft.quickPrefixCount)
             for response in draft.responses {
                 guard let item = nextItem(), item.id == response.itemId else { return nil }
                 let previousCount = responses.count
@@ -772,7 +790,35 @@ enum DiagnosticPlacementEngine {
 
         var draft: PracticeDraft {
             PracticeDraft(fingerprint: payload.fingerprint, mode: mode, responses: responses, anchor: anchor,
-                          routingVersion: routingVersion)
+                          routingVersion: routingVersion, quickPrefixCount: quickPrefixCount)
+        }
+
+        /// Only a complete v3 Quick session with its exact freshly saved
+        /// report can supply a continuation prefix. Old aggregate reports
+        /// cannot invent item identity or learning evidence.
+        var canContinueQuick: Bool {
+            mode == .quick && routingVersion == 3 && quickPrefixCount == nil &&
+                canFinish(skipListening: false)
+        }
+
+        func continuation(matching report: DiagnosticReport) -> AdaptiveStepper? {
+            guard canContinueQuick,
+                  DiagnosticPlacementEngine.evaluate(payload: payload, mode: .quick,
+                      responses: responses, skipListening: false) == report else { return nil }
+            let fullDraft = PracticeDraft(fingerprint: payload.fingerprint, mode: .full,
+                responses: responses, anchor: anchor, routingVersion: 3, quickPrefixCount: responses.count)
+            return AdaptiveStepper(payload: payload, draft: fullDraft)
+        }
+
+        private func grammarOrdinal(at step: Int) -> Int? {
+            if quickPrefixCount == 9 {
+                if step < 4 { return step }
+                // Quick already offered 5 vocabulary probes, then finish
+                // remaining grammar before the remaining vocabulary block.
+                if step >= 9 && step < 17 { return step - 5 }
+                return nil
+            }
+            return step < vocabularyStart ? step : nil
         }
 
         func skipListening() {
@@ -784,23 +830,24 @@ enum DiagnosticPlacementEngine {
         func nextItem() -> DiagnosticItemKind? {
             let step = responses.count
             guard step < totalTargetItems, !listeningSkipped else { return nil }
+            let grammarOrdinal = grammarOrdinal(at: step)
             let pool: [DiagnosticItemKind]
             if step >= listeningStart {
                 pool = payload.listeningItems.map(DiagnosticItemKind.listening)
-            } else if step >= vocabularyStart {
+            } else if grammarOrdinal == nil {
                 pool = payload.examVocabProbes.map(DiagnosticItemKind.vocabProbe)
-            } else if step % 3 == 2 {
+            } else if grammarOrdinal.map({ $0 % 3 == 2 }) == true {
                 pool = payload.morphologyItems.map(DiagnosticItemKind.morphology)
             } else {
                 pool = payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
             }
             let available = pool.filter { !answeredIds.contains($0.id) }
             if isDirectional, step < listeningStart {
-                if step < vocabularyStart {
+                if let grammarOrdinal {
                     // Preserve the planned grammar type first, then use another
                     // unused grammar item at the same band rather than force
                     // a band change just because the preferred type is sparse.
-                    let alternate = step % 3 == 2
+                    let alternate = grammarOrdinal % 3 == 2
                         ? payload.dualClozeItems.map(DiagnosticItemKind.dualCloze)
                         : payload.morphologyItems.map(DiagnosticItemKind.morphology)
                     let combined = available + alternate.filter { !answeredIds.contains($0.id) }

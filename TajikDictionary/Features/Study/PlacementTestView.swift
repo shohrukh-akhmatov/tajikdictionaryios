@@ -909,6 +909,24 @@ struct PlacementTestView: View {
                     reportCard(title: AppLanguage.localized("Listening"), value: r.localizedListeningGuidance, icon: "headphones")
                 }
 
+                if writeFailed {
+                    Text(AppLanguage.localized("Could not save this practice"))
+                        .foregroundStyle(.secondary)
+                }
+
+                if let attempt, stepper?.canContinueQuick == true {
+                    Button {
+                        continueQuickReport(r, owner: owner, attempt: attempt, receipt: receipt)
+                    } label: {
+                        Text(AppLanguage.localized("Continue to full practice check"))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.adaptiveBorderedProminent)
+                    Text(AppLanguage.localized("Your answers so far are saved."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Button("Done") {
                     guard ownsReport(r, owner: owner, attempt: attempt, receipt: receipt) else { return }
                     resetMountedState()
@@ -935,6 +953,29 @@ struct PlacementTestView: View {
             }
             .padding()
         }
+    }
+
+    private func continueQuickReport(_ result: DiagnosticReport, owner: SettingsStore.PracticeCheckOrigin,
+                                     attempt: UUID, receipt: UUID) {
+        guard ownsReport(result, owner: owner, attempt: attempt, receipt: receipt),
+              let quick = stepper else { return }
+        // Existing attempt ownership + raw preimage fence protect the same
+        // confirmed report; keep it until the Full report is acknowledged.
+        guard let continued = settings.savePracticeContinuation(from: quick, expectedReport: result,
+                  owningContext: modelContext, mountedOrigin: savedWordOrigin, origin: owner, attempt: attempt),
+              owns(owner: owner, attempt: attempt) else {
+            if owns(owner: owner, attempt: attempt) { writeFailed = true }
+            return
+        }
+        advanceTask?.cancel()
+        itemReceipt = UUID()
+        report = nil
+        reportAttemptID = nil
+        stepper = continued
+        finishNeedsRetry = false
+        listeningSkipped = false
+        writeFailed = false
+        advanceToNext(owner: owner, attempt: attempt)
     }
 
     private func ownsReport(_ result: DiagnosticReport, owner: SettingsStore.PracticeCheckOrigin,

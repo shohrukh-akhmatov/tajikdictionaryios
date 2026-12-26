@@ -28,6 +28,49 @@ final class PracticeCheckOwnershipTests: XCTestCase {
     }
 
     @MainActor
+    func testQuickContinuationPreservesReportAcrossDenialAndRejectsDuplicateOrStaleAttempt() throws {
+        try withFixture { settings, defaults in
+            let payload = try DiagnosticLoader.loadBundled()
+            let quick = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: .quick)
+            while let item = quick.nextItem() {
+                quick.submitResponse(item: item, response: .init(itemId: item.id))
+            }
+            let report = DiagnosticPlacementEngine.evaluate(payload: payload, mode: .quick,
+                responses: quick.recordedResponses(), skipListening: false)
+            let ctx = try settings.modelContainer(for: settings.activeProfileId).mainContext
+            let mounted = fixtureOrigin(settings, ctx)
+            let owner = try XCTUnwrap(settings.capturePracticeCheckOrigin(owningContext: ctx, mountedOrigin: mounted))
+            let attempt = try XCTUnwrap(settings.beginPracticeCheck(owningContext: ctx, mountedOrigin: mounted, origin: owner))
+            XCTAssertTrue(settings.savePractice(.init(report: report), owningContext: ctx,
+                mountedOrigin: mounted, origin: owner, attempt: attempt))
+            defaults.withholdPracticeWrite = true
+            XCTAssertNil(settings.savePracticeContinuation(from: quick, expectedReport: report,
+                owningContext: ctx, mountedOrigin: mounted, origin: owner, attempt: attempt))
+            XCTAssertNil(settings.practiceState.draft)
+            XCTAssertEqual(settings.practiceState.report, report)
+            defaults.withholdPracticeWrite = false
+            let before = defaults.practiceWriteAttempts
+            XCTAssertNil(settings.savePracticeContinuation(from: quick, expectedReport: .init(listeningSkipped: true),
+                owningContext: ctx, mountedOrigin: mounted, origin: owner, attempt: attempt))
+            XCTAssertEqual(defaults.practiceWriteAttempts, before)
+            let next = try XCTUnwrap(settings.savePracticeContinuation(from: quick, expectedReport: report,
+                owningContext: ctx, mountedOrigin: mounted, origin: owner, attempt: attempt))
+            XCTAssertEqual(next.draft.quickPrefixCount, 9)
+            XCTAssertEqual(settings.practiceState.draft?.responses, quick.recordedResponses())
+            XCTAssertEqual(settings.practiceState.report, report)
+            let writes = defaults.practiceWriteAttempts
+            XCTAssertNil(settings.savePracticeContinuation(from: quick, expectedReport: report,
+                owningContext: ctx, mountedOrigin: mounted, origin: owner, attempt: attempt))
+            XCTAssertEqual(defaults.practiceWriteAttempts, writes)
+            let replacement = try XCTUnwrap(settings.beginPracticeCheck(owningContext: ctx, mountedOrigin: mounted, origin: owner))
+            XCTAssertNotEqual(replacement, attempt)
+            XCTAssertNil(settings.savePracticeContinuation(from: quick, expectedReport: report,
+                owningContext: ctx, mountedOrigin: mounted, origin: owner, attempt: attempt))
+            XCTAssertEqual(defaults.practiceWriteAttempts, writes)
+        }
+    }
+
+    @MainActor
     func testLaterAttemptAndReplacedContainerRejectOldCallbacks() throws {
         try withFixture { settings, _ in
             let activeID = settings.activeProfileId

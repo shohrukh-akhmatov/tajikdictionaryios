@@ -240,6 +240,51 @@ final class DiagnosticPlacementEngineTests: XCTestCase {
         XCTAssertNil(stepper.nextItem())
     }
 
+    func testQuickToFullVersion3RetainsExactPrefixAndCompletesOnlyRemainingQuotas() throws {
+        let p = try loadPayload()
+        for anchor in DiagnosticAnchor.allCases {
+            for blank in [true, false] {
+                let quick = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: .quick, anchor: anchor)
+                while let item = quick.nextItem() {
+                    quick.submitResponse(item: item, response: blank ? .init(itemId: item.id) : response(item, correct: true))
+                }
+                let original = quick.recordedResponses()
+                let report = DiagnosticPlacementEngine.evaluate(payload: p, mode: .quick, responses: original, skipListening: false)
+                XCTAssertNil(quick.continuation(matching: .init(listeningSkipped: true)))
+                let full = try XCTUnwrap(quick.continuation(matching: report))
+                XCTAssertEqual(full.recordedResponses(), original)
+                XCTAssertEqual(full.draft.quickPrefixCount, 9)
+                XCTAssertEqual(full.draft.anchor, anchor)
+                var ids = Set(original.map(\.itemId))
+                var grammar = 0, vocab = 0, listening = 0
+                while let item = full.nextItem() {
+                    XCTAssertTrue(ids.insert(item.id).inserted)
+                    switch item {
+                    case .dualCloze, .morphology: grammar += 1
+                    case .vocabProbe: vocab += 1
+                    case .listening: listening += 1
+                    }
+                    full.submitResponse(item: item, response: blank ? .init(itemId: item.id) : response(item, correct: false))
+                    let resumed = try XCTUnwrap(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: full.draft))
+                    XCTAssertEqual(resumed.nextItem()?.id, full.nextItem()?.id)
+                }
+                XCTAssertEqual(grammar, 8)
+                XCTAssertEqual(vocab, 5)
+                XCTAssertEqual(listening, 6)
+                XCTAssertEqual(ids.count, 28)
+                XCTAssertTrue(full.canFinish(skipListening: false))
+                XCTAssertEqual(Array(full.recordedResponses().prefix(9)), original)
+                XCTAssertNil(full.continuation(matching: report))
+                var forged = full.draft
+                forged.quickPrefixCount = 8
+                XCTAssertNil(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: forged))
+                var wrongOrder = full.draft
+                wrongOrder.responses.swapAt(0, 4)
+                XCTAssertNil(DiagnosticPlacementEngine.AdaptiveStepper(payload: p, draft: wrongOrder))
+            }
+        }
+    }
+
     func testPreviousFirstProbeAnchorDraftKeepsHistoricalSequence() throws {
         let p = try loadPayload()
         let legacy = DiagnosticPlacementEngine.AdaptiveStepper(payload: p, mode: .quick, anchor: .advanced, routingVersion: nil)

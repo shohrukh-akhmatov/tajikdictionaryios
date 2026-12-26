@@ -1507,6 +1507,25 @@ final class SettingsStore {
             && currentPracticeCheckState(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: origin) != nil
     }
 
+    /// Continue only a confirmed Quick report on its still-current attempt.
+    /// No duplicate activation or stale report can replace an existing draft.
+    @MainActor
+    func savePracticeContinuation(from quick: DiagnosticPlacementEngine.AdaptiveStepper,
+                                  expectedReport: DiagnosticReport, owningContext: ModelContext,
+                                  mountedOrigin: SavedWordProfileOrigin?, origin: PracticeCheckOrigin,
+                                  attempt: UUID) -> DiagnosticPlacementEngine.AdaptiveStepper? {
+        guard ownsPracticeCheck(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: origin, attempt: attempt),
+              let saved = currentPracticeCheckState(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: origin),
+              saved.draft == nil, saved.report == expectedReport,
+              let continued = quick.continuation(matching: expectedReport),
+              DiagnosticPlacementInputBudget.admits(continued.draft),
+              savePractice(PracticeState(draft: continued.draft, report: expectedReport),
+                           owningContext: owningContext, mountedOrigin: mountedOrigin, origin: origin, attempt: attempt),
+              ownsPracticeCheck(owningContext: owningContext, mountedOrigin: mountedOrigin, origin: origin, attempt: attempt)
+        else { return nil }
+        return continued
+    }
+
     @MainActor
     func savePractice(_ state: PracticeState, owningContext: ModelContext, mountedOrigin: SavedWordProfileOrigin?,
                       origin: PracticeCheckOrigin, attempt: UUID) -> Bool {
