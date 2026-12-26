@@ -1,6 +1,93 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Time per player" : {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time per player"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Время на игрока"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вақт барои ҳар бозигар"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Har bir o‘yinchi vaqti"
+          }
+        }
+      }
+    },
+    "vs %@ · %ds/player · %@" : {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "vs %@ · %ds/player · %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "против %@ · %d с/игрок · %@"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "бар зидди %@ · %d сония/бозигар · %@"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bilan · %d soniya/o‘yinchi · %@"
+          }
+        }
+      }
+    },
+    "WORD-CHAIN DUEL · %dS EACH" : {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WORD-CHAIN DUEL · %dS EACH"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ЦЕПОЧКА СЛОВ · %d С КАЖДОМУ"
+          }
+        },
+        "tg": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ЗАНҶИРИ КАЛИМАҲО · %d СОН. БА ҲАР КАС"
+          }
+        },
+        "uz": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SO‘Z ZANJIRI · HAR BIRIGA %d SONIYA"
+          }
+        }
+      }
+    },
     "Bot time ran out." : {
       "extractionState": "manual",
       "localizations": {
