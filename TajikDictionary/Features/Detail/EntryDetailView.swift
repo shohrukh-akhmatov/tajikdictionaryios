@@ -3,8 +3,6 @@ import SwiftUI
 
 /// Public headword prefill only; no submission or authority is established here.
 enum ContributionLink {
-    // Enable only after the site route and trusted submission provider are verified.
-    static let enabled = false
     static let blankURL = URL(string: "https://jahon.web.app/contributions/")!
     static func url(word: String, source: String, target: String) -> URL? {
         let languages = Set(["en", "ru", "tg", "uz"])
@@ -1168,7 +1166,7 @@ struct EntryDetailView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Button {
-                        guard ContributionLink.enabled, entryDetailVisible, scenePhase == .active,
+                        guard entryDetailVisible, scenePhase == .active,
                               !isLoading, self.detail?.entry.id == detail.entry.id,
                               self.detail?.entry.headword == detail.entry.headword,
                               self.detail?.entry.language == detail.entry.language,
@@ -1191,8 +1189,8 @@ struct EntryDetailView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBordered)
-                    .disabled(!ContributionLink.enabled)
-                    if !ContributionLink.enabled || contributionUnavailable {
+                    .disabled(renderedBannerReceipt == nil || !entryDetailVisible || scenePhase != .active)
+                    if renderedBannerReceipt == nil || contributionUnavailable {
                         Text(AppLanguage.localized(contributionUnavailable ? "Could not open the contribution page." : "Contribution page is not available yet."))
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
