@@ -1552,3 +1552,72 @@ extension DictionaryTests {
         XCTAssertFalse(wrongLanguage.results.contains { $0.id == 1 })
     }
 }
+
+extension DictionaryTests {
+    func testTypedPhrasalHitsNeverAliasOrdinaryEntryIDsAndKeepPhraseOnlyResults() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("phrase_identity_\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &rawDB), SQLITE_OK)
+        let writer = try XCTUnwrap(rawDB)
+        let fixture = """
+        CREATE TABLE entries (id INTEGER PRIMARY KEY, lang TEXT, headword TEXT,
+            search_key TEXT, pos TEXT, frequency INTEGER, word_count INTEGER DEFAULT 1);
+        CREATE INDEX idx_entries_lang_key ON entries(lang,search_key);
+        CREATE TABLE translations (id INTEGER PRIMARY KEY, from_id INTEGER, to_id INTEGER, position INTEGER);
+        CREATE TABLE phrasal_expressions (id INTEGER PRIMARY KEY, base_entry_id INTEGER,
+            phrase TEXT, search_key TEXT, pos TEXT, def_en TEXT, gloss_tg TEXT, gloss_ru TEXT, gloss_uz TEXT);
+        CREATE INDEX idx_phrasal_key ON phrasal_expressions(search_key);
+        INSERT INTO entries (id,lang,headword,search_key,pos,frequency) VALUES
+            (1,'en','to give','give','v',100),(2,'en','give up','give up','phr',10),
+            (3,'en','thing','thing','n',100);
+        INSERT INTO phrasal_expressions VALUES
+            (1,1,'give up','give up','phr','surrender','base gloss',NULL,NULL),
+            (2,1,'give up on','give up on','phr','stop expecting success','base gloss',NULL,NULL),
+            (3,3,'give up hope','give up hope','phr','lose hope','unrelated',NULL,NULL),
+            (4,999,'give up work','give up work','phr',NULL,'unrelated',NULL,NULL),
+            (5,1,'wrong phrase','give up wrong','phr','wrong','wrong',NULL,NULL);
+        """
+        XCTAssertEqual(sqlite3_exec(writer, fixture, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(writer), SQLITE_OK)
+        let repo = try DictionaryRepository(databaseURL: url)
+        let result = try await repo.search(query: "give up", mode: .tjEn)
+        XCTAssertEqual(result.results.map(\.id), [2])
+        XCTAssertEqual(result.phraseHits.map(\.phraseId), [1,3,2,4])
+        XCTAssertEqual(result.phraseHits.map(\.isExact), [true,false,false,false])
+        XCTAssertEqual(result.phraseHits.map(\.baseEntryId), [1,nil,1,nil])
+        XCTAssertEqual(result.phraseHits.map(\.definitionEn), ["surrender","lose hope","stop expecting success",nil])
+        let phraseOnly = try await repo.search(query: "give up on", mode: .tjEn)
+        XCTAssertTrue(phraseOnly.results.isEmpty, "No aliased base word or guessed constituent entry")
+        XCTAssertEqual(phraseOnly.matchType, .direct)
+        XCTAssertEqual(phraseOnly.phraseHits.map(\.phraseId), [2])
+        let prefix = try await repo.search(query: "give u", mode: .tjEn, limit: 2)
+        XCTAssertEqual(prefix.phraseHits.count, 2)
+        XCTAssertEqual(prefix.phraseHits.map(\.isExact), [false,false])
+        let wrongMode = try await repo.search(query: "give up", mode: .tjRu)
+        XCTAssertTrue(wrongMode.phraseHits.isEmpty)
+    }
+
+    func testPhraseDisclosureReceiptFencesExactFrameVisitAndPhrasePayload() {
+        let receipt = SearchFrameReceipt(generation: UUID(), queryBytes: Data("give up".utf8),
+            mode: .tjEn, modeActivation: UUID())
+        let otherReceipt = SearchFrameReceipt(generation: UUID(), queryBytes: receipt.queryBytes,
+            mode: receipt.mode, modeActivation: receipt.modeActivation)
+        let hit = SearchPhraseHit(phraseId: 7, baseEntryId: 7, phrase: "give up",
+            definitionEn: "surrender", isExact: true)
+        let sameIDOther = SearchPhraseHit(phraseId: 7, baseEntryId: 7, phrase: "give up",
+            definitionEn: "different", isExact: true)
+        func frame(_ receipt: SearchFrameReceipt, _ row: SearchPhraseHit) -> CompletedSearchFrame {
+            CompletedSearchFrame(receipt: receipt, outcome: SearchOutcome(query: "give up", results: [],
+                searchedLanguages: [.english], suggestedMode: nil, phraseHits: [row]))
+        }
+        let visit = UUID()
+        let selection = SearchPhraseSelection(visit: visit, receipt: receipt, hit: hit)
+        XCTAssertTrue(selection.admits(frame: frame(receipt, hit), currentVisit: visit))
+        XCTAssertFalse(selection.admits(frame: frame(otherReceipt, hit), currentVisit: visit))
+        XCTAssertFalse(selection.admits(frame: frame(receipt, sameIDOther), currentVisit: visit))
+        XCTAssertFalse(selection.admits(frame: frame(receipt, hit), currentVisit: UUID()))
+        XCTAssertFalse(selection.admits(frame: nil, currentVisit: visit))
+    }
+}

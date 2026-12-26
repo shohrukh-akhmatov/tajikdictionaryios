@@ -8,6 +8,18 @@ struct SearchResult: Identifiable, Hashable, Sendable {
     let preview: String
 }
 
+/// Read-only phrasal expression, never an Entry or a saved-word identity.
+/// phraseId belongs to phrasal_expressions.id, a separate SQLite namespace.
+struct SearchPhraseHit: Identifiable, Hashable, Sendable {
+    let phraseId: Int64
+    let baseEntryId: Int64?
+    let phrase: String
+    let definitionEn: String?
+    let isExact: Bool
+
+    var id: Int64 { phraseId }
+}
+
 enum SearchMatchType: Sendable {
     case direct
     case stem
@@ -23,6 +35,7 @@ struct SearchOutcome: Sendable {
     let searchedLanguages: Set<Language>
     let suggestedMode: DictionaryMode?
     let matchType: SearchMatchType
+    let phraseHits: [SearchPhraseHit]
 
     init(
         query: String,
@@ -30,7 +43,8 @@ struct SearchOutcome: Sendable {
         searchedLanguages: Set<Language>,
         suggestedMode: DictionaryMode?,
         matchType: SearchMatchType = .direct,
-        phrases: [SearchResult] = []
+        phrases: [SearchResult] = [],
+        phraseHits: [SearchPhraseHit] = []
     ) {
         self.query = query
         self.results = results
@@ -38,6 +52,7 @@ struct SearchOutcome: Sendable {
         self.searchedLanguages = searchedLanguages
         self.suggestedMode = suggestedMode
         self.matchType = matchType
+        self.phraseHits = phraseHits
     }
 
     static let empty = SearchOutcome(query: "", results: [], searchedLanguages: [], suggestedMode: nil)
