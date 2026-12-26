@@ -786,13 +786,26 @@ actor SupabaseSyncClient {
                   ["waiting", "active", "finished", "voided"].contains(status),
                   turnDeadlineEpoch.map({ $0.isFinite && $0 >= 0 && $0 <= 9_007_199_254_740.991 }) ?? true
             else { return false }
-            if status == "waiting" { return p1BankMs == 45_000 && p2BankMs == 45_000 }
+            if status == "waiting" {
+                return p1BankMs == 45_000 && p2BankMs == 45_000 && endReason == nil && winnerId == nil
+            }
             if status == "active" {
-                return p1BankMs > 0 && p2BankMs > 0 && currentTurnPlayer != nil &&
+                return p1BankMs > 0 && p2BankMs > 0 && endReason == nil && winnerId == nil && currentTurnPlayer != nil &&
                     (currentTurnPlayer == player1Id || currentTurnPlayer == player2Id) &&
                     (turnDeadlineEpoch.map { $0.isFinite && $0 > 0 } ?? false)
             }
-            return true
+            if endReason == "timeout" {
+                guard status == "finished", let active = currentTurnPlayer, let opponent = player2Id,
+                      active == player1Id || active == opponent,
+                      turnDeadlineEpoch.map({ $0 > 0 }) == true else { return false }
+                if active == player1Id {
+                    return p1BankMs == 0 && p2BankMs > 0 && winnerId == opponent
+                }
+                return p2BankMs == 0 && p1BankMs > 0 && winnerId == player1Id
+            }
+            // A zero bank always ends as timeout. Resignation and other
+            // terminal states cannot disguise an already expired clock.
+            return p1BankMs > 0 && p2BankMs > 0
         }
 
         /// Display only. The server remains the authority for expiry; local

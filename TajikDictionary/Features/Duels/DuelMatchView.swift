@@ -21,6 +21,7 @@ struct LocalDuelTurnReceipt: Equatable {
     let lives: Int
     let deadline: TimeInterval
     var clockID: UUID? = nil
+    var clockVisit: UUID? = nil
 }
 
 /// Monotonic, fixed total bank per side. Only a valid accepted move switches
@@ -887,11 +888,14 @@ struct DuelMatchView: View {
                     startOfflineBotMatch()
                 }
             }
-            .task(id: isBotThinking ? turnSeq : nil) {
-                guard !config.isOnline, isBotThinking else { return }
-                let expected = usesChessClock ? localChessReceipt : nil
-                if usesChessClock && expected == nil { return }
-                await playBotTurn(expectedChess: expected)
+            .task(id: !usesChessClock && isBotThinking ? turnSeq : nil) {
+                guard !config.isOnline, !usesChessClock, isBotThinking else { return }
+                await playBotTurn(expectedChess: nil)
+            }
+            .task(id: isBotThinking && chessTask?.side == .bot ? chessTask : nil) {
+                guard let chessTask, chessTask.side == .bot, isBotThinking,
+                      localChessReceipt == chessTask else { return }
+                await playBotTurn(expectedChess: chessTask)
             }
             .task(id: eventGeneration) {
                 if config.isOnline { await observeOnlineEvents() }
@@ -1088,6 +1092,10 @@ struct DuelMatchView: View {
     private func playBotTurn(expectedChess: LocalChessTaskReceipt?) async {
         let bot = OfflinePracticeBotEngine(engine: engine)
         while !Task.isCancelled && isBotThinking && matchEndedReason == nil {
+            if usesChessClock {
+                guard let expectedChess, localChessReceipt == expectedChess,
+                      expectedChess.side == .bot, !adjudicateChessDeadline(expected: expectedChess) else { return }
+            }
             let plan = bot.planTurn(
                 lang: duelLanguage, requiredLetter: requiredLetter, usedLemmaIds: usedLemmaIds,
                 difficulty: config.botDifficulty, minLength: minWordLength, topicFilter: topicFilter,
@@ -1187,7 +1195,8 @@ struct DuelMatchView: View {
 
     private var localTurnReceipt: LocalDuelTurnReceipt {
         LocalDuelTurnReceipt(round: botRestartNonce, turnSeq: turnSeq,
-                             lives: myLives, deadline: botTurnDeadlineEpoch, clockID: chessClock?.id)
+                             lives: myLives, deadline: botTurnDeadlineEpoch, clockID: chessClock?.id,
+                             clockVisit: usesChessClock ? localClockVisit : nil)
     }
 
     private var localTimerKey: LocalDuelTimerKey? {

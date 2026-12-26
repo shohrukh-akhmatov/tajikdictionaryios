@@ -576,6 +576,13 @@ final class LocalChessDuelClockTests: XCTestCase {
         XCTAssertNotEqual(old, LocalChessTaskReceipt(launchID: launch, visit: visit, round: 2, turnSeq: 2, clockID: second.id, side: .bot))
         XCTAssertNotEqual(old, LocalChessTaskReceipt(launchID: launch, visit: visit, round: 1, turnSeq: 3, clockID: first.id, side: .player))
         XCTAssertNotEqual(old, LocalChessTaskReceipt(launchID: launch, visit: UUID(), round: 1, turnSeq: 2, clockID: first.id, side: .bot))
+        let firstInput = LocalDuelTurnReceipt(round: 1, turnSeq: 3, lives: 3, deadline: 0,
+                                              clockID: first.id, clockVisit: visit)
+        let reopenedInput = LocalDuelTurnReceipt(round: 1, turnSeq: 3, lives: 3, deadline: 0,
+                                                 clockID: first.id, clockVisit: UUID())
+        XCTAssertNotEqual(firstInput, reopenedInput, "A prior visit cannot submit into the same running clock")
+        XCTAssertNotEqual(firstInput, LocalDuelTurnReceipt(round: 1, turnSeq: 3, lives: 3, deadline: 0,
+                                                           clockID: first.id, clockVisit: nil))
         XCTAssertEqual(LocalChessDuelClock.displaySeconds(.milliseconds(1)), 1)
         XCTAssertEqual(LocalChessDuelClock.displaySeconds(.zero), 0)
         XCTAssertEqual(DuelWordEngine.turnDurationSeconds(forTimerPolicy: "chess_45s", matchFormat: "three_lives"), 0)

@@ -259,4 +259,29 @@ final class DuelObservedEventHistoryTests: XCTestCase {
         }
     }
 
+    func testInitialChessTerminalRejectsImpossibleTimeoutWithoutPriorActiveEvent() {
+        let b = binding(policy: "chess_45s")
+        let valid = header(status: "finished", winner: "uidB", reason: "timeout", turn: "uidA",
+                           deadline: 145, bank: 0, bank2: 45_000, policy: "chess_45s")
+        var admitted = DuelObservedEventHistory()
+        XCTAssertEqual(admitted.consume(event(b, 3, valid), binding: b), .accepted)
+        for invalid in [
+            header(status: "finished", winner: "uidA", reason: "timeout", turn: "uidA", deadline: 145, bank: 0, bank2: 45_000, policy: "chess_45s"),
+            header(status: "finished", winner: "uidB", reason: "timeout", turn: "uidA", deadline: 145, bank: 0, bank2: 0, policy: "chess_45s"),
+            header(status: "finished", winner: "uidB", reason: "timeout", turn: "uidA", deadline: 145, bank: 1, bank2: 45_000, policy: "chess_45s"),
+            header(status: "finished", winner: "uidB", reason: "resign", turn: "uidA", deadline: 145, bank: 0, bank2: 45_000, policy: "chess_45s"),
+            header(status: "voided", reason: "void", turn: "uidA", deadline: 145, bank: 0, bank2: 45_000, policy: "chess_45s")
+        ] {
+            var denied = DuelObservedEventHistory()
+            XCTAssertFalse(invalid.hasValidChessBanks)
+            XCTAssertEqual(denied.consume(event(b, 3, invalid), binding: b), .rejected)
+        }
+        let raw: [String: Any] = ["id":"room", "tp":"chess_45s", "st":"finished", "p1":"uidA", "p2":"uidB",
+            "turn":"uidA", "dl":145_000, "b1":0, "b2":45_000, "endReason":"timeout", "winner":"uidB"]
+        XCTAssertNotNil(SupabaseSyncClient.parseMatchDict(raw))
+        var bothZero = raw
+        bothZero["b2"] = 0
+        XCTAssertNil(SupabaseSyncClient.parseMatchDict(bothZero))
+    }
+
 }
