@@ -31,6 +31,22 @@ enum WordStemmer {
         "ами", "ями", "ов", "ев", "ах", "ях", "ом", "ем", "ой", "ей", "ы", "и", "а", "у", "е",
     ]
 
+    /// One deliberately narrow English inflection hint. Check the original
+    /// bytes first so punctuation/whitespace/accents cannot become a guess
+    /// through normalization. The repository still requires an exact verb.
+    static func englishConsonantIedRoot(original: String) -> String? {
+        let bytes = original.utf8
+        guard (5...64).contains(bytes.count),
+              bytes.allSatisfy({ (65...90).contains(Int($0)) || (97...122).contains(Int($0)) })
+        else { return nil }
+        let key = original.lowercased()
+        guard key.hasSuffix("ied") else { return nil }
+        let prefix = key.dropLast(3)
+        guard prefix.count >= 2, let last = prefix.last,
+              "bcdfghjklmnpqrstvwxyz".contains(last) else { return nil }
+        return String(prefix) + "y"
+    }
+
     static func candidateStems(for key: String, languages: Set<Language>) -> [String] {
         guard key.count >= 3 else { return [] }
         var seen: Set<String> = [key]

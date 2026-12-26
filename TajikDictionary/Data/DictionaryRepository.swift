@@ -226,6 +226,24 @@ actor DictionaryRepository {
         let phrasals = try phraseExactAndInflectedSearch(key: key, languages: languages, mode: mode, limit: limit)
 
         let hasExactDirect = direct.contains { TextNormalizer.searchKey($0.headword) == key }
+        // A real "-ied" verb may coexist with an exact adjective (e.g.
+        // tried/to try). Probe only the one credible, indexed English root;
+        // exact direct rows must not suppress the verified verb sense.
+        if limit > 0, languages.contains(.english),
+           let root = WordStemmer.englishConsonantIedRoot(original: rawQuery),
+           key == rawQuery.lowercased() {
+            let verbs = try englishInflectedVerbMatches(root: root, mode: mode, limit: min(limit, 8))
+            if !verbs.isEmpty {
+                let results = Self.mergeInflectedVerbResults(verbs: verbs, direct: direct,
+                    phrasals: phrasals, key: key, limit: limit)
+                let relatedPhrases = hasExactDirect
+                    ? (try? phrasesContaining(token: key, languages: languages, mode: mode,
+                                               excludingId: nil, limit: 8)) ?? []
+                    : []
+                return SearchOutcome(query: rawQuery, results: results, searchedLanguages: languages,
+                    suggestedMode: nil, matchType: hasExactDirect ? .direct : .stem, phrases: relatedPhrases)
+            }
+        }
         if !direct.isEmpty && hasExactDirect {
             let relatedPhrases = key.contains(" ")
                 ? []
@@ -509,6 +527,49 @@ actor DictionaryRepository {
             }
         }
         return Array(combined.prefix(limit))
+    }
+
+    /// Keep actual distinct stored lemma rows. For small result limits the
+    /// first validated verb and one exact English adjective cannot crowd each
+    /// other out; all remaining rows retain bounded deterministic order.
+    nonisolated static func mergeInflectedVerbResults(
+        verbs: [SearchResult], direct: [SearchResult], phrasals: [SearchResult],
+        key: String, limit: Int
+    ) -> [SearchResult] {
+        guard limit > 0, let first = verbs.first else { return [] }
+        let surface = direct.filter { TextNormalizer.searchKey($0.headword) == key }
+        let preferred = surface.first { $0.language == .english && $0.pos == .adjective } ?? surface.first
+        var seen: Set<Int64> = []
+        var result: [SearchResult] = []
+        func append(_ row: SearchResult) {
+            guard result.count < limit, seen.insert(row.id).inserted else { return }
+            result.append(row)
+        }
+        append(first)
+        if let preferred { append(preferred) }
+        surface.forEach(append)
+        verbs.dropFirst().forEach(append)
+        phrasals.forEach(append)
+        direct.forEach(append)
+        return result
+    }
+
+    private func englishInflectedVerbMatches(root: String, mode: DictionaryMode, limit: Int) throws -> [SearchResult] {
+        guard (1...8).contains(limit) else { return [] }
+        let sql = """
+        SELECT e.id, e.lang, e.headword, e.pos,
+               \(Self.previewColumn(entry: "e", limit: 4, baseCode: mode.base.rawValue)) AS preview
+        FROM entries e
+        WHERE e.lang = 'en' AND e.search_key = ? AND e.pos = 'v'
+          AND (e.headword = ? COLLATE NOCASE OR e.headword = ? COLLATE NOCASE)
+        ORDER BY e.frequency DESC, e.headword ASC, e.id ASC
+        LIMIT \(limit)
+        """
+        return try db.query(sql, bindings: [.text(mode.partner.rawValue), .text(root),
+                                         .text(root), .text("to " + root)]) { row in
+            SearchResult(id: row.int64(0), language: .english, headword: row.string(2),
+                         pos: .verb, preview: row.stringOrNil(4) ?? "")
+        }
     }
 
     private func exactMatches(

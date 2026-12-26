@@ -1489,3 +1489,66 @@ final class DictionaryTests: XCTestCase {
         XCTAssertFalse(detailB.senses.contains { $0.id == 101 || $0.id == 102 || $0.id == 103 || ($0.defEn?.contains("entryA_") ?? false) })
     }
 }
+
+extension DictionaryTests {
+    func testEnglishConsonantIedRootOnlyOnExactOriginalASCII() {
+        for (input, root) in [("tried", "try"), ("CRIED", "cry"), ("studied", "study"), ("spied", "spy")] {
+            XCTAssertEqual(WordStemmer.englishConsonantIedRoot(original: input), root)
+        }
+        for input in ["tied", "lied", "died", "tried!", " tried", "tried ", "trïed", "trіed",
+                      "tried again", "aaied", "study", "studies", String(repeating: "b", count: 62) + "ied"] {
+            XCTAssertNil(WordStemmer.englishConsonantIedRoot(original: input))
+        }
+    }
+
+    func testEnglishIedLookupKeepsVerbAndDistinctExactSurfaceWithRealSQLiteQuery() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ied_lookup_\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &rawDB), SQLITE_OK)
+        let writer = try XCTUnwrap(rawDB)
+        let fixture = """
+        CREATE TABLE entries (
+            id INTEGER PRIMARY KEY, lang TEXT NOT NULL, headword TEXT NOT NULL,
+            search_key TEXT NOT NULL, pos TEXT, frequency INTEGER, word_count INTEGER DEFAULT 1
+        );
+        CREATE INDEX idx_entries_lang_key ON entries(lang, search_key);
+        CREATE TABLE translations (id INTEGER PRIMARY KEY, from_id INTEGER, to_id INTEGER, position INTEGER);
+        INSERT INTO entries (id, lang, headword, search_key, pos, frequency) VALUES
+          (1,'en','to try','try','v',5),
+          (2,'en','tried','tried','adj',50),
+          (3,'en','try','try','n',100),
+          (4,'en','try!','try','v',200),
+          (5,'en','triedly','triedly','adv',500),
+          (6,'en','to cry','cry','v',5),
+          (7,'en','lied','lied','adj',5),
+          (8,'en','to ly','ly','v',10),
+          (9,'tg','кӯшидан','кушидан','v',5),
+          (10,'tg','озмуда','озмуда','adj',5);
+        INSERT INTO translations VALUES (1,1,9,0),(2,2,10,0);
+        """
+        XCTAssertEqual(sqlite3_exec(writer, fixture, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(writer), SQLITE_OK)
+        let repo = try DictionaryRepository(databaseURL: url)
+        let two = try await repo.search(query: "TRIED", mode: .tjEn, limit: 2)
+        XCTAssertEqual(two.matchType, .direct)
+        XCTAssertEqual(two.results.map(\.id), [1,2])
+        XCTAssertEqual(two.results.map(\.headword), ["to try", "tried"])
+        XCTAssertEqual(two.results.map(\.pos), [.verb, .adjective])
+        XCTAssertEqual(two.results.map(\.preview), ["кӯшидан", "озмуда"])
+        let one = try await repo.search(query: "tried", mode: .tjEn, limit: 1)
+        XCTAssertEqual(one.results.map(\.id), [1])
+        let noSurface = try await repo.search(query: "cried", mode: .tjEn)
+        XCTAssertEqual(noSurface.matchType, .stem)
+        XCTAssertEqual(noSurface.results.first?.id, 6)
+        let short = try await repo.search(query: "lied", mode: .tjEn)
+        XCTAssertEqual(short.results.first?.id, 7)
+        XCTAssertFalse(short.results.contains { $0.id == 8 })
+        let punctuation = try await repo.search(query: "tried!", mode: .tjEn)
+        XCTAssertEqual(punctuation.results.first?.id, 2)
+        XCTAssertFalse(punctuation.results.contains { $0.id == 1 })
+        let wrongLanguage = try await repo.search(query: "tried", mode: .tjRu)
+        XCTAssertFalse(wrongLanguage.results.contains { $0.id == 1 })
+    }
+}
