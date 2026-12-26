@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import XCTest
 @testable import TajikDictionary
 
@@ -20,26 +21,28 @@ final class ShareCardRenderStateTests: XCTestCase {
               revision: revision ?? self.revision, content: content ?? self.content)
     }
 
-    func testFailedRenderRequiresExplicitFreshRetryAndNeverBecomesReadyFromLateResult() {
+    func testFailedRenderRequiresExplicitFreshRetryAndNeverBecomesReadyFromLateResult() throws {
         var state = ShareCardRenderState()
         let old = receipt()
-        XCTAssertTrue(state.begin(old, current: old))
+        let oldID = try XCTUnwrap(state.begin(old, current: old))
         XCTAssertEqual(state.status(for: old), .loading)
-        XCTAssertTrue(state.finish(old, current: old, rendered: false, cancelled: false))
+        XCTAssertTrue(state.finish(old, current: old, id: oldID, rendered: false, cancelled: false))
         XCTAssertEqual(state.status(for: old), .failed)
-        XCTAssertFalse(state.begin(old, current: old))
-        XCTAssertFalse(state.finish(old, current: old, rendered: true, cancelled: false))
+        XCTAssertNil(state.begin(old, current: old))
+        XCTAssertFalse(state.finish(old, current: old, id: oldID, rendered: true, cancelled: false))
 
         let retry = receipt(revision: UUID())
         state.retire()
-        XCTAssertTrue(state.begin(retry, current: retry))
-        XCTAssertFalse(state.finish(old, current: retry, rendered: true, cancelled: false))
+        let retryID = try XCTUnwrap(state.begin(retry, current: retry))
+        XCTAssertFalse(state.finish(old, current: retry, id: oldID, rendered: true, cancelled: false))
         XCTAssertEqual(state.status(for: retry), .loading)
-        XCTAssertTrue(state.finish(retry, current: retry, rendered: true, cancelled: false))
+        XCTAssertTrue(state.finish(retry, current: retry, id: retryID, rendered: true, cancelled: false))
         XCTAssertEqual(state.status(for: retry), .ready)
+        XCTAssertTrue(state.admitsImage(retryID, for: retry, current: retry))
+        XCTAssertFalse(state.admitsImage(oldID, for: retry, current: retry))
     }
 
-    func testDifferentOwnerVisitPayloadAndFormatNeverAdoptOldBitmap() {
+    func testDifferentOwnerVisitPayloadAndFormatNeverAdoptOldBitmap() throws {
         let original = receipt()
         let changed: [ShareCardRenderReceipt?] = [
             nil, receipt(owner: owner(epoch: UUID())), receipt(visit: UUID()),
@@ -48,31 +51,42 @@ final class ShareCardRenderStateTests: XCTestCase {
         ]
         for expected in changed {
             var state = ShareCardRenderState()
-            XCTAssertTrue(state.begin(original, current: original))
-            XCTAssertFalse(state.finish(original, current: expected, rendered: true, cancelled: false))
+            let id = try XCTUnwrap(state.begin(original, current: original))
+            XCTAssertFalse(state.finish(original, current: expected, id: id, rendered: true, cancelled: false))
+            XCTAssertFalse(state.admitsImage(id, for: original, current: expected))
             if let expected {
                 XCTAssertEqual(state.status(for: expected), .idle)
             }
             state.retire()
             XCTAssertEqual(state.status(for: original), .idle)
-            XCTAssertFalse(state.finish(original, current: original, rendered: true, cancelled: false))
+            XCTAssertFalse(state.finish(original, current: original, id: id, rendered: true, cancelled: false))
         }
     }
 
-    func testCanceledOrUndecodableImageCannotRemainReady() {
+    func testCanceledRenderCannotRemainReadyAndSameReceiptGetsFreshID() throws {
         let original = receipt()
         var state = ShareCardRenderState()
-        XCTAssertTrue(state.begin(original, current: original))
-        XCTAssertTrue(state.finish(original, current: original, rendered: true, cancelled: true))
+        let oldID = try XCTUnwrap(state.begin(original, current: original))
+        XCTAssertTrue(state.finish(original, current: original, id: oldID, rendered: true, cancelled: true))
         XCTAssertEqual(state.status(for: original), .failed)
-        let fresh = receipt(revision: UUID())
+        XCTAssertFalse(state.admitsImage(oldID, for: original, current: original))
         state.retire()
-        XCTAssertTrue(state.begin(fresh, current: fresh))
-        XCTAssertTrue(state.finish(fresh, current: fresh, rendered: true, cancelled: false))
-        XCTAssertFalse(state.failReady(original, current: fresh))
-        XCTAssertEqual(state.status(for: fresh), .ready)
-        XCTAssertTrue(state.failReady(fresh, current: fresh))
-        XCTAssertEqual(state.status(for: fresh), .failed)
-        XCTAssertFalse(state.begin(fresh, current: fresh))
+        let freshID = try XCTUnwrap(state.begin(original, current: original))
+        XCTAssertNotEqual(oldID, freshID)
+        XCTAssertFalse(state.finish(original, current: original, id: oldID, rendered: true, cancelled: false))
+        XCTAssertTrue(state.isRendering(freshID, for: original, current: original))
+        XCTAssertTrue(state.finish(original, current: original, id: freshID, rendered: true, cancelled: false))
+        XCTAssertTrue(state.admitsImage(freshID, for: original, current: original))
+        XCTAssertFalse(state.admitsImage(oldID, for: original, current: original))
+        XCTAssertNil(state.begin(original, current: original))
+    }
+
+    @MainActor
+    func testRenderedImageWrapperRetainsExactUIKitBitmap() {
+        let source = UIImage()
+        let id = UUID()
+        let rendered = ShareCardRenderedImage(id: id, image: source)
+        XCTAssertEqual(rendered.id, id)
+        XCTAssertTrue(rendered.image === source)
     }
 }

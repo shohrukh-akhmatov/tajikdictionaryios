@@ -49,4 +49,18 @@ final class ShareCardTruthfulProgressTests: XCTestCase {
         XCTAssertEqual(zero.stats.count, 2)
         XCTAssertNil(zero.subtitle)
     }
+
+    func testChessDuelCardUsesTotalBankRatherThanPerTurnCopy() {
+        let chess = ShareCardContent.duelResult(won: true, endReason: "timeout",
+            opponentLabel: "Rival", language: "en", turnSeconds: 45,
+            totalWords: 5, longestWord: "example", myWordsCount: 3, usesChessBank: true)
+        XCTAssertEqual(chess.stats.last, .init(value: "45s", label: AppLanguage.localized("Time per player")))
+        XCTAssertEqual(chess.subtitle, String(format: AppLanguage.localized("vs %@ · %ds/player · %@"), "Rival", 45, "EN"))
+        XCTAssertEqual(chess.badge, String(format: AppLanguage.localized("WORD-CHAIN DUEL · %dS EACH"), 45))
+        let legacy = ShareCardContent.duelResult(won: true, endReason: "timeout",
+            opponentLabel: "Rival", language: "en", turnSeconds: 45,
+            totalWords: 5, longestWord: "example", myWordsCount: 3)
+        XCTAssertEqual(legacy.stats.last, .init(value: "45s", label: AppLanguage.localized("Turn time")))
+        XCTAssertEqual(legacy.subtitle, String(format: AppLanguage.localized("vs %@ · %ds/turn · %@"), "Rival", 45, "EN"))
+    }
 }
