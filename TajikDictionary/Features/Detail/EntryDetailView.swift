@@ -1219,11 +1219,18 @@ struct EntryDetailView: View {
                         ) else { return }
                         let url = ContributionLink.url(word: detail.entry.headword,
                             source: detail.entry.language.rawValue, target: preferred.rawValue) ?? ContributionLink.blankURL
+                        contributionUnavailable = false
                         let visit = contributionVisitID
+                        let route = routeVisitID
+                        let load = contributionLoad
                         openContributionURL(url) { accepted in
                             if !accepted {
                                 Task { @MainActor in
-                                    if entryDetailVisible && contributionVisitID == visit { contributionUnavailable = true }
+                                    if entryDetailVisible && scenePhase == .active &&
+                                        contributionVisitID == visit && routeVisitID == route &&
+                                        load != nil && contributionLoad == load && currentContributionLoad == load {
+                                        contributionUnavailable = true
+                                    }
                                 }
                             }
                         }
