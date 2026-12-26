@@ -4,20 +4,41 @@ import SwiftUI
 /// Public headword prefill only; no submission or authority is established here.
 enum ContributionLink {
     static let blankURL = URL(string: "https://jahon.web.app/contributions/")!
+    static func admitsPublicRoute(renderedVisit: UUID, currentVisit: UUID,
+                                  sameLoad: Bool, sameDetail: Bool, foreground: Bool) -> Bool {
+        renderedVisit == currentVisit && sameLoad && sameDetail && foreground
+    }
+
     static func url(word: String, source: String, target: String) -> URL? {
         let languages = Set(["en", "ru", "tg", "uz"])
         guard languages.contains(source), languages.contains(target), source != target,
-              !word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              word.unicodeScalars.count <= 120, word.utf8.count <= 480,
-              !word.unicodeScalars.contains(where: { scalar in
-                let cp = scalar.value
-                return (0...31).contains(cp) || (127...159).contains(cp) ||
-                    cp == 0x061C || cp == 0x200E || cp == 0x200F ||
-                    (0x202A...0x202E).contains(cp) || (0x2066...0x2069).contains(cp)
-              }) else { return nil }
-        guard word.utf8.elementsEqual(word.precomposedStringWithCanonicalMapping.utf8),
-              word.range(of: #"\A\p{L}[\p{L}\p{M}]*(?:[ '’ʻʼ-]\p{L}[\p{L}\p{M}]*)*\z"#,
-                         options: .regularExpression) != nil else { return nil }
+              !word.isEmpty, word.unicodeScalars.count <= 120, word.utf8.count <= 480,
+              word.utf8.elementsEqual(word.precomposedStringWithCanonicalMapping.utf8) else { return nil }
+        var needsLetter = true
+        for scalar in word.unicodeScalars {
+            guard !scalar.properties.isDefaultIgnorableCodePoint else { return nil }
+            let separator = [32, 39, 45, 0x2018, 0x2019, 0x02BB, 0x02BC].contains(Int(scalar.value))
+            let letter: Bool
+            let mark: Bool
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+                letter = !separator
+                mark = false
+            case .nonspacingMark, .spacingMark, .enclosingMark:
+                letter = false
+                mark = true
+            default:
+                letter = false
+                mark = false
+            }
+            if needsLetter {
+                guard letter else { return nil }
+                needsLetter = false
+            } else if separator {
+                needsLetter = true
+            } else if !letter && !mark { return nil }
+        }
+        guard !needsLetter else { return nil }
         let safe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         guard let encoded = word.addingPercentEncoding(withAllowedCharacters: safe) else { return nil }
         return URL(string: "https://jahon.web.app/contributions/#word=\(encoded)&source=\(source)&target=\(target)")
@@ -559,6 +580,8 @@ struct EntryDetailView: View {
     @State private var entryDetailVisible = false
     @State private var revealedL1 = false
     @State private var contributionUnavailable = false
+    @State private var contributionLoad: EntryDetailLoadKey?
+    @State private var contributionVisitID = UUID()
     @State private var sentenceToExplain: ExplainSentenceTarget?
     @State private var routeVisitID = UUID()
     @State private var saveError: EntryDetailWriteError?
@@ -576,6 +599,12 @@ struct EntryDetailView: View {
             && favorite.preview == previewString(for: detail)
     }
     private var cardProgress: FlashcardProgress? { progressItems.first }
+
+    private var currentContributionLoad: EntryDetailLoadKey {
+        EntryDetailLoadKey(entryId: entryId, activeProfileId: settings.activeProfileId,
+            savedWordActivation: settings.savedWordActivation, dictionaryMode: settings.mode,
+            dictionaryModeActivation: settings.dictionaryModeActivation)
+    }
 
     /// Use the receipt captured before the detail load, never a new receipt
     /// minted from a later owner or a reused numeric dictionary ID.
@@ -606,12 +635,15 @@ struct EntryDetailView: View {
         }
         .onAppear {
             entryDetailVisible = true
+            contributionVisitID = UUID()
         }
         .onDisappear {
             entryDetailVisible = false
+            contributionVisitID = UUID()
             exampleNoticeOrigin = nil
             SpeechSpeaker.shared.stop()
         }
+        .onChange(of: scenePhase) { _, _ in contributionVisitID = UUID() }
         .navigationTitle(detail?.entry.headword ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -641,6 +673,8 @@ struct EntryDetailView: View {
         )) {
             let visitID = UUID()
             routeVisitID = visitID
+            let publicLoad = currentContributionLoad
+            contributionLoad = nil
             exampleNoticeOrigin = nil
             saveError = nil
             queuedNotice = nil
@@ -672,6 +706,9 @@ struct EntryDetailView: View {
                 return
             }
             detail = loaded
+            if let loaded, loaded.entry.id == entryId, publicLoad == currentContributionLoad {
+                contributionLoad = publicLoad
+            }
             learnerDetail = learner
             isLoading = false
             if entryDetailVisible, let loaded, loaded.entry.id == entryId {
@@ -780,6 +817,9 @@ struct EntryDetailView: View {
     @ViewBuilder
     private func detailScrollView(_ detail: EntryDetail) -> some View {
         let renderedBannerReceipt = exampleNoticeOrigin
+        let renderedContributionVisit = contributionVisitID
+        let renderedContributionRoute = routeVisitID
+        let renderedContributionLoad = contributionLoad
         let preferred = settings.mode.translationTarget(for: detail.entry.language)
         let relatedTranslationsVisible = revealedL1 || settings.immersionMode == .support
         let hasRelatedTranslations = detail.synonyms.prefix(8).contains {
@@ -1166,21 +1206,24 @@ struct EntryDetailView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Button {
-                        guard entryDetailVisible, scenePhase == .active,
-                              !isLoading, self.detail?.entry.id == detail.entry.id,
-                              self.detail?.entry.headword == detail.entry.headword,
-                              self.detail?.entry.language == detail.entry.language,
-                              let receipt = renderedBannerReceipt, receipt == exampleNoticeOrigin,
-                              receipt.isCurrent(settings: settings, context: modelContext,
-                                  mountedOrigin: savedWordOrigin, routeEntryID: entryId, routeVisitID: routeVisitID),
-                              settings.mode.translationTarget(for: detail.entry.language) == preferred else { return }
+                        guard ContributionLink.admitsPublicRoute(
+                            renderedVisit: renderedContributionVisit, currentVisit: contributionVisitID,
+                            sameLoad: renderedContributionLoad != nil && renderedContributionLoad == contributionLoad
+                                && renderedContributionLoad == currentContributionLoad,
+                            sameDetail: !isLoading && renderedContributionRoute == routeVisitID && entryId == detail.entry.id &&
+                                self.detail?.entry.id == detail.entry.id &&
+                                self.detail?.entry.headword == detail.entry.headword &&
+                                self.detail?.entry.language == detail.entry.language &&
+                                settings.mode.translationTarget(for: detail.entry.language) == preferred,
+                            foreground: entryDetailVisible && scenePhase == .active
+                        ) else { return }
                         let url = ContributionLink.url(word: detail.entry.headword,
                             source: detail.entry.language.rawValue, target: preferred.rawValue) ?? ContributionLink.blankURL
-                        let visit = routeVisitID
+                        let visit = contributionVisitID
                         openContributionURL(url) { accepted in
                             if !accepted {
                                 Task { @MainActor in
-                                    if entryDetailVisible && routeVisitID == visit { contributionUnavailable = true }
+                                    if entryDetailVisible && contributionVisitID == visit { contributionUnavailable = true }
                                 }
                             }
                         }
@@ -1189,8 +1232,8 @@ struct EntryDetailView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.adaptiveBordered)
-                    .disabled(renderedBannerReceipt == nil || !entryDetailVisible || scenePhase != .active)
-                    if renderedBannerReceipt == nil || contributionUnavailable {
+                    .disabled(renderedContributionLoad == nil || renderedContributionLoad != currentContributionLoad || !entryDetailVisible || scenePhase != .active)
+                    if renderedContributionLoad == nil || contributionUnavailable {
                         Text(AppLanguage.localized(contributionUnavailable ? "Could not open the contribution page." : "Contribution page is not available yet."))
                             .font(.caption)
                             .foregroundStyle(AppTheme.textSecondary)
