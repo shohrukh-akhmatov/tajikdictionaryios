@@ -90,7 +90,7 @@ final class PlacementListeningEvidenceTests: XCTestCase {
 
     func testMixedDraftResumeRetainsOnlyExactCompletedAudioEvidenceAndExistingAxes() throws {
         let payload = try DiagnosticLoader.loadBundled()
-        let original = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: .full)
+        let original = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: .full, routingVersion: 2)
         var listening = 0
         while let item = original.nextItem() {
             var response = DiagnosticRecordedResponse(itemId: item.id)
@@ -187,4 +187,49 @@ final class PlacementListeningEvidenceTests: XCTestCase {
         XCTAssertTrue(restored.hasUnverifiedListeningEvidence)
         XCTAssertEqual(restored.listeningGuidance, "Not measured · previous audio evidence unavailable")
     }
+    func testVersion3SixListeningOffersMeasureOnlyExactQualifiedAudio() throws {
+        let payload = try DiagnosticLoader.loadBundled()
+        let original = DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, mode: .full)
+        var listening = 0
+        while let item = original.nextItem() {
+            var response = DiagnosticRecordedResponse(itemId: item.id)
+            switch item {
+            case .dualCloze(let data): response.blankInputs = data.blanks.map { $0.accepted.first ?? "" }
+            case .morphology(let data): response.singleInput = data.accepted.first ?? ""
+            case .vocabProbe(let data): response.singleInput = data.accepted.first ?? ""
+            case .listening(let data):
+                listening += 1
+                response.singleInput = data.accepted.first ?? ""
+                if listening == 1 || listening == 2 {
+                    response.listeningEvidence = .completed(payload: payload, item: data)
+                } else if listening == 3 {
+                    // Wrong item receipt is not qualified even if answer text is correct.
+                    let other = try XCTUnwrap(payload.listeningItems.first { $0.id != data.id })
+                    response.listeningEvidence = .completed(payload: payload, item: other)
+                } else if listening == 4 {
+                    // Exact audio, but no typed answer, is not inferred evidence.
+                    response.listeningEvidence = .completed(payload: payload, item: data)
+                    response.singleInput = ""
+                }
+            }
+            original.submitResponse(item: item, response: response)
+        }
+        XCTAssertEqual(listening, 6)
+        XCTAssertEqual(original.recordedResponses().count, 28)
+        XCTAssertTrue(original.canFinish(skipListening: false))
+        let restoredDraft = try JSONDecoder().decode(PracticeDraft.self, from: JSONEncoder().encode(original.draft))
+        let restored = try XCTUnwrap(DiagnosticPlacementEngine.AdaptiveStepper(payload: payload, draft: restoredDraft))
+        XCTAssertEqual(restored.recordedResponses(), original.recordedResponses())
+        let report = DiagnosticPlacementEngine.evaluate(payload: payload, mode: .full,
+            responses: restored.recordedResponses(), skipListening: false)
+        XCTAssertEqual(report.listening.offered, 6)
+        XCTAssertEqual(report.listening.answered, 2)
+        XCTAssertEqual(report.listening.correct, 2)
+        XCTAssertEqual(report.unverifiedListeningOffers, 3)
+        XCTAssertFalse(report.listening.measured)
+        XCTAssertTrue(report.hasUnverifiedListeningEvidence)
+        XCTAssertGreaterThan(report.grammar.answered, 0)
+        XCTAssertGreaterThan(report.vocabulary.answered, 0)
+    }
+
 }
