@@ -1780,10 +1780,10 @@ private struct DuelPostMatchSheetView: View {
                                     opponentLabel: oppLabel,
                                     language: duelLanguage,
                                     turnSeconds: turnSeconds,
-                                    usesChessBank: usesChessBank,
                                     totalWords: moves.count,
                                     longestWord: longest,
-                                    myWordsCount: myWordsCount
+                                    myWordsCount: myWordsCount,
+                                    usesChessBank: usesChessBank
                                 ),
                                 title: AppLanguage.localized("Share"),
                                 style: .pill
