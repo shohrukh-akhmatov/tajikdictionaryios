@@ -48,19 +48,25 @@ final class FirebaseAppCheckTokenBox: @unchecked Sendable {
 
     private init() {}
 
+    /// Synchronous transport admission has no SDK side effect. Reject stale
+    /// credentials, including a token nearing expiry during a request.
     func currentToken() -> String? {
-        lock.withLock {
-            cachedToken
-        }
+        freshCachedToken(minRemainingSeconds: 60)
+    }
+
+    static func usableToken(_ token: String?, expiresAt: Date, now: Date,
+                            minRemainingSeconds: TimeInterval = 60) -> String? {
+        guard let token, !token.isEmpty, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              now.timeIntervalSinceReferenceDate.isFinite, expiresAt.timeIntervalSinceReferenceDate.isFinite,
+              minRemainingSeconds.isFinite, minRemainingSeconds >= 0,
+              expiresAt.timeIntervalSince(now) > minRemainingSeconds else { return nil }
+        return token
     }
 
     private func freshCachedToken(minRemainingSeconds: TimeInterval) -> String? {
         lock.withLock {
-            guard let token = cachedToken, !token.isEmpty,
-                  expiresAt > Date().addingTimeInterval(minRemainingSeconds) else {
-                return nil
-            }
-            return token
+            Self.usableToken(cachedToken, expiresAt: expiresAt, now: Date(),
+                minRemainingSeconds: minRemainingSeconds)
         }
     }
 
@@ -78,10 +84,14 @@ final class FirebaseAppCheckTokenBox: @unchecked Sendable {
         }
         do {
             let result = try await AppCheck.appCheck().token(forcingRefresh: force)
-            storeToken(result.token, expirationDate: result.expirationDate)
-            return result.token
-        } catch {
+            guard let valid = Self.usableToken(result.token, expiresAt: result.expirationDate, now: Date())
+            else { return nil }
+            storeToken(valid, expirationDate: result.expirationDate)
             return currentToken()
+        } catch {
+            // Failed refresh cannot resurrect an expired cache. A forced
+            // refresh failure also never masquerades as a fresh SDK result.
+            return force ? nil : currentToken()
         }
     }
 

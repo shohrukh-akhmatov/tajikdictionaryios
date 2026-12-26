@@ -545,4 +545,21 @@ final class FirebaseAuthAdmissionTests: XCTestCase {
         }
     }
 
+    func testAppCheckCacheNeverReturnsExpiredOrNearExpiryCredentials() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let token = "fixture-token"
+        XCTAssertEqual(FirebaseAppCheckTokenBox.usableToken(token, expiresAt: now.addingTimeInterval(61), now: now), token)
+        for offset in [-1.0, 0, 59, 60] {
+            XCTAssertNil(FirebaseAppCheckTokenBox.usableToken(token, expiresAt: now.addingTimeInterval(offset), now: now))
+        }
+        XCTAssertNil(FirebaseAppCheckTokenBox.usableToken(nil, expiresAt: now.addingTimeInterval(200), now: now))
+        XCTAssertNil(FirebaseAppCheckTokenBox.usableToken(" ", expiresAt: now.addingTimeInterval(200), now: now))
+        XCTAssertNil(FirebaseAppCheckTokenBox.usableToken(token, expiresAt: now.addingTimeInterval(200), now: now,
+            minRemainingSeconds: .nan))
+        XCTAssertNil(FirebaseAppCheckTokenBox.usableToken(token, expiresAt: now.addingTimeInterval(120), now: now,
+            minRemainingSeconds: 120))
+        XCTAssertEqual(FirebaseAppCheckTokenBox.usableToken(token, expiresAt: now.addingTimeInterval(121), now: now,
+            minRemainingSeconds: 120), token)
+    }
+
 }
