@@ -1510,29 +1510,39 @@ actor SupabaseSyncClient {
         let alias: String?
         var uid: String? = nil
         var installID: String? = nil
+
+        static func decode(_ data: Data, expectedUID: String, expectedInstall: String) -> Self? {
+            guard FirebaseCallableAdmission.validUID(expectedUID), RankedQueueWire.validInstallID(expectedInstall),
+                  (1...2048).contains(data.count),
+                  let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  Set(value.keys).isSubset(of: ["ok", "uid", "installId", "ownerEpoch", "replayed", "alias"]),
+                  let ok = value["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
+                  let uid = value["uid"] as? String, DuelEventWire.same(uid, expectedUID),
+                  let install = value["installId"] as? String, DuelEventWire.same(install, expectedInstall),
+                  let epoch = value["ownerEpoch"] as? String, DuelEventWire.canonicalGeneration(epoch),
+                  let replayed = value["replayed"] as? NSNumber, CFGetTypeID(replayed) == CFBooleanGetTypeID()
+            else { return nil }
+            return .init(ok: true, ownerEpoch: epoch, alias: value["alias"] as? String, uid: uid, installID: install)
+        }
     }
 
     func registerUserAccountWithDetails(installId: String, appLang: String = "en", isChild: Bool = false) async -> RegistrationResult {
-        guard permitsPrivateCallable(admission: mountedAdmission) else { return RegistrationResult(ok: false, ownerEpoch: nil, alias: nil) }
+        let denied = RegistrationResult(ok: false, ownerEpoch: nil, alias: nil)
+        guard let captured = mountedAdmission, permitsPrivateCallable(admission: captured) else { return denied }
         let body: [String: Any] = [
             "installId": installId,
             "platform": "ios",
             "appLang": appLang,
             "isChild": isChild,
         ]
-        guard let data = await postFirebaseFunction(name: "registerUserAccount", body: body, requireOwnerEpoch: false),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return RegistrationResult(ok: false, ownerEpoch: nil, alias: nil)
-        }
-        let ok = (obj["ok"] as? Bool) ?? false
-        let epoch = (obj["ownerEpoch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let alias = (obj["alias"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        if ok, let epoch, var adm = mountedAdmission {
-            adm.ownerEpoch = epoch
-            mountedAdmission = adm
-        }
-        return RegistrationResult(ok: ok, ownerEpoch: epoch, alias: alias,
-            uid: obj["uid"] as? String, installID: obj["installId"] as? String)
+        guard let data = await postFirebaseFunction(name: "registerUserAccount", body: body,
+            admission: captured, requireOwnerEpoch: false), !Task.isCancelled,
+              captured.isAdmitted, mountedAdmission?.binding == captured.binding,
+              let confirmed = RegistrationResult.decode(data, expectedUID: captured.binding.uid,
+                expectedInstall: installId) else { return denied }
+        // The manager owns exact secure persistence and a subsequent admitted
+        // mount. This transport never mutates a global epoch after suspension.
+        return confirmed
     }
 
     func registerUserAccount(installId: String, appLang: String = "en", isChild: Bool = false) async -> Bool {

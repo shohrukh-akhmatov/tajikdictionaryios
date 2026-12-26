@@ -36,7 +36,8 @@ final class FirebaseRankedQueueProvider: RankedQueueService {
     }
 
     private func callMatchmake(_ body: [String: Any]) async -> [String: Any]? {
-        guard let encoded = try? JSONSerialization.data(withJSONObject: body),
+        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider,
+              let encoded = try? JSONSerialization.data(withJSONObject: body),
               let data = await SupabaseSyncClient.shared.duelRawMatchmakeData(bodyJSON: encoded),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil
@@ -68,7 +69,7 @@ final class FirebaseRankedQueueProvider: RankedQueueService {
     }
 
     func enqueue(_ key: RankedQueueKey, admits: @escaping @MainActor () -> Bool) async -> RankedQueueReply {
-        guard admits(), !lastInstallId.isEmpty else { return .unconfirmed }
+        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider, admits(), !lastInstallId.isEmpty else { return .unconfirmed }
         _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
         let body: [String: Any] = [
             "action": "enqueue",
@@ -86,7 +87,7 @@ final class FirebaseRankedQueueProvider: RankedQueueService {
     }
 
     func observe(_ key: RankedQueueKey, admits: @escaping @MainActor () -> Bool) async -> RankedQueueReply {
-        guard admits(), let ticket = ticketByGeneration[key.generation], !lastInstallId.isEmpty else {
+        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider, admits(), let ticket = ticketByGeneration[key.generation], !lastInstallId.isEmpty else {
             return .unconfirmed
         }
         _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
@@ -102,6 +103,7 @@ final class FirebaseRankedQueueProvider: RankedQueueService {
     }
 
     func cancel(_ key: RankedQueueKey, admits: @escaping @MainActor () -> Bool) async -> RankedQueueReply {
+        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider, admits() else { return .unconfirmed }
         guard let ticket = ticketByGeneration[key.generation], !lastInstallId.isEmpty else {
             lastReservationByGeneration.removeValue(forKey: key.generation)
             return .cleared(key)
@@ -128,7 +130,8 @@ final class FirebaseRankedQueueProvider: RankedQueueService {
     }
 
     func sendReady(_ key: RankedQueueKey) async -> RankedQueueReply {
-        guard let res = lastReservationByGeneration[key.generation], !lastInstallId.isEmpty else {
+        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider,
+              let res = lastReservationByGeneration[key.generation], !lastInstallId.isEmpty else {
             return .unconfirmed
         }
         _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
@@ -145,6 +148,7 @@ final class FirebaseRankedQueueProvider: RankedQueueService {
     }
 
     func sendDecline(_ key: RankedQueueKey) async -> RankedQueueReply {
+        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider else { return .unconfirmed }
         guard let res = lastReservationByGeneration[key.generation], !lastInstallId.isEmpty else {
             return .cleared(key)
         }
@@ -198,6 +202,7 @@ final class FirebaseRankedQueueProvider: RankedQueueService {
     // MARK: - Friend Invite Code Duels
 
     func createFriendInvite(installId: String, format: String = "classic") async -> OnlineFriendInvite? {
+        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider else { return nil }
         _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
         let body: [String: Any] = [
             "action": "create_friend_invite",
@@ -230,6 +235,7 @@ final class FirebaseRankedQueueProvider: RankedQueueService {
     }
 
     func joinFriendInvite(installId: String, code: String) async -> (match: SupabaseSyncClient.RemoteDuelMatch?, error: String?) {
+        guard FirebaseOnlinePilotRuntime.hasVerifiedProvider else { return (nil, nil) }
         _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
         let body: [String: Any] = [
             "action": "join_friend_invite",
@@ -268,6 +274,7 @@ enum FirebaseDuelMatchEventProviderFactory {
         return DuelMatchEventProvider(
             id: providerUUID,
             bind: { request in
+                guard FirebaseOnlinePilotRuntime.hasVerifiedProvider else { return nil }
                 let uid = FirebaseOnlineIdentityManager.shared.currentUID(profileId: request.owner.profileID)
                     ?? ""
                 guard !uid.isEmpty, DuelEventWire.canonicalGeneration(request.matchID) else {
@@ -282,15 +289,17 @@ enum FirebaseDuelMatchEventProviderFactory {
                 )
             },
             isCurrent: { binding in
-                !cancelledIDs.contains(binding.id)
+                FirebaseOnlinePilotRuntime.hasVerifiedProvider && !cancelledIDs.contains(binding.id)
             },
             events: { binding in
                 AsyncThrowingStream { continuation in
+                    // Held provider cannot dispatch any polling work. Actual
+                    // future transport must use authorized participant events.
+                    guard FirebaseOnlinePilotRuntime.hasVerifiedProvider else { continuation.finish(); return }
                     let task = Task {
                         var lastEmittedRev: Int64 = -1
-                        var lastEmittedSeq: Int = -1
                         var consecutiveErrors = 0
-                        while !Task.isCancelled && !cancelledIDs.contains(binding.id) {
+                        while FirebaseOnlinePilotRuntime.hasVerifiedProvider && !Task.isCancelled && !cancelledIDs.contains(binding.id) {
                             _ = await FirebaseAppCheckTokenBox.shared.refreshToken()
                             let env = await SupabaseSyncClient.shared.duelFetchMatchStateEnvelope(matchId: binding.request.matchID)
                             if Task.isCancelled || cancelledIDs.contains(binding.id) { break }
@@ -299,37 +308,9 @@ enum FirebaseDuelMatchEventProviderFactory {
                                let gen = env.serverGeneration {
                                 consecutiveErrors = 0
                                 if rev != lastEmittedRev {
-                                    if match.turnSeq > lastEmittedSeq,
-                                       lastEmittedSeq >= 0,
-                                       let latestRev = env.latestRevision,
-                                       latestRev < rev,
-                                       let latestMove = env.lastMove {
-                                        let turnHeader = SupabaseSyncClient.RemoteDuelMatch(
-                                            id: match.id, language: match.language, mode: match.mode,
-                                            timerPolicy: match.timerPolicy, matchFormat: match.matchFormat,
-                                            topicFilter: match.topicFilter, player1Id: match.player1Id,
-                                            player2Id: match.player2Id, status: "active",
-                                            currentTurnPlayer: match.currentTurnPlayer,
-                                            requiredLetter: match.requiredLetter, turnSeq: match.turnSeq,
-                                            turnDeadlineEpoch: match.turnDeadlineEpoch,
-                                            p1BankMs: match.p1BankMs, p2BankMs: match.p2BankMs,
-                                            p1Lives: match.p1Lives, p2Lives: match.p2Lives,
-                                            minWordLength: match.minWordLength, winnerId: nil,
-                                            endReason: nil, disputeReason: nil,
-                                            p1Reaction: nil, p2Reaction: nil
-                                        )
-                                        continuation.yield(DuelMatchObservedEvent(
-                                            bindingID: binding.id,
-                                            cursor: latestRev,
-                                            serverGeneration: gen,
-                                            latestServerGeneration: gen,
-                                            latestServerRevision: latestRev,
-                                            header: turnHeader,
-                                            latestMove: latestMove
-                                        ))
-                                    }
+                                    // Never invent a missing active revision from a later terminal snapshot.
+                                    // An exact consumer must hold on a gap or incoherent server event.
                                     lastEmittedRev = rev
-                                    lastEmittedSeq = match.turnSeq
                                     let observed = DuelMatchObservedEvent(
                                         bindingID: binding.id,
                                         cursor: rev,

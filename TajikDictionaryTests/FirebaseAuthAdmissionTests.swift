@@ -487,4 +487,62 @@ final class FirebaseAuthAdmissionTests: XCTestCase {
         XCTAssertFalse(account.permitsDeletion(existingInstallID: "install-1"))
     }
 
+    @MainActor
+    func testHeldPilotNeverAdmitsLegacyQueueOrFriendCall() async {
+        XCTAssertFalse(FirebaseOnlinePilotRuntime.hasVerifiedProvider)
+        let queue = FirebaseRankedQueueProvider.shared
+        let k = RankedQueueKey(generation: UUID(), language: "en", timerPolicy: "per_turn_30s",
+            matchFormat: "classic", topicFilter: "", championship: false)
+        let enqueue = await queue.enqueue(k, admits: { true })
+        let observe = await queue.observe(k, admits: { true })
+        let cancel = await queue.cancel(k, admits: { true })
+        let ready = await queue.sendReady(k)
+        let decline = await queue.sendDecline(k)
+        for reply in [enqueue, observe, cancel, ready, decline] {
+            guard case .unconfirmed = reply else { return XCTFail("Held route returned an authoritative queue outcome") }
+        }
+        let invite = await queue.createFriendInvite(installId: "fixture-install")
+        XCTAssertNil(invite)
+        let join = await queue.joinFriendInvite(installId: "fixture-install", code: "ABCDEF")
+        XCTAssertNil(join.match)
+    }
+
+    @MainActor
+    func testHeldEventProviderCannotBindOrObserveEvenAnApparentMatch() async {
+        let objects = [NSObject(), NSObject(), NSObject()]
+        let owner = WordGameMountedOwner(settingsID: ObjectIdentifier(objects[0]), profileID: "fixture",
+            createdAtMs: 1, kind: .adult, activation: UUID(), contextID: ObjectIdentifier(objects[1]),
+            containerID: ObjectIdentifier(objects[2]))
+        let generation = "12345678-1234-4123-8123-123456789abc"
+        let request = DuelMatchEventRequest(launchID: UUID(), visitID: UUID(), foregroundGeneration: UUID(),
+            owner: owner, installID: "fixture-install", matchID: generation, language: "en",
+            matchFormat: "classic", timerPolicy: "per_turn_30s", topicFilter: "", resumeAfterCursor: nil)
+        let provider = FirebaseDuelMatchEventProviderFactory.make()
+        XCTAssertNil(provider.bind(request))
+        let forged = DuelMatchEventBinding(id: UUID(), providerID: provider.id, request: request,
+            participantUID: "fixture-uid", serverGeneration: generation)
+        XCTAssertFalse(provider.isCurrent(forged))
+        do {
+            var iterator = provider.events(forged).makeAsyncIterator()
+            let event = try await iterator.next()
+            XCTAssertNil(event)
+        } catch { XCTFail("Held event stream should terminate without observation") }
+    }
+
+    func testRegistrationEchoRequiredBeforeMountOrDeletionAssociation() throws {
+        let epoch = "12345678-1234-4123-8123-123456789abc"
+        let valid: [String: Any] = ["ok": true, "uid": "fixture-uid", "installId": "fixture-install",
+            "ownerEpoch": epoch, "replayed": false]
+        func decode(_ body: [String: Any]) throws -> SupabaseSyncClient.RegistrationResult? {
+            try SupabaseSyncClient.RegistrationResult.decode(JSONSerialization.data(withJSONObject: body),
+                expectedUID: "fixture-uid", expectedInstall: "fixture-install")
+        }
+        XCTAssertEqual(try decode(valid)?.ownerEpoch, epoch)
+        for (key, value) in [("ok", 1 as Any), ("uid", "other-uid" as Any), ("installId", "other-install" as Any),
+            ("ownerEpoch", "wrong" as Any), ("replayed", 1 as Any)] {
+            var invalid = valid; invalid[key] = value
+            XCTAssertNil(try decode(invalid))
+        }
+    }
+
 }

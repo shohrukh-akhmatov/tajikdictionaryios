@@ -202,6 +202,14 @@ enum FirebaseKeychainStore {
     }
 }
 
+/// Online Duel runtime is deliberately unbound until a real, independently
+/// verified closed-pilot grant/owner-epoch/consent provider can be injected.
+/// Neither local preferences, a Firebase UID, an install ID, remote config,
+/// nor successful SDK initialization can toggle this gate.
+enum FirebaseOnlinePilotRuntime {
+    static var hasVerifiedProvider: Bool { false }
+}
+
 /// Coordinates explicit adult consent, Anonymous Auth, App Check token refresh,
 /// account registration, and deletion for online duels.
 @MainActor
@@ -274,7 +282,17 @@ final class FirebaseOnlineIdentityManager {
         )
     }
 
+    /// No verified pilot provider is mounted. Never fall through to the
+    /// retained legacy anonymous/bootstrap implementation on a local click.
     func ensureReadyForOnline(settings: SettingsStore, appLang: String) async -> FirebaseCallableAdmission? {
+        lastError = AppLanguage.localized("Online duels are unavailable right now. Try Practice with Bot!")
+        return nil
+    }
+
+    // Owner's prior implementation remains available for source review, not
+    // as an entry point or authority provider. A verified pilot must replace
+    // this flow rather than use local-only consent or self-declared role.
+    private func legacyEnsureReadyForOnline(settings: SettingsStore, appLang: String) async -> FirebaseCallableAdmission? {
         lastError = nil
         let profile = settings.activeProfile
         guard !profile.isChild else {

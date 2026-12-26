@@ -1012,16 +1012,18 @@ struct SettingsView: View {
             .alert(AppLanguage.localized("Delete Online Account?"), isPresented: $showDeleteOnlineAccountConfirm) {
                 Button(AppLanguage.localized("Cancel"), role: .cancel) {}
                 Button(AppLanguage.localized("Delete"), role: .destructive) {
-                    guard let profileID = deletionConfirmProfileID,
+                    guard let profileID = deletionConfirmProfileID, let activation = deletionConfirmActivation,
                           settings.activeProfile.id.utf8.elementsEqual(profileID.utf8),
-                          deletionConfirmActivation == settings.savedWordActivation else { return }
+                          activation == settings.savedWordActivation else { return }
                     deletionConfirmProfileID = nil
                     deletionConfirmActivation = nil
                     isDeletingOnlineAccount = true
                     Task { @MainActor in
                         defer { isDeletingOnlineAccount = false }
-                        let profileID = settings.activeProfile.id
-                        let activation = settings.savedWordActivation
+                        // The original confirmed profile/activation values are
+                        // captured before this Task can start on a later turn.
+                        guard settings.activeProfile.id.utf8.elementsEqual(profileID.utf8),
+                              settings.savedWordActivation == activation else { return }
                         let outcome = await FirebaseOnlineIdentityManager.shared.deleteOnlineAccount(settings: settings)
                         guard settings.activeProfile.id.utf8.elementsEqual(profileID.utf8),
                               settings.savedWordActivation == activation else { return }

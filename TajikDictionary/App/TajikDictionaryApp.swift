@@ -367,9 +367,9 @@ struct RootView: View {
                 DuelsHubView(
                     onOpenYou: { revokeQuickLookupRoute(); privateCallIngress.revokeRoute(); showYouSheet = true },
                     pendingInviteCode: $pendingDuelInviteCode,
-                    rankedQueueService: FirebaseRankedQueueProvider.shared
+                    rankedQueueService: nil
                 )
-                    .environment(\.duelMatchEventProvider, FirebaseDuelMatchEventProviderFactory.make())
+                    .environment(\.duelMatchEventProvider, nil)
                     .environment(\.privateCallIngressHandoff, privateCallHandoffContext)
                     .id(settings.activeProfileId)
                     .environment(\.inlineAdScope, inlineScope(for: .duels))
@@ -1687,9 +1687,9 @@ private final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        FirebaseAppBootstrap.configureIfNeeded()
+        // Local notifications and ordinary offline app launch do not start
+        // the held Firebase online identity, App Check or config bootstrap.
         PushNotificationManager.shared.configure()
-        Task { _ = await SupabaseSyncClient.shared.fetchRemoteConfigCached() }
         return true
     }
 
