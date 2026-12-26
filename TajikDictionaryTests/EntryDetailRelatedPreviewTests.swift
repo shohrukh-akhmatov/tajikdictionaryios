@@ -12,4 +12,28 @@ final class EntryDetailRelatedPreviewTests: XCTestCase {
         XCTAssertNil(EntryDetailRelatedPreview.text(" \n\t ", translationsVisible: true))
         XCTAssertEqual(EntryDetailRelatedPreview.text("one, two", translationsVisible: true), "one, two")
     }
+
+    func testGeneralHintsUseOnlySelectedLanguageAndOnlyWithoutOrdinaryTranslation() {
+        func sense(_ id: Int64, tg: String?, ru: String?) -> LexicalSense {
+            var glosses: [String: SenseGloss] = [:]
+            if let tg { glosses["tg"] = SenseGloss(gloss: tg, usageNote: nil) }
+            if let ru { glosses["ru"] = SenseGloss(gloss: ru, usageNote: nil) }
+            return LexicalSense(id: id, order: Int(id), pos: nil, register: nil, domain: nil,
+                cefrLevel: nil, defEn: nil, grammarPattern: nil, glosses: glosses, examples: [])
+        }
+        let senses = [
+            sense(1, tg: "first", ru: "different"),
+            sense(2, tg: "first", ru: nil),
+            sense(3, tg: "second", ru: "different"),
+            sense(4, tg: " ", ru: "another"),
+        ]
+        XCTAssertEqual(EntryDetailRelatedPreview.generalHints(senses: senses, target: .tajik,
+            hasSelectedTranslations: false), ["first", "second"])
+        XCTAssertEqual(EntryDetailRelatedPreview.generalHints(senses: senses, target: .russian,
+            hasSelectedTranslations: false), ["different", "another"])
+        XCTAssertTrue(EntryDetailRelatedPreview.generalHints(senses: senses, target: .uzbek,
+            hasSelectedTranslations: false).isEmpty)
+        XCTAssertTrue(EntryDetailRelatedPreview.generalHints(senses: senses, target: .tajik,
+            hasSelectedTranslations: true).isEmpty)
+    }
 }

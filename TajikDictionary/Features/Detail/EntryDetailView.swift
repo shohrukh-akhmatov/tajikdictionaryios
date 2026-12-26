@@ -9,6 +9,24 @@ enum EntryDetailRelatedPreview {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    /// A selected-language gloss can be useful even when it was not aligned to
+    /// a particular meaning. Offer it once as a general hint only if the
+    /// ordinary selected-target translation group is absent.
+    static func generalHints(senses: [LexicalSense], target: Language,
+                             hasSelectedTranslations: Bool) -> [String] {
+        guard !hasSelectedTranslations else { return [] }
+        var seen = Set<Data>()
+        var hints: [String] = []
+        for sense in senses {
+            guard let raw = sense.glosses[target.rawValue]?.gloss,
+                  let hint = text(raw, translationsVisible: true),
+                  seen.insert(Data(hint.utf8)).inserted else { continue }
+            hints.append(hint)
+            if hints.count == 6 { break }
+        }
+        return hints
+    }
 }
 
 private struct ExplainSentenceTarget: Identifiable {
@@ -760,6 +778,10 @@ struct EntryDetailView: View {
         let languageGroups: [LanguageSenseGroup] = sortedLangs.map { lang in
             LanguageSenseGroup(language: lang, translations: (groupedByLang[lang] ?? []).sorted(by: { $0.position < $1.position }))
         }
+        let generalHints = EntryDetailRelatedPreview.generalHints(
+            senses: learnerDetail?.senses ?? [], target: preferred,
+            hasSelectedTranslations: languageGroups.contains { $0.language == preferred && !$0.translations.isEmpty }
+        )
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -1084,6 +1106,38 @@ struct EntryDetailView: View {
                     }
                 }
 
+                // General fallback only: the source gloss is not certified
+                // against an individual sense, so it must not sit under a definition.
+                if !generalHints.isEmpty && (relatedTranslationsVisible || languageGroups.isEmpty) {
+                    SectionHeader(title: AppLanguage.localized("General translation hints (not aligned to individual meanings)"))
+                    if relatedTranslationsVisible {
+                        AppCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(Array(generalHints.enumerated()), id: \.offset) { _, hint in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        LanguageTag(language: preferred)
+                                        Text(hint)
+                                            .font(.subheadline)
+                                            .foregroundStyle(AppTheme.textPrimary)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .accessibilityElement(children: .combine)
+                                }
+                            }
+                            .padding(14)
+                        }
+                    } else {
+                        Button {
+                            revealedL1 = true
+                        } label: {
+                            Label(AppLanguage.localized("Tap to reveal L1"), systemImage: "eye")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.adaptiveBordered)
+                    }
+                }
+
                 // Examples
                 if !detail.examples.isEmpty {
                     let leadWithUzbek = detail.entry.language == .uzbek || settings.mode.base == .uzbek
@@ -1222,7 +1276,7 @@ struct EntryDetailView: View {
                         }
                     }
                 }
-                if languageGroups.isEmpty && hasRelatedTranslations && !relatedTranslationsVisible {
+                if languageGroups.isEmpty && generalHints.isEmpty && hasRelatedTranslations && !relatedTranslationsVisible {
                     Button {
                         revealedL1 = true
                     } label: {

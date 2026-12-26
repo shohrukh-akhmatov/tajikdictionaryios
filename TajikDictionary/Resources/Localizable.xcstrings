@@ -26026,6 +26026,35 @@
         }
       }
     },
+    "General translation hints (not aligned to individual meanings)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "General translation hints (not aligned to individual meanings)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Общие подсказки перевода (без привязки к отдельным значениям)"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тарҷумаҳои умумӣ (ба маъноҳои алоҳида нисбат дода нашудаанд)"
+          }
+        },
+        "uz" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umumiy tarjima izohlari (alohida maʼnolarga bogʻlanmagan)"
+          }
+        }
+      }
+    },
     "Related words" : {
       "extractionState" : "manual",
       "localizations" : {
